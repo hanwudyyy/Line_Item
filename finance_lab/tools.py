@@ -140,6 +140,341 @@ def _median_fraction(values: list[Fraction]) -> Fraction:
     return (ordered[mid - 1] + ordered[mid]) / 2
 
 
+def build_chart_table_and_svg(
+    chart_type: str,
+    bundle: dict,
+    compare_bundle: dict | None = None,
+) -> tuple[list[dict], str]:
+    """Deterministically build chart underlying table rows and SVG markup from validated result bundles."""
+    if chart_type not in _ALLOWED_CHART_TYPES:
+        raise ValueError(f'不支持的图表类型: {chart_type}')
+
+    summary = bundle['summary']
+    groups = summary.get('groups') or []
+    records = summary.get('records') or []
+    plan = bundle['params']
+    metric_id = (plan.get('group_by') or {}).get('metric', 'ar_minus_revenue_growth_pp')
+
+    if chart_type == 'group_rate_bar':
+        table_rows = []
+        for label, grp in zip(('观察组', '对照组'), groups[:2]):
+            n = int(grp.get('n') or 0)
+            cnt = grp.get('event_count') if 'event_count' in grp else grp.get('down', 0)
+            rate = grp.get('rate')
+            table_rows.append(
+                {
+                    'group': label,
+                    'count': int(cnt or 0),
+                    'n': n,
+                    'rate_pct': round(100.0 * float(rate), 2) if rate is not None else None,
+                }
+            )
+        bars = []
+        for idx, row in enumerate(table_rows):
+            x = 120 + idx * 200
+            pct = row['rate_pct'] if row['rate_pct'] is not None else 0.0
+            bar_h = max(0.0, min(180.0, pct * 1.8))
+            y = 240.0 - bar_h
+            val_txt = f"{row['count']}/{row['n']} ({pct:.1f}%)" if row['n'] else '无样本'
+            color = '#1f77b4' if idx == 0 else '#ff7f0e'
+            bars.append(
+                f'<rect x="{x}" y="{y:.1f}" width="90" height="{bar_h:.1f}" fill="{color}" />'
+                f'<text x="{x + 45}" y="262" text-anchor="middle" font-size="13">{escape(row["group"])}</text>'
+                f'<text x="{x + 45}" y="{max(52.0, y - 6):.1f}" text-anchor="middle" font-size="12">{escape(val_txt)}</text>'
+            )
+        title = f"分组事件比例图 · {bundle['result_id']}"
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" width="520" height="300" viewBox="0 0 520 300">'
+            '<rect width="520" height="300" fill="#ffffff" />'
+            f'<text x="260" y="28" text-anchor="middle" font-size="15" font-weight="bold">{escape(title)}</text>'
+            '<line x1="70" y1="240" x2="460" y2="240" stroke="#333333" stroke-width="1.5" />'
+            + ''.join(bars)
+            + '</svg>'
+        )
+        return table_rows, svg
+
+    if chart_type == 'company_scatter':
+        table_rows = []
+        for rec in records:
+            x_val = rec.get('gap_pp') if 'gap_pp' in rec else rec.get('metric_value')
+            y_val = rec.get('change_pct')
+            if y_val is None and 'next_roa_pct' in rec and 'roa_pct' in rec:
+                y_val = float(Fraction(str(rec['next_roa_pct'])) - Fraction(str(rec['roa_pct'])))
+            table_rows.append(
+                {
+                    'code': rec['code'],
+                    'name': rec['name'],
+                    'observed': bool(rec.get('observed')),
+                    'x_metric': float(x_val) if x_val is not None else 0.0,
+                    'y_outcome_change': float(y_val) if y_val is not None else 0.0,
+                    'event_hit': bool(rec.get('event_hit', rec.get('down'))),
+                }
+            )
+        xs = [r['x_metric'] for r in table_rows] or [0.0]
+        ys = [r['y_outcome_change'] for r in table_rows] or [0.0]
+        min_x, max_x = min(xs), max(xs)
+        min_y, max_y = min(ys), max(ys)
+        span_x = (max_x - min_x) or 1.0
+        span_y = (max_y - min_y) or 1.0
+        dots = []
+        for row in table_rows:
+            px = 80.0 + ((row['x_metric'] - min_x) / span_x) * 360.0
+            py = 240.0 - ((row['y_outcome_change'] - min_y) / span_y) * 170.0
+            color = '#1f77b4' if row['observed'] else '#7f7f7f'
+            dots.append(
+                f'<circle cx="{px:.1f}" cy="{py:.1f}" r="5" fill="{color}" />'
+                f'<text x="{px + 7:.1f}" y="{py + 3:.1f}" font-size="11">{escape(row["name"])}</text>'
+            )
+        title = f"企业分布散点图 ({metric_id}) · {bundle['result_id']}"
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" width="520" height="300" viewBox="0 0 520 300">'
+            '<rect width="520" height="300" fill="#ffffff" />'
+            f'<text x="260" y="28" text-anchor="middle" font-size="15" font-weight="bold">{escape(title)}</text>'
+            '<line x1="70" y1="250" x2="470" y2="250" stroke="#333333" stroke-width="1" />'
+            '<line x1="70" y1="55" x2="70" y2="250" stroke="#333333" stroke-width="1" />'
+            + ''.join(dots)
+            + '</svg>'
+        )
+        return table_rows, svg
+
+    # sensitivity_compare
+    if compare_bundle is None:
+        raise ValueError('sensitivity_compare 图表需要提供 compare_result_id')
+    bundles = [('基准方案', bundle), ('对照方案', compare_bundle)]
+    table_rows = []
+    bars = []
+    for b_idx, (scheme_label, bdl) in enumerate(bundles):
+        b_groups = bdl['summary'].get('groups') or []
+        for g_idx, g_label in enumerate(('观察组', '对照组')):
+            grp = b_groups[g_idx] if g_idx < len(b_groups) else {'n': 0, 'rate': None}
+            n = int(grp.get('n') or 0)
+            cnt = grp.get('event_count') if 'event_count' in grp else grp.get('down', 0)
+            rate = grp.get('rate')
+            pct = round(100.0 * float(rate), 2) if rate is not None else None
+            table_rows.append(
+                {
+                    'scheme': scheme_label,
+                    'result_id': bdl['result_id'],
+                    'group': g_label,
+                    'count': int(cnt or 0),
+                    'n': n,
+                    'rate_pct': pct,
+                }
+            )
+            x = 90 + b_idx * 220 + g_idx * 85
+            val_h = max(0.0, min(170.0, (pct or 0.0) * 1.7))
+            y = 240.0 - val_h
+            color = '#1f77b4' if g_idx == 0 else '#ff7f0e'
+            lbl = f'{scheme_label}-{g_label}'
+            val_txt = f'{cnt}/{n}' if n else '空'
+            bars.append(
+                f'<rect x="{x}" y="{y:.1f}" width="60" height="{val_h:.1f}" fill="{color}" />'
+                f'<text x="{x + 30}" y="262" text-anchor="middle" font-size="10">{escape(lbl)}</text>'
+                f'<text x="{x + 30}" y="{max(52.0, y - 5):.1f}" text-anchor="middle" font-size="11">{escape(val_txt)}</text>'
+            )
+    title = f"敏感性对比图 · {bundle['result_id']} vs {compare_bundle['result_id']}"
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="520" height="300" viewBox="0 0 520 300">'
+        '<rect width="520" height="300" fill="#ffffff" />'
+        f'<text x="260" y="28" text-anchor="middle" font-size="14" font-weight="bold">{escape(title)}</text>'
+        '<line x1="60" y1="240" x2="480" y2="240" stroke="#333333" stroke-width="1.5" />'
+        + ''.join(bars)
+        + '</svg>'
+    )
+    return table_rows, svg
+
+
+def compare_recomputed_bundles(
+    base_bundle: dict,
+    base_recomp: dict,
+    comp_bundle: dict,
+    comp_recomp: dict,
+) -> dict:
+    """Compare two recomputed result bundles purely offline without database access."""
+    base_id = str(base_bundle.get('result_id') or base_bundle.get('summary', {}).get('id') or '')
+    comp_id = str(comp_bundle.get('result_id') or comp_bundle.get('summary', {}).get('id') or '')
+
+    prev_recs = {r['code']: r for r in (base_bundle.get('summary') or {}).get('records') or []}
+    curr_recs = {r['code']: r for r in (comp_bundle.get('summary') or {}).get('records') or []}
+    prev_codes = set(prev_recs)
+    curr_codes = set(curr_recs)
+
+    moved = [
+        {
+            'code': code,
+            'name': curr_recs[code]['name'],
+            'from_observed': bool(prev_recs[code]['observed']),
+            'to_observed': bool(curr_recs[code]['observed']),
+        }
+        for code in sorted(prev_codes & curr_codes)
+        if bool(prev_recs[code]['observed']) != bool(curr_recs[code]['observed'])
+    ]
+
+    base_estimand = _extract_estimand_signature(base_recomp['canon_plan'], base_bundle.get('unit'))
+    compare_estimand = _extract_estimand_signature(comp_recomp['canon_plan'], comp_bundle.get('unit'))
+    estimand_differences = [
+        {'field': field, 'base': base_estimand[field], 'compare': compare_estimand[field]}
+        for field in ('task', 'outcome.metric', 'outcome.horizon', 'outcome.event', 'summary', 'unit')
+        if base_estimand[field] != compare_estimand[field]
+    ]
+    comparable = (
+        base_estimand['task'] == 'compare'
+        and compare_estimand['task'] == 'compare'
+        and not estimand_differences
+    )
+
+    ex1 = base_recomp.get('exact_diff_pp')
+    ex2 = comp_recomp.get('exact_diff_pp')
+    diff1 = base_recomp['diff_pp']
+    diff2 = comp_recomp['diff_pp']
+    base_is_zero = (ex1 == 0) if ex1 is not None else None
+    compare_is_zero = (ex2 == 0) if ex2 is not None else None
+
+    if not comparable:
+        diff_change = None
+        dir_reversed = False
+        diff_disappeared = False
+        diff_emerged = False
+        both_zero = False
+        compare_direction = None
+        diff_fields = '、'.join(d['field'] for d in estimand_differences) or 'task'
+        comparability_reason = (
+            f'两次方案口径不一致（{diff_fields}），不可直接计算差值变化或判定方向反转/差异消失'
+        )
+    elif ex1 is not None and ex2 is not None:
+        diff_change = float(ex2 - ex1)
+        dir_reversed = bool((ex1 > 0 and ex2 < 0) or (ex1 < 0 and ex2 > 0))
+        diff_disappeared = bool(ex1 != 0 and ex2 == 0)
+        diff_emerged = bool(ex1 == 0 and ex2 != 0)
+        both_zero = bool(ex1 == 0 and ex2 == 0)
+        compare_direction = 'positive' if ex2 > 0 else ('negative' if ex2 < 0 else 'zero')
+        comparability_reason = None
+    else:
+        diff_change = None
+        dir_reversed = False
+        diff_disappeared = False
+        diff_emerged = False
+        both_zero = False
+        compare_direction = None
+        comparability_reason = None
+
+    return {
+        'ok': True,
+        'base_result_id': base_id,
+        'compare_result_id': comp_id,
+        'comparable': comparable,
+        'comparability_reason': comparability_reason,
+        'estimand_differences': estimand_differences,
+        'base_estimand': base_estimand,
+        'compare_estimand': compare_estimand,
+        'moved_companies': moved,
+        'added_codes': sorted(curr_codes - prev_codes),
+        'removed_codes': sorted(prev_codes - curr_codes),
+        'base_exact_diff_pp': ex1,
+        'compare_exact_diff_pp': ex2,
+        'base_group_diff_pp': diff1,
+        'compare_group_diff_pp': diff2,
+        'base_is_zero': base_is_zero,
+        'compare_is_zero': compare_is_zero,
+        'group_diff_change_pp': diff_change,
+        'direction_reversed': dir_reversed,
+        'diff_disappeared': diff_disappeared,
+        'diff_emerged': diff_emerged,
+        'both_zero': both_zero,
+        'compare_direction': compare_direction,
+    }
+
+
+def classify_comparison_evidence(
+    comp_res: dict,
+    *,
+    empty_group: bool = False,
+    requested_exclude_codes: list[str] | None = None,
+    narrowing_ratio: float = 0.6,
+) -> tuple[str, dict]:
+    """Deterministically classify a verified comparison outcome without trusting external notes."""
+    removed_codes = comp_res.get('removed_codes') or []
+    base_diff = comp_res.get('base_group_diff_pp')
+    comp_diff = comp_res.get('compare_group_diff_pp')
+
+    fields: dict[str, Any] = {
+        'comparable': bool(comp_res.get('comparable')),
+        'comparability_reason': comp_res.get('comparability_reason'),
+        'base_group_diff_pp': base_diff,
+        'compare_group_diff_pp': comp_diff,
+        'base_is_zero': comp_res.get('base_is_zero'),
+        'compare_is_zero': comp_res.get('compare_is_zero'),
+        'group_diff_change_pp': comp_res.get('group_diff_change_pp'),
+        'direction_reversed': bool(comp_res.get('direction_reversed')),
+        'diff_disappeared': bool(comp_res.get('diff_disappeared')),
+        'diff_emerged': bool(comp_res.get('diff_emerged')),
+        'both_zero': bool(comp_res.get('both_zero')),
+        'compare_direction': comp_res.get('compare_direction'),
+        'moved_companies': comp_res.get('moved_companies') or [],
+        'added_codes': comp_res.get('added_codes') or [],
+        'removed_codes': removed_codes,
+        'inconclusive_reason': None,
+        'sensitivity_flag': None,
+        'program_note': '',
+    }
+
+    if not fields['comparable']:
+        fields['program_note'] = (
+            f"与主分析估计对象不同（{fields['comparability_reason'] or '口径不一致'}），仅作替代视角参考，不直接对比差值或作为主分析反证。"
+        )
+        return 'alternative_perspective', fields
+
+    if requested_exclude_codes and not removed_codes:
+        reason = '请求排除指定企业但实际未移除任何有效样本，不可计入支持证据。'
+        fields['inconclusive_reason'] = reason
+        fields['program_note'] = reason
+        return 'inconclusive', fields
+
+    if empty_group or comp_diff is None or base_diff is None:
+        reason = '当前条件下存在空组（无样本）或缺少有效差值，无法估计组间差异，禁止计入支持或反对证据。'
+        fields['inconclusive_reason'] = reason
+        fields['program_note'] = reason
+        return 'inconclusive', fields
+
+    if fields['diff_emerged']:
+        dir_label = '正值（观察组高于对照组）' if fields['compare_direction'] == 'positive' else '负值（观察组低于对照组）'
+        fields['sensitivity_flag'] = 'gap_emerged_from_zero'
+        fields['program_note'] = (
+            f'原样本主分析差值为 0.00 pp，调整条件或移除样本后出现 {dir_label}（{comp_diff:+.2f} pp），反映对样本或门槛敏感。'
+        )
+        return 'contrary', fields
+
+    if fields['both_zero']:
+        reason = '主分析与本次检查差值均为 0.00 pp，仅说明当前条件下未观察到组间差异，不作为独立支持佐证。'
+        fields['inconclusive_reason'] = reason
+        fields['program_note'] = reason
+        return 'inconclusive', fields
+
+    if fields['direction_reversed']:
+        fields['program_note'] = (
+            f'方向反转：主分析差值 {base_diff:+.2f} pp，当前检查差值 {comp_diff:+.2f} pp。'
+        )
+        return 'contrary', fields
+
+    if fields['diff_disappeared']:
+        fields['program_note'] = (
+            f'组间差值消失（归零）：主分析差值 {base_diff:+.2f} pp，当前检查差值 0.00 pp。'
+        )
+        return 'contrary', fields
+
+    if base_diff != 0 and abs(comp_diff) < abs(base_diff) * narrowing_ratio:
+        fields['sensitivity_flag'] = 'gap_narrowed_below_60pct'
+        fields['program_note'] = (
+            f'方向与主分析一致，但组间差由 {base_diff:+.2f} pp 收窄至 {comp_diff:+.2f} pp（低于基准 60%），提示对条件较敏感。'
+        )
+        return 'supporting', fields
+
+    fields['program_note'] = (
+        f'方向与主分析一致：主分析差值 {base_diff:+.2f} pp，当前检查差值 {comp_diff:+.2f} pp。'
+    )
+    return 'supporting', fields
+
+
 _GROUP_COMPARE_CONTROL_KEYS = frozenset(
     {
         'snapshot_id',
@@ -1210,93 +1545,10 @@ class ToolRunner:
         if b1['plan_id'] == b2['plan_id']:
             raise ValueError('两个结果对应同一个方案编号，未发生方案变化')
 
-        prev_recs = {r['code']: r for r in b1['summary'].get('records') or []}
-        curr_recs = {r['code']: r for r in b2['summary'].get('records') or []}
-        prev_codes = set(prev_recs)
-        curr_codes = set(curr_recs)
-
-        moved = [
-            {
-                'code': code,
-                'name': curr_recs[code]['name'],
-                'from_observed': bool(prev_recs[code]['observed']),
-                'to_observed': bool(curr_recs[code]['observed']),
-            }
-            for code in sorted(prev_codes & curr_codes)
-            if bool(prev_recs[code]['observed']) != bool(curr_recs[code]['observed'])
-        ]
-
-        base_estimand = _extract_estimand_signature(recomps[0]['canon_plan'], b1.get('unit'))
-        compare_estimand = _extract_estimand_signature(recomps[1]['canon_plan'], b2.get('unit'))
-        estimand_differences = [
-            {'field': field, 'base': base_estimand[field], 'compare': compare_estimand[field]}
-            for field in ('task', 'outcome.metric', 'outcome.horizon', 'outcome.event', 'summary', 'unit')
-            if base_estimand[field] != compare_estimand[field]
-        ]
-        comparable = (
-            base_estimand['task'] == 'compare'
-            and compare_estimand['task'] == 'compare'
-            and not estimand_differences
-        )
-
-        ex1 = recomps[0].get('exact_diff_pp')
-        ex2 = recomps[1].get('exact_diff_pp')
-        diff1 = recomps[0]['diff_pp']
-        diff2 = recomps[1]['diff_pp']
-        base_is_zero = (ex1 == 0) if ex1 is not None else None
-        compare_is_zero = (ex2 == 0) if ex2 is not None else None
-
-        if not comparable:
-            diff_change = None
-            dir_reversed = False
-            diff_disappeared = False
-            diff_emerged = False
-            both_zero = False
-            compare_direction = None
-            diff_fields = '、'.join(d['field'] for d in estimand_differences) or 'task'
-            comparability_reason = (
-                f'两次方案口径不一致（{diff_fields}），不可直接计算差值变化或判定方向反转/差异消失'
-            )
-        elif ex1 is not None and ex2 is not None:
-            diff_change = float(ex2 - ex1)
-            dir_reversed = bool((ex1 > 0 and ex2 < 0) or (ex1 < 0 and ex2 > 0))
-            diff_disappeared = bool(ex1 != 0 and ex2 == 0)
-            diff_emerged = bool(ex1 == 0 and ex2 != 0)
-            both_zero = bool(ex1 == 0 and ex2 == 0)
-            compare_direction = 'positive' if ex2 > 0 else ('negative' if ex2 < 0 else 'zero')
-            comparability_reason = None
-        else:
-            diff_change = None
-            dir_reversed = False
-            diff_disappeared = False
-            diff_emerged = False
-            both_zero = False
-            compare_direction = None
-            comparability_reason = None
-
-        return {
-            'ok': True,
-            'base_result_id': base_id,
-            'compare_result_id': comp_id,
-            'comparable': comparable,
-            'comparability_reason': comparability_reason,
-            'estimand_differences': estimand_differences,
-            'base_estimand': base_estimand,
-            'compare_estimand': compare_estimand,
-            'moved_companies': moved,
-            'added_codes': sorted(curr_codes - prev_codes),
-            'removed_codes': sorted(prev_codes - curr_codes),
-            'base_group_diff_pp': diff1,
-            'compare_group_diff_pp': diff2,
-            'base_is_zero': base_is_zero,
-            'compare_is_zero': compare_is_zero,
-            'group_diff_change_pp': diff_change,
-            'direction_reversed': dir_reversed,
-            'diff_disappeared': diff_disappeared,
-            'diff_emerged': diff_emerged,
-            'both_zero': both_zero,
-            'compare_direction': compare_direction,
-        }
+        out = compare_recomputed_bundles(b1, recomps[0], b2, recomps[1])
+        out.pop('base_exact_diff_pp', None)
+        out.pop('compare_exact_diff_pp', None)
+        return out
 
     def _build_chart_table_and_svg(
         self,
@@ -1304,139 +1556,7 @@ class ToolRunner:
         bundle: dict,
         compare_bundle: dict | None,
     ) -> tuple[list[dict], str]:
-        summary = bundle['summary']
-        groups = summary.get('groups') or []
-        records = summary.get('records') or []
-        plan = bundle['params']
-        metric_id = (plan.get('group_by') or {}).get('metric', 'ar_minus_revenue_growth_pp')
-
-        if chart_type == 'group_rate_bar':
-            table_rows = []
-            for label, grp in zip(('观察组', '对照组'), groups[:2]):
-                n = int(grp.get('n') or 0)
-                cnt = grp.get('event_count') if 'event_count' in grp else grp.get('down', 0)
-                rate = grp.get('rate')
-                table_rows.append(
-                    {
-                        'group': label,
-                        'count': int(cnt or 0),
-                        'n': n,
-                        'rate_pct': round(100.0 * float(rate), 2) if rate is not None else None,
-                    }
-                )
-            bars = []
-            for idx, row in enumerate(table_rows):
-                x = 120 + idx * 200
-                pct = row['rate_pct'] if row['rate_pct'] is not None else 0.0
-                bar_h = max(0.0, min(180.0, pct * 1.8))
-                y = 240.0 - bar_h
-                val_txt = f"{row['count']}/{row['n']} ({pct:.1f}%)" if row['n'] else '无样本'
-                color = '#1f77b4' if idx == 0 else '#ff7f0e'
-                bars.append(
-                    f'<rect x="{x}" y="{y:.1f}" width="90" height="{bar_h:.1f}" fill="{color}" />'
-                    f'<text x="{x + 45}" y="262" text-anchor="middle" font-size="13">{escape(row["group"])}</text>'
-                    f'<text x="{x + 45}" y="{max(52.0, y - 6):.1f}" text-anchor="middle" font-size="12">{escape(val_txt)}</text>'
-                )
-            title = f"分组事件比例图 · {bundle['result_id']}"
-            svg = (
-                '<svg xmlns="http://www.w3.org/2000/svg" width="520" height="300" viewBox="0 0 520 300">'
-                '<rect width="520" height="300" fill="#ffffff" />'
-                f'<text x="260" y="28" text-anchor="middle" font-size="15" font-weight="bold">{escape(title)}</text>'
-                '<line x1="70" y1="240" x2="460" y2="240" stroke="#333333" stroke-width="1.5" />'
-                + ''.join(bars)
-                + '</svg>'
-            )
-            return table_rows, svg
-
-        if chart_type == 'company_scatter':
-            table_rows = []
-            for rec in records:
-                x_val = rec.get('gap_pp') if 'gap_pp' in rec else rec.get('metric_value')
-                y_val = rec.get('change_pct')
-                if y_val is None and 'next_roa_pct' in rec and 'roa_pct' in rec:
-                    y_val = float(Fraction(str(rec['next_roa_pct'])) - Fraction(str(rec['roa_pct'])))
-                table_rows.append(
-                    {
-                        'code': rec['code'],
-                        'name': rec['name'],
-                        'observed': bool(rec.get('observed')),
-                        'x_metric': float(x_val) if x_val is not None else 0.0,
-                        'y_outcome_change': float(y_val) if y_val is not None else 0.0,
-                        'event_hit': bool(rec.get('event_hit', rec.get('down'))),
-                    }
-                )
-            xs = [r['x_metric'] for r in table_rows] or [0.0]
-            ys = [r['y_outcome_change'] for r in table_rows] or [0.0]
-            min_x, max_x = min(xs), max(xs)
-            min_y, max_y = min(ys), max(ys)
-            span_x = (max_x - min_x) or 1.0
-            span_y = (max_y - min_y) or 1.0
-            dots = []
-            for row in table_rows:
-                px = 80.0 + ((row['x_metric'] - min_x) / span_x) * 360.0
-                py = 240.0 - ((row['y_outcome_change'] - min_y) / span_y) * 170.0
-                color = '#1f77b4' if row['observed'] else '#7f7f7f'
-                dots.append(
-                    f'<circle cx="{px:.1f}" cy="{py:.1f}" r="5" fill="{color}" />'
-                    f'<text x="{px + 7:.1f}" y="{py + 3:.1f}" font-size="11">{escape(row["name"])}</text>'
-                )
-            title = f"企业分布散点图 ({metric_id}) · {bundle['result_id']}"
-            svg = (
-                '<svg xmlns="http://www.w3.org/2000/svg" width="520" height="300" viewBox="0 0 520 300">'
-                '<rect width="520" height="300" fill="#ffffff" />'
-                f'<text x="260" y="28" text-anchor="middle" font-size="15" font-weight="bold">{escape(title)}</text>'
-                '<line x1="70" y1="250" x2="470" y2="250" stroke="#333333" stroke-width="1" />'
-                '<line x1="70" y1="55" x2="70" y2="250" stroke="#333333" stroke-width="1" />'
-                + ''.join(dots)
-                + '</svg>'
-            )
-            return table_rows, svg
-
-        # sensitivity_compare
-        if compare_bundle is None:
-            raise ValueError('sensitivity_compare 图表需要提供 compare_result_id')
-        bundles = [('基准方案', bundle), ('对照方案', compare_bundle)]
-        table_rows = []
-        bars = []
-        for b_idx, (scheme_label, bdl) in enumerate(bundles):
-            b_groups = bdl['summary'].get('groups') or []
-            for g_idx, g_label in enumerate(('观察组', '对照组')):
-                grp = b_groups[g_idx] if g_idx < len(b_groups) else {'n': 0, 'rate': None}
-                n = int(grp.get('n') or 0)
-                cnt = grp.get('event_count') if 'event_count' in grp else grp.get('down', 0)
-                rate = grp.get('rate')
-                pct = round(100.0 * float(rate), 2) if rate is not None else None
-                table_rows.append(
-                    {
-                        'scheme': scheme_label,
-                        'result_id': bdl['result_id'],
-                        'group': g_label,
-                        'count': int(cnt or 0),
-                        'n': n,
-                        'rate_pct': pct,
-                    }
-                )
-                x = 90 + b_idx * 220 + g_idx * 85
-                val_h = max(0.0, min(170.0, (pct or 0.0) * 1.7))
-                y = 240.0 - val_h
-                color = '#1f77b4' if g_idx == 0 else '#ff7f0e'
-                lbl = f'{scheme_label}-{g_label}'
-                val_txt = f'{cnt}/{n}' if n else '空'
-                bars.append(
-                    f'<rect x="{x}" y="{y:.1f}" width="60" height="{val_h:.1f}" fill="{color}" />'
-                    f'<text x="{x + 30}" y="262" text-anchor="middle" font-size="10">{escape(lbl)}</text>'
-                    f'<text x="{x + 30}" y="{max(52.0, y - 5):.1f}" text-anchor="middle" font-size="11">{escape(val_txt)}</text>'
-                )
-        title = f"敏感性对比图 · {bundle['result_id']} vs {compare_bundle['result_id']}"
-        svg = (
-            '<svg xmlns="http://www.w3.org/2000/svg" width="520" height="300" viewBox="0 0 520 300">'
-            '<rect width="520" height="300" fill="#ffffff" />'
-            f'<text x="260" y="28" text-anchor="middle" font-size="14" font-weight="bold">{escape(title)}</text>'
-            '<line x1="60" y1="240" x2="480" y2="240" stroke="#333333" stroke-width="1.5" />'
-            + ''.join(bars)
-            + '</svg>'
-        )
-        return table_rows, svg
+        return build_chart_table_and_svg(chart_type, bundle, compare_bundle)
 
     def _tool_plot(self, params: dict, *, deadline: float | None = None) -> dict:
         allowed_keys = {'snapshot_id', 'session_id', 'result_id', 'compare_result_id', 'chart_type'}

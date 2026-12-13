@@ -20,6 +20,7 @@ from finance_lab.import_csv import validate_metadata
 from finance_lab.intent import ModelIntentBackend, interpret_question
 from finance_lab.llm_client import LLMClient, LLMConfig, LLMServiceError
 from finance_lab.query import execute_confirmed_plan
+from finance_lab.report import build_report_bundle_zip, generate_study_report
 from finance_lab.samples import SAMPLES, load_sample
 from finance_lab.schema import STANDARD_FIELDS
 from finance_lab.storage import DEFAULT_DB, get_snapshot_coverage, import_snapshot
@@ -164,6 +165,7 @@ if prev_fp != dataset_fp:
     st.session_state['nl_parent_reg'] = None
     st.session_state['nl_study_id'] = None
     st.session_state['nl_history'] = []
+    st.session_state['r1_report_bundle'] = None
     if prev_fp is not None and 'study_id' in st.query_params:
         del st.query_params['study_id']
 
@@ -220,6 +222,7 @@ def _restore_study_executions(study_id_to_load: str) -> str | None:
     st.session_state['nl_history'] = restored
     st.session_state['nl_parent_exec'] = restored[-1]
     st.session_state['nl_parent_reg'] = restored[-1]['e1']
+    st.session_state['r1_report_bundle'] = None
     return None
 
 
@@ -260,6 +263,7 @@ if reset_clicked:
     st.session_state['nl_parent_reg'] = None
     st.session_state['nl_study_id'] = None
     st.session_state['nl_history'] = []
+    st.session_state['r1_report_bundle'] = None
     if 'study_id' in st.query_params:
         del st.query_params['study_id']
     parent_exec = None
@@ -367,6 +371,7 @@ if confirm_clicked and can_confirm and isinstance(candidate, dict):
         st.session_state['nl_candidate'] = None
         st.session_state['nl_candidate_sig'] = None
         st.session_state['nl_candidate_token'] = None
+        st.session_state['r1_report_bundle'] = None
         st.query_params['session_id'] = nl_session_id
         st.query_params['study_id'] = study_id
         candidate = None
@@ -442,7 +447,7 @@ if nl_history:
                 key=f"nl_dl_{len(nl_history)}_{idx}_{res_obj['id']}",
             )
             if exec_item['plan']['task'] != 'compare' or exec_item['plan'].get('summary') != 'event_rate':
-                st.caption('0.1 离线 replay 适用于标准分组比较；扩展 DSL 完整复算见后续 R1。')
+                st.caption('0.1 离线 replay 适用于标准分组比较；扩展 DSL 及完整导出包复算请使用 python -m finance_lab.replay。')
     latest_exec = nl_history[-1]
     if latest_exec.get('moved_companies'):
         moved_names = [m['name'] for m in latest_exec['moved_companies']]
@@ -469,3 +474,73 @@ with st.expander('按 E1 结果编号追溯（授权范围内）'):
         st.write(f"结果 {tr['result_id']} · 研究 {tr['study_id']} · 快照 {tr['snapshot_id']}")
         st.json(tr['params'])
         st.dataframe(tr['members'], hide_index=True)
+
+# --- R1 可复算研究报告与导出包区 ---
+st.divider()
+st.subheader('可复算研究报告与导出包（R1）')
+active_study_id = st.session_state.get('nl_study_id')
+if active_study_id and nl_history:
+    current_result_ids = tuple(
+        (item.get('e1') or {}).get('result_id') or item['result']['id']
+        for item in nl_history
+    )
+    if st.button('生成可复算研究报告与导出包', key='r1_generate_btn'):
+        try:
+            bundle = generate_study_report(
+                db_path,
+                study_id=active_study_id,
+                session_id=nl_session_id,
+                raw_csv_blob=blob if sample != 'upload' else None,
+                raw_metadata=metadata if sample != 'upload' else None,
+            )
+            zip_bytes = build_report_bundle_zip(bundle)
+            st.session_state['r1_report_bundle'] = {
+                'study_id': active_study_id,
+                'result_ids': current_result_ids,
+                'report_md': bundle['report_md'],
+                'manifest': bundle['manifest'],
+                'provenance': bundle['provenance'],
+                'zip_bytes': zip_bytes,
+            }
+        except (ValueError, KeyError, PermissionError) as exc:
+            st.error(f'生成报告失败：{exc}')
+    r1_cached = st.session_state.get('r1_report_bundle')
+    is_fresh_bundle = (
+        isinstance(r1_cached, dict)
+        and r1_cached.get('study_id') == active_study_id
+        and tuple(r1_cached.get('result_ids') or ()) == current_result_ids
+    )
+    if not is_fresh_bundle and r1_cached is not None:
+        st.session_state['r1_report_bundle'] = None
+        r1_cached = None
+    if is_fresh_bundle:
+        shareable_flag = bool((r1_cached.get('manifest') or {}).get('data_packaging', {}).get('shareable'))
+        st.caption(
+            f"研究 {active_study_id} · 快照 {r1_cached['manifest']['snapshot_id']} · "
+            + (
+                '可分享复算包（含 dataset.csv）'
+                if shareable_flag
+                else '仅本地复算包（不含私有 CSV，但第 6 节与 provenance.json 含逐企业原值，仅供本地使用；离线复算需附 --csv）'
+            )
+        )
+        col_md, col_zip = st.columns(2)
+        col_md.download_button(
+            '下载研究报告 (report.md)',
+            r1_cached['report_md'],
+            file_name=f'report_{active_study_id}.md',
+            key='r1_dl_md',
+        )
+        col_zip.download_button(
+            '下载完整复算包 (.zip)',
+            r1_cached['zip_bytes'],
+            file_name=f'bundle_{active_study_id}.zip',
+            mime='application/zip',
+            key='r1_dl_zip',
+        )
+        with st.expander('预览核验报告与逐企业原文页码溯源'):
+            st.markdown(r1_cached['report_md'])
+            st.json(r1_cached['provenance'])
+    elif len(nl_history) >= 2:
+        st.info('研究结果已更新，请重新点击“生成可复算研究报告与导出包”获取包含最新结果的报告与 ZIP。')
+else:
+    st.caption('确认并执行一次自然语言分析后，可在此生成并下载完整的可复算研究报告与导出包。')

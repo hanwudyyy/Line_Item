@@ -1,16 +1,47 @@
-"""Recompute a downloaded result using its original CSV."""
+"""Offline recomputation and tamper verification for 0.1 JSON, extended DSL results, and R1 bundles."""
+from __future__ import annotations
+
 import argparse
+import csv
 import hashlib
+import io
 import json
+import zipfile
+from copy import deepcopy
+from fractions import Fraction
 from pathlib import Path
+from typing import Any
 
-from .core import verify
+from .core import run as run_v01
+from .core import verify as verify_v01
+from .evidence import _canonical_params_view, _check_wording
+from .query import _execute_extended_dsl
 from .samples import SAMPLES, load_sample
+from .tools import build_chart_table_and_svg, classify_comparison_evidence, compare_recomputed_bundles
+
+REQUIRED_BUNDLE_FILES_V02 = (
+    'report.md',
+    'plans.json',
+    'calls.jsonl',
+    'results.json',
+    'members.csv',
+    'claims.json',
+    'evidence.json',
+    'provenance.json',
+)
+
+_RATE_FIELD_MAP = {
+    'observed.down_rate': ('observed', 'decrease'),
+    'control.down_rate': ('control', 'decrease'),
+    'observed.up_rate': ('observed', 'increase'),
+    'control.up_rate': ('control', 'increase'),
+}
 
 
-def resolve_input(saved, csv_path=None):
+def resolve_input(saved: dict, csv_path: Path | None = None) -> bytes:
+    """Resolve raw CSV bytes for a saved single-file result (compatible with 0.1 CLI)."""
     if csv_path is not None:
-        return csv_path.read_bytes()
+        return Path(csv_path).read_bytes()
     for key in SAMPLES:
         blob, _, _ = load_sample(key)
         if hashlib.sha256(blob).hexdigest() == saved['dataset']:
@@ -18,17 +49,1551 @@ def resolve_input(saved, csv_path=None):
     raise ValueError('未找到对应样本，请使用 --csv 指定原始 CSV')
 
 
-def main():
-    parser = argparse.ArgumentParser(description='复算下载的财报研究记录')
-    parser.add_argument('result', type=Path)
-    parser.add_argument('--csv', type=Path)
+def _sha256_bytes(blob: bytes) -> str:
+    return hashlib.sha256(blob).hexdigest()
+
+
+def _fraction_str(val: Fraction | None) -> str | None:
+    if val is None:
+        return None
+    return f'{val.numerator}/{val.denominator}'
+
+
+def _is_v01_flat_result(saved: dict) -> bool:
+    params = saved.get('params')
+    if not isinstance(params, dict):
+        return False
+    return 'task' not in params and 'group_by' not in params
+
+
+def _is_v01_standard_plan(plan: dict, exclude_codes: list[str] | set[str]) -> bool:
+    if exclude_codes:
+        return False
+    if plan.get('task') != 'compare':
+        return False
+    gb = plan.get('group_by') or {}
+    out = plan.get('outcome') or {}
+    return (
+        gb.get('metric') == 'ar_minus_revenue_growth_pp'
+        and gb.get('op') in ('gt', 'ge')
+        and out == {'metric': 'roa', 'horizon': 1, 'event': 'decrease'}
+        and plan.get('summary') == 'event_rate'
+    )
+
+
+def _recompute_from_csv_and_plan(
+    blob: bytes,
+    plan: dict,
+    *,
+    exclude_codes: list[str] | set[str] | None = None,
+) -> dict:
+    ex_set = {str(c).strip() for c in (exclude_codes or []) if str(c).strip()}
+    if _is_v01_standard_plan(plan, ex_set):
+        gb = plan['group_by']
+        return run_v01(
+            blob,
+            year=int(plan['year']),
+            industry=plan['industry'],
+            op=gb['op'],
+            threshold_pp=gb['threshold_pp'],
+        )
+    return _execute_extended_dsl(
+        deepcopy(plan),
+        blob=blob,
+        db_path=None,
+        snapshot_id=None,
+        session_id=None,
+        exclude_set=ex_set,
+    )
+
+
+def _exact_stats_from_result(result: dict) -> dict[str, Any]:
+    plan = result.get('params') or {}
+    canon = _canonical_params_view(plan)
+    task = canon.get('task') or 'compare'
+    summary_kind = canon.get('summary') or 'event_rate'
+    outcome = canon.get('outcome') or {}
+    event = outcome.get('event') or 'decrease'
+    records = result.get('records') or []
+
+    obs_recs = [r for r in records if r.get('observed') is True]
+    ctrl_recs = [r for r in records if r.get('observed') is False]
+
+    def _hit(r: dict) -> bool:
+        if 'event_hit' in r:
+            return bool(r['event_hit'])
+        return bool(r.get('down'))
+
+    obs_n = len(obs_recs)
+    ctrl_n = len(ctrl_recs)
+    obs_cnt = sum(1 for r in obs_recs if _hit(r))
+    ctrl_cnt = sum(1 for r in ctrl_recs if _hit(r))
+    obs_rate = Fraction(obs_cnt, obs_n) if obs_n else None
+    ctrl_rate = Fraction(ctrl_cnt, ctrl_n) if ctrl_n else None
+
+    obs_mean: Fraction | None = None
+    ctrl_mean: Fraction | None = None
+    exact_diff_pp: Fraction | None = None
+    if task == 'compare':
+        if summary_kind == 'mean_diff':
+            if obs_n and all(r.get('change_pct') is not None for r in obs_recs):
+                obs_mean = sum((Fraction(str(r['change_pct'])) for r in obs_recs), Fraction(0)) / obs_n
+            if ctrl_n and all(r.get('change_pct') is not None for r in ctrl_recs):
+                ctrl_mean = sum((Fraction(str(r['change_pct'])) for r in ctrl_recs), Fraction(0)) / ctrl_n
+            if obs_mean is not None and ctrl_mean is not None:
+                exact_diff_pp = obs_mean - ctrl_mean
+        else:
+            if obs_rate is not None and ctrl_rate is not None:
+                exact_diff_pp = 100 * (obs_rate - ctrl_rate)
+
+    return {
+        'task': task,
+        'summary_kind': summary_kind,
+        'event': event,
+        'observed': {'n': obs_n, 'count': obs_cnt, 'rate': obs_rate, 'mean_change': obs_mean, 'records': obs_recs},
+        'control': {'n': ctrl_n, 'count': ctrl_cnt, 'rate': ctrl_rate, 'mean_change': ctrl_mean, 'records': ctrl_recs},
+        'exact_diff_pp': exact_diff_pp,
+        'diff_pp': float(exact_diff_pp) if exact_diff_pp is not None else None,
+    }
+
+
+def _compare_single_result_dicts(
+    saved_res: dict,
+    expected_res: dict,
+    *,
+    snapshot_id: str | None = None,
+    plan_id: str | None = None,
+    call_id: str | None = None,
+    tool_name: str | None = None,
+    result_id: str | None = None,
+    file_name: str = 'result.json',
+    saved_exact_diff_pp: str | None = None,
+    saved_group_diff_pp: Any = None,
+    has_group_diff_field: bool = False,
+    saved_exact_groups: list[dict] | None = None,
+) -> list[dict]:
+    """Compare a saved result object against its freshly recomputed counterpart and localize mismatches."""
+    mismatches: list[dict] = []
+
+    def _add(field: str, expected: Any, actual: Any, message: str) -> None:
+        mismatches.append(
+            {
+                'snapshot_id': snapshot_id,
+                'plan_id': plan_id,
+                'call_id': call_id,
+                'tool_name': tool_name,
+                'result_id': result_id or saved_res.get('id'),
+                'claim_id': None,
+                'file': file_name,
+                'field': field,
+                'expected': expected,
+                'actual': actual,
+                'message': message,
+            }
+        )
+
+    if saved_res.get('dataset') != expected_res.get('dataset'):
+        _add('dataset_sha256', expected_res.get('dataset'), saved_res.get('dataset'), '结果 dataset 摘要与原始 CSV 不一致')
+
+    if (saved_res.get('excluded') or {}) != (expected_res.get('excluded') or {}):
+        _add('excluded', expected_res.get('excluded'), saved_res.get('excluded'), '排除企业集合或排除原因与重算结果不一致')
+
+    exp_recs = expected_res.get('records') or []
+    act_recs = saved_res.get('records') or []
+    exp_by_code = {r['code']: r for r in exp_recs if isinstance(r, dict) and 'code' in r}
+    act_by_code = {r['code']: r for r in act_recs if isinstance(r, dict) and 'code' in r}
+    if set(exp_by_code) != set(act_by_code) or len(exp_recs) != len(act_recs):
+        _add('members', sorted(exp_by_code), sorted(act_by_code), '合格成员名单与重算结果不一致')
+    else:
+        for code in sorted(exp_by_code):
+            er, ar = exp_by_code[code], act_by_code[code]
+            exp_hit = bool(er.get('event_hit', er.get('down')))
+            act_hit = bool(ar.get('event_hit', ar.get('down')))
+            if bool(er.get('observed')) != bool(ar.get('observed')) or exp_hit != act_hit:
+                _add(
+                    'members',
+                    {'code': code, 'observed': bool(er.get('observed')), 'event_hit': exp_hit},
+                    {'code': code, 'observed': bool(ar.get('observed')), 'event_hit': act_hit},
+                    f'成员 {code} 的分组或事件命中状态与重算不一致',
+                )
+                break
+            exp_val = er.get('gap_pp') if 'gap_pp' in er else er.get('metric_value')
+            act_val = ar.get('gap_pp') if 'gap_pp' in ar else ar.get('metric_value')
+            if exp_val is not None and act_val is not None and abs(float(exp_val) - float(act_val)) > 1e-6:
+                _add('members', exp_val, act_val, f'成员 {code} 的指标值与重算不一致')
+                break
+
+    exp_groups = expected_res.get('groups') or []
+    act_groups = saved_res.get('groups') or []
+    exp_stats = _exact_stats_from_result(expected_res)
+    is_screen = exp_stats['task'] == 'screen'
+
+    if len(exp_groups) != len(act_groups):
+        _add('groups', len(exp_groups), len(act_groups), 'groups 数组长度与重算不一致')
+    else:
+        for idx, (eg, ag) in enumerate(zip(exp_groups, act_groups)):
+            grp_label = 'observed' if idx == 0 else 'control'
+            if ag.get('n') != eg.get('n'):
+                _add('denominator', eg.get('n'), ag.get('n'), f'{grp_label} 组样本数（分母 n）与重算不一致')
+            if is_screen:
+                if ag.get('matched') != eg.get('matched'):
+                    _add('matched', eg.get('matched'), ag.get('matched'), f'{grp_label} 组命中数 matched 与重算不一致')
+            else:
+                eg_cnt = eg.get('event_count') if 'event_count' in eg else eg.get('down')
+                ag_cnt = ag.get('event_count') if 'event_count' in ag else ag.get('down')
+                if ag_cnt != eg_cnt:
+                    _add('numerator', eg_cnt, ag_cnt, f'{grp_label} 组事件数（分子）与重算不一致')
+
+            e_rate = eg.get('rate')
+            a_rate = ag.get('rate')
+            if (e_rate is None) != (a_rate is None):
+                _add('rate', e_rate, a_rate, f'{grp_label} 组比例与重算不一致')
+            elif e_rate is not None and a_rate is not None and abs(float(e_rate) - float(a_rate)) > 1e-9:
+                _add('rate', e_rate, a_rate, f'{grp_label} 组比例与重算不一致')
+
+            if exp_stats['summary_kind'] == 'mean_diff':
+                e_mc = eg.get('mean_change')
+                a_mc = ag.get('mean_change')
+                if (e_mc is None) != (a_mc is None) or (
+                    e_mc is not None and a_mc is not None and abs(float(e_mc) - float(a_mc)) > 1e-6
+                ):
+                    _add('mean_change', e_mc, a_mc, f'{grp_label} 组平均变化与重算不一致')
+
+            if saved_exact_groups and idx < len(saved_exact_groups):
+                seg = saved_exact_groups[idx]
+                exp_rf = _fraction_str(exp_stats[grp_label]['rate']) if not is_screen else (
+                    _fraction_str(Fraction(eg['n'], len(exp_recs))) if exp_recs else None
+                )
+                if seg.get('n') != eg.get('n'):
+                    _add('denominator', eg.get('n'), seg.get('n'), f'exact_groups[{idx}].n 与重算不一致')
+                if not is_screen and seg.get('count') != (eg.get('event_count') if 'event_count' in eg else eg.get('down')):
+                    _add('numerator', eg.get('down'), seg.get('count'), f'exact_groups[{idx}].count 与重算不一致')
+                if seg.get('rate_fraction') != exp_rf:
+                    _add('rate', exp_rf, seg.get('rate_fraction'), f'exact_groups[{idx}].rate_fraction 与重算不一致')
+
+    if has_group_diff_field:
+        exp_diff_frac = _fraction_str(exp_stats['exact_diff_pp'])
+        exp_diff_num = exp_stats['diff_pp']
+        if saved_exact_diff_pp != exp_diff_frac:
+            _add('group_diff_pp', exp_diff_frac, saved_exact_diff_pp, 'exact_diff_pp 精确分数与重算不一致')
+        if (exp_diff_num is None) != (saved_group_diff_pp is None):
+            _add('group_diff_pp', exp_diff_num, saved_group_diff_pp, 'group_diff_pp 与重算不一致')
+        elif exp_diff_num is not None and abs(float(saved_group_diff_pp) - float(exp_diff_num)) > 1e-6:
+            _add('group_diff_pp', exp_diff_num, saved_group_diff_pp, 'group_diff_pp 数值与重算不一致')
+
+    return mismatches
+
+
+def verify_single_result(saved: dict, *, csv_path: Path | str | None = None, blob: bytes | None = None) -> dict:
+    """Verify a single downloaded JSON result (0.1 or extended DSL) completely offline."""
+    csv_blob = blob if blob is not None else resolve_input(saved, Path(csv_path) if csv_path is not None else None)
+    if _is_v01_flat_result(saved):
+        verify_v01(csv_blob, saved)
+        return {'ok': True, 'mode': 'v01', 'id': saved['id'], 'mismatches': [], 'first_mismatch': None}
+
+    params = saved.get('params')
+    if not isinstance(params, dict) or 'task' not in params or 'group_by' not in params:
+        raise ValueError('未知或损坏的结果参数格式')
+
+    exclude_codes = saved.get('exclude_codes')
+    if exclude_codes is None:
+        exclude_codes = [
+            code for code, reason in (saved.get('excluded') or {}).items()
+            if reason == '已按指定条件移除'
+        ]
+    expected = _recompute_from_csv_and_plan(csv_blob, params, exclude_codes=exclude_codes)
+    mismatches = _compare_single_result_dicts(saved, expected, result_id=saved.get('id'))
+    if not mismatches and saved.get('id') != expected.get('id'):
+        mismatches.append(
+            {
+                'snapshot_id': None,
+                'plan_id': None,
+                'call_id': None,
+                'tool_name': None,
+                'result_id': saved.get('id'),
+                'claim_id': None,
+                'file': 'result.json',
+                'field': 'id',
+                'expected': expected.get('id'),
+                'actual': saved.get('id'),
+                'message': '结果哈希编号 id 与重算结果不一致',
+            }
+        )
+    if mismatches:
+        first = mismatches[0]
+        raise ValueError(
+            f"字段 {first['field']} 不一致（{first['message']}：期望 {first['expected']}，实际 {first['actual']}）"
+        )
+    return {'ok': True, 'mode': 'extended_dsl', 'id': saved['id'], 'mismatches': [], 'first_mismatch': None}
+
+
+class _BundleReader:
+    """Uniform read abstraction for directory bundles and .zip archives."""
+
+    def __init__(self, bundle_path: Path) -> None:
+        self.root = Path(bundle_path)
+        self._zf: zipfile.ZipFile | None = None
+        if self.root.is_file() and self.root.suffix.lower() == '.zip':
+            self._zf = zipfile.ZipFile(self.root, 'r')
+            self._zip_names = set(self._zf.namelist())
+        elif self.root.is_dir():
+            self._zip_names = set()
+        else:
+            raise ValueError(f'复算包路径不存在或格式不支持: {bundle_path}')
+
+    def __enter__(self) -> _BundleReader:
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        if self._zf is not None:
+            self._zf.close()
+
+    def exists(self, rel_path: str) -> bool:
+        if self._zf is not None:
+            return rel_path in self._zip_names
+        return (self.root / rel_path).is_file()
+
+    def read_bytes(self, rel_path: str) -> bytes:
+        if not self.exists(rel_path):
+            raise ValueError(f'复算包缺少必需文件: {rel_path}')
+        if self._zf is not None:
+            return self._zf.read(rel_path)
+        return (self.root / rel_path).read_bytes()
+
+    def read_json(self, rel_path: str) -> Any:
+        try:
+            return json.loads(self.read_bytes(rel_path).decode('utf-8'))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ValueError(f'文件 {rel_path} JSON 解析失败: {exc}') from exc
+
+
+def _resolve_bundle_csv(reader: _BundleReader, manifest: dict, csv_path: Path | str | None) -> bytes:
+    if csv_path is not None:
+        return Path(csv_path).read_bytes()
+    if reader.exists('dataset.csv'):
+        return reader.read_bytes('dataset.csv')
+    expected_sha = manifest.get('dataset_sha256')
+    for key in SAMPLES:
+        blob, _, _ = load_sample(key)
+        if _sha256_bytes(blob) == expected_sha:
+            return blob
+    packaging = manifest.get('data_packaging') or {}
+    hint = packaging.get('reimport_instructions') or '请使用 --csv 指定原始 CSV'
+    raise ValueError(f'该导出包未随附原始数据，请使用 --csv 提供原始文件。{hint}')
+
+
+def _verify_members_csv_for_plan(
+    members_rows: list[dict],
+    *,
+    snapshot_id: str,
+    plan_id: str,
+    call_id: str,
+    tool_name: str,
+    result_id: str,
+    expected_res: dict,
+) -> list[dict]:
+    mismatches: list[dict] = []
+    plan_rows = [r for r in members_rows if r.get('plan_id') == plan_id]
+    exp_recs = {r['code']: r for r in expected_res.get('records') or []}
+    exp_excl = expected_res.get('excluded') or {}
+
+    if not plan_rows:
+        mismatches.append(
+            {
+                'snapshot_id': snapshot_id,
+                'plan_id': plan_id,
+                'call_id': call_id,
+                'tool_name': tool_name,
+                'result_id': result_id,
+                'claim_id': None,
+                'file': 'members.csv',
+                'field': 'members.csv',
+                'expected': len(exp_recs) + len(exp_excl),
+                'actual': 0,
+                'message': f'members.csv 缺少方案 {plan_id} 的成员记录',
+            }
+        )
+        return mismatches
+
+    act_eligible = {r['code']: r for r in plan_rows if str(r.get('eligible')).lower() == 'true'}
+    act_excl = {r['code']: r for r in plan_rows if str(r.get('eligible')).lower() == 'false'}
+    if set(act_eligible) != set(exp_recs) or set(act_excl) != set(exp_excl):
+        mismatches.append(
+            {
+                'snapshot_id': snapshot_id,
+                'plan_id': plan_id,
+                'call_id': call_id,
+                'tool_name': tool_name,
+                'result_id': result_id,
+                'claim_id': None,
+                'file': 'members.csv',
+                'field': 'members.csv',
+                'expected': {'eligible': sorted(exp_recs), 'excluded': sorted(exp_excl)},
+                'actual': {'eligible': sorted(act_eligible), 'excluded': sorted(act_excl)},
+                'message': f'members.csv 中方案 {plan_id} 的合格或排除企业名单与重算不一致',
+            }
+        )
+        return mismatches
+
+    for code, er in sorted(exp_recs.items()):
+        row = act_eligible[code]
+        exp_grp = 'observed' if er.get('observed') else 'control'
+        exp_hit = 'true' if bool(er.get('event_hit', er.get('down'))) else 'false'
+        if row.get('group_name') != exp_grp or str(row.get('event_hit')).lower() != exp_hit:
+            mismatches.append(
+                {
+                    'snapshot_id': snapshot_id,
+                    'plan_id': plan_id,
+                    'call_id': call_id,
+                    'tool_name': tool_name,
+                    'result_id': result_id,
+                    'claim_id': None,
+                    'file': 'members.csv',
+                    'field': 'members.csv',
+                    'expected': {'code': code, 'group_name': exp_grp, 'event_hit': exp_hit},
+                    'actual': {'code': code, 'group_name': row.get('group_name'), 'event_hit': row.get('event_hit')},
+                    'message': f'members.csv 中 {code} 的分组或事件结果与重算不一致',
+                }
+            )
+            break
+
+    return mismatches
+
+
+def _verify_claims_against_recomputed(
+    verified_claims: list[dict],
+    *,
+    snapshot_id: str,
+    recomputed_by_rid: dict[str, dict],
+    plan_id_by_rid: dict[str, str],
+    call_id_by_rid: dict[str, str],
+    tool_by_rid: dict[str, str],
+) -> list[dict]:
+    mismatches: list[dict] = []
+    for entry in verified_claims:
+        cid = str(entry.get('claim_id') or 'UNKNOWN')
+        claim_obj = entry.get('claim') if isinstance(entry.get('claim'), dict) else {}
+        kind = entry.get('kind') or claim_obj.get('kind')
+        rid = str(claim_obj.get('result_id') or (entry.get('result_ids') or [''])[0]).strip()
+        pid = plan_id_by_rid.get(rid)
+        call_id = call_id_by_rid.get(rid)
+        tool_name = tool_by_rid.get(rid) or 'claim_verification'
+
+        def _add(field: str, expected: Any, actual: Any, message: str) -> None:
+            mismatches.append(
+                {
+                    'snapshot_id': snapshot_id,
+                    'plan_id': pid,
+                    'call_id': call_id,
+                    'tool_name': tool_name,
+                    'result_id': rid,
+                    'claim_id': cid,
+                    'file': 'claims.json',
+                    'field': field,
+                    'expected': expected,
+                    'actual': actual,
+                    'message': message,
+                }
+            )
+
+        wording_hits = _check_wording(entry.get('rendered_text')) or _check_wording(claim_obj.get('statement_text'))
+        if wording_hits:
+            _add('statement_text', 'no_disallowed_wording', wording_hits, f'声明 {cid} 含禁止的显著性/因果措辞')
+            continue
+
+        if not rid or rid not in recomputed_by_rid:
+            _add('result_id', sorted(recomputed_by_rid), rid, f'声明 {cid} 引用了未知或不存在的结果编号 {rid}')
+            continue
+
+        if entry.get('plan_ids') and pid and pid not in entry['plan_ids']:
+            _add('plan_id', pid, entry.get('plan_ids'), f'声明 {cid} 的 plan_ids 与结果归属不一致')
+            continue
+
+        exp_res = recomputed_by_rid[rid]
+        stats = _exact_stats_from_result(exp_res)
+
+        if kind == 'group_rate':
+            grp_key = claim_obj.get('group') or entry.get('evidence_field')
+            if grp_key not in ('observed', 'control'):
+                _add('group', 'observed|control', grp_key, f'声明 {cid} 的 group 非法')
+                continue
+            grp = stats[grp_key]
+            if grp['n'] == 0:
+                _add('empty_group', '>0', 0, f'声明 {cid} 引用了空组')
+                continue
+            if 'n' in claim_obj and claim_obj['n'] != grp['n']:
+                _add('denominator', grp['n'], claim_obj['n'], f'声明 {cid} 的分母 n 与重算结果不符')
+            event = claim_obj.get('event') or stats['event']
+            c_key = 'up' if event == 'increase' else 'down'
+            if c_key in claim_obj and claim_obj[c_key] != grp['count']:
+                _add('numerator', grp['count'], claim_obj[c_key], f'声明 {cid} 的事件数与重算结果不符')
+            grp_zh = '观察组' if grp_key == 'observed' else '对照组'
+            ev_zh = '上升' if stats['event'] == 'increase' else '下降'
+            expected_text = f"{grp_zh}{ev_zh} {grp['count']}/{grp['n']}（{float(grp['rate']):.1%}）"
+            if entry.get('rendered_text') and entry['rendered_text'] != expected_text:
+                _add('rendered_text', expected_text, entry['rendered_text'], f'声明 {cid} 文本数值与重算结果不一致')
+
+        elif kind == 'group_comparison':
+            left_field = claim_obj.get('left')
+            right_field = claim_obj.get('right')
+            direction = claim_obj.get('direction')
+            if left_field in _RATE_FIELD_MAP and right_field in _RATE_FIELD_MAP:
+                l_grp, l_ev = _RATE_FIELD_MAP[left_field]
+                r_grp, r_ev = _RATE_FIELD_MAP[right_field]
+                if l_grp == r_grp or l_ev != stats['event'] or r_ev != stats['event']:
+                    _add('left', 'distinct_groups_matching_event', (left_field, right_field), f'声明 {cid} 左右比较字段非法')
+                    continue
+                if stats[l_grp]['n'] == 0 or stats[r_grp]['n'] == 0:
+                    _add('empty_group', '>0', 0, f'声明 {cid} 包含空组')
+                    continue
+                lr = stats[l_grp]['rate']
+                rr = stats[r_grp]['rate']
+                actual_dir = 'higher' if lr > rr else ('lower' if lr < rr else 'equal')
+                if direction != actual_dir:
+                    _add('direction', actual_dir, direction, f'声明 {cid} 的方向 {direction} 与实际重算 {actual_dir} 矛盾')
+                diff_pp = float(100 * (lr - rr))
+                l_zh = '观察组' if l_grp == 'observed' else '对照组'
+                r_zh = '观察组' if r_grp == 'observed' else '对照组'
+                ev_zh = '上升' if stats['event'] == 'increase' else '下降'
+                dir_zh = {'higher': '高于', 'lower': '低于', 'equal': '等于'}[actual_dir]
+                expected_text = (
+                    f"{l_zh}{ev_zh} {stats[l_grp]['count']}/{stats[l_grp]['n']}（{float(lr):.1%}），"
+                    f"{dir_zh}{r_zh} {stats[r_grp]['count']}/{stats[r_grp]['n']}（{float(rr):.1%}），"
+                    f"组间差约 {diff_pp:.2f} 个百分点。"
+                )
+                if entry.get('rendered_text') and entry['rendered_text'] != expected_text:
+                    _add('rendered_text', expected_text, entry['rendered_text'], f'声明 {cid} 渲染文本与重算不一致')
+            rec_obj = entry.get('recomputed')
+            if isinstance(rec_obj, dict) and 'diff_pp' in rec_obj:
+                lr = stats['observed']['rate']
+                rr = stats['control']['rate']
+                if lr is not None and rr is not None:
+                    exp_d = float(100 * (lr - rr))
+                    if abs(float(rec_obj['diff_pp']) - exp_d) > 1e-6:
+                        _add('group_diff_pp', exp_d, rec_obj['diff_pp'], f'声明 {cid} recomputed.diff_pp 与重算不一致')
+
+        elif kind == 'cross_plan_comparison':
+            comp_rid = str(claim_obj.get('compare_result_id') or (entry.get('result_ids') or ['', ''])[-1]).strip()
+            if not comp_rid or comp_rid not in recomputed_by_rid:
+                _add('compare_result_id', sorted(recomputed_by_rid), comp_rid, f'声明 {cid} 引用了不存在的对比结果 {comp_rid}')
+                continue
+            if comp_rid == rid:
+                _add('compare_result_id', f'!= {rid}', comp_rid, f'声明 {cid} 对比了相同的结果编号')
+                continue
+            comp_res = recomputed_by_rid[comp_rid]
+            if _canonical_params_view(exp_res.get('params')) == _canonical_params_view(comp_res.get('params')):
+                _add('compare_result_id', 'different_plan_params', comp_rid, f'声明 {cid} 的两个方案参数相同')
+                continue
+            prev_obs = {r['code']: r for r in exp_res.get('records') or []}
+            curr_obs = {r['code']: r for r in comp_res.get('records') or []}
+            moved = [
+                curr_obs[c]['name']
+                for c in sorted(set(prev_obs) & set(curr_obs))
+                if bool(prev_obs[c].get('observed')) != bool(curr_obs[c].get('observed'))
+            ]
+            if 'expected_moved' in claim_obj and list(claim_obj['expected_moved']) != moved:
+                _add('moved_names', moved, claim_obj['expected_moved'], f'声明 {cid} 换组名单与重算不一致')
+            rec_obj = entry.get('recomputed')
+            if isinstance(rec_obj, dict) and 'moved_names' in rec_obj and list(rec_obj['moved_names']) != moved:
+                _add('moved_names', moved, rec_obj['moved_names'], f'声明 {cid} recomputed.moved_names 与重算不一致')
+
+    return mismatches
+
+
+def _verify_manifest_and_cross_bindings(
+    *,
+    manifest: dict,
+    plans_data: dict,
+    results_data: dict,
+    claims_data: dict,
+    calls_records: list[dict],
+    provenance_data: dict | None,
+    evidence_data: dict | None,
+) -> tuple[list[dict], str | None]:
+    """Cross-check study_id, snapshot_id, primary plan/result binding, and calls ownership."""
+    mismatches: list[dict] = []
+    m_snap = str(manifest.get('snapshot_id') or '')
+    m_study = str(manifest.get('study_id') or '')
+
+    def _add(
+        *,
+        file_name: str,
+        field: str,
+        expected: Any,
+        actual: Any,
+        message: str,
+        plan_id: str | None = None,
+        call_id: str | None = None,
+        tool_name: str | None = None,
+        result_id: str | None = None,
+    ) -> None:
+        mismatches.append(
+            {
+                'snapshot_id': m_snap,
+                'plan_id': plan_id,
+                'call_id': call_id,
+                'tool_name': tool_name,
+                'result_id': result_id,
+                'claim_id': None,
+                'file': file_name,
+                'field': field,
+                'expected': expected,
+                'actual': actual,
+                'message': message,
+            }
+        )
+
+    # 1. Cross-check study_id against independent bundle files
+    study_refs = [
+        ('plans.json', plans_data.get('study_id')),
+        ('results.json', results_data.get('study_id')),
+        ('claims.json', claims_data.get('study_id')),
+    ]
+    if provenance_data is not None:
+        study_refs.append(('provenance.json', provenance_data.get('study_id')))
+    if evidence_data is not None:
+        study_refs.append(('evidence.json', evidence_data.get('study_id')))
+    for p in plans_data.get('plans') or []:
+        if isinstance(p, dict) and p.get('study_id'):
+            study_refs.append(('plans.json', p.get('study_id')))
+
+    independent_studies = {str(val) for _, val in study_refs if val}
+    if independent_studies and (len(independent_studies) > 1 or m_study not in independent_studies):
+        exp_study = sorted(independent_studies)[0] if len(independent_studies) == 1 else sorted(independent_studies)
+        _add(
+            file_name='manifest.json',
+            field='study_id',
+            expected=exp_study,
+            actual=m_study,
+            message=f'manifest.study_id ({m_study}) 与独立研究记录 ({exp_study}) 不一致',
+        )
+
+    # 2. Cross-check snapshot_id across results, claims, provenance, evidence, and calls
+    snap_candidates: list[str] = []
+    for fname, obj in (
+        ('results.json', results_data),
+        ('claims.json', claims_data),
+        ('provenance.json', provenance_data),
+        ('evidence.json', evidence_data),
+    ):
+        if isinstance(obj, dict) and obj.get('snapshot_id'):
+            snap_candidates.append(str(obj['snapshot_id']))
+    for cr in calls_records:
+        isum = str(cr.get('input_summary') or '')
+        if 'snapshot=' in isum:
+            part = isum.split('snapshot=', 1)[1].split(';', 1)[0].strip()
+            if part:
+                snap_candidates.append(part)
+    independent_snaps = {s for s in snap_candidates if s}
+    if independent_snaps and (len(independent_snaps) > 1 or m_snap not in independent_snaps):
+        exp_snap = sorted(independent_snaps)[0] if len(independent_snaps) == 1 else sorted(independent_snaps)
+        _add(
+            file_name='manifest.json',
+            field='snapshot_id',
+            expected=exp_snap,
+            actual=m_snap,
+            message=f'manifest.snapshot_id ({m_snap}) 与独立结果/调用记录 ({exp_snap}) 不一致',
+        )
+
+    # 3. Cross-check primary_plan_id & primary_result_id against plans.json, results.json, and calls.jsonl
+    plans = [p for p in (plans_data.get('plans') or []) if isinstance(p, dict)]
+    primary_plans = [p for p in plans if p.get('is_primary') is True]
+    expected_primary_plan_id = primary_plans[0]['plan_id'] if len(primary_plans) == 1 else None
+    manifest_primary_plan_id = manifest.get('primary_plan_id')
+    if len(primary_plans) != 1:
+        _add(
+            file_name='plans.json',
+            field='primary_plan_id',
+            expected='unique primary plan',
+            actual=[p.get('plan_id') for p in primary_plans],
+            message='plans.json 中主方案不唯一或缺失',
+        )
+    elif manifest_primary_plan_id != expected_primary_plan_id:
+        _add(
+            file_name='manifest.json',
+            field='primary_plan_id',
+            expected=expected_primary_plan_id,
+            actual=manifest_primary_plan_id,
+            plan_id=expected_primary_plan_id,
+            message=f'manifest.primary_plan_id ({manifest_primary_plan_id}) 与主方案 ({expected_primary_plan_id}) 不一致',
+        )
+
+    res_list = [r for r in (results_data.get('results') or []) if isinstance(r, dict)]
+    res_by_id = {str(r.get('result_id') or ''): r for r in res_list if r.get('result_id')}
+    primary_results = [r for r in res_list if r.get('is_primary') is True]
+    if not primary_results and expected_primary_plan_id:
+        primary_results = [r for r in res_list if r.get('plan_id') == expected_primary_plan_id]
+    expected_primary_result_id = primary_results[0]['result_id'] if len(primary_results) == 1 else None
+    manifest_primary_result_id = manifest.get('primary_result_id')
+
+    if len(primary_results) != 1:
+        _add(
+            file_name='results.json',
+            field='primary_result_id',
+            expected='unique primary result',
+            actual=[r.get('result_id') for r in primary_results],
+            plan_id=expected_primary_plan_id,
+            message='results.json 中主结果不唯一或缺失',
+        )
+    else:
+        pr_plan_id = primary_results[0].get('plan_id')
+        if expected_primary_plan_id and pr_plan_id != expected_primary_plan_id:
+            _add(
+                file_name='results.json',
+                field='primary_result_id',
+                expected=expected_primary_plan_id,
+                actual=pr_plan_id,
+                plan_id=pr_plan_id,
+                result_id=expected_primary_result_id,
+                message=f'主结果 {expected_primary_result_id} 归属方案 {pr_plan_id}，与主方案 {expected_primary_plan_id} 不一致',
+            )
+        if manifest_primary_result_id != expected_primary_result_id:
+            actual_entry = res_by_id.get(str(manifest_primary_result_id or ''))
+            _add(
+                file_name='manifest.json',
+                field='primary_result_id',
+                expected=expected_primary_result_id,
+                actual=manifest_primary_result_id,
+                plan_id=actual_entry.get('plan_id') if actual_entry else expected_primary_plan_id,
+                result_id=str(manifest_primary_result_id or ''),
+                message=(
+                    f'manifest.primary_result_id ({manifest_primary_result_id}) 不属于主方案 {expected_primary_plan_id}，'
+                    f'应为 {expected_primary_result_id}'
+                ),
+            )
+        elif manifest_primary_result_id not in res_by_id:
+            _add(
+                file_name='manifest.json',
+                field='primary_result_id',
+                expected=expected_primary_result_id,
+                actual=manifest_primary_result_id,
+                plan_id=expected_primary_plan_id,
+                result_id=str(manifest_primary_result_id or ''),
+                message=f'manifest.primary_result_id ({manifest_primary_result_id}) 不存在于 results.json',
+            )
+
+    # 4. Cross-check calls.jsonl ownership for each result
+    if calls_records:
+        calls_by_id = {str(c.get('call_id') or ''): c for c in calls_records if c.get('call_id')}
+        for r in res_list:
+            cid = str(r.get('call_id') or '')
+            pid = str(r.get('plan_id') or '')
+            rid = str(r.get('result_id') or '')
+            call_rec = calls_by_id.get(cid)
+            if call_rec is None:
+                _add(
+                    file_name='calls.jsonl',
+                    field='call_id',
+                    expected=cid,
+                    actual=None,
+                    plan_id=pid,
+                    call_id=cid,
+                    tool_name=r.get('tool_name'),
+                    result_id=rid,
+                    message=f'calls.jsonl 缺少结果 {rid} 对应的调用记录 {cid}',
+                )
+            elif call_rec.get('plan_id') != pid:
+                _add(
+                    file_name='calls.jsonl',
+                    field='plan_id',
+                    expected=pid,
+                    actual=call_rec.get('plan_id'),
+                    plan_id=pid,
+                    call_id=cid,
+                    tool_name=r.get('tool_name'),
+                    result_id=rid,
+                    message=f'调用 {cid} 关联方案 {call_rec.get("plan_id")} 与结果 {rid} 方案 {pid} 不一致',
+                )
+
+    return mismatches, expected_primary_result_id
+
+
+def _compute_sensitivity_summary_from_recomputed(
+    *,
+    results_list: list[dict],
+    recomputed_by_rid: dict[str, dict],
+    plan_id_by_rid: dict[str, str],
+    expected_primary_rid: str | None,
+) -> dict[str, Any]:
+    """Rebuild sensitivity overlap summary purely from recomputed records, matching report.py."""
+    if not expected_primary_rid or expected_primary_rid not in recomputed_by_rid:
+        return {'exploratory_check_count': 0, 'overlapping_companies': []}
+
+    primary_res = recomputed_by_rid[expected_primary_rid]
+    primary_plan_id = plan_id_by_rid.get(expected_primary_rid)
+    primary_recs = {r['code']: r for r in primary_res.get('records') or []}
+    name_by_code: dict[str, str] = {r['code']: r['name'] for r in primary_res.get('records') or []}
+    for res in recomputed_by_rid.values():
+        for rec in res.get('records') or []:
+            name_by_code[rec['code']] = rec['name']
+
+    code_hits: dict[str, list[str]] = {}
+    seen_extra_rids: set[str] = set()
+    for res_entry in results_list:
+        rid = str(res_entry.get('result_id') or '')
+        if not rid or rid not in recomputed_by_rid:
+            continue
+        pid = plan_id_by_rid.get(rid)
+        if rid == expected_primary_rid or (primary_plan_id and pid == primary_plan_id):
+            continue
+        if rid in seen_extra_rids:
+            continue
+        seen_extra_rids.add(rid)
+
+        curr_recs = {r['code']: r for r in recomputed_by_rid[rid].get('records') or []}
+        actual_removed = sorted(set(primary_recs) - set(curr_recs))
+        actual_moved = [
+            code
+            for code in sorted(set(primary_recs) & set(curr_recs))
+            if bool(primary_recs[code].get('observed')) != bool(curr_recs[code].get('observed'))
+        ]
+        involved_codes = sorted(set(actual_removed) | set(actual_moved))
+        label = f'{pid} / {rid}'
+        for code in involved_codes:
+            code_hits.setdefault(code, []).append(label)
+
+    overlapping = [
+        {
+            'code': code,
+            'name': name_by_code.get(code, code),
+            'check_count': len(refs),
+            'checks': refs,
+        }
+        for code, refs in sorted(code_hits.items())
+        if len(refs) >= 2
+    ]
+    return {
+        'exploratory_check_count': len(seen_extra_rids),
+        'overlapping_companies': overlapping,
+    }
+
+
+def _verify_evidence_against_recomputed(
+    evidence_data: dict,
+    *,
+    snapshot_id: str,
+    expected_primary_result_id: str | None,
+    recomputed_by_rid: dict[str, dict],
+    plan_id_by_rid: dict[str, str],
+    call_id_by_rid: dict[str, str],
+    tool_by_rid: dict[str, str],
+) -> list[dict]:
+    """Verify structured exploratory comparison evidence in evidence.json by full recomputation."""
+    mismatches: list[dict] = []
+    base_rid = str(evidence_data.get('base_result_id') or '')
+
+    def _add(rid: str, field: str, expected: Any, actual: Any, message: str) -> None:
+        mismatches.append(
+            {
+                'snapshot_id': snapshot_id,
+                'plan_id': plan_id_by_rid.get(rid),
+                'call_id': call_id_by_rid.get(rid),
+                'tool_name': tool_by_rid.get(rid) or 'compare_results',
+                'result_id': rid,
+                'claim_id': None,
+                'file': 'evidence.json',
+                'field': field,
+                'expected': expected,
+                'actual': actual,
+                'message': message,
+            }
+        )
+
+    if not isinstance(evidence_data, dict):
+        mismatches.append(
+            {
+                'snapshot_id': snapshot_id,
+                'plan_id': None,
+                'call_id': None,
+                'tool_name': None,
+                'result_id': None,
+                'claim_id': None,
+                'file': 'evidence.json',
+                'field': 'type',
+                'expected': 'object',
+                'actual': 'null' if evidence_data is None else type(evidence_data).__name__,
+                'message': 'evidence.json 顶层必须为 JSON 对象',
+            }
+        )
+        return mismatches
+
+    if expected_primary_result_id and base_rid != expected_primary_result_id:
+        _add(base_rid, 'base_result_id', expected_primary_result_id, base_rid, 'evidence.json 主结果绑定不一致')
+        return mismatches
+    if not base_rid or base_rid not in recomputed_by_rid:
+        _add(base_rid, 'base_result_id', sorted(recomputed_by_rid), base_rid, f'evidence.json 引用了不存在的主结果 {base_rid}')
+        return mismatches
+
+    expected_base_pid = plan_id_by_rid.get(base_rid)
+    if expected_base_pid and evidence_data.get('base_plan_id') != expected_base_pid:
+        _add(base_rid, 'base_plan_id', expected_base_pid, evidence_data.get('base_plan_id'), 'evidence.json 主方案绑定不一致')
+
+    base_res = recomputed_by_rid[base_rid]
+    base_stats = _exact_stats_from_result(base_res)
+    base_bundle = {
+        'result_id': base_rid,
+        'unit': 'percentage_point' if base_stats['task'] == 'compare' else 'ratio',
+        'summary': base_res,
+    }
+    base_recomp = {
+        'canon_plan': _canonical_params_view(base_res.get('params')),
+        'exact_diff_pp': base_stats['exact_diff_pp'],
+        'diff_pp': base_stats['diff_pp'],
+    }
+
+    raw_items = evidence_data.get('items')
+    if not isinstance(raw_items, list):
+        _add(
+            base_rid,
+            'items',
+            'list',
+            'null' if raw_items is None else type(raw_items).__name__,
+            'evidence.json 缺少有效的 items 列表',
+        )
+        return mismatches
+
+    seen_rids: set[str] = set()
+    for item in raw_items:
+        if not isinstance(item, dict):
+            _add(
+                base_rid,
+                'items',
+                'object',
+                'null' if item is None else type(item).__name__,
+                'evidence.json.items 中的元素必须为 JSON 对象',
+            )
+            continue
+        rid = str(item.get('result_id') or '')
+        if not rid or rid not in recomputed_by_rid or rid == base_rid:
+            _add(rid, 'result_id', sorted(r for r in recomputed_by_rid if r != base_rid), rid, f'证据条目引用了非法结果编号 {rid}')
+            continue
+        if rid in seen_rids:
+            _add(rid, 'result_id', 'unique_result_id', rid, f'evidence.json 存在重复的结果编号 {rid}')
+            continue
+        seen_rids.add(rid)
+
+        if item.get('base_result_id') != base_rid:
+            _add(rid, 'base_result_id', base_rid, item.get('base_result_id'), f'结果 {rid} 的 base_result_id 与主结果不一致')
+        if expected_base_pid and item.get('base_plan_id') != expected_base_pid:
+            _add(rid, 'base_plan_id', expected_base_pid, item.get('base_plan_id'), f'结果 {rid} 的 base_plan_id 与主方案不一致')
+        expected_item_pid = plan_id_by_rid.get(rid)
+        if expected_item_pid and item.get('plan_id') != expected_item_pid:
+            _add(rid, 'plan_id', expected_item_pid, item.get('plan_id'), f'结果 {rid} 的 plan_id ({item.get("plan_id")}) 与实际方案 ({expected_item_pid}) 不一致')
+
+        wording_hits = _check_wording(item.get('program_note'))
+        if wording_hits:
+            _add(rid, 'statement_text', 'no_disallowed_wording', wording_hits, f'证据说明包含禁词: {wording_hits}')
+            continue
+
+        comp_res_obj = recomputed_by_rid[rid]
+        comp_stats = _exact_stats_from_result(comp_res_obj)
+        comp_bundle = {
+            'result_id': rid,
+            'unit': 'percentage_point' if comp_stats['task'] == 'compare' else 'ratio',
+            'summary': comp_res_obj,
+        }
+        comp_recomp = {
+            'canon_plan': _canonical_params_view(comp_res_obj.get('params')),
+            'exact_diff_pp': comp_stats['exact_diff_pp'],
+            'diff_pp': comp_stats['diff_pp'],
+        }
+        compared = compare_recomputed_bundles(base_bundle, base_recomp, comp_bundle, comp_recomp)
+        groups = comp_res_obj.get('groups') or []
+        empty_group = any(int(g.get('n') or 0) == 0 for g in groups[:2])
+        req_excludes = item.get('requested_exclude_codes') or []
+        exp_bucket, exp_fields = classify_comparison_evidence(
+            compared,
+            empty_group=empty_group,
+            requested_exclude_codes=req_excludes,
+        )
+
+        if item.get('bucket') != exp_bucket:
+            _add(rid, 'evidence_bucket', exp_bucket, item.get('bucket'), f'结果 {rid} 证据分类与重算不一致')
+        if item.get('sensitivity_flag') != exp_fields.get('sensitivity_flag'):
+            _add(rid, 'sensitivity_flag', exp_fields.get('sensitivity_flag'), item.get('sensitivity_flag'), f'结果 {rid} 敏感性标记与重算不一致')
+        if bool(item.get('comparable')) != bool(exp_fields['comparable']):
+            _add(rid, 'comparable', exp_fields['comparable'], item.get('comparable'), f'结果 {rid} 可比性判定与重算不一致')
+
+        for df in ('direction_reversed', 'diff_disappeared', 'diff_emerged', 'both_zero', 'compare_direction', 'base_is_zero', 'compare_is_zero'):
+            if item.get(df) != exp_fields.get(df):
+                _add(rid, 'direction', exp_fields.get(df), item.get(df), f'结果 {rid} 方向状态字段 {df} 与重算不一致')
+                break
+
+        exp_b_exact = _fraction_str(compared.get('base_exact_diff_pp'))
+        if item.get('base_exact_diff_pp') != exp_b_exact:
+            _add(rid, 'base_exact_diff_pp', exp_b_exact, item.get('base_exact_diff_pp'), f'结果 {rid} 基准精确分数差值不一致')
+        exp_b_diff = exp_fields.get('base_group_diff_pp')
+        act_b_diff = item.get('base_group_diff_pp')
+        if (exp_b_diff is None) != (act_b_diff is None) or (
+            exp_b_diff is not None and abs(float(act_b_diff) - float(exp_b_diff)) > 1e-6
+        ):
+            _add(rid, 'base_group_diff_pp', exp_b_diff, act_b_diff, f'结果 {rid} 基准组间差与重算不一致')
+
+        exp_c_diff = exp_fields.get('compare_group_diff_pp')
+        act_c_diff = item.get('compare_group_diff_pp')
+        if (exp_c_diff is None) != (act_c_diff is None) or (
+            exp_c_diff is not None and abs(float(act_c_diff) - float(exp_c_diff)) > 1e-6
+        ):
+            _add(rid, 'group_diff_pp', exp_c_diff, act_c_diff, f'结果 {rid} 对照组间差与重算不一致')
+        elif item.get('compare_exact_diff_pp') != _fraction_str(compared.get('compare_exact_diff_pp')):
+            _add(rid, 'group_diff_pp', _fraction_str(compared.get('compare_exact_diff_pp')), item.get('compare_exact_diff_pp'), f'结果 {rid} 精确分数差值不一致')
+
+        exp_chg = exp_fields.get('group_diff_change_pp')
+        act_chg = item.get('group_diff_change_pp')
+        if (exp_chg is None) != (act_chg is None) or (
+            exp_chg is not None and abs(float(act_chg) - float(exp_chg)) > 1e-6
+        ):
+            _add(rid, 'group_diff_change_pp', exp_chg, act_chg, f'结果 {rid} 差值变化量不一致')
+
+        if 'moved_companies' in item and item.get('moved_companies') != exp_fields.get('moved_companies'):
+            _add(rid, 'moved_companies', exp_fields.get('moved_companies'), item.get('moved_companies'), f'结果 {rid} 换组名单与重算不一致')
+        if 'removed_codes' in item and item.get('removed_codes') != exp_fields.get('removed_codes'):
+            _add(rid, 'removed_codes', exp_fields.get('removed_codes'), item.get('removed_codes'), f'结果 {rid} 移除名单与重算不一致')
+
+    expected_supp_rids = {
+        r for r in recomputed_by_rid
+        if r != base_rid and (expected_base_pid is None or plan_id_by_rid.get(r) != expected_base_pid)
+    }
+    missing_rids = sorted(expected_supp_rids - seen_rids)
+    if missing_rids:
+        _add(
+            missing_rids[0],
+            'items',
+            sorted(expected_supp_rids),
+            sorted(seen_rids),
+            f"evidence.json 缺少补充结果记录: {', '.join(missing_rids)}",
+        )
+
+    return mismatches
+
+
+def _verify_bundle_inventory_completeness(
+    reader: _BundleReader,
+    *,
+    manifest: dict,
+    snapshot_id: str,
+    expected_primary_rid: str | None,
+    recomputed_by_rid: dict[str, dict],
+) -> list[dict]:
+    """Ensure required files (per bundle_version / supplemental results) exist and are registered."""
+    mismatches: list[dict] = []
+    bundle_ver = str(manifest.get('bundle_version') or '')
+    files_sha = manifest.get('files_sha256') or {}
+    has_supplemental = any(r != expected_primary_rid for r in recomputed_by_rid)
+
+    required_files: list[str] = []
+    if bundle_ver == '0.2':
+        required_files.extend(REQUIRED_BUNDLE_FILES_V02)
+    elif has_supplemental:
+        required_files.append('evidence.json')
+
+    packaging = manifest.get('data_packaging') or {}
+    for key in ('included_dataset_file', 'included_metadata_file'):
+        val = packaging.get(key)
+        if isinstance(val, str) and val.strip() and val not in required_files:
+            required_files.append(val)
+
+    for ch in manifest.get('charts') or []:
+        for key in ('svg_file', 'table_file'):
+            val = ch.get(key)
+            if isinstance(val, str) and val.strip() and val not in required_files:
+                required_files.append(val)
+
+    for rel_path in required_files:
+        if not reader.exists(rel_path):
+            mismatches.append(
+                {
+                    'snapshot_id': snapshot_id,
+                    'plan_id': None,
+                    'call_id': None,
+                    'tool_name': None,
+                    'result_id': None,
+                    'claim_id': None,
+                    'file': rel_path,
+                    'field': 'missing_file',
+                    'expected': 'present',
+                    'actual': 'missing',
+                    'message': f'导出包缺少必需文件: {rel_path}',
+                }
+            )
+        if rel_path not in files_sha:
+            mismatches.append(
+                {
+                    'snapshot_id': snapshot_id,
+                    'plan_id': None,
+                    'call_id': None,
+                    'tool_name': None,
+                    'result_id': None,
+                    'claim_id': None,
+                    'file': rel_path,
+                    'field': 'files_sha256',
+                    'expected': 'registered in manifest.files_sha256',
+                    'actual': 'missing',
+                    'message': f'manifest.files_sha256 缺少必需文件登记: {rel_path}',
+                }
+            )
+    return mismatches
+
+
+def verify_bundle(bundle_path: Path | str, *, csv_path: Path | str | None = None) -> dict:
+    """Offline recompute and verify an entire R1 bundle (directory or .zip), pinpointing any tampering."""
+    with _BundleReader(Path(bundle_path)) as reader:
+        manifest = reader.read_json('manifest.json')
+        plans_data = reader.read_json('plans.json')
+        results_data = reader.read_json('results.json')
+        claims_data = reader.read_json('claims.json')
+        for fname, obj in (
+            ('manifest.json', manifest),
+            ('plans.json', plans_data),
+            ('results.json', results_data),
+            ('claims.json', claims_data),
+        ):
+            if not isinstance(obj, dict):
+                mm = {
+                    'snapshot_id': manifest.get('snapshot_id') if isinstance(manifest, dict) else '',
+                    'plan_id': None,
+                    'call_id': None,
+                    'tool_name': None,
+                    'result_id': None,
+                    'claim_id': None,
+                    'file': fname,
+                    'field': 'type',
+                    'expected': 'object',
+                    'actual': 'null' if obj is None else type(obj).__name__,
+                    'message': f'{fname} 顶层必须为 JSON 对象',
+                }
+                return {
+                    'ok': False,
+                    'mode': 'r1_bundle',
+                    'study_id': manifest.get('study_id') if isinstance(manifest, dict) else '',
+                    'snapshot_id': manifest.get('snapshot_id') if isinstance(manifest, dict) else '',
+                    'first_mismatch': mm,
+                    'mismatches': [mm],
+                    'manifest_hash_mismatches': [],
+                }
+
+        members_csv_text = reader.read_bytes('members.csv').decode('utf-8')
+        semantic_mismatches: list[dict] = []
+        hash_mismatches: list[dict] = []
+        calls_records: list[dict] = []
+        if reader.exists('calls.jsonl'):
+            for line in reader.read_bytes('calls.jsonl').decode('utf-8').splitlines():
+                if line.strip():
+                    parsed_call = json.loads(line)
+                    if not isinstance(parsed_call, dict):
+                        semantic_mismatches.append(
+                            {
+                                'snapshot_id': str(manifest.get('snapshot_id') or ''),
+                                'plan_id': None,
+                                'call_id': None,
+                                'tool_name': None,
+                                'result_id': None,
+                                'claim_id': None,
+                                'file': 'calls.jsonl',
+                                'field': 'type',
+                                'expected': 'object',
+                                'actual': 'null' if parsed_call is None else type(parsed_call).__name__,
+                                'message': 'calls.jsonl 每行必须为 JSON 对象',
+                            }
+                        )
+                    else:
+                        calls_records.append(parsed_call)
+
+        provenance_exists = reader.exists('provenance.json')
+        provenance_raw = reader.read_json('provenance.json') if provenance_exists else None
+        provenance_data: dict | None = provenance_raw if isinstance(provenance_raw, dict) else None
+
+        evidence_exists = reader.exists('evidence.json')
+        evidence_raw = reader.read_json('evidence.json') if evidence_exists else None
+        evidence_data: dict | None = evidence_raw if isinstance(evidence_raw, dict) else None
+
+        snapshot_id = str(manifest.get('snapshot_id') or '')
+        study_id = str(manifest.get('study_id') or '')
+        expected_dataset_sha = str(manifest.get('dataset_sha256') or '')
+
+        if provenance_exists and not isinstance(provenance_raw, dict):
+            semantic_mismatches.append(
+                {
+                    'snapshot_id': snapshot_id,
+                    'plan_id': None,
+                    'call_id': None,
+                    'tool_name': None,
+                    'result_id': None,
+                    'claim_id': None,
+                    'file': 'provenance.json',
+                    'field': 'type',
+                    'expected': 'object',
+                    'actual': 'null' if provenance_raw is None else type(provenance_raw).__name__,
+                    'message': 'provenance.json 顶层必须为 JSON 对象',
+                }
+            )
+        if evidence_exists and not isinstance(evidence_raw, dict):
+            semantic_mismatches.append(
+                {
+                    'snapshot_id': snapshot_id,
+                    'plan_id': None,
+                    'call_id': None,
+                    'tool_name': None,
+                    'result_id': None,
+                    'claim_id': None,
+                    'file': 'evidence.json',
+                    'field': 'type',
+                    'expected': 'object',
+                    'actual': 'null' if evidence_raw is None else type(evidence_raw).__name__,
+                    'message': 'evidence.json 顶层必须为 JSON 对象',
+                }
+            )
+
+        csv_blob = _resolve_bundle_csv(reader, manifest, csv_path)
+        actual_csv_sha = _sha256_bytes(csv_blob)
+
+        if actual_csv_sha != expected_dataset_sha:
+            semantic_mismatches.append(
+                {
+                    'snapshot_id': snapshot_id,
+                    'plan_id': None,
+                    'call_id': None,
+                    'tool_name': None,
+                    'result_id': None,
+                    'claim_id': None,
+                    'file': 'manifest.json',
+                    'field': 'dataset_sha256',
+                    'expected': expected_dataset_sha,
+                    'actual': actual_csv_sha,
+                    'message': '输入原始 CSV 的 SHA-256 与研究快照声明不一致，请确认是否使用了正确的数据文件',
+                }
+            )
+            return {
+                'ok': False,
+                'mode': 'r1_bundle',
+                'study_id': study_id,
+                'snapshot_id': snapshot_id,
+                'first_mismatch': semantic_mismatches[0],
+                'mismatches': semantic_mismatches,
+                'manifest_hash_mismatches': [],
+            }
+
+        # Verify manifest <-> plans <-> results <-> calls <-> provenance <-> evidence cross-bindings
+        binding_mismatches, expected_primary_rid = _verify_manifest_and_cross_bindings(
+            manifest=manifest,
+            plans_data=plans_data,
+            results_data=results_data,
+            claims_data=claims_data,
+            calls_records=calls_records,
+            provenance_data=provenance_data,
+            evidence_data=evidence_data,
+        )
+        semantic_mismatches.extend(binding_mismatches)
+
+        plans_by_id = {
+            p['plan_id']: p
+            for p in (plans_data.get('plans') or [])
+            if isinstance(p, dict) and 'plan_id' in p
+        }
+        members_rows = list(csv.DictReader(io.StringIO(members_csv_text)))
+
+        recomputed_by_rid: dict[str, dict] = {}
+        plan_id_by_rid: dict[str, str] = {}
+        call_id_by_rid: dict[str, str] = {}
+        tool_by_rid: dict[str, str] = {}
+
+        for res_entry in results_data.get('results') or []:
+            rid = str(res_entry.get('result_id') or '')
+            pid = str(res_entry.get('plan_id') or '')
+            cid = str(res_entry.get('call_id') or '')
+            tname = str(res_entry.get('tool_name') or 'group_compare')
+            res_obj = res_entry.get('result') or {}
+            plan_rec = plans_by_id.get(pid)
+            if plan_rec is None:
+                semantic_mismatches.append(
+                    {
+                        'snapshot_id': snapshot_id,
+                        'plan_id': pid,
+                        'call_id': cid,
+                        'tool_name': tname,
+                        'result_id': rid,
+                        'claim_id': None,
+                        'file': 'plans.json',
+                        'field': 'plan_id',
+                        'expected': pid,
+                        'actual': None,
+                        'message': f'plans.json 缺少结果 {rid} 对应的方案 {pid}',
+                    }
+                )
+                continue
+
+            plan_params = plan_rec.get('params') or {}
+            if _canonical_params_view(plan_params) != _canonical_params_view(res_obj.get('params')):
+                semantic_mismatches.append(
+                    {
+                        'snapshot_id': snapshot_id,
+                        'plan_id': pid,
+                        'call_id': cid,
+                        'tool_name': tname,
+                        'result_id': rid,
+                        'claim_id': None,
+                        'file': 'results.json',
+                        'field': 'plan_params',
+                        'expected': _canonical_params_view(plan_params),
+                        'actual': _canonical_params_view(res_obj.get('params')),
+                        'message': f'results.json 中 {rid} 的方案参数与 plans.json 不一致',
+                    }
+                )
+                continue
+
+            exclude_codes = (plan_rec.get('assumptions') or {}).get('exclude_codes') or res_entry.get('exclude_codes') or []
+            exp_res = _recompute_from_csv_and_plan(csv_blob, plan_params, exclude_codes=exclude_codes)
+            recomputed_by_rid[rid] = exp_res
+            plan_id_by_rid[rid] = pid
+            call_id_by_rid[rid] = cid
+            tool_by_rid[rid] = tname
+
+            semantic_mismatches.extend(
+                _compare_single_result_dicts(
+                    res_obj,
+                    exp_res,
+                    snapshot_id=snapshot_id,
+                    plan_id=pid,
+                    call_id=cid,
+                    tool_name=tname,
+                    result_id=rid,
+                    file_name='results.json',
+                    saved_exact_diff_pp=res_entry.get('exact_diff_pp'),
+                    saved_group_diff_pp=res_entry.get('group_diff_pp'),
+                    has_group_diff_field=True,
+                    saved_exact_groups=res_entry.get('exact_groups'),
+                )
+            )
+
+            semantic_mismatches.extend(
+                _verify_members_csv_for_plan(
+                    members_rows,
+                    snapshot_id=snapshot_id,
+                    plan_id=pid,
+                    call_id=cid,
+                    tool_name=tname,
+                    result_id=rid,
+                    expected_res=exp_res,
+                )
+            )
+
+        # Verify charts tables
+        for ch in manifest.get('charts') or []:
+            rid = str(ch.get('result_id') or '')
+            comp_rid = ch.get('compare_result_id')
+            tbl_rel = ch.get('table_file')
+            svg_rel = ch.get('svg_file')
+            pid = plan_id_by_rid.get(rid)
+            cid = call_id_by_rid.get(rid)
+            if not tbl_rel or not reader.exists(tbl_rel) or (svg_rel and not reader.exists(svg_rel)):
+                semantic_mismatches.append(
+                    {
+                        'snapshot_id': snapshot_id,
+                        'plan_id': pid,
+                        'call_id': cid,
+                        'tool_name': 'plot',
+                        'result_id': rid,
+                        'claim_id': None,
+                        'file': tbl_rel or svg_rel or 'manifest.json',
+                        'field': 'chart_table',
+                        'expected': 'present',
+                        'actual': 'missing',
+                        'message': f'导出包缺少图表文件 {tbl_rel or svg_rel}',
+                    }
+                )
+                continue
+            if rid in recomputed_by_rid and (not comp_rid or comp_rid in recomputed_by_rid):
+                exp_bdl = {'result_id': rid, 'params': recomputed_by_rid[rid]['params'], 'summary': recomputed_by_rid[rid]}
+                exp_comp = (
+                    {'result_id': comp_rid, 'params': recomputed_by_rid[comp_rid]['params'], 'summary': recomputed_by_rid[comp_rid]}
+                    if comp_rid
+                    else None
+                )
+                exp_rows, _ = build_chart_table_and_svg(ch['chart_type'], exp_bdl, exp_comp)
+                act_rows = reader.read_json(tbl_rel)
+                act_sha = _sha256_bytes(
+                    json.dumps(act_rows, sort_keys=True, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+                )[:16]
+                if act_rows != exp_rows or act_sha != ch.get('table_sha256'):
+                    semantic_mismatches.append(
+                        {
+                            'snapshot_id': snapshot_id,
+                            'plan_id': pid,
+                            'call_id': cid,
+                            'tool_name': 'plot',
+                            'result_id': rid,
+                            'claim_id': None,
+                            'file': tbl_rel,
+                            'field': 'chart_table',
+                            'expected': exp_rows,
+                            'actual': act_rows,
+                            'message': f'图表底表 {tbl_rel} 与重算结果或 table_sha256 不一致',
+                        }
+                    )
+
+        # Verify verified_claims against recomputed results
+        semantic_mismatches.extend(
+            _verify_claims_against_recomputed(
+                claims_data.get('verified_claims') or [],
+                snapshot_id=snapshot_id,
+                recomputed_by_rid=recomputed_by_rid,
+                plan_id_by_rid=plan_id_by_rid,
+                call_id_by_rid=call_id_by_rid,
+                tool_by_rid=tool_by_rid,
+            )
+        )
+
+        # Verify required files & manifest inventory completeness before checking evidence details
+        semantic_mismatches.extend(
+            _verify_bundle_inventory_completeness(
+                reader,
+                manifest=manifest,
+                snapshot_id=snapshot_id,
+                expected_primary_rid=expected_primary_rid,
+                recomputed_by_rid=recomputed_by_rid,
+            )
+        )
+
+        # Verify evidence.json against recomputed exploratory comparisons
+        if evidence_data is not None:
+            semantic_mismatches.extend(
+                _verify_evidence_against_recomputed(
+                    evidence_data,
+                    snapshot_id=snapshot_id,
+                    expected_primary_result_id=expected_primary_rid,
+                    recomputed_by_rid=recomputed_by_rid,
+                    plan_id_by_rid=plan_id_by_rid,
+                    call_id_by_rid=call_id_by_rid,
+                    tool_by_rid=tool_by_rid,
+                )
+            )
+
+        # Verify manifest.sensitivity_summary strictly from recomputed members
+        if manifest.get('sensitivity_summary') is not None:
+            exp_sensitivity = _compute_sensitivity_summary_from_recomputed(
+                results_list=results_data.get('results') or [],
+                recomputed_by_rid=recomputed_by_rid,
+                plan_id_by_rid=plan_id_by_rid,
+                expected_primary_rid=expected_primary_rid,
+            )
+            if manifest['sensitivity_summary'] != exp_sensitivity:
+                semantic_mismatches.append(
+                    {
+                        'snapshot_id': snapshot_id,
+                        'plan_id': plan_id_by_rid.get(expected_primary_rid or ''),
+                        'call_id': None,
+                        'tool_name': None,
+                        'result_id': expected_primary_rid,
+                        'claim_id': None,
+                        'file': 'manifest.json',
+                        'field': 'sensitivity_summary',
+                        'expected': exp_sensitivity,
+                        'actual': manifest['sensitivity_summary'],
+                        'message': 'manifest.sensitivity_summary 与按成员重算的重叠敏感性汇总不一致',
+                    }
+                )
+
+        # Verify manifest file SHA-256 inventory (catches report.md / calls.jsonl / any file tampering)
+        for rel_path, expected_sha in sorted((manifest.get('files_sha256') or {}).items()):
+            if not reader.exists(rel_path):
+                hash_mismatches.append(
+                    {
+                        'snapshot_id': snapshot_id,
+                        'plan_id': None,
+                        'call_id': None,
+                        'tool_name': None,
+                        'result_id': None,
+                        'claim_id': None,
+                        'file': rel_path,
+                        'field': 'file_sha256',
+                        'expected': expected_sha,
+                        'actual': 'missing',
+                        'message': f'manifest 登记文件缺失: {rel_path}',
+                    }
+                )
+                continue
+            actual_sha = _sha256_bytes(reader.read_bytes(rel_path))
+            if actual_sha != expected_sha:
+                hash_mismatches.append(
+                    {
+                        'snapshot_id': snapshot_id,
+                        'plan_id': None,
+                        'call_id': None,
+                        'tool_name': None,
+                        'result_id': None,
+                        'claim_id': None,
+                        'file': rel_path,
+                        'field': 'file_sha256',
+                        'expected': expected_sha,
+                        'actual': actual_sha,
+                        'message': f'文件 {rel_path} 哈希校验失败（内容已被修改）',
+                    }
+                )
+
+        all_mismatches = semantic_mismatches + hash_mismatches
+        return {
+            'ok': not all_mismatches,
+            'mode': 'r1_bundle',
+            'study_id': study_id,
+            'snapshot_id': snapshot_id,
+            'verified_results': len(recomputed_by_rid),
+            'verified_claims': len(claims_data.get('verified_claims') or []),
+            'first_mismatch': all_mismatches[0] if all_mismatches else None,
+            'mismatches': all_mismatches,
+            'semantic_mismatches': semantic_mismatches,
+            'manifest_hash_mismatches': hash_mismatches,
+        }
+
+
+def _format_mismatch_message(first: dict) -> str:
+    parts = []
+    if first.get('snapshot_id'):
+        parts.append(f"snapshot={first['snapshot_id']}")
+    if first.get('plan_id'):
+        parts.append(f"plan={first['plan_id']}")
+    if first.get('tool_name'):
+        parts.append(f"tool={first['tool_name']}")
+    if first.get('result_id'):
+        parts.append(f"result={first['result_id']}")
+    if first.get('claim_id'):
+        parts.append(f"claim={first['claim_id']}")
+    if first.get('file'):
+        parts.append(f"file={first['file']}")
+    if first.get('field'):
+        parts.append(f"field={first['field']}")
+    loc = ' '.join(parts)
+    return f"{first.get('message') or '核验不一致'} ({loc})"
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description='离线复算下载的财报研究记录或 R1 导出包')
+    parser.add_argument('target', type=Path, help='单个结果 JSON 文件，或 R1 导出包目录 / .zip')
+    parser.add_argument('--csv', type=Path, help='本地原始 CSV 文件路径（非可分享包必填）')
+    parser.add_argument('--json', action='store_true', dest='as_json', help='以 JSON 格式输出复算与定位结果')
     args = parser.parse_args()
-    saved = json.loads(args.result.read_text(encoding='utf-8'))
+
+    target: Path = args.target
     try:
-        verify(resolve_input(saved, args.csv), saved)
-    except (ValueError, KeyError, TypeError) as exc:
+        if target.is_dir() or (target.is_file() and target.suffix.lower() == '.zip'):
+            verdict = verify_bundle(target, csv_path=args.csv)
+            if args.as_json:
+                print(json.dumps(verdict, ensure_ascii=False, indent=2))
+                if not verdict['ok']:
+                    parser.exit(1)
+                return
+            if not verdict['ok']:
+                raise ValueError(_format_mismatch_message(verdict['first_mismatch']))
+            print('复算一致', verdict['study_id'])
+            return
+
+        saved = json.loads(target.read_text(encoding='utf-8'))
+        verdict = verify_single_result(saved, csv_path=args.csv)
+        if args.as_json:
+            print(json.dumps(verdict, ensure_ascii=False, indent=2))
+            return
+        print('复算一致', saved['id'])
+    except (ValueError, KeyError, TypeError, OSError) as exc:
         parser.exit(1, f'复算失败。{exc}\n')
-    print('复算一致', saved['id'])
 
 
 if __name__ == '__main__':
