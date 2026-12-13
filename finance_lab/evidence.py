@@ -527,6 +527,7 @@ def _recompute_and_validate_bundle(bundle: dict) -> dict:
             failed.append('rate')
 
     summary_kind = canon_plan.get('summary') or 'event_rate'
+    exact_diff_pp: Fraction | None = None
     recomputed_diff_pp: float | None = None
     if canon_plan.get('task') == 'compare':
         if summary_kind == 'mean_diff':
@@ -560,10 +561,12 @@ def _recompute_and_validate_bundle(bundle: dict) -> dict:
                 ):
                     failed.append('mean_change')
             if obs_mean is not None and ctrl_mean is not None:
-                recomputed_diff_pp = float(obs_mean - ctrl_mean)
+                exact_diff_pp = obs_mean - ctrl_mean
+                recomputed_diff_pp = float(exact_diff_pp)
         else:
             if obs_rate is not None and ctrl_rate is not None:
-                recomputed_diff_pp = float(100 * (obs_rate - ctrl_rate))
+                exact_diff_pp = 100 * (obs_rate - ctrl_rate)
+                recomputed_diff_pp = float(exact_diff_pp)
 
     stored_diff = summary.get('group_diff_pp')
     if recomputed_diff_pp is None:
@@ -582,6 +585,7 @@ def _recompute_and_validate_bundle(bundle: dict) -> dict:
         'plan_event': plan_event,
         'observed': {'n': obs_n, 'count': obs_count, 'rate': obs_rate, 'records': obs_records},
         'control': {'n': ctrl_n, 'count': ctrl_count, 'rate': ctrl_rate, 'records': ctrl_records},
+        'exact_diff_pp': exact_diff_pp,
         'diff_pp': recomputed_diff_pp,
     }
 

@@ -140,6 +140,243 @@ def _median_fraction(values: list[Fraction]) -> Fraction:
     return (ordered[mid - 1] + ordered[mid]) / 2
 
 
+_GROUP_COMPARE_CONTROL_KEYS = frozenset(
+    {
+        'snapshot_id',
+        'session_id',
+        'parent_plan_id',
+        'parent_result_id',
+        'exclude_codes',
+        'is_primary',
+    }
+)
+_GROUP_COMPARE_FULL_PLAN_KEYS = frozenset({'plan'})
+_GROUP_COMPARE_FLAT_PLAN_KEYS = frozenset(
+    {
+        'task',
+        'year',
+        'industry',
+        'metric',
+        'op',
+        'threshold_pp',
+        'outcome',
+        'summary',
+        'group_by',
+    }
+)
+_GROUP_COMPARE_ALLOWED_KEYS = (
+    _GROUP_COMPARE_CONTROL_KEYS | _GROUP_COMPARE_FULL_PLAN_KEYS | _GROUP_COMPARE_FLAT_PLAN_KEYS
+)
+
+
+def validate_group_compare_params(params: Any, cov: dict) -> dict:
+    """Side-effect-free validation and canonicalization of group_compare parameters shared by C1 and C2."""
+    if not isinstance(params, dict):
+        return {
+            'ok': False,
+            'status': 'rejected',
+            'error_code': 'invalid_params',
+            'error': 'group_compare 参数必须为 JSON 对象',
+        }
+
+    def _invalid(msg: str) -> dict:
+        return {
+            'ok': False,
+            'status': 'rejected',
+            'failure_kind': 'request_error',
+            'error_code': 'invalid_params',
+            'error': msg,
+            'allowed_fields': ['plan', 'exclude_codes'],
+        }
+
+    unknown = set(params) - _GROUP_COMPARE_ALLOWED_KEYS
+    if unknown:
+        return _invalid(f'group_compare 包含未知或拼写错误的参数: {sorted(unknown)}')
+
+    if 'plan' in params and params['plan'] is not None and (set(params) & _GROUP_COMPARE_FLAT_PLAN_KEYS):
+        return _invalid('group_compare 不能同时传入完整 plan 与平铺方案参数')
+    if 'group_by' in params and ({'metric', 'op', 'threshold_pp'} & set(params)):
+        return _invalid('group_compare 不能同时传入 group_by 与 metric/op/threshold_pp')
+
+    parent_plan_id = params.get('parent_plan_id')
+    if parent_plan_id is not None and (not isinstance(parent_plan_id, str) or not parent_plan_id.strip()):
+        return _invalid('parent_plan_id 必须为非空字符串')
+    parent_plan_id = parent_plan_id.strip() if isinstance(parent_plan_id, str) else None
+
+    parent_result_id = params.get('parent_result_id')
+    if parent_result_id is not None and (not isinstance(parent_result_id, str) or not parent_result_id.strip()):
+        return _invalid('parent_result_id 必须为非空字符串')
+    parent_result_id = parent_result_id.strip() if isinstance(parent_result_id, str) else None
+
+    exclude_codes = params.get('exclude_codes')
+    if exclude_codes is not None:
+        if not isinstance(exclude_codes, list) or not all(isinstance(c, str) and c.strip() for c in exclude_codes):
+            return _invalid('exclude_codes 必须为非空字符串列表')
+        norm_excludes = sorted({c.strip() for c in exclude_codes})
+    else:
+        norm_excludes = []
+
+    if 'is_primary' in params and type(params['is_primary']) is not bool:
+        return _invalid('is_primary 必须为布尔值')
+
+    if 'plan' in params and params['plan'] is not None:
+        if not isinstance(params['plan'], dict):
+            return _invalid('plan 必须为 JSON 对象')
+        plan = deepcopy(params['plan'])
+        plan.setdefault('sample', cov.get('sample'))
+    else:
+        year = params.get('year')
+        industry = params.get('industry')
+        task = params.get('task', 'compare')
+        if 'group_by' in params:
+            if not isinstance(params['group_by'], dict):
+                return _invalid('group_by 必须为 JSON 对象')
+            group_by = deepcopy(params['group_by'])
+        else:
+            group_by = {
+                'metric': params.get('metric', 'ar_minus_revenue_growth_pp'),
+                'op': params.get('op', 'gt'),
+                'threshold_pp': params.get('threshold_pp', 0),
+            }
+        plan = {
+            'task': task,
+            'sample': cov.get('sample'),
+            'year': year,
+            'industry': industry,
+            'group_by': group_by,
+            'summary': params.get('summary', 'event_rate'),
+        }
+        if 'outcome' in params and params['outcome'] is not None and not isinstance(params['outcome'], dict):
+            return _invalid('outcome 必须为 JSON 对象')
+        if task == 'compare':
+            plan['outcome'] = deepcopy(
+                params.get('outcome') or {'metric': 'roa', 'horizon': 1, 'event': 'decrease'}
+            )
+        elif 'outcome' in params and params['outcome'] is not None:
+            plan['outcome'] = deepcopy(params['outcome'])
+
+    check = validate_plan(plan, cov)
+    if not check['ok']:
+        reason = check.get('missing', {}).get('reason') or check.get('error') or '参数未通过校验'
+        return {
+            'ok': False,
+            'status': check.get('status', 'invalid_plan'),
+            'failure_kind': 'request_error',
+            'error_code': check.get('status', 'invalid_plan'),
+            'error': reason,
+            'allowed_fields': ['plan', 'exclude_codes'],
+            'missing': check.get('missing'),
+            'alternatives': check.get('alternatives'),
+        }
+
+    return {
+        'ok': True,
+        'plan': check['plan'],
+        'parent_plan_id': parent_plan_id,
+        'parent_result_id': parent_result_id,
+        'exclude_codes': norm_excludes,
+        'is_primary': params.get('is_primary'),
+    }
+
+
+def get_tool_schemas() -> dict[str, dict]:
+    """Generate compact, canonical tool schemas from C1 shared constants for agent prompts."""
+    return {
+        'inspect_dataset': {
+            'tool_name': 'inspect_dataset',
+            'allowed_params': [],
+            'canonical_format': {},
+            'description': '查看当前授权快照的年份覆盖、样本量、字段缺失率与可用指标。',
+        },
+        'describe': {
+            'tool_name': 'describe',
+            'allowed_params': ['year', 'industry', 'metric', 'exclude_codes'],
+            'metrics': list(_DESCRIBE_METRICS),
+            'canonical_format': {
+                'year': 2023,
+                'industry': '制造业',
+                'metric': 'ar_minus_revenue_growth_pp',
+            },
+            'description': '计算单一分组或原始指标的分位数/均值/极值企业与排除情况。',
+        },
+        'query_data': {
+            'tool_name': 'query_data',
+            'allowed_params': ['year', 'industry', 'codes', 'fields', 'limit'],
+            'fields': list(STANDARD_FIELDS),
+            'max_limit': MAX_QUERY_PREVIEW_ROWS,
+            'canonical_format': {
+                'year': 2023,
+                'industry': '制造业',
+                'fields': list(STANDARD_FIELDS),
+                'limit': 20,
+            },
+            'description': f'参数化预览当前授权快照行数据（单次最多 {MAX_QUERY_PREVIEW_ROWS} 条）。',
+        },
+        'group_compare': {
+            'tool_name': 'group_compare',
+            'allowed_params': ['plan', 'exclude_codes'],
+            'canonical_format': {
+                'plan': {
+                    'task': 'compare',
+                    'sample': '<沿用 primary_plan.sample>',
+                    'year': '<integer>',
+                    'industry': '<string>',
+                    'group_by': {
+                        'metric': 'ar_minus_revenue_growth_pp | revenue_growth_pct | ar_growth_pct',
+                        'op': 'gt | ge | lt | le',
+                        'threshold_pp': '<number>',
+                    },
+                    'outcome': {
+                        'metric': 'roa | net_margin',
+                        'horizon': 1,
+                        'event': 'decrease | increase | change_magnitude',
+                    },
+                    'summary': 'event_rate | mean_diff',
+                },
+                'exclude_codes': [],
+            },
+            'rules': [
+                '仅使用上述单一格式：plan（完整方案副本按需改条件）和可选 exclude_codes（要移除的企业 code 列表）。',
+                'sample 只能写在 plan 内部，禁止将 sample、exploratory、is_primary 或 parent_plan_id 放在 params 顶层。',
+                'observed=true 表示观察组，observed=false 表示对照组；父方案绑定、探索标记与数据权限均由程序自动管理。',
+            ],
+            'description': '按规范 plan 执行受控分组比较或企业筛选并自动持久化结果。',
+        },
+        'compare_results': {
+            'tool_name': 'compare_results',
+            'allowed_params': ['base_result_id', 'compare_result_id'],
+            'canonical_format': {
+                'base_result_id': '<RS_...>',
+                'compare_result_id': '<RS_...>',
+            },
+            'description': '只读核对两份结果的同口径可比性、精确差值变化与换组/移除名单。',
+        },
+        'plot': {
+            'tool_name': 'plot',
+            'allowed_params': ['result_id', 'chart_type', 'compare_result_id'],
+            'chart_types': list(_ALLOWED_CHART_TYPES),
+            'canonical_format': {
+                'result_id': '<RS_...>',
+                'chart_type': 'group_rate_bar',
+            },
+            'description': '依据持久化结果生成确定性 SVG 图表与核验底表。',
+        },
+        'construct_variable': {
+            'tool_name': 'construct_variable',
+            'allowed_params': ['year', 'industry', 'role', 'name', 'expr', 'max_depth'],
+            'max_depth': MAX_EXPR_DEPTH,
+            'canonical_format': {
+                'year': 2023,
+                'industry': '制造业',
+                'role': 'group | outcome',
+                'name': 'custom_metric',
+                'expr': {'op': 'field', 'field': 'ar'},
+            },
+            'description': '受控 AST 衍生变量计算（role=group 禁止使用未来年份，强制检查量纲与深度）。',
+        },
+    }
+
+
 class ToolRunner:
     """Controlled tool dispatcher enforcing permissions, budgets, retries, caching, and DB tracing."""
 
@@ -815,100 +1052,17 @@ class ToolRunner:
         retry_no: int = 0,
         request_id: str | None = None,
     ) -> dict:
-        control_keys = {
-            'snapshot_id',
-            'session_id',
-            'parent_plan_id',
-            'parent_result_id',
-            'exclude_codes',
-            'is_primary',
-        }
-        full_plan_keys = {'plan'}
-        flat_plan_keys = {
-            'task',
-            'year',
-            'industry',
-            'metric',
-            'op',
-            'threshold_pp',
-            'outcome',
-            'summary',
-            'group_by',
-        }
-        allowed_keys = control_keys | full_plan_keys | flat_plan_keys
-        unknown = set(params) - allowed_keys
-        if unknown:
-            raise ValueError(f'group_compare 包含未知或拼写错误的参数: {sorted(unknown)}')
-
-        if 'plan' in params and params['plan'] is not None and (set(params) & flat_plan_keys):
-            raise ValueError('group_compare 不能同时传入完整 plan 与平铺方案参数')
-        if 'group_by' in params and ({'metric', 'op', 'threshold_pp'} & set(params)):
-            raise ValueError('group_compare 不能同时传入 group_by 与 metric/op/threshold_pp')
-
-        parent_plan_id = params.get('parent_plan_id')
-        if parent_plan_id is not None and (not isinstance(parent_plan_id, str) or not parent_plan_id.strip()):
-            raise ValueError('parent_plan_id 必须为非空字符串')
-        parent_plan_id = parent_plan_id.strip() if isinstance(parent_plan_id, str) else None
-
-        parent_result_id = params.get('parent_result_id')
-        if parent_result_id is not None and (not isinstance(parent_result_id, str) or not parent_result_id.strip()):
-            raise ValueError('parent_result_id 必须为非空字符串')
-        parent_result_id = parent_result_id.strip() if isinstance(parent_result_id, str) else None
-
-        exclude_codes = params.get('exclude_codes')
-        if exclude_codes is not None:
-            if not isinstance(exclude_codes, list) or not all(isinstance(c, str) and c.strip() for c in exclude_codes):
-                raise ValueError('exclude_codes 必须为非空字符串列表')
-
-        if 'is_primary' in params and type(params['is_primary']) is not bool:
-            raise ValueError('is_primary 必须为布尔值')
-
         cov = get_snapshot_coverage(self.db_path, self.snapshot_id, session_id=self.session_id)
-        if 'plan' in params and params['plan'] is not None:
-            if not isinstance(params['plan'], dict):
-                raise ValueError('plan 必须为 JSON 对象')
-            plan = deepcopy(params['plan'])
-            plan.setdefault('sample', cov['sample'])
-        else:
-            year = params.get('year')
-            industry = params.get('industry')
-            task = params.get('task', 'compare')
-            if 'group_by' in params:
-                if not isinstance(params['group_by'], dict):
-                    raise ValueError('group_by 必须为 JSON 对象')
-                group_by = deepcopy(params['group_by'])
-            else:
-                group_by = {
-                    'metric': params.get('metric', 'ar_minus_revenue_growth_pp'),
-                    'op': params.get('op', 'gt'),
-                    'threshold_pp': params.get('threshold_pp', 0),
-                }
-            plan = {
-                'task': task,
-                'sample': cov['sample'],
-                'year': year,
-                'industry': industry,
-                'group_by': group_by,
-                'summary': params.get('summary', 'event_rate'),
-            }
-            if task == 'compare':
-                plan['outcome'] = deepcopy(
-                    params.get('outcome') or {'metric': 'roa', 'horizon': 1, 'event': 'decrease'}
-                )
-            elif 'outcome' in params and params['outcome'] is not None:
-                plan['outcome'] = deepcopy(params['outcome'])
+        v_res = validate_group_compare_params(params, cov)
+        if not v_res['ok']:
+            if v_res['error_code'] == 'invalid_params':
+                raise ValueError(v_res['error'])
+            return v_res
 
-        check = validate_plan(plan, cov)
-        if not check['ok']:
-            reason = check.get('missing', {}).get('reason') or check.get('error') or '参数未通过校验'
-            return {
-                'ok': False,
-                'status': check.get('status', 'invalid_plan'),
-                'error_code': check.get('status', 'invalid_plan'),
-                'error': reason,
-                'missing': check.get('missing'),
-                'alternatives': check.get('alternatives'),
-            }
+        parent_plan_id = v_res['parent_plan_id']
+        parent_result_id = v_res['parent_result_id']
+        exclude_codes = v_res['exclude_codes']
+        check = {'plan': v_res['plan']}
 
         parent_exec: dict | None = None
         if parent_plan_id is not None:
@@ -1085,24 +1239,39 @@ class ToolRunner:
             and not estimand_differences
         )
 
+        ex1 = recomps[0].get('exact_diff_pp')
+        ex2 = recomps[1].get('exact_diff_pp')
         diff1 = recomps[0]['diff_pp']
         diff2 = recomps[1]['diff_pp']
+        base_is_zero = (ex1 == 0) if ex1 is not None else None
+        compare_is_zero = (ex2 == 0) if ex2 is not None else None
+
         if not comparable:
             diff_change = None
             dir_reversed = False
             diff_disappeared = False
+            diff_emerged = False
+            both_zero = False
+            compare_direction = None
             diff_fields = '、'.join(d['field'] for d in estimand_differences) or 'task'
             comparability_reason = (
                 f'两次方案口径不一致（{diff_fields}），不可直接计算差值变化或判定方向反转/差异消失'
             )
+        elif ex1 is not None and ex2 is not None:
+            diff_change = float(ex2 - ex1)
+            dir_reversed = bool((ex1 > 0 and ex2 < 0) or (ex1 < 0 and ex2 > 0))
+            diff_disappeared = bool(ex1 != 0 and ex2 == 0)
+            diff_emerged = bool(ex1 == 0 and ex2 != 0)
+            both_zero = bool(ex1 == 0 and ex2 == 0)
+            compare_direction = 'positive' if ex2 > 0 else ('negative' if ex2 < 0 else 'zero')
+            comparability_reason = None
         else:
-            diff_change = (
-                float(Fraction(str(diff2)) - Fraction(str(diff1)))
-                if diff1 is not None and diff2 is not None
-                else None
-            )
-            dir_reversed = bool(diff1 is not None and diff2 is not None and (diff1 * diff2 < 0))
-            diff_disappeared = bool(diff1 is not None and diff1 != 0 and diff2 == 0)
+            diff_change = None
+            dir_reversed = False
+            diff_disappeared = False
+            diff_emerged = False
+            both_zero = False
+            compare_direction = None
             comparability_reason = None
 
         return {
@@ -1119,9 +1288,14 @@ class ToolRunner:
             'removed_codes': sorted(prev_codes - curr_codes),
             'base_group_diff_pp': diff1,
             'compare_group_diff_pp': diff2,
+            'base_is_zero': base_is_zero,
+            'compare_is_zero': compare_is_zero,
             'group_diff_change_pp': diff_change,
             'direction_reversed': dir_reversed,
             'diff_disappeared': diff_disappeared,
+            'diff_emerged': diff_emerged,
+            'both_zero': both_zero,
+            'compare_direction': compare_direction,
         }
 
     def _build_chart_table_and_svg(

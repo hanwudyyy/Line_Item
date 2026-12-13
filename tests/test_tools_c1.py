@@ -13,7 +13,7 @@ from finance_lab.evidence import (
 )
 from finance_lab.samples import load_sample
 from finance_lab.storage import import_snapshot
-from finance_lab.tools import ToolRunner, TransientToolError
+from finance_lab.tools import ALLOWED_TOOLS, ToolRunner, TransientToolError, get_tool_schemas
 
 
 def _setup_study(tmp_path, sample_key: str = 'demo', session_id: str = 'sess_c1'):
@@ -595,3 +595,36 @@ def test_c1_compare_results_estimand_comparability_guard(tmp_path):
     assert 'task' in {d['field'] for d in c_scr['estimand_differences']}
     assert c_scr['group_diff_change_pp'] is None
     assert c_scr['direction_reversed'] is False and c_scr['diff_disappeared'] is False
+
+
+def test_c1_tool_schemas_and_exact_zero_gap_flags(tmp_path):
+    schemas = get_tool_schemas()
+    assert set(schemas) == set(ALLOWED_TOOLS)
+    assert schemas['group_compare']['allowed_params'] == ['plan', 'exclude_codes']
+    assert 'sample' not in schemas['group_compare']['canonical_format']
+    assert 'sample' in schemas['group_compare']['canonical_format']['plan']
+
+    db, sid, study_id = _setup_study(tmp_path, 'demo', 'sess_c1')
+    runner = ToolRunner(db, study_id=study_id, session_id='sess_c1', snapshot_id=sid)
+
+    # Zero baseline (ge 10 -> 1/2 vs 2/4 = 0pp), followed by zero comparison (ge 11 -> 1/2 vs 2/4 = 0pp) and nonzero (gt 0 -> +33.33pp)
+    r_z1 = runner.call('group_compare', {'year': 2023, 'industry': '制造业', 'op': 'ge', 'threshold_pp': 10})
+    r_z2 = runner.call('group_compare', {'year': 2023, 'industry': '制造业', 'op': 'gt', 'threshold_pp': 10})
+    r_pos = runner.call('group_compare', {'year': 2023, 'industry': '制造业', 'op': 'gt', 'threshold_pp': 0})
+    assert r_z1['ok'] and r_z2['ok'] and r_pos['ok']
+
+    both_zero = runner.call(
+        'compare_results',
+        {'base_result_id': r_z1['result_id'], 'compare_result_id': r_z2['result_id']},
+    )
+    assert both_zero['ok'] and both_zero['base_is_zero'] is True and both_zero['compare_is_zero'] is True
+    assert both_zero['both_zero'] is True and both_zero['diff_emerged'] is False
+    assert both_zero['compare_direction'] == 'zero'
+
+    emerged = runner.call(
+        'compare_results',
+        {'base_result_id': r_z1['result_id'], 'compare_result_id': r_pos['result_id']},
+    )
+    assert emerged['ok'] and emerged['base_is_zero'] is True and emerged['compare_is_zero'] is False
+    assert emerged['diff_emerged'] is True and emerged['both_zero'] is False
+    assert emerged['compare_direction'] == 'positive'
