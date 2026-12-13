@@ -1,9 +1,12 @@
 """Offline group comparison. Monetary columns share a unit, thresholds use percentage points."""
+from __future__ import annotations
+
 import csv
 import hashlib
 import io
 import json
-from decimal import Decimal
+from collections import defaultdict
+from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from pathlib import Path
 
@@ -12,23 +15,80 @@ import duckdb
 ROOT = Path(__file__).resolve().parents[1]
 DEMO = ROOT / 'tests/fixtures/demo.csv'
 FIELDS = 'code name industry year ar revenue assets profit'.split()
+EXPECTED_HEADER = ','.join(FIELDS)
+
+
+def decode_csv_bytes(blob: bytes) -> str:
+    """Decode UTF-8 CSV bytes; detect GBK / invalid encodings with clear Chinese guidance."""
+    try:
+        return blob.decode('utf-8-sig')
+    except UnicodeDecodeError:
+        try:
+            blob.decode('gbk')
+        except UnicodeDecodeError:
+            raise ValueError('文件不是有效的 UTF-8 CSV 文本，请检查文件编码与格式') from None
+        raise ValueError('文件是 GBK 编码，请在 Excel 中另存为「CSV UTF-8（逗号分隔）」后再上传') from None
+
+
+def detect_industry_inconsistencies(blob: bytes) -> list[dict]:
+    """Return companies whose industry label differs across years in the CSV."""
+    text = decode_csv_bytes(blob)
+    rows = csv.DictReader(io.StringIO(text))
+    if rows.fieldnames != FIELDS:
+        return []
+    by_code: dict[str, dict] = {}
+    for row in rows:
+        if None in row or None in row.values():
+            continue
+        code = str(row['code']).strip()
+        name = str(row['name']).strip()
+        ind = str(row['industry']).strip()
+        yr_raw = str(row['year']).strip()
+        if not (code and ind and yr_raw):
+            continue
+        try:
+            yr = int(yr_raw)
+        except ValueError:
+            continue
+        entry = by_code.setdefault(code, {'code': code, 'name': name or code, 'by_year': {}})
+        if name:
+            entry['name'] = name
+        entry['by_year'][yr] = ind
+
+    inconsistent: list[dict] = []
+    for code, entry in sorted(by_code.items()):
+        if len(set(entry['by_year'].values())) > 1:
+            inconsistent.append(entry)
+    return inconsistent
 
 
 def panel(blob, year, industry):
-    rows = csv.DictReader(io.StringIO(blob.decode('utf-8-sig')))
+    text = decode_csv_bytes(blob)
+    rows = csv.DictReader(io.StringIO(text))
     if rows.fieldnames != FIELDS:
-        raise ValueError('列名或顺序不符合模板')
+        raise ValueError(f'列名或顺序不符合模板，正确列名应为：{EXPECTED_HEADER}')
     values = []
     for n, row in enumerate(rows, 2):
         if None in row or None in row.values() or not all(row[k].strip() for k in FIELDS[:4]):
             raise ValueError(f'第 {n} 行标识或列数有误')
+        try:
+            yr = int(row['year'].strip())
+        except ValueError:
+            raise ValueError(f'第 {n} 行 year 列的年份“{row["year"].strip()}”不是有效整数') from None
         nums = []
         for field in FIELDS[4:]:
             s = row[field].strip()
-            if s and not Decimal(s).is_finite():
-                raise ValueError(f'第 {n} 行存在非有限值')
+            if s:
+                try:
+                    d = Decimal(s)
+                except InvalidOperation:
+                    raise ValueError(
+                        f'第 {n} 行 {field} 列的值“{s}”不是数字；请去掉千分位逗号、百分号或 NA，缺失请留空'
+                    ) from None
+                if not d.is_finite():
+                    raise ValueError(f'第 {n} 行 {field} 列存在非有限值')
             nums.append(s or None)
-        values.append((*[row[k].strip() for k in FIELDS[:3]], int(row['year']), *nums))
+        values.append((*[row[k].strip() for k in FIELDS[:3]], yr, *nums))
     if not values:
         raise ValueError('空样本')
     with duckdb.connect(':memory:', config={'enable_external_access': 'false'}) as db:
@@ -37,14 +97,17 @@ def panel(blob, year, industry):
         if db.execute('SELECT code, yr FROM f GROUP BY code, yr HAVING count(*)>1').fetchone():
             raise ValueError('重复公司年度，请先核对版本')
         # Exact year joins prevent gaps from being treated as adjacent periods.
-        selected = db.execute('''SELECT t.code,t.label,b.ar,b.rev,b.assets,t.ar,t.rev,t.assets,t.profit,
+        selected = db.execute('''SELECT t.code,t.label,t.sector,b.ar,b.rev,b.assets,t.ar,t.rev,t.assets,t.profit,
             u.assets,u.profit FROM f t LEFT JOIN f b ON b.code=t.code AND b.yr=t.yr-1
             LEFT JOIN f u ON u.code=t.code AND u.yr=t.yr+1
-            WHERE t.yr=? AND t.sector=? ORDER BY t.code''', [year, industry]).fetchall()
-    if not selected:
+            WHERE t.yr=? ORDER BY t.code''', [year]).fetchall()
+    if not any(row[2] == industry for row in selected):
         raise ValueError('基准年或行业无数据')
     valid, excluded = [], {}
-    for code, name, *amounts in selected:
+    for code, name, sector, *amounts in selected:
+        if sector != industry:
+            excluded[code] = f'基准年行业为 {sector}，与所选 {industry} 不符'
+            continue
         if None in amounts:
             excluded[code] = '缺相邻年份或必要字段'
             continue

@@ -5,7 +5,6 @@ import csv
 import hashlib
 import io
 import json
-import shutil
 import subprocess
 import zipfile
 from datetime import datetime, timezone
@@ -1489,28 +1488,44 @@ def _render_report_markdown(
 
     # Source provenance traceback
     lines.append('## 6. 原值、年报页码与核验编号溯源')
+    raw_unit = str(snapshot_info.get('unit') or '元')
+    unit_header = (
+        f'单位：元（原始数据单位为{raw_unit}，已按标准口径换算）'
+        if raw_unit != '元'
+        else '单位：元（CNY）'
+    )
     for code, cdata in provenance_companies.items():
         lines.append(f"### {cdata['name']}（`{code}`）")
         fin_rows = cdata['financials']
         if fin_rows:
-            lines.append('| 年度 | 报告期 | 应收账款 (`ar`) | 营业收入 (`revenue`) | 总资产 (`assets`) | 净利润 (`profit`) | 单位 |')
+            lines.append(f'| 年度 | 报告期 | 应收账款 (`ar`) | 营业收入 (`revenue`) | 总资产 (`assets`) | 净利润 (`profit`) | {unit_header} |')
             lines.append('|---:|---|---:|---:|---:|---:|---|')
             for fr in fin_rows:
+                unit_cell = f'元（原 {raw_unit}）' if raw_unit != '元' else fr['currency']
                 lines.append(
-                    f"| {fr['year']} | {fr['report_date']} | {fr['ar']} | {fr['revenue']} | {fr['assets']} | {fr['profit']} | {fr['currency']} |"
+                    f"| {fr['year']} | {fr['report_date']} | {fr['ar']} | {fr['revenue']} | {fr['assets']} | {fr['profit']} | {unit_cell} |"
                 )
         fp_rows = cdata['field_provenance']
         if fp_rows:
-            lines.append('| 年度 | 字段 | 原文页码 | 核验状态 | 核验编号 / 依据 | 来源文档 |')
-            lines.append('|---:|---|---|---|---|---|')
-            for fpr in fp_rows:
-                vids = ', '.join(fpr['matched_verification_ids']) if fpr['matched_verification_ids'] else '未核验'
-                basis = fpr['verification_basis'] or '-'
-                pages = fpr['pages'] or '-'
-                loc = fpr['location'] or '-'
-                lines.append(
-                    f"| {fpr['year']} | `{fpr['field']}` | {pages} | `{fpr['verify_status']}` | `{vids}` ({basis}) | {loc} |"
-                )
+            all_unverified_plain = all(
+                fpr['verify_status'] == 'declared'
+                and not fpr.get('matched_verification_ids')
+                and not fpr.get('pages')
+                for fpr in fp_rows
+            )
+            if all_unverified_plain:
+                lines.append(f'- **原文核验汇总**：共 `{len(fp_rows)}` 项财报字段均为自报数据（declared，未核验，未附年报原文核对记录）。')
+            else:
+                lines.append('| 年度 | 字段 | 原文页码 | 核验状态 | 核验编号 / 依据 | 来源文档 |')
+                lines.append('|---:|---|---|---|---|---|')
+                for fpr in fp_rows:
+                    vids = ', '.join(fpr['matched_verification_ids']) if fpr['matched_verification_ids'] else '未核验'
+                    basis = fpr['verification_basis'] or '-'
+                    pages = fpr['pages'] or '-'
+                    loc = fpr['location'] or '-'
+                    lines.append(
+                        f"| {fpr['year']} | `{fpr['field']}` | {pages} | `{fpr['verify_status']}` | `{vids}` ({basis}) | {loc} |"
+                    )
         gaps = cdata['missing_verification_gaps']
         if gaps:
             lines.append(f"- **证据缺口标注**：{'；'.join(gaps)}")
@@ -1518,7 +1533,8 @@ def _render_report_markdown(
 
     # Boundaries & limitations
     lines.append('## 7. 研究范围、边界与复算说明')
-    lines.append('- **统计方法边界**：首版仅支持描述性分组比较与比例/均值差异追踪，不作因果推断或统计显著性声明。')
+    lines.append('- **统计方法边界**：首版仅支持描述性分组比较与比例/均值差异追踪，不作因果推断或统计显著性声明；**仅为财报指标对比，不构成投资建议**。')
+    lines.append('- **探索路径说明**：自主探索性检查由研究模型选择，受模型随机性影响，重复运行可能选择了不同的检验路径。')
     sample_key = snapshot_info.get('sample_key')
     if sample_key == 'demo':
         lines.append('- **样本边界**：当前使用六家虚构模拟企业样本，仅用于方法演示、口接口径测试与可复算验证，不代表真实行业规律。')

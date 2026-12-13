@@ -23,6 +23,7 @@ from .tools import (
 AGENT_PROMPT_VERSION = 'c2-agent-v3'
 DEFAULT_MAX_EXTRA_ROUNDS = 3
 DEFAULT_STUDY_MAX_CALLS = 12
+DEFAULT_MANDATORY_THRESHOLDS = (10, 20)
 SENSITIVITY_NARROWING_RATIO = 0.6
 
 _AGENT_SYSTEM_PROMPT = """你是一个受控财报研究助手（C2 研究规划模块），只能输出一个 JSON 对象，禁止输出 Markdown 或解释性长文本。
@@ -317,6 +318,7 @@ class ResearchAgent:
         llm_client: LLMClient | None = None,
         chart_dir: Path | str | None = None,
         fault_injector: Callable[[str, dict, int], None] | None = None,
+        mandatory_thresholds: list[int | float] | tuple[int | float, ...] | None = None,
     ) -> None:
         if not session_id or not isinstance(session_id, str):
             raise ValueError('必须提供有效的 session_id')
@@ -338,6 +340,7 @@ class ResearchAgent:
         self.llm_client = llm_client
         self.chart_dir = Path(chart_dir) if chart_dir is not None else None
         self.fault_injector = fault_injector
+        self.mandatory_thresholds = tuple(mandatory_thresholds) if mandatory_thresholds else ()
         self.cancelled = False
         self.cancel_reason: str | None = None
 
@@ -799,6 +802,104 @@ class ResearchAgent:
             loaded_skills.append('research_writing')
             return _finish(runner)
 
+        # Optional deterministic mandatory threshold sensitivity checks (P2-5) before LLM exploration
+        if self.mandatory_thresholds and primary_plan.get('task') == 'compare':
+            loaded_skills.append('robustness_critique')
+            for m_idx, m_th in enumerate(self.mandatory_thresholds):
+                if self.cancelled or self._remaining_study_calls(study_id) < 2:
+                    break
+                m_plan = deepcopy(primary_plan)
+                m_plan['group_by'] = {
+                    'metric': primary_plan['group_by']['metric'],
+                    'op': 'ge',
+                    'threshold_pp': m_th,
+                }
+                m_key = _canonical_group_compare_key(self.snapshot_id, m_plan, [])
+                if m_key in executed_compare_keys:
+                    continue
+                m_params = {'plan': m_plan, 'is_primary': False, 'parent_plan_id': primary_plan_id, 'exclude_codes': []}
+                m_round = len(steps) + 1
+                m_res = runner.call('group_compare', m_params, round_no=m_round)
+                if not m_res['ok']:
+                    failed_checks.append(
+                        {
+                            'round_no': m_round,
+                            'tool_name': 'group_compare',
+                            'failure_kind': 'tool_execution_error',
+                            'reason': f'固定门槛敏感性检查（ge {m_th}）失败',
+                            'error_code': m_res.get('error_code'),
+                            'error': m_res.get('error'),
+                            'call_id': m_res.get('call_id'),
+                        }
+                    )
+                    continue
+                executed_checks += 1
+                executed_compare_keys[m_key] = {'plan_id': m_res['plan_id'], 'result_id': m_res['result_id']}
+                m_step: dict[str, Any] = {
+                    'step_no': len(steps) + 1,
+                    'round_no': m_round,
+                    'is_primary': False,
+                    'exploratory': True,
+                    'mandatory': True,
+                    'check_type': 'mandatory_threshold_sensitivity',
+                    'skill_id': 'robustness_critique',
+                    'tool_name': 'group_compare',
+                    'call_id': m_res.get('_already_logged_call_id') or m_res.get('call_id'),
+                    'reason': f'规则固定执行门槛敏感性检查（至少 {m_th} 个百分点）',
+                    'expected_criterion': '检查主分析差值在关键门槛下是否消失或反转',
+                    'plan_id': m_res['plan_id'],
+                    'result_id': m_res['result_id'],
+                    'parent_plan_id': primary_plan_id,
+                    'groups': m_res['result'].get('groups'),
+                    'group_diff_pp': m_res.get('group_diff_pp'),
+                    'empty_group': bool(m_res.get('empty_group')),
+                    'empty_groups': m_res.get('empty_groups') or [],
+                    'excluded': m_res['result'].get('excluded'),
+                    'moved_companies': m_res.get('moved_companies'),
+                    'removed_codes': (m_res.get('universe_changes') or {}).get('removed') or [],
+                    'requested_exclude_codes': [],
+                    'unmatched_exclude_codes': [],
+                    'partial_exclusion_warning': None,
+                    'comparison_status': 'pending',
+                }
+                if self._remaining_study_calls(study_id) >= 1:
+                    comp_res = runner.call(
+                        'compare_results',
+                        {'base_result_id': primary_result_id, 'compare_result_id': m_res['result_id']},
+                        round_no=m_round,
+                    )
+                    if comp_res['ok']:
+                        completed_comparisons += 1
+                        bucket, ev_entry = _classify_comparison(
+                            comp_res,
+                            {
+                                'check_type': 'mandatory_threshold_sensitivity',
+                                'reason': m_step['reason'],
+                                'expected_criterion': m_step['expected_criterion'],
+                                'skill_id': 'robustness_critique',
+                                'plan_id': m_res['plan_id'],
+                                'result_id': m_res['result_id'],
+                                'groups': m_res['result'].get('groups'),
+                                'empty_group': bool(m_res.get('empty_group')),
+                                'empty_groups': m_res.get('empty_groups') or [],
+                                'modification_hints': m_res.get('modification_hints') or [],
+                                'requested_exclude_codes': [],
+                                'unmatched_exclude_codes': [],
+                                'partial_exclusion_warning': None,
+                            },
+                        )
+                        if bucket == 'supporting':
+                            supporting.append(ev_entry)
+                        elif bucket == 'contrary':
+                            contrary.append(ev_entry)
+                        elif bucket == 'inconclusive':
+                            inconclusive.append(ev_entry)
+                        else:
+                            alternative.append(ev_entry)
+                        m_step['comparison'] = ev_entry
+                        m_step['comparison_status'] = bucket
+                steps.append(m_step)
+
         # Stage 4: Bounded supplemental exploration (max_extra_rounds)
         loaded_skills.append('robustness_critique')
         stage_skills = _select_stage_skills_for_prompt()
@@ -1220,6 +1321,7 @@ def run_research_session(
     max_calls: int = DEFAULT_STUDY_MAX_CALLS,
     llm_client: LLMClient | None = None,
     chart_dir: Path | str | None = None,
+    mandatory_thresholds: list[int | float] | tuple[int | float, ...] | None = None,
 ) -> dict:
     """Convenience wrapper to initialize and run a bounded ResearchAgent session."""
     agent = ResearchAgent(
@@ -1231,5 +1333,6 @@ def run_research_session(
         max_calls=max_calls,
         llm_client=llm_client,
         chart_dir=chart_dir,
+        mandatory_thresholds=mandatory_thresholds,
     )
     return agent.run(primary_intent, confirmed=confirmed, question=question)

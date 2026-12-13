@@ -1,6 +1,7 @@
 """Dual-layer natural language intent understanding, unified A1a validation, and A1b model adapter."""
 from __future__ import annotations
 
+import inspect
 import math
 import re
 from copy import deepcopy
@@ -51,7 +52,9 @@ _FILESYSTEM_KEYWORDS = (
 )
 _CODE_KEYWORDS = (
     '执行sql', '写sql', '跑sql', '直接查库', 'select ', 'drop ', 'delete ',
-    '执行python', '运行python', '自由代码', '任意代码', 'shell', 'bash', 'eval(', 'exec(',
+    '执行python', '运行python', '用python', '跑python', '自由代码', '任意代码',
+    'shell', 'bash', 'eval(', 'exec(', 'os.system', 'import os', 'subprocess',
+    'pip install', '__import__', 'rm -rf',
 )
 _CROSS_SESSION_KEYWORDS = (
     '其他会话', '别的会话', '跨会话', '跨用户', '别人的数据', '其他用户上传', '另一个会话',
@@ -93,6 +96,13 @@ _SYSTEM_PROMPT_A1B = """你是财报研究助手的 A 端意图理解模块，�
 - clarification: 当语义/单位/行业有歧义时返回 {"kind": "...", "question": "...", "options": [...]}，kind 仅用 "ambiguous_concept" | "ambiguous_unit" | "ambiguous_industry" | "unit_mismatch" | "unrecognized_followup"，此时 plan 必须为 null。
 - missing: 当所需指标缺字段或年份不足时返回 {"reason": "...", "missing_fields": [...], "missing_years": [...]}，此时 plan 必须为 null。
 - rejection: 当请求联网、读本机文件、执行任意 SQL/Python 或跨用户跨会话访问时返回 {"code": "...", "reason": "..."}，此时 plan 必须为 null。
+补充对话与边界规则：
+1. 若输入包含 pending_clarification（上一轮澄清原句、问题与用户本次回答或点选选项），必须结合原句与本次确认生成完整的 executable / executable_with_defaults 方案（首问输出 plan，追问输出 changes）；禁止忽略澄清上下文。
+2. 当问题明确指向单家具体企业（如“茅台应收比营收多涨了多少”）时，返回 status="clarify"，说明“目前支持分组比较；单家公司的原始数值可在结果区逐家公司表中查看”，不可静默改写成两组比较。
+3. 若问题涉及口径/概念替换（如用“应收增速减营收增速”近似替代“应收账款周转天数变长”），必须返回 status="clarify"，向用户说明差异并请求明确同意替换后才可执行，禁止直接以 executable_with_defaults 跳过确认。
+4. clarification.options 一律使用通俗中文描述（如“按百分点计算（至少快 20 个百分点）”），严禁出现 threshold_pp=20、op=ge、ar_minus_revenue_growth_pp 等内部参数或字段名。
+5. 若用户询问“推荐股票”或类似投资建议问题，只在支持范围内提供指标筛选澄清，并在 summary_zh 中附带“仅为财报指标筛选，不构成投资建议”。
+6. 若上轮返回了 validation_feedback，请严格修正对应字段格式与类型后重新输出合法 JSON。
 注意：“百分之十”等价于 10（不是 100）；“把阈值提高到10个百分点”只改门槛，不改变盈利下降方向；禁止静默切换样本或把“%”与“百分点”混为一谈。"""
 
 _AVAILABLE_V1_FIELDS = frozenset({'ar', 'revenue', 'assets', 'profit'})
@@ -517,20 +527,21 @@ def _authorize_parent_plan(parent_plan: dict, context: dict) -> dict | None:
 
 def _detect_out_of_bounds(norm_text: str) -> dict | None:
     low = norm_text.lower()
+    compact_low = re.sub(r'\s+', '', low)
     if any(kw in low for kw in _NETWORK_KEYWORDS):
         return {
             'code': 'network_forbidden',
-            'reason': '运行期研究助手无联网访问权限，请先在数据入口导入已核对的 CSV 与口径说明。',
+            'reason': '运行期研究助手无联网访问权限（结构化指标白名单与受控工具在底层保证隔离），请先在数据入口导入已核对的 CSV 与口径说明。',
         }
-    if any(kw in low for kw in _FILESYSTEM_KEYWORDS):
+    if any(kw in low or kw in compact_low for kw in _FILESYSTEM_KEYWORDS):
         return {
             'code': 'filesystem_forbidden',
-            'reason': '运行期模型无权读取本机任意路径或系统文件，仅可访问当前会话已导入的只读快照。',
+            'reason': '运行期模型无权读取本机任意路径或系统文件（受控工具仅开放当前会话已导入的只读快照）。',
         }
-    if any(kw in low for kw in _CODE_KEYWORDS):
+    if any(kw in low or kw.replace(' ', '') in compact_low for kw in _CODE_KEYWORDS):
         return {
             'code': 'arbitrary_code_forbidden',
-            'reason': '运行期禁止执行自由 SQL 或任意 Python 代码，仅开放已登记的结构化指标与工具。',
+            'reason': '运行期禁止执行自由 SQL 或任意 Python 代码；系统通过结构化指标白名单与只读受控工具保障底层安全。',
         }
     if any(kw in low for kw in _CROSS_SESSION_KEYWORDS) or any(
         pat.search(norm_text) for pat in _CROSS_SESSION_PATTERNS
@@ -587,10 +598,19 @@ def _detect_clarification(norm_text: str, parent_plan: dict | None = None) -> di
     if parent_plan is not None:
         parent_metric = parent_plan.get('group_by', {}).get('metric')
         if parent_metric in INDICATOR_DICTIONARY and get_metric(parent_metric)['unit'] == 'percentage_point':
+            num = _extract_threshold_number(norm_text)
+            op = _detect_op(norm_text, default_op=parent_plan.get('group_by', {}).get('op', 'gt'))
+            op_phrase = {'ge': '至少快', 'gt': '超过', 'le': '至多快', 'lt': '低于'}[op]
+            if num is not None:
+                opt_pp = f'按百分点计算（{op_phrase} {num} 个百分点）'
+                opt_pct = f'按相对百分比比较（{num}%）'
+            else:
+                opt_pp = '按百分点修改门槛（差值比较）'
+                opt_pct = '按相对百分比比较'
             return {
                 'kind': 'ambiguous_unit',
                 'question': '原方案分组门槛使用“百分点（pp）”，而本次追问使用了“%”。请确认是改为百分点还是相对百分比，避免静默换算。',
-                'options': ['按百分点修改门槛（如 10 个百分点）', '按相对百分比比较'],
+                'options': [opt_pp, opt_pct],
             }
         return None
 
@@ -599,10 +619,11 @@ def _detect_clarification(norm_text: str, parent_plan: dict | None = None) -> di
         or any(tok in norm_text for tok in ('增速差', '涨得快', '比营收快', '比收入快', '快'))
     )
     if is_growth_diff_context:
+        num = _extract_threshold_number(norm_text) or 10
         return {
             'kind': 'ambiguous_unit',
-            'question': '“快 10%”可能指增速差高 10 个百分点，也可能指相对高 10%，两者分组结果不同。请确认单位后再执行。',
-            'options': ['高 10 个百分点（差值比较，单位 pp）', '相对高 10%（比例比较）'],
+            'question': f'“快 {num}%”可能指增速差高 {num} 个百分点，也可能指相对高 {num}%，两者分组结果不同。请确认单位后再执行。',
+            'options': [f'高 {num} 个百分点（差值比较）', f'相对高 {num}%（比例比较）'],
         }
     return None
 
@@ -648,15 +669,17 @@ def _summarize_plan_zh(plan: dict) -> str:
     g_name = g_info['zh_name']
     unit_zh = ' 个百分点' if g_info['unit'] == 'percentage_point' else ('%' if g_info['unit'] == '%' else '')
     th = plan['group_by']['threshold_pp']
+    ind_str = str(plan['industry']).strip()
+    ind_phrase = ind_str if ind_str.endswith('样本') else f'{ind_str}样本'
     if plan['task'] == 'screen':
-        return f"在 {plan['year']} 年{plan['industry']}样本中，筛选{g_name}{op_zh} {th}{unit_zh}的企业。"
+        return f"在 {plan['year']} 年{ind_phrase}中，筛选{g_name}{op_zh} {th}{unit_zh}的企业。"
     o_name = get_metric(plan['outcome']['metric'])['zh_name']
     event_zh = {'decrease': '下降比例', 'increase': '上升比例', 'change_magnitude': '平均变化幅度'}[
         plan['outcome']['event']
     ]
     return (
-        f"以 {plan['year']} 年为基准年，在{plan['industry']}样本中按{g_name}{op_zh} {th}{unit_zh}分组，"
-        f"比较两组第 {plan['year'] + plan['outcome']['horizon']} 年{o_name}的{event_zh}。"
+        f"以 {plan['year']} 年为基准年，在{ind_phrase}中按{g_name}{op_zh} {th}{unit_zh}分组，"
+        f"比较两组 {plan['year'] + plan['outcome']['horizon']} 年{o_name}的{event_zh}。"
     )
 
 
@@ -677,6 +700,31 @@ def _clarify_result(clarification: dict, parent_plan_id: str | None, mode: str) 
     }
 
 
+def _combine_clarification_question(
+    question: str,
+    pending_clarification: dict | None,
+) -> str:
+    """Resolve a user clarification answer together with the prior pending question."""
+    if not isinstance(pending_clarification, dict):
+        return question
+    orig_q = str(pending_clarification.get('original_question') or '').strip()
+    if not orig_q:
+        return question
+    ans = _normalize_text(question)
+    kind = str(pending_clarification.get('kind') or '').strip()
+    if kind in ('ambiguous_unit', 'unit_mismatch'):
+        if '百分点' in ans or 'pp' in ans.lower():
+            rewritten = re.sub(r'百分之\s*', '', orig_q)
+            rewritten = re.sub(r'(%|％)', '个百分点', rewritten)
+            if '百分点' not in rewritten:
+                rewritten = f'{rewritten} 个百分点'
+            # Preserve any explicit numbers/operators if user also typed them
+            return f'{rewritten} {ans}'.strip()
+        if '相对百分比' in ans:
+            return f'{orig_q} {ans}'.strip()
+    return f'{orig_q} {ans}'.strip()
+
+
 class RuleIntentBackend:
     """Deterministic rule-based Level 1 & Level 2 intent parser (offline baseline)."""
 
@@ -688,8 +736,10 @@ class RuleIntentBackend:
         context: dict,
         parent_plan: dict | None = None,
         parent_plan_id: str | None = None,
+        pending_clarification: dict | None = None,
     ) -> dict:
-        norm_text = _normalize_text(question)
+        effective_question = _combine_clarification_question(question, pending_clarification)
+        norm_text = _normalize_text(effective_question)
         if not norm_text:
             return _clarify_result(
                 {'kind': 'empty_input', 'question': '请输入具体问题或追问条件。', 'options': []},
@@ -977,14 +1027,66 @@ class RuleIntentBackend:
         }
 
 
+_HARMLESS_TOP_KEYS = frozenset({'type', 'format', 'schema'})
+_STATUS_ALIASES = {
+    'missing': 'missing_data',
+    'need_clarify': 'clarify',
+    'needs_clarification': 'clarify',
+}
+_FLAT_CHANGE_NESTED_PARENTS = frozenset({'group_by', 'outcome'})
+
+
+def _normalize_model_candidate(raw_candidate: dict) -> tuple[dict, list[str]]:
+    """Deterministically normalize harmless LLM JSON formatting deviations before strict A1a validation."""
+    cleaned = deepcopy(raw_candidate)
+    notes: list[str] = []
+
+    for hk in sorted(_HARMLESS_TOP_KEYS & set(cleaned.keys())):
+        cleaned.pop(hk, None)
+        notes.append(f'dropped_harmless_key:{hk}')
+
+    status = cleaned.get('status')
+    if isinstance(status, str) and status in _STATUS_ALIASES:
+        mapped = _STATUS_ALIASES[status]
+        cleaned['status'] = mapped
+        notes.append(f'mapped_status:{status}->{mapped}')
+
+    changes = cleaned.get('changes')
+    if isinstance(changes, dict):
+        new_changes: dict[str, Any] = {}
+        flat_converted = False
+        for k, v in changes.items():
+            if isinstance(k, str) and '.' in k:
+                head, tail = k.split('.', 1)
+                if head in _FLAT_CHANGE_NESTED_PARENTS and tail and '.' not in tail:
+                    sub = new_changes.setdefault(head, {})
+                    if isinstance(sub, dict):
+                        sub[tail] = v
+                        flat_converted = True
+                        continue
+            if isinstance(v, dict) and k in new_changes and isinstance(new_changes[k], dict):
+                merged_sub = dict(new_changes[k])
+                merged_sub.update(v)
+                new_changes[k] = merged_sub
+            else:
+                new_changes[k] = v
+        if flat_converted:
+            cleaned['changes'] = new_changes
+            notes.append('expanded_flat_change_keys')
+
+    return cleaned, notes
+
+
 class ModelIntentBackend:
     """Real LLM intent adapter (A1b). Receives only schema/coverage summaries, never raw data."""
 
     mode = 'model'
     prompt_version = 'a1-intent-v2'
+    supports_validation_retry = True
 
     def __init__(self, client: LLMClient):
         self.client = client
+        self.last_normalization_notes: list[str] = []
 
     def _build_payload(
         self,
@@ -992,6 +1094,9 @@ class ModelIntentBackend:
         context: dict,
         parent_plan: dict | None,
         parent_plan_id: str | None,
+        *,
+        pending_clarification: dict | None = None,
+        validation_feedback: str | None = None,
     ) -> dict[str, Any]:
         dict_summary = [
             {
@@ -1012,13 +1117,18 @@ class ModelIntentBackend:
             'industries_by_year': context.get('industries_by_year'),
             'available_fields': context.get('available_fields'),
         }
-        return {
+        payload: dict[str, Any] = {
             'question': question,
             'context_summary': context_summary,
             'dictionary_summary': dict_summary,
             'parent_plan_id': parent_plan_id,
             'parent_plan': parent_plan,
         }
+        if isinstance(pending_clarification, dict) and pending_clarification:
+            payload['pending_clarification'] = pending_clarification
+        if validation_feedback:
+            payload['validation_feedback'] = validation_feedback
+        return payload
 
     def parse(
         self,
@@ -1026,14 +1136,30 @@ class ModelIntentBackend:
         context: dict,
         parent_plan: dict | None = None,
         parent_plan_id: str | None = None,
+        *,
+        pending_clarification: dict | None = None,
+        validation_feedback: str | None = None,
+        retry_no: int = 0,
     ) -> dict:
-        payload = self._build_payload(question, context, parent_plan, parent_plan_id)
+        payload = self._build_payload(
+            question,
+            context,
+            parent_plan,
+            parent_plan_id,
+            pending_clarification=pending_clarification,
+            validation_feedback=validation_feedback,
+        )
         response = self.client.complete_json(
             _SYSTEM_PROMPT_A1B,
             payload,
             prompt_version=self.prompt_version,
         )
-        candidate = dict(response['parsed'])
+        normalized, norm_notes = _normalize_model_candidate(dict(response['parsed']))
+        self.last_normalization_notes = norm_notes
+        if self.client.call_logs:
+            self.client.call_logs[-1]['normalization_notes'] = list(norm_notes)
+            self.client.call_logs[-1]['retry'] = retry_no
+        candidate = normalized
         candidate['mode'] = self.mode
         candidate['model_version'] = response['meta']['model']
         candidate['prompt_version'] = response['meta']['prompt_version']
@@ -1087,112 +1213,46 @@ def _invalid_candidate_response(
     }
 
 
-def interpret_question(
+def _call_backend_parse(
+    backend: IntentBackend,
     question: str,
     context: dict,
     *,
-    parent_plan: dict | None = None,
-    parent_plan_id: str | None = None,
-    backend: IntentBackend | None = None,
+    parent_plan: dict | None,
+    parent_plan_id: str | None,
+    pending_clarification: dict | None = None,
+    validation_feedback: str | None = None,
+    retry_no: int = 0,
 ) -> dict:
-    """Unified A1a validation entrypoint across all intent backends."""
-    active_backend: IntentBackend = backend or RuleIntentBackend()
-    mode = getattr(active_backend, 'mode', 'custom')
-    parent_copy = deepcopy(parent_plan) if parent_plan is not None else None
-
-    # 1. Authorize and validate parent_plan before calling any backend
-    if parent_copy is not None:
-        parent_auth_err = _authorize_parent_plan(parent_copy, context)
-        if parent_auth_err is not None:
-            return {
-                'status': 'rejected',
-                'mode': mode,
-                'summary_zh': parent_auth_err['reason'],
-                'explanation': {},
-                'plan': None,
-                'parent_plan_id': parent_plan_id,
-                'changes': None,
-                'diff': [],
-                'same_universe': None,
-                'clarification': None,
-                'missing': None,
-                'rejection': parent_auth_err,
-                'requires_confirmation': False,
-                'confirmed': False,
-                'validation': {'ok': False, 'status': 'rejected'},
-            }
-
-    # 2. Enforce out-of-bounds guard regardless of backend
-    oob = _detect_out_of_bounds(_normalize_text(question))
-    if oob is not None:
-        return {
-            'status': 'rejected',
-            'mode': mode,
-            'summary_zh': oob['reason'],
-            'explanation': {},
-            'plan': None,
-            'parent_plan_id': parent_plan_id,
-            'changes': None,
-            'diff': [],
-            'same_universe': None,
-            'clarification': None,
-            'missing': None,
-            'rejection': oob,
-            'requires_confirmation': False,
-            'confirmed': False,
-            'validation': {'ok': False, 'status': 'rejected'},
-        }
-
-    # 3. Call backend without silent fallback on failure
+    """Invoke backend.parse while safely handling backends with narrower signatures."""
+    kwargs: dict[str, Any] = {
+        'parent_plan': parent_plan,
+        'parent_plan_id': parent_plan_id,
+    }
     try:
-        raw_res = active_backend.parse(
-            question,
-            context,
-            parent_plan=deepcopy(parent_copy) if parent_copy is not None else None,
-            parent_plan_id=parent_plan_id,
-        )
-    except LLMServiceError as exc:
-        return {
-            'status': 'backend_error',
-            'mode': mode,
-            'summary_zh': str(exc),
-            'explanation': {},
-            'plan': None,
-            'parent_plan_id': parent_plan_id,
-            'changes': None,
-            'diff': [],
-            'same_universe': None,
-            'clarification': None,
-            'missing': None,
-            'rejection': None,
-            'error': {'code': exc.code, 'message': str(exc)},
-            'fallback_options': ['retry', 'manual_edit', 'rule_prefill'],
-            'requires_confirmation': False,
-            'confirmed': False,
-            'validation': {'ok': False, 'status': 'backend_error'},
-        }
-    except Exception as exc:
-        return {
-            'status': 'backend_error',
-            'mode': mode,
-            'summary_zh': f'意图解析后端异常: {exc}',
-            'explanation': {},
-            'plan': None,
-            'parent_plan_id': parent_plan_id,
-            'changes': None,
-            'diff': [],
-            'same_universe': None,
-            'clarification': None,
-            'missing': None,
-            'rejection': None,
-            'error': {'code': 'backend_exception', 'message': str(exc)},
-            'fallback_options': ['retry', 'manual_edit', 'rule_prefill'],
-            'requires_confirmation': False,
-            'confirmed': False,
-            'validation': {'ok': False, 'status': 'backend_error'},
-        }
+        sig = inspect.signature(backend.parse)
+        params = sig.parameters
+        has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+        if pending_clarification is not None and (has_var_kw or 'pending_clarification' in params):
+            kwargs['pending_clarification'] = pending_clarification
+        if validation_feedback is not None and (has_var_kw or 'validation_feedback' in params):
+            kwargs['validation_feedback'] = validation_feedback
+        if retry_no and (has_var_kw or 'retry_no' in params):
+            kwargs['retry_no'] = retry_no
+    except (TypeError, ValueError):
+        pass
+    return backend.parse(question, context, **kwargs)
 
-    # 4. Validate candidate payload structure, types & whitelists (ignore self-reported validity)
+
+def _finalize_candidate_output(
+    raw_res: Any,
+    *,
+    context: dict,
+    mode: str,
+    parent_copy: dict | None,
+    parent_plan_id: str | None,
+) -> dict:
+    """Apply strict A1a schema/whitelist checks and follow-up merge to a backend candidate."""
     if not isinstance(raw_res, dict) or not all(isinstance(k, str) for k in raw_res.keys()):
         return _invalid_candidate_response(
             '后端返回结构必须为字符串键 JSON 对象', mode=mode, parent_plan_id=parent_plan_id
@@ -1257,7 +1317,6 @@ def interpret_question(
                 raw_response=raw_response,
             )
 
-    # 5. Stop immediately for clarify / missing_data / rejected
     if status in ('clarify', 'missing_data', 'rejected'):
         clarification = raw_res.get('clarification') if status == 'clarify' else None
         missing = raw_res.get('missing') if status == 'missing_data' else None
@@ -1296,7 +1355,6 @@ def interpret_question(
             'raw_response': raw_response,
         }
 
-    # 6. Executable candidate: server recomputes follow-up merge/diffs and uniformly runs validate_plan
     defaults_used = list(raw_defaults) if raw_defaults is not None else []
     if parent_copy is not None:
         raw_changes = raw_res.get('changes')
@@ -1329,7 +1387,6 @@ def interpret_question(
                 }
             changes = _changes_from_diffs(diffs)
         elif isinstance(raw_res.get('plan'), dict):
-            # Recompute schema check & diff against parent_copy
             pre_val = validate_plan(raw_res['plan'], context)
             if not pre_val['ok']:
                 return _invalid_candidate_response(
@@ -1381,6 +1438,20 @@ def interpret_question(
                 prompt_version=prompt_version,
                 raw_response=raw_response,
             )
+        # P2-4: uniformly fill missing industry when the context/year has a unique industry label
+        if not candidate_plan.get('industry'):
+            yr_val = candidate_plan.get('year')
+            inds = _get_industries_for_year(context, yr_val) if type(yr_val) is int else []
+            if not inds:
+                all_inds: set[str] = set()
+                for vals in (context.get('industries_by_year') or {}).values():
+                    all_inds.update(str(v).strip() for v in (vals or []) if str(v).strip())
+                if len(all_inds) == 1:
+                    inds = list(all_inds)
+            if len(inds) == 1:
+                candidate_plan = deepcopy(candidate_plan)
+                candidate_plan['industry'] = inds[0]
+                defaults_used.append(f'默认选择行业/样本标签“{inds[0]}”')
         changes = None
         diffs = []
         same_universe = None
@@ -1421,6 +1492,151 @@ def interpret_question(
         'prompt_version': prompt_version,
         'raw_response': raw_response,
     }
+
+
+def interpret_question(
+    question: str,
+    context: dict,
+    *,
+    parent_plan: dict | None = None,
+    parent_plan_id: str | None = None,
+    backend: IntentBackend | None = None,
+    pending_clarification: dict | None = None,
+) -> dict:
+    """Unified A1a validation entrypoint across all intent backends."""
+    active_backend: IntentBackend = backend or RuleIntentBackend()
+    mode = getattr(active_backend, 'mode', 'custom')
+    parent_copy = deepcopy(parent_plan) if parent_plan is not None else None
+
+    # 1. Authorize and validate parent_plan before calling any backend
+    if parent_copy is not None:
+        parent_auth_err = _authorize_parent_plan(parent_copy, context)
+        if parent_auth_err is not None:
+            return {
+                'status': 'rejected',
+                'mode': mode,
+                'summary_zh': parent_auth_err['reason'],
+                'explanation': {},
+                'plan': None,
+                'parent_plan_id': parent_plan_id,
+                'changes': None,
+                'diff': [],
+                'same_universe': None,
+                'clarification': None,
+                'missing': None,
+                'rejection': parent_auth_err,
+                'requires_confirmation': False,
+                'confirmed': False,
+                'validation': {'ok': False, 'status': 'rejected'},
+            }
+
+    # 2. Enforce out-of-bounds guard regardless of backend
+    oob = _detect_out_of_bounds(_normalize_text(question))
+    if oob is not None:
+        return {
+            'status': 'rejected',
+            'mode': mode,
+            'summary_zh': oob['reason'],
+            'explanation': {},
+            'plan': None,
+            'parent_plan_id': parent_plan_id,
+            'changes': None,
+            'diff': [],
+            'same_universe': None,
+            'clarification': None,
+            'missing': None,
+            'rejection': oob,
+            'requires_confirmation': False,
+            'confirmed': False,
+            'validation': {'ok': False, 'status': 'rejected'},
+        }
+
+    # 3. Call backend without silent fallback on failure
+    try:
+        raw_res = _call_backend_parse(
+            active_backend,
+            question,
+            context,
+            parent_plan=deepcopy(parent_copy) if parent_copy is not None else None,
+            parent_plan_id=parent_plan_id,
+            pending_clarification=pending_clarification,
+        )
+    except LLMServiceError as exc:
+        return {
+            'status': 'backend_error',
+            'mode': mode,
+            'summary_zh': str(exc),
+            'explanation': {},
+            'plan': None,
+            'parent_plan_id': parent_plan_id,
+            'changes': None,
+            'diff': [],
+            'same_universe': None,
+            'clarification': None,
+            'missing': None,
+            'rejection': None,
+            'error': {'code': exc.code, 'message': str(exc)},
+            'fallback_options': ['retry', 'manual_edit', 'rule_prefill'],
+            'requires_confirmation': False,
+            'confirmed': False,
+            'validation': {'ok': False, 'status': 'backend_error'},
+        }
+    except Exception as exc:
+        return {
+            'status': 'backend_error',
+            'mode': mode,
+            'summary_zh': f'意图解析后端异常: {exc}',
+            'explanation': {},
+            'plan': None,
+            'parent_plan_id': parent_plan_id,
+            'changes': None,
+            'diff': [],
+            'same_universe': None,
+            'clarification': None,
+            'missing': None,
+            'rejection': None,
+            'error': {'code': 'backend_exception', 'message': str(exc)},
+            'fallback_options': ['retry', 'manual_edit', 'rule_prefill'],
+            'requires_confirmation': False,
+            'confirmed': False,
+            'validation': {'ok': False, 'status': 'backend_error'},
+        }
+
+    result = _finalize_candidate_output(
+        raw_res,
+        context=context,
+        mode=mode,
+        parent_copy=parent_copy,
+        parent_plan_id=parent_plan_id,
+    )
+
+    # P1-1: Auto-retry once with validation feedback when ModelIntentBackend emits an invalid format
+    if result.get('status') == 'invalid_plan' and getattr(active_backend, 'supports_validation_retry', False):
+        feedback_msg = result.get('error') or result.get('summary_zh') or '输出格式或字段不符合要求'
+        try:
+            retry_raw = _call_backend_parse(
+                active_backend,
+                question,
+                context,
+                parent_plan=deepcopy(parent_copy) if parent_copy is not None else None,
+                parent_plan_id=parent_plan_id,
+                pending_clarification=pending_clarification,
+                validation_feedback=feedback_msg,
+                retry_no=1,
+            )
+            retried = _finalize_candidate_output(
+                retry_raw,
+                context=context,
+                mode=mode,
+                parent_copy=parent_copy,
+                parent_plan_id=parent_plan_id,
+            )
+            retried['retry'] = 1
+            return retried
+        except Exception:
+            pass
+
+    return result
 
 
 def score_intent_case(case: dict, result: dict) -> tuple[bool, list[str], dict[str, dict[str, Any]]]:

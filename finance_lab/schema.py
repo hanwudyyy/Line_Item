@@ -56,13 +56,17 @@ def parse_decimal_amount(raw: str, field: str, row_num: int) -> Decimal | None:
     if not text:
         return None
     if '%' in text or ',' in text or text.upper() in {'NA', 'N/A', 'NULL', 'NONE', 'NAN', 'INF', '-INF'}:
-        raise ValueError(f'第 {row_num} 行字段 {field} 格式非法: {text!r}')
+        raise ValueError(
+            f'第 {row_num} 行 {field} 列的值“{text}”格式非法（不是数字）；请去掉千分位逗号、百分号或 NA，缺失请留空'
+        )
     try:
         value = Decimal(text)
-    except InvalidOperation as exc:
-        raise ValueError(f'第 {row_num} 行字段 {field} 无法解析为数值: {text!r}') from exc
+    except InvalidOperation:
+        raise ValueError(
+            f'第 {row_num} 行 {field} 列的值“{text}”格式非法（不是数字）；请去掉千分位逗号、百分号或 NA，缺失请留空'
+        ) from None
     if not value.is_finite():
-        raise ValueError(f'第 {row_num} 行存在非有限值')
+        raise ValueError(f'第 {row_num} 行 {field} 列存在非有限值')
     return value
 
 

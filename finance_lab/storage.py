@@ -4,12 +4,46 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import threading
+import time
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from pathlib import Path
+from typing import Callable, TypeVar
 
 import duckdb
+
+_T = TypeVar('_T')
+_LOCKS_GUARD = threading.Lock()
+_DB_LOCKS: dict[str, threading.RLock] = {}
+
+
+def _get_db_lock(db_path: Path | str) -> threading.RLock:
+    key = str(Path(db_path).resolve())
+    with _LOCKS_GUARD:
+        lock = _DB_LOCKS.get(key)
+        if lock is None:
+            lock = threading.RLock()
+            _DB_LOCKS[key] = lock
+        return lock
+
+
+def _run_write_with_lock(db_path: Path | str, fn: Callable[[], _T], *, retries: int = 3) -> _T:
+    """Serialize DuckDB write transactions per database path and retry transient lock/tx conflicts."""
+    lock = _get_db_lock(db_path)
+    last_exc: Exception | None = None
+    for attempt in range(retries):
+        try:
+            with lock:
+                return fn()
+        except (duckdb.TransactionException, duckdb.IOException) as exc:
+            last_exc = exc
+            if attempt >= retries - 1:
+                raise
+            time.sleep(0.05 * (attempt + 1))
+    assert last_exc is not None
+    raise last_exc
 
 from .core import ROOT
 from .dictionary import DICT_VERSION, export_for_db
@@ -446,50 +480,58 @@ def has_current_schema(db_path: Path | str = DEFAULT_DB) -> bool:
 def init_db(db_path: Path | str = DEFAULT_DB) -> Path:
     """Create persistent tables and derived metrics view if they do not exist."""
     path = Path(db_path)
-    with _connect(path) as con:
-        for ddl in _DDL_STATEMENTS:
-            con.execute(ddl)
-        con.execute(_METRICS_VIEW_SQL)
-    return path
+
+    def _op() -> Path:
+        with _connect(path) as con:
+            for ddl in _DDL_STATEMENTS:
+                con.execute(ddl)
+            con.execute(_METRICS_VIEW_SQL)
+        return path
+
+    return _run_write_with_lock(path, _op)
 
 
 def sync_indicator_dictionary(db_path: Path | str = DEFAULT_DB) -> int:
     """Idempotently sync the Python indicator dictionary into DuckDB."""
-    init_db(db_path)
     rows = export_for_db()
-    with _connect(db_path) as con:
-        con.execute('BEGIN TRANSACTION')
-        try:
-            for row in rows:
-                con.execute(
-                    'DELETE FROM indicator_dictionary WHERE metric_id = ? AND version = ?',
-                    [row['metric_id'], row['version']],
-                )
-                con.execute(
-                    '''INSERT INTO indicator_dictionary(
-                        metric_id, version, zh_name, aliases_json, formula,
-                        depends_on_json, unit, window_years, scope_rule,
-                        anomaly_rule, test_cases_json
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
-                    [
-                        row['metric_id'],
-                        row['version'],
-                        row['zh_name'],
-                        row['aliases_json'],
-                        row['formula'],
-                        row['depends_on_json'],
-                        row['unit'],
-                        row['window_years'],
-                        row['scope_rule'],
-                        row['anomaly_rule'],
-                        row['test_cases_json'],
-                    ],
-                )
-            con.execute('COMMIT')
-        except Exception:
-            con.execute('ROLLBACK')
-            raise
-    return len(rows)
+
+    def _op() -> int:
+        init_db(db_path)
+        with _connect(db_path) as con:
+            con.execute('BEGIN TRANSACTION')
+            try:
+                for row in rows:
+                    con.execute(
+                        'DELETE FROM indicator_dictionary WHERE metric_id = ? AND version = ?',
+                        [row['metric_id'], row['version']],
+                    )
+                    con.execute(
+                        '''INSERT INTO indicator_dictionary(
+                            metric_id, version, zh_name, aliases_json, formula,
+                            depends_on_json, unit, window_years, scope_rule,
+                            anomaly_rule, test_cases_json
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                        [
+                            row['metric_id'],
+                            row['version'],
+                            row['zh_name'],
+                            row['aliases_json'],
+                            row['formula'],
+                            row['depends_on_json'],
+                            row['unit'],
+                            row['window_years'],
+                            row['scope_rule'],
+                            row['anomaly_rule'],
+                            row['test_cases_json'],
+                        ],
+                    )
+                con.execute('COMMIT')
+            except Exception:
+                con.execute('ROLLBACK')
+                raise
+        return len(rows)
+
+    return _run_write_with_lock(db_path, _op)
 
 
 def _index_reports(metadata: dict) -> dict[tuple[str, int], dict]:
@@ -547,276 +589,278 @@ def import_snapshot(
     as_of_date = _parse_as_of(validated_meta['as_of'])
     now_ts = datetime.now(timezone.utc).replace(tzinfo=None)
 
-    init_db(db_path)
+    def _do_import() -> dict:
+        init_db(db_path)
+        with _connect(db_path) as con:
+            existing = con.execute(
+                'SELECT status, row_count FROM snapshots WHERE snapshot_id = ?',
+                [snapshot_id],
+            ).fetchone()
+            if existing is not None and existing[0] == 'ready':
+                return {
+                    'snapshot_id': snapshot_id,
+                    'reused': True,
+                    'row_count': int(existing[1]),
+                    'dataset_sha256': dataset_sha256,
+                    'metadata_sha256': metadata_sha256,
+                    'stats': stats,
+                }
 
-    with _connect(db_path) as con:
-        existing = con.execute(
-            'SELECT status, row_count FROM snapshots WHERE snapshot_id = ?',
-            [snapshot_id],
-        ).fetchone()
-        if existing is not None and existing[0] == 'ready':
-            return {
-                'snapshot_id': snapshot_id,
-                'reused': True,
-                'row_count': int(existing[1]),
-                'dataset_sha256': dataset_sha256,
-                'metadata_sha256': metadata_sha256,
-                'stats': stats,
-            }
+            report_index = _index_reports(validated_meta)
+            standard = str(validated_meta.get('industry_standard', validated_meta['industry_version']))
+            unit_multiplier = Decimal(stats['unit_multiplier'])
+            base_source_id = _short_hash(f'dataset|{dataset_sha256}|{metadata_sha256}')
 
-        report_index = _index_reports(validated_meta)
-        standard = str(validated_meta.get('industry_standard', validated_meta['industry_version']))
-        unit_multiplier = Decimal(stats['unit_multiplier'])
-        base_source_id = _short_hash(f'dataset|{dataset_sha256}|{metadata_sha256}')
-
-        con.execute('BEGIN TRANSACTION')
-        try:
-            # 1. Sources (never pre-mark verified before value-bound checks)
-            if not con.execute('SELECT 1 FROM sources WHERE source_id = ?', [base_source_id]).fetchone():
-                con.execute(
-                    '''INSERT INTO sources(
-                        source_id, source_type, location, content_sha256,
-                        notice_date, fetched_at, license_scope, verified, metadata_json
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)''',
-                    [
-                        base_source_id,
-                        validated_meta['kind'],
-                        validated_meta['source'],
-                        dataset_sha256,
-                        None,
-                        now_ts,
-                        validated_meta.get('license_scope', 'local'),
-                        False,
-                        _canonical_json(validated_meta),
-                    ],
-                )
-
-            report_source_ids: dict[tuple[str, int], str] = {}
-            for (rep_code, rep_year), report in report_index.items():
-                src_id = _short_hash('report|' + _canonical_json(report))
-                report_source_ids[(rep_code, rep_year)] = src_id
-                if not con.execute('SELECT 1 FROM sources WHERE source_id = ?', [src_id]).fetchone():
+            con.execute('BEGIN TRANSACTION')
+            try:
+                # 1. Sources (never pre-mark verified before value-bound checks)
+                if not con.execute('SELECT 1 FROM sources WHERE source_id = ?', [base_source_id]).fetchone():
                     con.execute(
                         '''INSERT INTO sources(
                             source_id, source_type, location, content_sha256,
                             notice_date, fetched_at, license_scope, verified, metadata_json
                         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)''',
                         [
-                            src_id,
+                            base_source_id,
                             validated_meta['kind'],
-                            report.get('url'),
+                            validated_meta['source'],
                             dataset_sha256,
                             None,
                             now_ts,
-                            validated_meta.get('license_scope', 'public'),
+                            validated_meta.get('license_scope', 'local'),
                             False,
-                            _canonical_json(report),
+                            _canonical_json(validated_meta),
                         ],
                     )
 
-            # 2. Companies & industry history
-            seen_companies: set[str] = set()
-            for row in rows:
-                company_id = row['company_id']
-                if company_id not in seen_companies:
-                    seen_companies.add(company_id)
-                    if not con.execute('SELECT 1 FROM companies WHERE company_id = ?', [company_id]).fetchone():
+                report_source_ids: dict[tuple[str, int], str] = {}
+                for (rep_code, rep_year), report in report_index.items():
+                    src_id = _short_hash('report|' + _canonical_json(report))
+                    report_source_ids[(rep_code, rep_year)] = src_id
+                    if not con.execute('SELECT 1 FROM sources WHERE source_id = ?', [src_id]).fetchone():
                         con.execute(
-                            'INSERT INTO companies(company_id, market, code, name) VALUES (?, ?, ?, ?)',
-                            [company_id, row['market'], row['code'], row['name']],
+                            '''INSERT INTO sources(
+                                source_id, source_type, location, content_sha256,
+                                notice_date, fetched_at, license_scope, verified, metadata_json
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                            [
+                                src_id,
+                                validated_meta['kind'],
+                                report.get('url'),
+                                dataset_sha256,
+                                None,
+                                now_ts,
+                                validated_meta.get('license_scope', 'public'),
+                                False,
+                                _canonical_json(report),
+                            ],
                         )
 
-                valid_from = date(row['year'], 1, 1)
-                valid_to = date(row['year'], 12, 31)
-                overlaps = con.execute(
-                    '''SELECT valid_from, valid_to, industry_name, version
-                       FROM industry_history
-                       WHERE company_id = ? AND standard = ?
-                         AND valid_from <= ?
-                         AND (valid_to IS NULL OR valid_to >= ?)''',
-                    [company_id, standard, valid_to, valid_from],
-                ).fetchall()
-                exact_match = False
-                for ov_from, ov_to, ov_name, ov_ver in overlaps:
-                    if (
-                        ov_from == valid_from
-                        and ov_to == valid_to
-                        and ov_name == row['industry']
-                        and ov_ver == validated_meta['industry_version']
-                    ):
-                        exact_match = True
-                    else:
-                        raise ValueError(
-                            f'行业有效区间重叠冲突: {company_id} {valid_from}..{valid_to} '
-                            f'({row["industry"]} vs {ov_name})'
+                # 2. Companies & industry history
+                seen_companies: set[str] = set()
+                for row in rows:
+                    company_id = row['company_id']
+                    if company_id not in seen_companies:
+                        seen_companies.add(company_id)
+                        if not con.execute('SELECT 1 FROM companies WHERE company_id = ?', [company_id]).fetchone():
+                            con.execute(
+                                'INSERT INTO companies(company_id, market, code, name) VALUES (?, ?, ?, ?)',
+                                [company_id, row['market'], row['code'], row['name']],
+                            )
+
+                    valid_from = date(row['year'], 1, 1)
+                    valid_to = date(row['year'], 12, 31)
+                    overlaps = con.execute(
+                        '''SELECT valid_from, valid_to, industry_name, version
+                           FROM industry_history
+                           WHERE company_id = ? AND standard = ?
+                             AND valid_from <= ?
+                             AND (valid_to IS NULL OR valid_to >= ?)''',
+                        [company_id, standard, valid_to, valid_from],
+                    ).fetchall()
+                    exact_match = False
+                    for ov_from, ov_to, ov_name, ov_ver in overlaps:
+                        if (
+                            ov_from == valid_from
+                            and ov_to == valid_to
+                            and ov_name == row['industry']
+                            and ov_ver == validated_meta['industry_version']
+                        ):
+                            exact_match = True
+                        else:
+                            raise ValueError(
+                                f'行业有效区间重叠冲突: {company_id} {valid_from}..{valid_to} '
+                                f'({row["industry"]} vs {ov_name})'
+                            )
+                    if not exact_match:
+                        con.execute(
+                            '''INSERT INTO industry_history(
+                                company_id, standard, valid_from, valid_to,
+                                industry_code, industry_name, version, basis
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)''',
+                            [
+                                company_id,
+                                standard,
+                                valid_from,
+                                valid_to,
+                                None,
+                                row['industry'],
+                                validated_meta['industry_version'],
+                                validated_meta['source'],
+                            ],
                         )
-                if not exact_match:
-                    con.execute(
-                        '''INSERT INTO industry_history(
-                            company_id, standard, valid_from, valid_to,
-                            industry_code, industry_name, version, basis
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)''',
-                        [
-                            company_id,
-                            standard,
-                            valid_from,
-                            valid_to,
-                            None,
-                            row['industry'],
-                            validated_meta['industry_version'],
-                            validated_meta['source'],
-                        ],
-                    )
 
-            # 3. Staging snapshot record
-            con.execute(
-                '''INSERT INTO snapshots(
-                    snapshot_id, sample_key, dataset_sha256, metadata_sha256, as_of,
-                    rule_version, status, prev_snapshot_id, unit, scope,
-                    industry_standard, industry_version, source_summary,
-                    owner_session, row_count, stats_json, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
-                [
-                    snapshot_id,
-                    sample_key,
-                    dataset_sha256,
-                    metadata_sha256,
-                    as_of_date,
-                    RULE_VERSION,
-                    'staging',
-                    prev_snapshot_id,
-                    validated_meta['unit'],
-                    validated_meta['scope'],
-                    standard,
-                    validated_meta['industry_version'],
-                    validated_meta['source'],
-                    owner_session,
-                    len(rows),
-                    _canonical_json(stats),
-                    now_ts,
-                ],
-            )
-
-            # 4. Financials (with frozen display_name and industry) & field_sources
-            columns_map = validated_meta['columns']
-            for row in rows:
-                company_id = row['company_id']
-                yr = row['year']
-                yuan = row['yuan_amounts']
+                # 3. Staging snapshot record
                 con.execute(
-                    '''INSERT INTO financials(
-                        snapshot_id, company_id, year, report_date,
-                        display_name, industry_name, industry_standard, industry_version,
-                        scope, currency, ar, revenue, assets, profit
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                    '''INSERT INTO snapshots(
+                        snapshot_id, sample_key, dataset_sha256, metadata_sha256, as_of,
+                        rule_version, status, prev_snapshot_id, unit, scope,
+                        industry_standard, industry_version, source_summary,
+                        owner_session, row_count, stats_json, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
                     [
                         snapshot_id,
-                        company_id,
-                        yr,
-                        date(yr, 12, 31),
-                        row['name'],
-                        row['industry'],
+                        sample_key,
+                        dataset_sha256,
+                        metadata_sha256,
+                        as_of_date,
+                        RULE_VERSION,
+                        'staging',
+                        prev_snapshot_id,
+                        validated_meta['unit'],
+                        validated_meta['scope'],
                         standard,
                         validated_meta['industry_version'],
-                        validated_meta['scope'],
-                        'CNY',
-                        str(yuan['ar']) if yuan['ar'] is not None else None,
-                        str(yuan['revenue']) if yuan['revenue'] is not None else None,
-                        str(yuan['assets']) if yuan['assets'] is not None else None,
-                        str(yuan['profit']) if yuan['profit'] is not None else None,
+                        validated_meta['source'],
+                        owner_session,
+                        len(rows),
+                        _canonical_json(stats),
+                        now_ts,
                     ],
                 )
 
-                report = report_index.get((row['code'], yr))
-                src_id = report_source_ids.get((row['code'], yr), base_source_id)
-                for field in STANDARD_FIELDS:
-                    if report is not None:
-                        pages = report.get('balance_pages') if field in ('ar', 'assets') else report.get('income_pages')
-                        comparative_col = yr < int(report['annual_report'])
-                        col_kind = '比较列' if comparative_col else '当期列'
-                        version_basis = f"{report['annual_report']}年报{col_kind}"
-                    else:
-                        pages = None
-                        comparative_col = False
-                        version_basis = validated_meta['source']
-
-                    # Default is always 'declared'; 'verified' requires explicit value-bound check.
+                # 4. Financials (with frozen display_name and industry) & field_sources
+                columns_map = validated_meta['columns']
+                for row in rows:
+                    company_id = row['company_id']
+                    yr = row['year']
+                    yuan = row['yuan_amounts']
                     con.execute(
-                        '''INSERT INTO field_sources(
-                            snapshot_id, company_id, year, field, source_id,
-                            raw_item, raw_value, raw_unit, unit_multiplier,
-                            pages, comparative_col, version_basis, verify_status
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                        '''INSERT INTO financials(
+                            snapshot_id, company_id, year, report_date,
+                            display_name, industry_name, industry_standard, industry_version,
+                            scope, currency, ar, revenue, assets, profit
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
                         [
                             snapshot_id,
                             company_id,
                             yr,
-                            field,
-                            src_id,
-                            columns_map.get(field),
-                            row['raw_amounts'][field],
-                            validated_meta['unit'],
-                            str(unit_multiplier),
-                            pages,
-                            comparative_col,
-                            version_basis,
-                            'declared',
+                            date(yr, 12, 31),
+                            row['name'],
+                            row['industry'],
+                            standard,
+                            validated_meta['industry_version'],
+                            validated_meta['scope'],
+                            'CNY',
+                            str(yuan['ar']) if yuan['ar'] is not None else None,
+                            str(yuan['revenue']) if yuan['revenue'] is not None else None,
+                            str(yuan['assets']) if yuan['assets'] is not None else None,
+                            str(yuan['profit']) if yuan['profit'] is not None else None,
                         ],
                     )
 
-            if _fail_after_staging:
-                raise RuntimeError('模拟暂存后故障')
+                    report = report_index.get((row['code'], yr))
+                    src_id = report_source_ids.get((row['code'], yr), base_source_id)
+                    for field in STANDARD_FIELDS:
+                        if report is not None:
+                            pages = report.get('balance_pages') if field in ('ar', 'assets') else report.get('income_pages')
+                            comparative_col = yr < int(report['annual_report'])
+                            col_kind = '比较列' if comparative_col else '当期列'
+                            version_basis = f"{report['annual_report']}年报{col_kind}"
+                        else:
+                            pages = None
+                            comparative_col = False
+                            version_basis = validated_meta['source']
 
-            # 5. Staging integrity checks before publishing
-            fin_count = con.execute(
-                'SELECT count(*) FROM financials WHERE snapshot_id = ?',
-                [snapshot_id],
-            ).fetchone()[0]
-            if fin_count != len(rows):
-                raise ValueError('暂存区财务行数校验失败')
+                        # Default is always 'declared'; 'verified' requires explicit value-bound check.
+                        con.execute(
+                            '''INSERT INTO field_sources(
+                                snapshot_id, company_id, year, field, source_id,
+                                raw_item, raw_value, raw_unit, unit_multiplier,
+                                pages, comparative_col, version_basis, verify_status
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                            [
+                                snapshot_id,
+                                company_id,
+                                yr,
+                                field,
+                                src_id,
+                                columns_map.get(field),
+                                row['raw_amounts'][field],
+                                validated_meta['unit'],
+                                str(unit_multiplier),
+                                pages,
+                                comparative_col,
+                                version_basis,
+                                'declared',
+                            ],
+                        )
 
-            orphan_companies = con.execute(
-                '''SELECT count(*) FROM financials f
-                   LEFT JOIN companies c ON c.company_id = f.company_id
-                   WHERE f.snapshot_id = ? AND c.company_id IS NULL''',
-                [snapshot_id],
-            ).fetchone()[0]
-            if orphan_companies:
-                raise ValueError('暂存区存在未登记公司引用')
+                if _fail_after_staging:
+                    raise RuntimeError('模拟暂存后故障')
 
-            fs_count = con.execute(
-                'SELECT count(*) FROM field_sources WHERE snapshot_id = ?',
-                [snapshot_id],
-            ).fetchone()[0]
-            if fs_count != len(rows) * len(STANDARD_FIELDS):
-                raise ValueError('暂存区溯源字段数量校验失败')
+                # 5. Staging integrity checks before publishing
+                fin_count = con.execute(
+                    'SELECT count(*) FROM financials WHERE snapshot_id = ?',
+                    [snapshot_id],
+                ).fetchone()[0]
+                if fin_count != len(rows):
+                    raise ValueError('暂存区财务行数校验失败')
 
-            orphan_sources = con.execute(
-                '''SELECT count(*) FROM field_sources fs
-                   LEFT JOIN sources s ON s.source_id = fs.source_id
-                   WHERE fs.snapshot_id = ? AND s.source_id IS NULL''',
-                [snapshot_id],
-            ).fetchone()[0]
-            if orphan_sources:
-                raise ValueError('暂存区存在未登记来源引用')
+                orphan_companies = con.execute(
+                    '''SELECT count(*) FROM financials f
+                       LEFT JOIN companies c ON c.company_id = f.company_id
+                       WHERE f.snapshot_id = ? AND c.company_id IS NULL''',
+                    [snapshot_id],
+                ).fetchone()[0]
+                if orphan_companies:
+                    raise ValueError('暂存区存在未登记公司引用')
 
-            con.execute(
-                "UPDATE snapshots SET status = 'ready' WHERE snapshot_id = ?",
-                [snapshot_id],
-            )
-            con.execute('COMMIT')
-        except Exception:
-            con.execute('ROLLBACK')
-            raise
+                fs_count = con.execute(
+                    'SELECT count(*) FROM field_sources WHERE snapshot_id = ?',
+                    [snapshot_id],
+                ).fetchone()[0]
+                if fs_count != len(rows) * len(STANDARD_FIELDS):
+                    raise ValueError('暂存区溯源字段数量校验失败')
 
-    return {
-        'snapshot_id': snapshot_id,
-        'reused': False,
-        'row_count': len(rows),
-        'dataset_sha256': dataset_sha256,
-        'metadata_sha256': metadata_sha256,
-        'stats': stats,
-    }
+                orphan_sources = con.execute(
+                    '''SELECT count(*) FROM field_sources fs
+                       LEFT JOIN sources s ON s.source_id = fs.source_id
+                       WHERE fs.snapshot_id = ? AND s.source_id IS NULL''',
+                    [snapshot_id],
+                ).fetchone()[0]
+                if orphan_sources:
+                    raise ValueError('暂存区存在未登记来源引用')
+
+                con.execute(
+                    "UPDATE snapshots SET status = 'ready' WHERE snapshot_id = ?",
+                    [snapshot_id],
+                )
+                con.execute('COMMIT')
+            except Exception:
+                con.execute('ROLLBACK')
+                raise
+
+        return {
+            'snapshot_id': snapshot_id,
+            'reused': False,
+            'row_count': len(rows),
+            'dataset_sha256': dataset_sha256,
+            'metadata_sha256': metadata_sha256,
+            'stats': stats,
+        }
+
+    return _run_write_with_lock(db_path, _do_import)
 
 
 def _aggregate_field_verifications(
@@ -1076,7 +1120,7 @@ def panel_from_snapshot(
     with _connect(db_path, read_only=True) as con:
         _authorize_snapshot(con, snapshot_id, session_id=session_id)
         selected = con.execute(
-            '''SELECT c.code, t.display_name,
+            '''SELECT c.code, t.display_name, t.industry_name,
                       b.ar, b.revenue, b.assets,
                       t.ar, t.revenue, t.assets, t.profit,
                       u.assets, u.profit
@@ -1086,16 +1130,19 @@ def panel_from_snapshot(
                  ON b.snapshot_id = t.snapshot_id AND b.company_id = t.company_id AND b.year = t.year - 1
                LEFT JOIN financials u
                  ON u.snapshot_id = t.snapshot_id AND u.company_id = t.company_id AND u.year = t.year + 1
-               WHERE t.snapshot_id = ? AND t.year = ? AND t.industry_name = ?
+               WHERE t.snapshot_id = ? AND t.year = ?
                ORDER BY c.code''',
-            [snapshot_id, int(year), industry],
+            [snapshot_id, int(year)],
         ).fetchall()
 
-    if not selected:
+    if not any(row[2] == industry for row in selected):
         raise ValueError('基准年或行业无数据')
 
     valid, excluded = [], {}
-    for code, name, *amounts in selected:
+    for code, name, sector, *amounts in selected:
+        if sector != industry:
+            excluded[code] = f'基准年行业为 {sector}，与所选 {industry} 不符'
+            continue
         if None in amounts:
             excluded[code] = '缺相邻年份或必要字段'
             continue

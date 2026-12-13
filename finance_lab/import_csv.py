@@ -8,7 +8,7 @@ from collections import defaultdict
 from decimal import Decimal
 from pathlib import Path
 
-from .core import FIELDS, run, verify
+from .core import EXPECTED_HEADER, FIELDS, decode_csv_bytes, run, verify
 from .schema import (
     STANDARD_FIELDS,
     UNIT_MULTIPLIERS,
@@ -44,14 +44,11 @@ def parse_and_validate_csv(blob: bytes, metadata: dict) -> dict:
     unit = validated_meta['unit']
     multiplier = UNIT_MULTIPLIERS[unit]
 
-    try:
-        text = blob.decode('utf-8-sig')
-    except UnicodeDecodeError as exc:
-        raise ValueError('CSV 必须使用 UTF-8 编码') from exc
+    text = decode_csv_bytes(blob)
 
     reader = csv.DictReader(io.StringIO(text))
     if reader.fieldnames != FIELDS:
-        raise ValueError('列名或顺序不符合模板')
+        raise ValueError(f'列名或顺序不符合模板，正确列名应为：{EXPECTED_HEADER}')
 
     rows = []
     seen_keys: set[tuple[str, int]] = set()
@@ -113,11 +110,20 @@ def parse_and_validate_csv(blob: bytes, metadata: dict) -> dict:
     if not rows:
         raise ValueError('空样本')
 
+    by_code_industries: dict[str, dict] = {}
+    for row in rows:
+        ent = by_code_industries.setdefault(row['code'], {'code': row['code'], 'name': row['name'], 'by_year': {}})
+        ent['by_year'][row['year']] = row['industry']
+    industry_inconsistencies = [
+        ent for _, ent in sorted(by_code_industries.items()) if len(set(ent['by_year'].values())) > 1
+    ]
+
     stats = {
         'raw_rows': len(rows),
         'unique_companies': len(companies_set),
         'years': sorted(years_set),
         'industries_by_year': {str(y): sorted(inds) for y, inds in sorted(industries_by_year.items())},
+        'industry_inconsistencies': industry_inconsistencies,
         'missing_by_field': missing_by_field,
         'zero_by_field': zero_by_field,
         'negative_by_field': negative_by_field,
@@ -149,11 +155,14 @@ if __name__=='__main__':
     parser.add_argument('industry')
     parser.add_argument('--db', type=Path, help='可选：同时将快照写入 DuckDB 数据库')
     a=parser.parse_args()
-    output = compare(a.csv,a.metadata,a.year,a.industry)
-    if a.db is not None:
-        from .storage import import_snapshot, init_db, sync_indicator_dictionary
-        blob, meta = load_pair(a.csv, a.metadata)
-        init_db(a.db)
-        sync_indicator_dictionary(a.db)
-        output['snapshot'] = import_snapshot(a.db, blob, meta)
-    print(json.dumps(output,ensure_ascii=False,indent=2))
+    try:
+        output = compare(a.csv,a.metadata,a.year,a.industry)
+        if a.db is not None:
+            from .storage import import_snapshot, init_db, sync_indicator_dictionary
+            blob, meta = load_pair(a.csv, a.metadata)
+            init_db(a.db)
+            sync_indicator_dictionary(a.db)
+            output['snapshot'] = import_snapshot(a.db, blob, meta)
+        print(json.dumps(output,ensure_ascii=False,indent=2))
+    except (ValueError, KeyError, OSError) as exc:
+        parser.exit(1, f'导入失败：{exc}\n')

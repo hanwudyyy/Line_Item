@@ -513,8 +513,14 @@ def test_r1_replay_tamper_localization_all_dimensions(tmp_path):
 
 
 def test_r1_extended_dsl_single_file_and_v01_replay_parity(tmp_path):
-    # v0.1 canonical replay must still succeed
-    v01_path = ROOT / 'reports' / 'bd5fbc9266b3ae57.json'
+    from finance_lab.core import DEMO, run as run_v01
+
+    # Generate canonical 0.1 JSON in tmp_path so fresh clones without reports/ still verify
+    demo_blob = DEMO.read_bytes()
+    v01_obj = run_v01(demo_blob, op='ge', threshold_pp=10)
+    assert v01_obj['id'] == 'bd5fbc9266b3ae57'
+    v01_path = tmp_path / 'bd5fbc9266b3ae57.json'
+    v01_path.write_text(json.dumps(v01_obj, ensure_ascii=False, indent=2), encoding='utf-8')
     v01_verdict = verify_single_result(json.loads(v01_path.read_text(encoding='utf-8')))
     assert v01_verdict['ok'] is True and v01_verdict['mode'] == 'v01'
 

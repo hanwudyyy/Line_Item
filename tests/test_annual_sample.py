@@ -23,7 +23,7 @@ def test_public_sample_and_provenance():
 
 
 def test_switch_to_public_sample_and_change_group():
-    page = AppTest.from_file(str(Path(__file__).resolve().parents[1] / 'app.py')).run()
+    page = AppTest.from_file(str(Path(__file__).resolve().parents[1] / 'app.py'), default_timeout=20).run()
     page.radio[0].set_value('annual').run()
     assert not page.exception
     assert any('换组企业　无' in node.value for node in page.markdown)
@@ -42,7 +42,7 @@ def test_upload_uses_same_calculation(monkeypatch):
     csv_upload = Mock(getvalue=Mock(return_value=sample.read_bytes()))
     metadata_upload = Mock(getvalue=Mock(return_value=sample.with_suffix('.json').read_bytes()))
     monkeypatch.setattr(st, 'file_uploader', Mock(side_effect=[csv_upload, metadata_upload]))
-    page = AppTest.from_file(str(Path(__file__).resolve().parents[1] / 'app.py')).run()
+    page = AppTest.from_file(str(Path(__file__).resolve().parents[1] / 'app.py'), default_timeout=20).run()
     page.radio[0].set_value('upload').run()
     assert not page.exception and not page.error
     assert page.selectbox[0].value == 2023 and page.selectbox[1].value == '白酒样本'

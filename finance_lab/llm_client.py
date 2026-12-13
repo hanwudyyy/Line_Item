@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
@@ -50,7 +51,7 @@ class LLMServiceError(RuntimeError):
 class LLMConfig:
     provider: str
     base_url: str
-    api_key: str
+    api_key: str = field(repr=False)
     model: str
     timeout_s: float = 30.0
     temperature: float = 0.0
@@ -85,8 +86,8 @@ class LLMConfig:
             timeout_s = float(timeout_raw)
         except ValueError as exc:
             raise LLMServiceError('missing_config', f'LLM_TIMEOUT_SECONDS 非法: {timeout_raw!r}') from exc
-        if timeout_s <= 0:
-            raise LLMServiceError('missing_config', 'LLM_TIMEOUT_SECONDS 必须大于 0')
+        if not math.isfinite(timeout_s) or timeout_s <= 0:
+            raise LLMServiceError('missing_config', 'LLM_TIMEOUT_SECONDS 必须为有限正数')
 
         return cls(
             provider=provider,
@@ -124,13 +125,33 @@ class LLMClient:
         payload: dict[str, Any],
         timeout_s: float,
     ) -> dict[str, Any]:
-        try:
-            resp = requests.post(url, headers=headers, json=payload, timeout=timeout_s)
-        except requests.Timeout as exc:
-            raise LLMServiceError('timeout', f'模型服务超时（>{timeout_s}s）') from exc
-        except requests.RequestException as exc:
-            raise LLMServiceError('http_error', f'模型服务连接失败: {type(exc).__name__}') from exc
+        last_exc: Exception | None = None
+        resp = None
+        for attempt in range(2):
+            try:
+                resp = requests.post(url, headers=headers, json=payload, timeout=timeout_s)
+                break
+            except (requests.Timeout, requests.ConnectionError) as exc:
+                last_exc = exc
+                if attempt == 0:
+                    time.sleep(0.2)
+                    continue
+                if isinstance(exc, requests.Timeout):
+                    raise LLMServiceError(
+                        'timeout',
+                        f'模型服务超时（>{timeout_s}s）。网络不稳定，可点击重试，或切换到「离线规则预填」继续。',
+                    ) from exc
+                raise LLMServiceError(
+                    'http_error',
+                    f'模型服务连接失败: {type(exc).__name__}。网络不稳定，可点击重试，或切换到「离线规则预填」继续。',
+                ) from exc
+            except requests.RequestException as exc:
+                raise LLMServiceError(
+                    'http_error',
+                    f'模型服务请求异常: {type(exc).__name__}。可点击重试，或切换到「离线规则预填」继续。',
+                ) from exc
 
+        assert resp is not None
         if resp.status_code >= 400:
             raise LLMServiceError('http_error', f'模型服务返回异常状态码 {resp.status_code}')
         try:

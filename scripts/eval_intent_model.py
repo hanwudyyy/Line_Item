@@ -5,6 +5,7 @@ import argparse
 import json
 import sys
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -204,7 +205,8 @@ def evaluate(out_path: Path) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description='A1b 真实模型专项与 20 题评测脚本')
-    parser.add_argument('--out', type=Path, default=ROOT / 'reports' / 'a1b_model_eval.json')
+    ts = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+    parser.add_argument('--out', type=Path, default=ROOT / 'reports' / f'a1b_model_eval_{ts}.json')
     args = parser.parse_args()
     return evaluate(args.out)
 

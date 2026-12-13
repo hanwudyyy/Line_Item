@@ -6,13 +6,13 @@ import hashlib
 import io
 import json
 from copy import deepcopy
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from pathlib import Path
 
 import duckdb
 
-from .core import FIELDS, run as run_v01
+from .core import EXPECTED_HEADER, FIELDS, decode_csv_bytes, run as run_v01
 from .intent import validate_plan
 from .storage import RULE_VERSION, _authorize_snapshot, _connect, run_from_snapshot
 
@@ -63,25 +63,34 @@ def _load_panel_from_snapshot(
     industry: str,
     years_needed: list[int],
     session_id: str | None,
+    *,
+    pre_excluded: dict[str, str] | None = None,
 ) -> tuple[str, list[tuple[str, str, dict[int, dict[str, Fraction | None]]]]]:
     with _connect(db_path, read_only=True) as con:
         info = _authorize_snapshot(con, snapshot_id, session_id=session_id)
         placeholders = ','.join('?' for _ in years_needed)
         rows = con.execute(
-            f'''SELECT c.code, t.display_name, f.year, f.ar, f.revenue, f.assets, f.profit
+            f'''SELECT c.code, t.display_name, t.industry_name, f.year, f.ar, f.revenue, f.assets, f.profit
                 FROM financials t
                 JOIN companies c ON c.company_id = t.company_id
                 LEFT JOIN financials f
                   ON f.snapshot_id = t.snapshot_id
                  AND f.company_id = t.company_id
                  AND f.year IN ({placeholders})
-                WHERE t.snapshot_id = ? AND t.year = ? AND t.industry_name = ?
+                WHERE t.snapshot_id = ? AND t.year = ?
                 ORDER BY c.code, f.year''',
-            [*years_needed, snapshot_id, year, industry],
+            [*years_needed, snapshot_id, year],
         ).fetchall()
 
+    if not any(r[2] == industry for r in rows):
+        return info['dataset_sha256'], []
+
     by_code: dict[str, tuple[str, dict[int, dict[str, Fraction | None]]]] = {}
-    for code, display_name, f_year, ar, rev, assets, profit in rows:
+    for code, display_name, sector, f_year, ar, rev, assets, profit in rows:
+        if sector != industry:
+            if pre_excluded is not None and code not in pre_excluded:
+                pre_excluded[code] = f'基准年行业为 {sector}，与所选 {industry} 不符'
+            continue
         _, year_map = by_code.setdefault(code, (display_name, {}))
         if f_year is not None:
             year_map[int(f_year)] = {
@@ -99,21 +108,34 @@ def _load_panel_from_blob(
     year: int,
     industry: str,
     years_needed: list[int],
+    *,
+    pre_excluded: dict[str, str] | None = None,
 ) -> tuple[str, list[tuple[str, str, dict[int, dict[str, Fraction | None]]]]]:
-    rows = csv.DictReader(io.StringIO(blob.decode('utf-8-sig')))
+    rows = csv.DictReader(io.StringIO(decode_csv_bytes(blob)))
     if rows.fieldnames != FIELDS:
-        raise ValueError('列名或顺序不符合模板')
+        raise ValueError(f'列名或顺序不符合模板，正确列名应为：{EXPECTED_HEADER}')
     values = []
     for n, row in enumerate(rows, 2):
         if None in row or None in row.values() or not all(row[k].strip() for k in FIELDS[:4]):
             raise ValueError(f'第 {n} 行标识或列数有误')
+        try:
+            yr = int(row['year'].strip())
+        except ValueError:
+            raise ValueError(f'第 {n} 行 year 列的年份“{row["year"].strip()}”不是有效整数') from None
         nums = []
         for field in FIELDS[4:]:
             s = row[field].strip()
-            if s and not Decimal(s).is_finite():
-                raise ValueError(f'第 {n} 行存在非有限值')
+            if s:
+                try:
+                    d = Decimal(s)
+                except InvalidOperation:
+                    raise ValueError(
+                        f'第 {n} 行 {field} 列的值“{s}”不是数字；请去掉千分位逗号、百分号或 NA，缺失请留空'
+                    ) from None
+                if not d.is_finite():
+                    raise ValueError(f'第 {n} 行 {field} 列存在非有限值')
             nums.append(s or None)
-        values.append((*[row[k].strip() for k in FIELDS[:3]], int(row['year']), *nums))
+        values.append((*[row[k].strip() for k in FIELDS[:3]], yr, *nums))
     if not values:
         raise ValueError('空样本')
 
@@ -127,16 +149,24 @@ def _load_panel_from_blob(
             raise ValueError('重复公司年度，请先核对版本')
         placeholders = ','.join('?' for _ in years_needed)
         selected = db.execute(
-            f'''SELECT t.code, t.label, f.yr, f.ar, f.rev, f.assets, f.profit
+            f'''SELECT t.code, t.label, t.sector, f.yr, f.ar, f.rev, f.assets, f.profit
                 FROM f t
                 LEFT JOIN f ON f.code = t.code AND f.yr IN ({placeholders})
-                WHERE t.yr = ? AND t.sector = ?
+                WHERE t.yr = ?
                 ORDER BY t.code, f.yr''',
-            [*years_needed, year, industry],
+            [*years_needed, year],
         ).fetchall()
 
+    dataset_sha256 = hashlib.sha256(blob).hexdigest()
+    if not any(r[2] == industry for r in selected):
+        return dataset_sha256, []
+
     by_code: dict[str, tuple[str, dict[int, dict[str, Fraction | None]]]] = {}
-    for code, label, f_yr, ar, rev, assets, profit in selected:
+    for code, label, sector, f_yr, ar, rev, assets, profit in selected:
+        if sector != industry:
+            if pre_excluded is not None and code not in pre_excluded:
+                pre_excluded[code] = f'基准年行业为 {sector}，与所选 {industry} 不符'
+            continue
         _, year_map = by_code.setdefault(code, (label, {}))
         if f_yr is not None:
             year_map[int(f_yr)] = {
@@ -145,7 +175,6 @@ def _load_panel_from_blob(
                 'assets': Fraction(assets) if assets is not None else None,
                 'profit': Fraction(profit) if profit is not None else None,
             }
-    dataset_sha256 = hashlib.sha256(blob).hexdigest()
     ordered = [(code, name, ymap) for code, (name, ymap) in sorted(by_code.items())]
     return dataset_sha256, ordered
 
@@ -225,13 +254,14 @@ def _execute_extended_dsl(
         horizon = plan['outcome']['horizon']
         years_needed.update({year + horizon - 1, year + horizon})
 
+    excluded: dict[str, str] = {}
     if db_path is not None and snapshot_id is not None:
         dataset_sha256, selected = _load_panel_from_snapshot(
-            db_path, snapshot_id, year, industry, sorted(years_needed), session_id
+            db_path, snapshot_id, year, industry, sorted(years_needed), session_id, pre_excluded=excluded
         )
     elif blob is not None:
         dataset_sha256, selected = _load_panel_from_blob(
-            blob, year, industry, sorted(years_needed)
+            blob, year, industry, sorted(years_needed), pre_excluded=excluded
         )
     else:
         raise ValueError('缺少数据源：需提供 blob 或 db_path+snapshot_id')
@@ -241,7 +271,6 @@ def _execute_extended_dsl(
 
     op_fn = _OPS[g_op]
     records = []
-    excluded: dict[str, str] = {}
     exact_changes: dict[str, Fraction] = {}
 
     for code, name, ymap in selected:
