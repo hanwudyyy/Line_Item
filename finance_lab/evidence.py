@@ -9,7 +9,7 @@ from fractions import Fraction
 from pathlib import Path
 
 from .dictionary import DICT_VERSION
-from .storage import _authorize_snapshot, _connect, get_field_provenance, init_db
+from .storage import _authorize_snapshot, _connect, get_field_provenance, init_db, run_db_write
 
 _DISALLOWED_WORDING = (
     '显著',
@@ -104,6 +104,41 @@ def _canonical_params_view(params: dict | None) -> dict:
     }
 
 
+def _create_study_in_con(
+    con,
+    *,
+    session_id: str,
+    question: str,
+    snapshot_id: str,
+    dict_version: str = DICT_VERSION,
+    model_version: str | None = None,
+    prompt_version: str | None = None,
+) -> str:
+    """Insert a study row on an existing DuckDB connection without managing transactions."""
+    if not session_id or not isinstance(session_id, str):
+        raise ValueError('必须提供有效的 session_id')
+    study_id = _new_id('ST')
+    _authorize_snapshot(con, snapshot_id, session_id=session_id)
+    con.execute(
+        '''INSERT INTO studies(
+            study_id, session_id, question, snapshot_id, dict_version,
+            model_version, prompt_version, status, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+        [
+            study_id,
+            session_id,
+            question,
+            snapshot_id,
+            dict_version,
+            model_version,
+            prompt_version,
+            'active',
+            _now_ts(),
+        ],
+    )
+    return study_id
+
+
 def create_study(
     db_path: Path | str,
     *,
@@ -118,27 +153,225 @@ def create_study(
     if not session_id or not isinstance(session_id, str):
         raise ValueError('必须提供有效的 session_id')
     init_db(db_path)
-    study_id = _new_id('ST')
-    with _connect(db_path) as con:
-        _authorize_snapshot(con, snapshot_id, session_id=session_id)
+
+    def _create() -> str:
+        with _connect(db_path) as con:
+            return _create_study_in_con(
+                con,
+                session_id=session_id,
+                question=question,
+                snapshot_id=snapshot_id,
+                dict_version=dict_version,
+                model_version=model_version,
+                prompt_version=prompt_version,
+            )
+
+    return run_db_write(db_path, _create)
+
+
+def _register_execution_in_con(
+    con,
+    *,
+    study_id: str,
+    session_id: str,
+    execution: dict,
+    parent_plan_id: str | None = None,
+    round_no: int = 1,
+    tool_name: str = 'group_compare',
+    is_primary: bool = True,
+    retry_no: int = 0,
+    request_id: str | None = None,
+    deadline: float | None = None,
+) -> dict:
+    """Persist plan, members, call, and result on an existing connection/transaction."""
+    if execution.get('confirmed') is not True:
+        raise ValueError('仅允许登记已确认的执行结果')
+
+    plan = execution['plan']
+    result = execution['result']
+    snapshot_id = execution.get('snapshot_id') or ''
+    if not snapshot_id:
+        raise ValueError('执行结果缺少 snapshot_id')
+
+    study_row = con.execute(
+        'SELECT session_id, snapshot_id FROM studies WHERE study_id = ?',
+        [study_id],
+    ).fetchone()
+    if study_row is None:
+        raise KeyError(f'研究记录不存在: {study_id}')
+    if study_row[0] != session_id:
+        raise PermissionError(f'无权向其他会话的研究写入结果: {study_id}')
+    if study_row[1] != snapshot_id:
+        raise ValueError(f'执行快照 {snapshot_id} 与研究快照 {study_row[1]} 不一致')
+
+    _authorize_snapshot(con, snapshot_id, session_id=session_id)
+
+    if parent_plan_id is not None:
+        parent_row = con.execute(
+            '''SELECT p.study_id, s.session_id
+               FROM plans p
+               JOIN studies s ON s.study_id = p.study_id
+               WHERE p.plan_id = ?''',
+            [parent_plan_id],
+        ).fetchone()
+        if parent_row is None:
+            raise KeyError(f'父方案不存在: {parent_plan_id}')
+        if parent_row[1] != session_id:
+            raise PermissionError(f'跨会话禁止引用父方案: {parent_plan_id}')
+        if parent_row[0] != study_id:
+            raise ValueError(f'父方案 {parent_plan_id} 不属于当前研究 {study_id}')
+
+    comp_rows = con.execute(
+        '''SELECT c.code, f.company_id
+           FROM financials f
+           JOIN companies c ON c.company_id = f.company_id
+           WHERE f.snapshot_id = ? AND f.year = ?''',
+        [snapshot_id, int(plan['year'])],
+    ).fetchall()
+    code_to_company = {r[0]: r[1] for r in comp_rows}
+
+    groups = result.get('groups') or []
+    obs_group = groups[0] if groups else {}
+    obs_count = obs_group.get('event_count') if 'event_count' in obs_group else obs_group.get('down')
+    numerator = float(obs_count) if obs_count is not None else None
+    denominator = float(obs_group['n']) if obs_group.get('n') is not None else None
+    value = execution.get('group_diff_pp')
+    if value is None and obs_group.get('rate') is not None:
+        value = float(obs_group['rate'])
+
+    unit = 'percentage_point' if plan.get('task') == 'compare' else 'ratio'
+    summary_payload = {
+        'result_id_v01': result.get('id'),
+        'dataset': result.get('dataset'),
+        'snapshot_id': snapshot_id,
+        'version': result.get('version'),
+        'params': result.get('params'),
+        'groups': result.get('groups'),
+        'records': result.get('records'),
+        'excluded': result.get('excluded'),
+        'group_diff_pp': execution.get('group_diff_pp'),
+    }
+
+    plan_id = _new_id('PL')
+    call_id = _new_id('CL')
+    result_id = _new_id('RS')
+    now_ts = _now_ts()
+
+    con.execute(
+        '''INSERT INTO plans(
+            plan_id, study_id, parent_plan_id, params_json,
+            changes_json, assumptions_json, is_primary, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)''',
+        [
+            plan_id,
+            study_id,
+            parent_plan_id,
+            json.dumps(plan, sort_keys=True, ensure_ascii=False),
+            json.dumps(execution.get('diff') or [], ensure_ascii=False),
+            json.dumps(
+                {
+                    'mode': execution.get('mode'),
+                    'universe_digest': execution.get('universe_digest'),
+                    'exclude_codes': execution.get('exclude_codes') or [],
+                },
+                ensure_ascii=False,
+            ),
+            is_primary,
+            now_ts,
+        ],
+    )
+
+    member_count = 0
+    for rec in result.get('records') or []:
+        code = rec['code']
+        company_id = code_to_company.get(code, f'SIM:{code}')
+        metric_val = rec.get('gap_pp') if 'gap_pp' in rec else rec.get('metric_value')
+        next_out = rec.get('next_roa_pct') if 'next_roa_pct' in rec else rec.get('next_outcome_pct')
         con.execute(
-            '''INSERT INTO studies(
-                study_id, session_id, question, snapshot_id, dict_version,
-                model_version, prompt_version, status, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+            '''INSERT INTO members(
+                plan_id, company_id, year, eligible, exclude_reason,
+                group_name, metric_value, next_outcome
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)''',
             [
-                study_id,
-                session_id,
-                question,
-                snapshot_id,
-                dict_version,
-                model_version,
-                prompt_version,
-                'active',
-                _now_ts(),
+                plan_id,
+                company_id,
+                int(plan['year']),
+                True,
+                None,
+                'observed' if rec.get('observed') else 'control',
+                float(metric_val) if metric_val is not None else None,
+                float(next_out) if next_out is not None else None,
             ],
         )
-    return study_id
+        member_count += 1
+
+    for code, reason in (result.get('excluded') or {}).items():
+        company_id = code_to_company.get(code, f'SIM:{code}')
+        con.execute(
+            '''INSERT INTO members(
+                plan_id, company_id, year, eligible, exclude_reason,
+                group_name, metric_value, next_outcome
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)''',
+            [
+                plan_id,
+                company_id,
+                int(plan['year']),
+                False,
+                str(reason),
+                None,
+                None,
+                None,
+            ],
+        )
+        member_count += 1
+
+    con.execute(
+        '''INSERT INTO calls(
+            call_id, plan_id, round_no, tool_name, params_json,
+            input_summary, started_at, ended_at, error, retry_no
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+        [
+            call_id,
+            plan_id,
+            int(round_no),
+            tool_name,
+            json.dumps(plan, sort_keys=True, ensure_ascii=False),
+            f"snapshot={snapshot_id}; universe={execution.get('universe_digest')}"
+            + (f'; req={request_id}' if request_id else ''),
+            now_ts,
+            now_ts,
+            None,
+            int(retry_no),
+        ],
+    )
+
+    con.execute(
+        '''INSERT INTO results(
+            result_id, call_id, member_summary_json, numerator,
+            denominator, value, unit, chart_path, summary_text
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+        [
+            result_id,
+            call_id,
+            json.dumps(summary_payload, sort_keys=True, ensure_ascii=False),
+            numerator,
+            denominator,
+            float(value) if value is not None else None,
+            unit,
+            None,
+            f"{len(result.get('records') or [])} 家合格企业",
+        ],
+    )
+    if deadline is not None and time.monotonic() > deadline:
+        raise TimeoutError('执行结果提交前已超时，事务已回滚')
+
+    return {
+        'study_id': study_id,
+        'plan_id': plan_id,
+        'call_id': call_id,
+        'result_id': result_id,
+        'member_count': member_count,
+    }
 
 
 def register_execution(
@@ -158,199 +391,34 @@ def register_execution(
     """Persist an A2 execution result (plan, members, call, result) in a single transaction."""
     if execution.get('confirmed') is not True:
         raise ValueError('仅允许登记已确认的执行结果')
-
-    plan = execution['plan']
-    result = execution['result']
     snapshot_id = execution.get('snapshot_id') or ''
     if not snapshot_id:
         raise ValueError('执行结果缺少 snapshot_id')
 
-    plan_id = _new_id('PL')
-    call_id = _new_id('CL')
-    result_id = _new_id('RS')
-    now_ts = _now_ts()
-
-    with _connect(db_path) as con:
-        study_row = con.execute(
-            'SELECT session_id, snapshot_id FROM studies WHERE study_id = ?',
-            [study_id],
-        ).fetchone()
-        if study_row is None:
-            raise KeyError(f'研究记录不存在: {study_id}')
-        if study_row[0] != session_id:
-            raise PermissionError(f'无权向其他会话的研究写入结果: {study_id}')
-        if study_row[1] != snapshot_id:
-            raise ValueError(f'执行快照 {snapshot_id} 与研究快照 {study_row[1]} 不一致')
-
-        _authorize_snapshot(con, snapshot_id, session_id=session_id)
-
-        if parent_plan_id is not None:
-            parent_row = con.execute(
-                '''SELECT p.study_id, s.session_id
-                   FROM plans p
-                   JOIN studies s ON s.study_id = p.study_id
-                   WHERE p.plan_id = ?''',
-                [parent_plan_id],
-            ).fetchone()
-            if parent_row is None:
-                raise KeyError(f'父方案不存在: {parent_plan_id}')
-            if parent_row[1] != session_id:
-                raise PermissionError(f'跨会话禁止引用父方案: {parent_plan_id}')
-            if parent_row[0] != study_id:
-                raise ValueError(f'父方案 {parent_plan_id} 不属于当前研究 {study_id}')
-
-        comp_rows = con.execute(
-            '''SELECT c.code, f.company_id
-               FROM financials f
-               JOIN companies c ON c.company_id = f.company_id
-               WHERE f.snapshot_id = ? AND f.year = ?''',
-            [snapshot_id, int(plan['year'])],
-        ).fetchall()
-        code_to_company = {r[0]: r[1] for r in comp_rows}
-
-        groups = result.get('groups') or []
-        obs_group = groups[0] if groups else {}
-        obs_count = obs_group.get('event_count') if 'event_count' in obs_group else obs_group.get('down')
-        numerator = float(obs_count) if obs_count is not None else None
-        denominator = float(obs_group['n']) if obs_group.get('n') is not None else None
-        value = execution.get('group_diff_pp')
-        if value is None and obs_group.get('rate') is not None:
-            value = float(obs_group['rate'])
-
-        unit = 'percentage_point' if plan.get('task') == 'compare' else 'ratio'
-        summary_payload = {
-            'result_id_v01': result.get('id'),
-            'dataset': result.get('dataset'),
-            'snapshot_id': snapshot_id,
-            'version': result.get('version'),
-            'params': result.get('params'),
-            'groups': result.get('groups'),
-            'records': result.get('records'),
-            'excluded': result.get('excluded'),
-            'group_diff_pp': execution.get('group_diff_pp'),
-        }
-
-        con.execute('BEGIN TRANSACTION')
-        try:
-            con.execute(
-                '''INSERT INTO plans(
-                    plan_id, study_id, parent_plan_id, params_json,
-                    changes_json, assumptions_json, is_primary, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)''',
-                [
-                    plan_id,
-                    study_id,
-                    parent_plan_id,
-                    json.dumps(plan, sort_keys=True, ensure_ascii=False),
-                    json.dumps(execution.get('diff') or [], ensure_ascii=False),
-                    json.dumps(
-                        {
-                            'mode': execution.get('mode'),
-                            'universe_digest': execution.get('universe_digest'),
-                            'exclude_codes': execution.get('exclude_codes') or [],
-                        },
-                        ensure_ascii=False,
-                    ),
-                    is_primary,
-                    now_ts,
-                ],
-            )
-
-            member_count = 0
-            for rec in result.get('records') or []:
-                code = rec['code']
-                company_id = code_to_company.get(code, f'SIM:{code}')
-                metric_val = rec.get('gap_pp') if 'gap_pp' in rec else rec.get('metric_value')
-                next_out = rec.get('next_roa_pct') if 'next_roa_pct' in rec else rec.get('next_outcome_pct')
-                con.execute(
-                    '''INSERT INTO members(
-                        plan_id, company_id, year, eligible, exclude_reason,
-                        group_name, metric_value, next_outcome
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)''',
-                    [
-                        plan_id,
-                        company_id,
-                        int(plan['year']),
-                        True,
-                        None,
-                        'observed' if rec.get('observed') else 'control',
-                        float(metric_val) if metric_val is not None else None,
-                        float(next_out) if next_out is not None else None,
-                    ],
+    def _persist_exec() -> dict:
+        with _connect(db_path) as con:
+            con.execute('BEGIN TRANSACTION')
+            try:
+                out = _register_execution_in_con(
+                    con,
+                    study_id=study_id,
+                    session_id=session_id,
+                    execution=execution,
+                    parent_plan_id=parent_plan_id,
+                    round_no=round_no,
+                    tool_name=tool_name,
+                    is_primary=is_primary,
+                    retry_no=retry_no,
+                    request_id=request_id,
+                    deadline=deadline,
                 )
-                member_count += 1
+                con.execute('COMMIT')
+                return out
+            except Exception:
+                con.execute('ROLLBACK')
+                raise
 
-            for code, reason in (result.get('excluded') or {}).items():
-                company_id = code_to_company.get(code, f'SIM:{code}')
-                con.execute(
-                    '''INSERT INTO members(
-                        plan_id, company_id, year, eligible, exclude_reason,
-                        group_name, metric_value, next_outcome
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)''',
-                    [
-                        plan_id,
-                        company_id,
-                        int(plan['year']),
-                        False,
-                        str(reason),
-                        None,
-                        None,
-                        None,
-                    ],
-                )
-                member_count += 1
-
-            con.execute(
-                '''INSERT INTO calls(
-                    call_id, plan_id, round_no, tool_name, params_json,
-                    input_summary, started_at, ended_at, error, retry_no
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
-                [
-                    call_id,
-                    plan_id,
-                    int(round_no),
-                    tool_name,
-                    json.dumps(plan, sort_keys=True, ensure_ascii=False),
-                    f"snapshot={snapshot_id}; universe={execution.get('universe_digest')}"
-                    + (f'; req={request_id}' if request_id else ''),
-                    now_ts,
-                    now_ts,
-                    None,
-                    int(retry_no),
-                ],
-            )
-
-            con.execute(
-                '''INSERT INTO results(
-                    result_id, call_id, member_summary_json, numerator,
-                    denominator, value, unit, chart_path, summary_text
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)''',
-                [
-                    result_id,
-                    call_id,
-                    json.dumps(summary_payload, sort_keys=True, ensure_ascii=False),
-                    numerator,
-                    denominator,
-                    float(value) if value is not None else None,
-                    unit,
-                    None,
-                    f"{len(result.get('records') or [])} 家合格企业",
-                ],
-            )
-            if deadline is not None and time.monotonic() > deadline:
-                raise TimeoutError('执行结果提交前已超时，事务已回滚')
-            con.execute('COMMIT')
-        except Exception:
-            con.execute('ROLLBACK')
-            raise
-
-    return {
-        'study_id': study_id,
-        'plan_id': plan_id,
-        'call_id': call_id,
-        'result_id': result_id,
-        'member_count': member_count,
-    }
+    return run_db_write(db_path, _persist_exec)
 
 
 def _load_result_bundle(con, result_id: str, *, session_id: str) -> dict:
@@ -878,158 +946,172 @@ def register_claim(db_path: Path | str, claim: dict, *, session_id: str) -> dict
     claim_id = str((claim or {}).get('claim_id') or '').strip() or 'UNKNOWN'
     result_id = str((claim or {}).get('result_id') or '').strip()
 
-    # Protect existing claims owned by another session before anything else
-    with _connect(db_path) as con:
-        owner_rows = con.execute(
-            '''SELECT DISTINCT s.session_id
-               FROM claim_refs cr
-               JOIN results r ON r.result_id = cr.result_id
-               JOIN calls c ON c.call_id = r.call_id
-               JOIN plans p ON p.plan_id = c.plan_id
-               JOIN studies s ON s.study_id = p.study_id
-               WHERE cr.claim_id = ?''',
-            [claim_id],
-        ).fetchall()
-        existing_owners = {r[0] for r in owner_rows}
-        if existing_owners and session_id not in existing_owners:
-            verdict = _fail_claim(
-                claim_id,
-                'cross_session_forbidden',
-                ['session_id'],
-                f'声明编号 {claim_id} 已归属其他会话，禁止跨会话覆盖或删除',
-            )
-            _record_claim_attempt(con, claim_id=claim_id, session_id=session_id, result_id=result_id, verdict=verdict)
-            return verdict
+    def _check_owner_and_record() -> dict | None:
+        with _connect(db_path) as con:
+            owner_rows = con.execute(
+                '''SELECT DISTINCT s.session_id
+                   FROM claim_refs cr
+                   JOIN results r ON r.result_id = cr.result_id
+                   JOIN calls c ON c.call_id = r.call_id
+                   JOIN plans p ON p.plan_id = c.plan_id
+                   JOIN studies s ON s.study_id = p.study_id
+                   WHERE cr.claim_id = ?''',
+                [claim_id],
+            ).fetchall()
+            existing_owners = {r[0] for r in owner_rows}
+            if existing_owners and session_id not in existing_owners:
+                verdict_fail = _fail_claim(
+                    claim_id,
+                    'cross_session_forbidden',
+                    ['session_id'],
+                    f'声明编号 {claim_id} 已归属其他会话，禁止跨会话覆盖或删除',
+                )
+                _record_claim_attempt(
+                    con,
+                    claim_id=claim_id,
+                    session_id=session_id,
+                    result_id=result_id,
+                    verdict=verdict_fail,
+                )
+                return verdict_fail
+        return None
+
+    blocked = run_db_write(db_path, _check_owner_and_record)
+    if blocked is not None:
+        return blocked
 
     verdict = verify_claim(db_path, claim, session_id=session_id)
     ref_ids = verdict.pop('_result_ids', None)
 
-    with _connect(db_path) as con:
-        con.execute('BEGIN TRANSACTION')
-        try:
-            # Only write claims & claim_refs when verification passes and claim_id does not conflict
-            if verdict['ok'] and ref_ids:
-                target_studies: set[str] = set()
-                target_valid = True
-                for rid in ref_ids:
-                    r_owner = con.execute(
-                        '''SELECT p.study_id, s.session_id
-                           FROM results r
-                           JOIN calls c ON c.call_id = r.call_id
-                           JOIN plans p ON p.plan_id = c.plan_id
-                           JOIN studies s ON s.study_id = p.study_id
-                           WHERE r.result_id = ?''',
-                        [rid],
-                    ).fetchone()
-                    if r_owner is None:
-                        verdict = _fail_claim(
-                            claim_id,
-                            'unknown_result_id',
-                            ['result_id'],
-                            f'找不到结果编号: {rid}',
-                        )
-                        target_valid = False
-                        break
-                    if r_owner[1] != session_id:
-                        verdict = _fail_claim(
-                            claim_id,
-                            'cross_session_forbidden',
-                            ['session_id'],
-                            f'跨会话禁止引用结果编号: {rid}',
-                        )
-                        target_valid = False
-                        break
-                    target_studies.add(r_owner[0])
+    def _persist_claim() -> dict:
+        nonlocal verdict
+        with _connect(db_path) as con:
+            con.execute('BEGIN TRANSACTION')
+            try:
+                # Only write claims & claim_refs when verification passes and claim_id does not conflict
+                if verdict['ok'] and ref_ids:
+                    target_studies: set[str] = set()
+                    target_valid = True
+                    for rid in ref_ids:
+                        r_owner = con.execute(
+                            '''SELECT p.study_id, s.session_id
+                               FROM results r
+                               JOIN calls c ON c.call_id = r.call_id
+                               JOIN plans p ON p.plan_id = c.plan_id
+                               JOIN studies s ON s.study_id = p.study_id
+                               WHERE r.result_id = ?''',
+                            [rid],
+                        ).fetchone()
+                        if r_owner is None:
+                            verdict = _fail_claim(
+                                claim_id,
+                                'unknown_result_id',
+                                ['result_id'],
+                                f'找不到结果编号: {rid}',
+                            )
+                            target_valid = False
+                            break
+                        if r_owner[1] != session_id:
+                            verdict = _fail_claim(
+                                claim_id,
+                                'cross_session_forbidden',
+                                ['session_id'],
+                                f'跨会话禁止引用结果编号: {rid}',
+                            )
+                            target_valid = False
+                            break
+                        target_studies.add(r_owner[0])
 
-                if target_valid:
-                    existing_rows = con.execute(
-                        '''SELECT s.session_id, p.study_id, cr.result_id, cr.field
-                           FROM claim_refs cr
-                           JOIN results r ON r.result_id = cr.result_id
-                           JOIN calls c ON c.call_id = r.call_id
-                           JOIN plans p ON p.plan_id = c.plan_id
-                           JOIN studies s ON s.study_id = p.study_id
-                           WHERE cr.claim_id = ?''',
-                        [claim_id],
-                    ).fetchall()
-                    existing_sessions = {r[0] for r in existing_rows}
-                    existing_studies = {r[1] for r in existing_rows}
-                    existing_refs = {(r[2], r[3]) for r in existing_rows}
+                    if target_valid:
+                        existing_rows = con.execute(
+                            '''SELECT s.session_id, p.study_id, cr.result_id, cr.field
+                               FROM claim_refs cr
+                               JOIN results r ON r.result_id = cr.result_id
+                               JOIN calls c ON c.call_id = r.call_id
+                               JOIN plans p ON p.plan_id = c.plan_id
+                               JOIN studies s ON s.study_id = p.study_id
+                               WHERE cr.claim_id = ?''',
+                            [claim_id],
+                        ).fetchall()
+                        existing_sessions = {r[0] for r in existing_rows}
+                        existing_studies = {r[1] for r in existing_rows}
+                        existing_refs = {(r[2], r[3]) for r in existing_rows}
 
-                    existing_claim_row = con.execute(
-                        'SELECT claim_type, template, evidence_field FROM claims WHERE claim_id = ?',
-                        [claim_id],
-                    ).fetchone()
+                        existing_claim_row = con.execute(
+                            'SELECT claim_type, template, evidence_field FROM claims WHERE claim_id = ?',
+                            [claim_id],
+                        ).fetchone()
 
-                    owned_refs: list[tuple[str, str]] = []
-                    if len(ref_ids) == 1:
-                        owned_refs.append((ref_ids[0], str(claim.get('left') or claim.get('group') or 'groups')))
-                    else:
-                        owned_refs.append((ref_ids[0], 'base'))
-                        owned_refs.append((ref_ids[1], 'compare'))
+                        owned_refs: list[tuple[str, str]] = []
+                        if len(ref_ids) == 1:
+                            owned_refs.append((ref_ids[0], str(claim.get('left') or claim.get('group') or 'groups')))
+                        else:
+                            owned_refs.append((ref_ids[0], 'base'))
+                            owned_refs.append((ref_ids[1], 'compare'))
 
-                    claim_type = str(claim.get('kind') or 'unknown')
-                    template_val = verdict.get('rendered_text') or claim.get('statement_text')
-                    evidence_field = str(claim.get('left') or claim.get('group') or 'groups')
-                    desired_claim_sig = (claim_type, template_val, evidence_field)
+                        claim_type = str(claim.get('kind') or 'unknown')
+                        template_val = verdict.get('rendered_text') or claim.get('statement_text')
+                        evidence_field = str(claim.get('left') or claim.get('group') or 'groups')
+                        desired_claim_sig = (claim_type, template_val, evidence_field)
 
-                    if existing_sessions and session_id not in existing_sessions:
-                        verdict = _fail_claim(
-                            claim_id,
-                            'cross_session_forbidden',
-                            ['session_id'],
-                            f'声明编号 {claim_id} 已归属其他会话，禁止跨会话覆盖或删除',
-                        )
-                    elif existing_studies and existing_studies != target_studies:
-                        verdict = _fail_claim(
-                            claim_id,
-                            'claim_id_conflict',
-                            ['claim_id'],
-                            f'声明编号 {claim_id} 已归属其他研究（{", ".join(sorted(existing_studies))}），禁止跨研究覆盖',
-                        )
-                    elif existing_rows:
-                        if existing_refs != set(owned_refs) or existing_claim_row != desired_claim_sig:
+                        if existing_sessions and session_id not in existing_sessions:
+                            verdict = _fail_claim(
+                                claim_id,
+                                'cross_session_forbidden',
+                                ['session_id'],
+                                f'声明编号 {claim_id} 已归属其他会话，禁止跨会话覆盖或删除',
+                            )
+                        elif existing_studies and existing_studies != target_studies:
                             verdict = _fail_claim(
                                 claim_id,
                                 'claim_id_conflict',
                                 ['claim_id'],
-                                f'声明编号 {claim_id} 已绑定其他结果或声明内容，禁止覆盖，请使用新的声明编号',
+                                f'声明编号 {claim_id} 已归属其他研究（{", ".join(sorted(existing_studies))}），禁止跨研究覆盖',
                             )
-                        # Exact idempotent re-registration: keep claims & claim_refs intact
-                    elif existing_claim_row is not None:
-                        verdict = _fail_claim(
-                            claim_id,
-                            'claim_id_conflict',
-                            ['claim_id'],
-                            f'声明编号 {claim_id} 已存在，禁止覆盖',
-                        )
-                    else:
-                        con.execute(
-                            '''INSERT INTO claims(
-                                claim_id, claim_type, template, scope_text, evidence_field, verify_status
-                            ) VALUES (?, ?, ?, ?, ?, ?)''',
-                            [
+                        elif existing_rows:
+                            if existing_refs != set(owned_refs) or existing_claim_row != desired_claim_sig:
+                                verdict = _fail_claim(
+                                    claim_id,
+                                    'claim_id_conflict',
+                                    ['claim_id'],
+                                    f'声明编号 {claim_id} 已绑定其他结果或声明内容，禁止覆盖，请使用新的声明编号',
+                                )
+                            # Exact idempotent re-registration: keep claims & claim_refs intact
+                        elif existing_claim_row is not None:
+                            verdict = _fail_claim(
                                 claim_id,
-                                claim_type,
-                                template_val,
-                                verdict.get('reason'),
-                                evidence_field,
-                                'verified',
-                            ],
-                        )
-                        for rid, field_name in owned_refs:
-                            con.execute(
-                                'INSERT INTO claim_refs(claim_id, result_id, field) VALUES (?, ?, ?)',
-                                [claim_id, rid, field_name],
+                                'claim_id_conflict',
+                                ['claim_id'],
+                                f'声明编号 {claim_id} 已存在，禁止覆盖',
                             )
+                        else:
+                            con.execute(
+                                '''INSERT INTO claims(
+                                    claim_id, claim_type, template, scope_text, evidence_field, verify_status
+                                ) VALUES (?, ?, ?, ?, ?, ?)''',
+                                [
+                                    claim_id,
+                                    claim_type,
+                                    template_val,
+                                    verdict.get('reason'),
+                                    evidence_field,
+                                    'verified',
+                                ],
+                            )
+                            for rid, field_name in owned_refs:
+                                con.execute(
+                                    'INSERT INTO claim_refs(claim_id, result_id, field) VALUES (?, ?, ?)',
+                                    [claim_id, rid, field_name],
+                                )
 
-            _record_claim_attempt(con, claim_id=claim_id, session_id=session_id, result_id=result_id, verdict=verdict)
-            con.execute('COMMIT')
-        except Exception:
-            con.execute('ROLLBACK')
-            raise
+                _record_claim_attempt(con, claim_id=claim_id, session_id=session_id, result_id=result_id, verdict=verdict)
+                con.execute('COMMIT')
+            except Exception:
+                con.execute('ROLLBACK')
+                raise
+        return verdict
 
-    return verdict
+    return run_db_write(db_path, _persist_claim)
 
 
 def trace_claim_to_sources(db_path: Path | str, claim_id: str, *, session_id: str) -> dict:

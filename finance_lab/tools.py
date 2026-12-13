@@ -22,7 +22,7 @@ from .evidence import (
 from .intent import validate_plan
 from .query import _compute_metric, _load_panel_from_snapshot, execute_confirmed_plan
 from .schema import STANDARD_FIELDS
-from .storage import RULE_VERSION, _authorize_snapshot, _connect, get_snapshot_coverage, init_db
+from .storage import RULE_VERSION, _authorize_snapshot, _connect, get_snapshot_coverage, init_db, run_db_write
 
 ALLOWED_TOOLS = (
     'inspect_dataset',
@@ -810,25 +810,28 @@ class ToolRunner:
         input_summary = f'snapshot={self.snapshot_id}; study={self.study_id}'
         if request_id:
             input_summary = f'{input_summary}; req={request_id}'
-        with _connect(self.db_path) as con:
-            con.execute(
-                '''INSERT INTO calls(
-                    call_id, plan_id, round_no, tool_name, params_json,
-                    input_summary, started_at, ended_at, error, retry_no
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
-                [
-                    call_id,
-                    plan_id,
-                    int(round_no),
-                    str(tool_name),
-                    params_json,
-                    input_summary,
-                    started_at,
-                    ended_at,
-                    error,
-                    int(retry_no),
-                ],
-            )
+        def _write_call() -> None:
+            with _connect(self.db_path) as con:
+                con.execute(
+                    '''INSERT INTO calls(
+                        call_id, plan_id, round_no, tool_name, params_json,
+                        input_summary, started_at, ended_at, error, retry_no
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                    [
+                        call_id,
+                        plan_id,
+                        int(round_no),
+                        str(tool_name),
+                        params_json,
+                        input_summary,
+                        started_at,
+                        ended_at,
+                        error,
+                        int(retry_no),
+                    ],
+                )
+
+        run_db_write(self.db_path, _write_call)
         return call_id
 
     def _make_cache_key(self, tool_name: str, params: dict) -> str | None:
@@ -1610,8 +1613,11 @@ class ToolRunner:
             tbl_file.write_text(json.dumps(table_rows, ensure_ascii=False, indent=2), encoding='utf-8')
             chart_path = str(svg_file)
             table_path = str(tbl_file)
-            with _connect(self.db_path) as con:
-                con.execute('UPDATE results SET chart_path = ? WHERE result_id = ?', [chart_path, result_id])
+            def _update_chart() -> None:
+                with _connect(self.db_path) as con:
+                    con.execute('UPDATE results SET chart_path = ? WHERE result_id = ?', [chart_path, result_id])
+
+            run_db_write(self.db_path, _update_chart)
 
         return {
             'ok': True,

@@ -6,6 +6,7 @@ import json
 import re
 import threading
 import time
+from contextlib import contextmanager
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
@@ -29,21 +30,24 @@ def _get_db_lock(db_path: Path | str) -> threading.RLock:
         return lock
 
 
-def _run_write_with_lock(db_path: Path | str, fn: Callable[[], _T], *, retries: int = 3) -> _T:
-    """Serialize DuckDB write transactions per database path and retry transient lock/tx conflicts."""
+def run_db_write(db_path: Path | str, fn: Callable[[], _T], *, retries: int = 5) -> _T:
+    """Single DuckDB write gate: serialize write transactions per path and retry transient lock conflicts."""
     lock = _get_db_lock(db_path)
     last_exc: Exception | None = None
     for attempt in range(retries):
         try:
             with lock:
                 return fn()
-        except (duckdb.TransactionException, duckdb.IOException) as exc:
+        except (duckdb.TransactionException, duckdb.IOException, duckdb.ConnectionException) as exc:
             last_exc = exc
             if attempt >= retries - 1:
                 raise
             time.sleep(0.05 * (attempt + 1))
     assert last_exc is not None
     raise last_exc
+
+
+_run_write_with_lock = run_db_write
 
 from .core import ROOT
 from .dictionary import DICT_VERSION, export_for_db
@@ -456,11 +460,17 @@ LEFT JOIN financials b
 """
 
 
-def _connect(db_path: Path | str, read_only: bool = False) -> duckdb.DuckDBPyConnection:
+@contextmanager
+def _connect(db_path: Path | str, read_only: bool = False):
     path = Path(db_path)
     if not read_only:
         path.parent.mkdir(parents=True, exist_ok=True)
-    return duckdb.connect(str(path), read_only=read_only)
+    with _get_db_lock(path):
+        con = duckdb.connect(str(path), read_only=read_only)
+        try:
+            yield con
+        finally:
+            con.close()
 
 
 def _canonical_json(obj: object) -> str:
@@ -971,131 +981,135 @@ def apply_crosscheck_verification(
     period_mismatched = 0
     invalid_date = 0
 
-    with _connect(db_path) as con:
-        info = _authorize_snapshot(con, snapshot_id, session_id=session_id)
-        dataset_sha256 = info['dataset_sha256']
+    def _apply() -> dict:
+        nonlocal checked, matched_count, mismatch_count, period_mismatched, invalid_date
+        with _connect(db_path) as con:
+            info = _authorize_snapshot(con, snapshot_id, session_id=session_id)
+            dataset_sha256 = info['dataset_sha256']
 
-        con.execute('BEGIN TRANSACTION')
-        try:
-            for item in items:
-                std_field = _CROSSCHECK_FIELD_MAP.get(str(item.get('field', '')).strip())
-                if not std_field:
-                    continue
+            con.execute('BEGIN TRANSACTION')
+            try:
+                for item in items:
+                    std_field = _CROSSCHECK_FIELD_MAP.get(str(item.get('field', '')).strip())
+                    if not std_field:
+                        continue
 
-                parsed_date = _parse_strict_iso_date(item.get('date'))
-                if parsed_date is None:
-                    invalid_date += 1
-                    continue
+                    parsed_date = _parse_strict_iso_date(item.get('date'))
+                    if parsed_date is None:
+                        invalid_date += 1
+                        continue
 
-                code = str(item.get('code', '')).strip()
-                row = con.execute(
-                    f'''SELECT fs.company_id, fs.year, f.report_date, fs.raw_value, fs.raw_unit, f.{std_field}
-                        FROM field_sources fs
-                        JOIN companies c ON c.company_id = fs.company_id
-                        JOIN financials f
-                          ON f.snapshot_id = fs.snapshot_id
-                         AND f.company_id = fs.company_id
-                         AND f.year = fs.year
-                        WHERE fs.snapshot_id = ?
-                          AND c.code = ?
-                          AND f.report_date = ?
-                          AND fs.field = ?''',
-                    [snapshot_id, code, parsed_date, std_field],
-                ).fetchone()
-                if row is None:
-                    # Period mismatch (e.g., 2022-06-30 vs 2022-12-31) must never verify or pollute existing rows.
-                    same_year = con.execute(
-                        '''SELECT 1 FROM financials f
-                           JOIN companies c ON c.company_id = f.company_id
-                           WHERE f.snapshot_id = ? AND c.code = ? AND f.year = ?''',
-                        [snapshot_id, code, parsed_date.year],
+                    code = str(item.get('code', '')).strip()
+                    row = con.execute(
+                        f'''SELECT fs.company_id, fs.year, f.report_date, fs.raw_value, fs.raw_unit, f.{std_field}
+                            FROM field_sources fs
+                            JOIN companies c ON c.company_id = fs.company_id
+                            JOIN financials f
+                              ON f.snapshot_id = fs.snapshot_id
+                             AND f.company_id = fs.company_id
+                             AND f.year = fs.year
+                            WHERE fs.snapshot_id = ?
+                              AND c.code = ?
+                              AND f.report_date = ?
+                              AND fs.field = ?''',
+                        [snapshot_id, code, parsed_date, std_field],
                     ).fetchone()
-                    if same_year is not None:
-                        period_mismatched += 1
-                    continue
+                    if row is None:
+                        # Period mismatch (e.g., 2022-06-30 vs 2022-12-31) must never verify or pollute existing rows.
+                        same_year = con.execute(
+                            '''SELECT 1 FROM financials f
+                               JOIN companies c ON c.company_id = f.company_id
+                               WHERE f.snapshot_id = ? AND c.code = ? AND f.year = ?''',
+                            [snapshot_id, code, parsed_date.year],
+                        ).fetchone()
+                        if same_year is not None:
+                            period_mismatched += 1
+                        continue
 
-                company_id, year, f_report_date, raw_value, raw_unit, amount_val = row
-                if raw_value is None or amount_val is None:
-                    continue
+                    company_id, year, f_report_date, raw_value, raw_unit, amount_val = row
+                    if raw_value is None or amount_val is None:
+                        continue
 
-                checked += 1
-                try:
-                    raw_dec = Decimal(str(raw_value))
-                    rep_dec = Decimal(str(item.get('report_value')))
-                    api_dec = Decimal(str(item.get('api_value')))
-                    values_match = (rep_dec == raw_dec) and (api_dec == raw_dec)
-                except (InvalidOperation, TypeError):
-                    values_match = False
+                    checked += 1
+                    try:
+                        raw_dec = Decimal(str(raw_value))
+                        rep_dec = Decimal(str(item.get('report_value')))
+                        api_dec = Decimal(str(item.get('api_value')))
+                        values_match = (rep_dec == raw_dec) and (api_dec == raw_dec)
+                    except (InvalidOperation, TypeError):
+                        values_match = False
 
-                matched = bool(item.get('match')) and (unit == raw_unit) and values_match
-                if matched:
-                    matched_count += 1
-                else:
-                    mismatch_count += 1
+                    matched = bool(item.get('match')) and (unit == raw_unit) and values_match
+                    if matched:
+                        matched_count += 1
+                    else:
+                        mismatch_count += 1
 
-                verification_id = _short_hash(f'{snapshot_id}|{company_id}|{year}|{std_field}|{basis}')
-                con.execute(
-                    'DELETE FROM field_verifications WHERE verification_id = ?',
-                    [verification_id],
-                )
-                con.execute(
-                    '''INSERT INTO field_verifications(
-                        verification_id, snapshot_id, dataset_sha256, company_id,
-                        year, report_date, field, verified_raw_value, verified_amount,
-                        verified_unit, report_version, basis, matched, verified_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
-                    [
-                        verification_id,
-                        snapshot_id,
-                        dataset_sha256,
-                        company_id,
-                        year,
-                        parsed_date,
-                        std_field,
-                        str(raw_value),
-                        str(amount_val),
-                        raw_unit,
-                        str(item.get('notice_date') or ''),
-                        basis,
-                        matched,
-                        now_ts,
-                    ],
-                )
-                fv_rows = con.execute(
-                    '''SELECT verification_id, report_date, matched, dataset_sha256,
-                              verified_raw_value, verified_unit, basis
-                       FROM field_verifications
-                       WHERE snapshot_id = ? AND company_id = ? AND year = ? AND field = ?
-                       ORDER BY verified_at ASC, verification_id ASC''',
-                    [snapshot_id, company_id, year, std_field],
-                ).fetchall()
-                agg = _aggregate_field_verifications(
-                    fv_rows,
-                    dataset_sha256=dataset_sha256,
-                    report_date=f_report_date,
-                    raw_value=raw_value,
-                    raw_unit=raw_unit,
-                )
-                con.execute(
-                    '''UPDATE field_sources
-                       SET verify_status = ?
-                       WHERE snapshot_id = ? AND company_id = ? AND year = ? AND field = ?''',
-                    [agg['verify_status'], snapshot_id, company_id, year, std_field],
-                )
-            con.execute('COMMIT')
-        except Exception:
-            con.execute('ROLLBACK')
-            raise
+                    verification_id = _short_hash(f'{snapshot_id}|{company_id}|{year}|{std_field}|{basis}')
+                    con.execute(
+                        'DELETE FROM field_verifications WHERE verification_id = ?',
+                        [verification_id],
+                    )
+                    con.execute(
+                        '''INSERT INTO field_verifications(
+                            verification_id, snapshot_id, dataset_sha256, company_id,
+                            year, report_date, field, verified_raw_value, verified_amount,
+                            verified_unit, report_version, basis, matched, verified_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                        [
+                            verification_id,
+                            snapshot_id,
+                            dataset_sha256,
+                            company_id,
+                            year,
+                            parsed_date,
+                            std_field,
+                            str(raw_value),
+                            str(amount_val),
+                            raw_unit,
+                            str(item.get('notice_date') or ''),
+                            basis,
+                            matched,
+                            now_ts,
+                        ],
+                    )
+                    fv_rows = con.execute(
+                        '''SELECT verification_id, report_date, matched, dataset_sha256,
+                                  verified_raw_value, verified_unit, basis
+                           FROM field_verifications
+                           WHERE snapshot_id = ? AND company_id = ? AND year = ? AND field = ?
+                           ORDER BY verified_at ASC, verification_id ASC''',
+                        [snapshot_id, company_id, year, std_field],
+                    ).fetchall()
+                    agg = _aggregate_field_verifications(
+                        fv_rows,
+                        dataset_sha256=dataset_sha256,
+                        report_date=f_report_date,
+                        raw_value=raw_value,
+                        raw_unit=raw_unit,
+                    )
+                    con.execute(
+                        '''UPDATE field_sources
+                           SET verify_status = ?
+                           WHERE snapshot_id = ? AND company_id = ? AND year = ? AND field = ?''',
+                        [agg['verify_status'], snapshot_id, company_id, year, std_field],
+                    )
+                con.execute('COMMIT')
+            except Exception:
+                con.execute('ROLLBACK')
+                raise
 
-    return {
-        'snapshot_id': snapshot_id,
-        'checked': checked,
-        'matched': matched_count,
-        'mismatched': mismatch_count,
-        'period_mismatched': period_mismatched,
-        'invalid_date': invalid_date,
-        'basis': basis,
-    }
+        return {
+            'snapshot_id': snapshot_id,
+            'checked': checked,
+            'matched': matched_count,
+            'mismatched': mismatch_count,
+            'period_mismatched': period_mismatched,
+            'invalid_date': invalid_date,
+            'basis': basis,
+        }
+
+    return run_db_write(db_path, _apply)
 
 
 def get_snapshot_coverage(
