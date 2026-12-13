@@ -12,11 +12,10 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
-from .core import run as run_v01
 from .core import verify as verify_v01
 from .evidence import _canonical_params_view, _check_wording
-from .query import _execute_extended_dsl
 from .samples import SAMPLES, load_sample
+from .tasks import LEGACY_DEFAULT_TASK_VERSIONS, get_task, has_task, list_task_versions
 from .tools import build_chart_table_and_svg, classify_comparison_evidence, compare_recomputed_bundles
 
 REQUIRED_BUNDLE_FILES_V02 = (
@@ -67,18 +66,10 @@ def _is_v01_flat_result(saved: dict) -> bool:
 
 
 def _is_v01_standard_plan(plan: dict, exclude_codes: list[str] | set[str]) -> bool:
-    if exclude_codes:
-        return False
-    if plan.get('task') != 'compare':
-        return False
-    gb = plan.get('group_by') or {}
-    out = plan.get('outcome') or {}
-    return (
-        gb.get('metric') == 'ar_minus_revenue_growth_pp'
-        and gb.get('op') in ('gt', 'ge')
-        and out == {'metric': 'roa', 'horizon': 1, 'event': 'decrease'}
-        and plan.get('summary') == 'event_rate'
-    )
+    task = plan.get('task')
+    if isinstance(task, str) and has_task(task):
+        return get_task(task).is_v01_standard(plan, exclude_codes)
+    return False
 
 
 def _recompute_from_csv_and_plan(
@@ -86,75 +77,22 @@ def _recompute_from_csv_and_plan(
     plan: dict,
     *,
     exclude_codes: list[str] | set[str] | None = None,
+    task_version: str | None = None,
 ) -> dict:
     ex_set = {str(c).strip() for c in (exclude_codes or []) if str(c).strip()}
-    if _is_v01_standard_plan(plan, ex_set):
-        gb = plan['group_by']
-        return run_v01(
-            blob,
-            year=int(plan['year']),
-            industry=plan['industry'],
-            op=gb['op'],
-            threshold_pp=gb['threshold_pp'],
-        )
-    return _execute_extended_dsl(
-        deepcopy(plan),
-        blob=blob,
-        db_path=None,
-        snapshot_id=None,
-        session_id=None,
-        exclude_set=ex_set,
-    )
+    task = plan.get('task') or 'compare'
+    return get_task(task, version=task_version).recompute_from_csv(blob, plan, exclude_codes=ex_set)
 
 
-def _exact_stats_from_result(result: dict) -> dict[str, Any]:
+def _exact_stats_from_result(result: dict, *, task_version: str | None = None) -> dict[str, Any]:
     plan = result.get('params') or {}
-    canon = _canonical_params_view(plan)
+    canon = _canonical_params_view(plan, task_version=task_version)
     task = canon.get('task') or 'compare'
-    summary_kind = canon.get('summary') or 'event_rate'
-    outcome = canon.get('outcome') or {}
-    event = outcome.get('event') or 'decrease'
-    records = result.get('records') or []
-
-    obs_recs = [r for r in records if r.get('observed') is True]
-    ctrl_recs = [r for r in records if r.get('observed') is False]
-
-    def _hit(r: dict) -> bool:
-        if 'event_hit' in r:
-            return bool(r['event_hit'])
-        return bool(r.get('down'))
-
-    obs_n = len(obs_recs)
-    ctrl_n = len(ctrl_recs)
-    obs_cnt = sum(1 for r in obs_recs if _hit(r))
-    ctrl_cnt = sum(1 for r in ctrl_recs if _hit(r))
-    obs_rate = Fraction(obs_cnt, obs_n) if obs_n else None
-    ctrl_rate = Fraction(ctrl_cnt, ctrl_n) if ctrl_n else None
-
-    obs_mean: Fraction | None = None
-    ctrl_mean: Fraction | None = None
-    exact_diff_pp: Fraction | None = None
-    if task == 'compare':
-        if summary_kind == 'mean_diff':
-            if obs_n and all(r.get('change_pct') is not None for r in obs_recs):
-                obs_mean = sum((Fraction(str(r['change_pct'])) for r in obs_recs), Fraction(0)) / obs_n
-            if ctrl_n and all(r.get('change_pct') is not None for r in ctrl_recs):
-                ctrl_mean = sum((Fraction(str(r['change_pct'])) for r in ctrl_recs), Fraction(0)) / ctrl_n
-            if obs_mean is not None and ctrl_mean is not None:
-                exact_diff_pp = obs_mean - ctrl_mean
-        else:
-            if obs_rate is not None and ctrl_rate is not None:
-                exact_diff_pp = 100 * (obs_rate - ctrl_rate)
-
-    return {
-        'task': task,
-        'summary_kind': summary_kind,
-        'event': event,
-        'observed': {'n': obs_n, 'count': obs_cnt, 'rate': obs_rate, 'mean_change': obs_mean, 'records': obs_recs},
-        'control': {'n': ctrl_n, 'count': ctrl_cnt, 'rate': ctrl_rate, 'mean_change': ctrl_mean, 'records': ctrl_recs},
-        'exact_diff_pp': exact_diff_pp,
-        'diff_pp': float(exact_diff_pp) if exact_diff_pp is not None else None,
-    }
+    if has_task(task, version=task_version):
+        return get_task(task, version=task_version).compute_exact_stats(result, canon)
+    if task_version is None and has_task(task):
+        return get_task(task).compute_exact_stats(result, canon)
+    return get_task('compare').compute_exact_stats(result, canon)
 
 
 def _compare_single_result_dicts(
@@ -171,6 +109,7 @@ def _compare_single_result_dicts(
     saved_group_diff_pp: Any = None,
     has_group_diff_field: bool = False,
     saved_exact_groups: list[dict] | None = None,
+    task_version: str | None = None,
 ) -> list[dict]:
     """Compare a saved result object against its freshly recomputed counterpart and localize mismatches."""
     mismatches: list[dict] = []
@@ -198,6 +137,10 @@ def _compare_single_result_dicts(
     if (saved_res.get('excluded') or {}) != (expected_res.get('excluded') or {}):
         _add('excluded', expected_res.get('excluded'), saved_res.get('excluded'), '排除企业集合或排除原因与重算结果不一致')
 
+    exp_stats = _exact_stats_from_result(expected_res, task_version=task_version)
+    task_id = exp_stats['task']
+    plugin = get_task(task_id, version=task_version) if has_task(task_id, version=task_version) else get_task('compare')
+
     exp_recs = expected_res.get('records') or []
     act_recs = saved_res.get('records') or []
     exp_by_code = {r['code']: r for r in exp_recs if isinstance(r, dict) and 'code' in r}
@@ -207,69 +150,10 @@ def _compare_single_result_dicts(
     else:
         for code in sorted(exp_by_code):
             er, ar = exp_by_code[code], act_by_code[code]
-            exp_hit = bool(er.get('event_hit', er.get('down')))
-            act_hit = bool(ar.get('event_hit', ar.get('down')))
-            if bool(er.get('observed')) != bool(ar.get('observed')) or exp_hit != act_hit:
-                _add(
-                    'members',
-                    {'code': code, 'observed': bool(er.get('observed')), 'event_hit': exp_hit},
-                    {'code': code, 'observed': bool(ar.get('observed')), 'event_hit': act_hit},
-                    f'成员 {code} 的分组或事件命中状态与重算不一致',
-                )
-                break
-            exp_val = er.get('gap_pp') if 'gap_pp' in er else er.get('metric_value')
-            act_val = ar.get('gap_pp') if 'gap_pp' in ar else ar.get('metric_value')
-            if exp_val is not None and act_val is not None and abs(float(exp_val) - float(act_val)) > 1e-6:
-                _add('members', exp_val, act_val, f'成员 {code} 的指标值与重算不一致')
+            if not plugin.compare_member_record(code, er, ar, _add):
                 break
 
-    exp_groups = expected_res.get('groups') or []
-    act_groups = saved_res.get('groups') or []
-    exp_stats = _exact_stats_from_result(expected_res)
-    is_screen = exp_stats['task'] == 'screen'
-
-    if len(exp_groups) != len(act_groups):
-        _add('groups', len(exp_groups), len(act_groups), 'groups 数组长度与重算不一致')
-    else:
-        for idx, (eg, ag) in enumerate(zip(exp_groups, act_groups)):
-            grp_label = 'observed' if idx == 0 else 'control'
-            if ag.get('n') != eg.get('n'):
-                _add('denominator', eg.get('n'), ag.get('n'), f'{grp_label} 组样本数（分母 n）与重算不一致')
-            if is_screen:
-                if ag.get('matched') != eg.get('matched'):
-                    _add('matched', eg.get('matched'), ag.get('matched'), f'{grp_label} 组命中数 matched 与重算不一致')
-            else:
-                eg_cnt = eg.get('event_count') if 'event_count' in eg else eg.get('down')
-                ag_cnt = ag.get('event_count') if 'event_count' in ag else ag.get('down')
-                if ag_cnt != eg_cnt:
-                    _add('numerator', eg_cnt, ag_cnt, f'{grp_label} 组事件数（分子）与重算不一致')
-
-            e_rate = eg.get('rate')
-            a_rate = ag.get('rate')
-            if (e_rate is None) != (a_rate is None):
-                _add('rate', e_rate, a_rate, f'{grp_label} 组比例与重算不一致')
-            elif e_rate is not None and a_rate is not None and abs(float(e_rate) - float(a_rate)) > 1e-9:
-                _add('rate', e_rate, a_rate, f'{grp_label} 组比例与重算不一致')
-
-            if exp_stats['summary_kind'] == 'mean_diff':
-                e_mc = eg.get('mean_change')
-                a_mc = ag.get('mean_change')
-                if (e_mc is None) != (a_mc is None) or (
-                    e_mc is not None and a_mc is not None and abs(float(e_mc) - float(a_mc)) > 1e-6
-                ):
-                    _add('mean_change', e_mc, a_mc, f'{grp_label} 组平均变化与重算不一致')
-
-            if saved_exact_groups and idx < len(saved_exact_groups):
-                seg = saved_exact_groups[idx]
-                exp_rf = _fraction_str(exp_stats[grp_label]['rate']) if not is_screen else (
-                    _fraction_str(Fraction(eg['n'], len(exp_recs))) if exp_recs else None
-                )
-                if seg.get('n') != eg.get('n'):
-                    _add('denominator', eg.get('n'), seg.get('n'), f'exact_groups[{idx}].n 与重算不一致')
-                if not is_screen and seg.get('count') != (eg.get('event_count') if 'event_count' in eg else eg.get('down')):
-                    _add('numerator', eg.get('down'), seg.get('count'), f'exact_groups[{idx}].count 与重算不一致')
-                if seg.get('rate_fraction') != exp_rf:
-                    _add('rate', exp_rf, seg.get('rate_fraction'), f'exact_groups[{idx}].rate_fraction 与重算不一致')
+    plugin.compare_groups(saved_res, expected_res, exp_stats, saved_exact_groups, _add)
 
     if has_group_diff_field:
         exp_diff_frac = _fraction_str(exp_stats['exact_diff_pp'])
@@ -292,7 +176,7 @@ def verify_single_result(saved: dict, *, csv_path: Path | str | None = None, blo
         return {'ok': True, 'mode': 'v01', 'id': saved['id'], 'mismatches': [], 'first_mismatch': None}
 
     params = saved.get('params')
-    if not isinstance(params, dict) or 'task' not in params or 'group_by' not in params:
+    if not isinstance(params, dict) or 'task' not in params:
         raise ValueError('未知或损坏的结果参数格式')
 
     exclude_codes = saved.get('exclude_codes')
@@ -468,6 +352,7 @@ def _verify_claims_against_recomputed(
     plan_id_by_rid: dict[str, str],
     call_id_by_rid: dict[str, str],
     tool_by_rid: dict[str, str],
+    task_version_by_rid: dict[str, str] | None = None,
 ) -> list[dict]:
     mismatches: list[dict] = []
     for entry in verified_claims:
@@ -510,7 +395,8 @@ def _verify_claims_against_recomputed(
             continue
 
         exp_res = recomputed_by_rid[rid]
-        stats = _exact_stats_from_result(exp_res)
+        tver = (task_version_by_rid or {}).get(rid)
+        stats = _exact_stats_from_result(exp_res, task_version=tver)
 
         if kind == 'group_rate':
             grp_key = claim_obj.get('group') or entry.get('evidence_field')
@@ -572,6 +458,21 @@ def _verify_claims_against_recomputed(
                     if abs(float(rec_obj['diff_pp']) - exp_d) > 1e-6:
                         _add('group_diff_pp', exp_d, rec_obj['diff_pp'], f'声明 {cid} recomputed.diff_pp 与重算不一致')
 
+        elif kind == 'task_claim':
+            task_id = str((exp_res.get('params') or {}).get('task') or 'compare')
+            tver = (task_version_by_rid or {}).get(rid)
+            if not has_task(task_id, version=tver):
+                _add('task', task_id, tver, f'声明 {cid} 对应的任务版本未注册: {task_id}@{tver}')
+                continue
+            tv = get_task(task_id, version=tver).verify_task_claim(claim_obj, stats=stats, result=exp_res)
+            if not tv.get('ok'):
+                failed_f = (tv.get('failed_fields') or ['claim'])[0]
+                _add(failed_f, tv.get('expected'), tv.get('actual'), tv.get('reason') or f'声明 {cid} 核验失败')
+                continue
+            exp_text = tv.get('rendered_text')
+            if exp_text and entry.get('rendered_text') and entry.get('rendered_text') != exp_text:
+                _add('rendered_text', exp_text, entry.get('rendered_text'), f'声明 {cid} 文本与重算不一致')
+
         elif kind == 'cross_plan_comparison':
             comp_rid = str(claim_obj.get('compare_result_id') or (entry.get('result_ids') or ['', ''])[-1]).strip()
             if not comp_rid or comp_rid not in recomputed_by_rid:
@@ -581,7 +482,8 @@ def _verify_claims_against_recomputed(
                 _add('compare_result_id', f'!= {rid}', comp_rid, f'声明 {cid} 对比了相同的结果编号')
                 continue
             comp_res = recomputed_by_rid[comp_rid]
-            if _canonical_params_view(exp_res.get('params')) == _canonical_params_view(comp_res.get('params')):
+            comp_tver = (task_version_by_rid or {}).get(comp_rid)
+            if _canonical_params_view(exp_res.get('params'), task_version=tver) == _canonical_params_view(comp_res.get('params'), task_version=comp_tver):
                 _add('compare_result_id', 'different_plan_params', comp_rid, f'声明 {cid} 的两个方案参数相同')
                 continue
             prev_obs = {r['code']: r for r in exp_res.get('records') or []}
@@ -877,6 +779,7 @@ def _verify_evidence_against_recomputed(
     plan_id_by_rid: dict[str, str],
     call_id_by_rid: dict[str, str],
     tool_by_rid: dict[str, str],
+    task_version_by_rid: dict[str, str] | None = None,
 ) -> list[dict]:
     """Verify structured exploratory comparison evidence in evidence.json by full recomputation."""
     mismatches: list[dict] = []
@@ -929,14 +832,15 @@ def _verify_evidence_against_recomputed(
         _add(base_rid, 'base_plan_id', expected_base_pid, evidence_data.get('base_plan_id'), 'evidence.json 主方案绑定不一致')
 
     base_res = recomputed_by_rid[base_rid]
-    base_stats = _exact_stats_from_result(base_res)
+    base_tver = (task_version_by_rid or {}).get(base_rid)
+    base_stats = _exact_stats_from_result(base_res, task_version=base_tver)
     base_bundle = {
         'result_id': base_rid,
         'unit': 'percentage_point' if base_stats['task'] == 'compare' else 'ratio',
         'summary': base_res,
     }
     base_recomp = {
-        'canon_plan': _canonical_params_view(base_res.get('params')),
+        'canon_plan': _canonical_params_view(base_res.get('params'), task_version=base_tver),
         'exact_diff_pp': base_stats['exact_diff_pp'],
         'diff_pp': base_stats['diff_pp'],
     }
@@ -986,14 +890,15 @@ def _verify_evidence_against_recomputed(
             continue
 
         comp_res_obj = recomputed_by_rid[rid]
-        comp_stats = _exact_stats_from_result(comp_res_obj)
+        comp_tver = (task_version_by_rid or {}).get(rid)
+        comp_stats = _exact_stats_from_result(comp_res_obj, task_version=comp_tver)
         comp_bundle = {
             'result_id': rid,
             'unit': 'percentage_point' if comp_stats['task'] == 'compare' else 'ratio',
             'summary': comp_res_obj,
         }
         comp_recomp = {
-            'canon_plan': _canonical_params_view(comp_res_obj.get('params')),
+            'canon_plan': _canonical_params_view(comp_res_obj.get('params'), task_version=comp_tver),
             'exact_diff_pp': comp_stats['exact_diff_pp'],
             'diff_pp': comp_stats['diff_pp'],
         }
@@ -1296,6 +1201,14 @@ def verify_bundle(bundle_path: Path | str, *, csv_path: Path | str | None = None
         plan_id_by_rid: dict[str, str] = {}
         call_id_by_rid: dict[str, str] = {}
         tool_by_rid: dict[str, str] = {}
+        task_version_by_rid: dict[str, str] = {}
+        manifest_task_versions = manifest.get('task_versions') if isinstance(manifest.get('task_versions'), dict) else {}
+        calls_by_id = {
+            str(cr.get('call_id') or ''): cr
+            for cr in calls_records
+            if isinstance(cr, dict) and cr.get('call_id')
+        }
+        checked_plan_ids_for_task: dict[str, str] = {}
 
         for res_entry in results_data.get('results') or []:
             rid = str(res_entry.get('result_id') or '')
@@ -1323,7 +1236,149 @@ def verify_bundle(bundle_path: Path | str, *, csv_path: Path | str | None = None
                 continue
 
             plan_params = plan_rec.get('params') or {}
-            if _canonical_params_view(plan_params) != _canonical_params_view(res_obj.get('params')):
+            plan_assumptions = plan_rec.get('assumptions') or {}
+            task_id = str(plan_params.get('task') or res_entry.get('task_id') or plan_rec.get('task_id') or 'compare')
+            call_rec = calls_by_id.get(cid)
+
+            plan_top_raw = plan_rec.get('task_version')
+            plan_assump_raw = plan_assumptions.get('task_version')
+            plan_top_ver = str(plan_top_raw).strip() if plan_top_raw is not None else None
+            plan_assump_ver = str(plan_assump_raw).strip() if plan_assump_raw is not None else None
+            if plan_top_ver is not None and plan_assump_ver is not None and plan_top_ver != plan_assump_ver:
+                semantic_mismatches.append(
+                    {
+                        'snapshot_id': snapshot_id,
+                        'plan_id': pid,
+                        'call_id': cid,
+                        'tool_name': tname,
+                        'result_id': rid,
+                        'claim_id': None,
+                        'file': 'plans.json',
+                        'field': 'task_version',
+                        'expected': plan_assump_ver,
+                        'actual': plan_top_ver,
+                        'message': f'plans.json 中方案 {pid} 的 task_version ({plan_top_ver}) 与 assumptions.task_version ({plan_assump_ver}) 冲突',
+                    }
+                )
+                continue
+
+            plan_tver = plan_top_ver if plan_top_ver is not None else plan_assump_ver
+            res_raw = res_entry.get('task_version')
+            res_tver = str(res_raw).strip() if res_raw is not None else None
+            call_raw = call_rec.get('task_version') if isinstance(call_rec, dict) else None
+            call_tver = str(call_raw).strip() if call_raw is not None else None
+            man_raw = manifest_task_versions.get(task_id)
+            man_tver = str(man_raw).strip() if man_raw is not None else None
+
+            declared_sources: list[tuple[str, str]] = []
+            if plan_tver is not None:
+                declared_sources.append(('plans.json', plan_tver))
+            if res_tver is not None:
+                declared_sources.append(('results.json', res_tver))
+            if call_tver is not None:
+                declared_sources.append(('calls.jsonl', call_tver))
+            if man_tver is not None:
+                declared_sources.append(('manifest.json', man_tver))
+
+            distinct_declared = {v for _, v in declared_sources}
+            if len(distinct_declared) > 1 or (
+                not any(src != 'manifest.json' for src, _ in declared_sources)
+                and man_tver is not None
+                and task_id in LEGACY_DEFAULT_TASK_VERSIONS
+                and man_tver != LEGACY_DEFAULT_TASK_VERSIONS[task_id]
+            ):
+                if len(distinct_declared) == 1 and man_tver is not None and task_id in LEGACY_DEFAULT_TASK_VERSIONS:
+                    expected_ver = LEGACY_DEFAULT_TASK_VERSIONS[task_id]
+                else:
+                    ver_counts: dict[str, int] = {}
+                    for _, dv in declared_sources:
+                        ver_counts[dv] = ver_counts.get(dv, 0) + 1
+                    expected_ver = max(
+                        ver_counts,
+                        key=lambda dv: (ver_counts[dv], dv == plan_tver, dv == res_tver, dv == call_tver),
+                    )
+                for src_file, src_ver in declared_sources:
+                    if src_ver != expected_ver:
+                        semantic_mismatches.append(
+                            {
+                                'snapshot_id': snapshot_id,
+                                'plan_id': pid,
+                                'call_id': cid,
+                                'tool_name': tname,
+                                'result_id': rid,
+                                'claim_id': None,
+                                'file': src_file,
+                                'field': 'task_version',
+                                'expected': expected_ver,
+                                'actual': src_ver,
+                                'message': f'{src_file} 中 {rid} 的任务版本 ({src_ver}) 与一致版本 ({expected_ver}) 冲突',
+                            }
+                        )
+                continue
+
+            resolved_ver = res_tver or plan_tver or call_tver or man_tver
+            if not resolved_ver:
+                if task_id in LEGACY_DEFAULT_TASK_VERSIONS:
+                    resolved_ver = LEGACY_DEFAULT_TASK_VERSIONS[task_id]
+                else:
+                    semantic_mismatches.append(
+                        {
+                            'snapshot_id': snapshot_id,
+                            'plan_id': pid,
+                            'call_id': cid,
+                            'tool_name': tname,
+                            'result_id': rid,
+                            'claim_id': None,
+                            'file': 'results.json',
+                            'field': 'task_version',
+                            'expected': 'explicit task_version',
+                            'actual': None,
+                            'message': f'结果 {rid}（任务 {task_id}）缺少任务版本 task_version，且非受支持的历史约定任务',
+                        }
+                    )
+                    continue
+
+            prev_tid_ver = checked_plan_ids_for_task.get(task_id)
+            if prev_tid_ver is not None and prev_tid_ver != str(resolved_ver):
+                semantic_mismatches.append(
+                    {
+                        'snapshot_id': snapshot_id,
+                        'plan_id': pid,
+                        'call_id': cid,
+                        'tool_name': tname,
+                        'result_id': rid,
+                        'claim_id': None,
+                        'file': 'results.json',
+                        'field': 'task_version',
+                        'expected': prev_tid_ver,
+                        'actual': str(resolved_ver),
+                        'message': f'研究内同任务 {task_id} 存在版本冲突: {prev_tid_ver} vs {resolved_ver}',
+                    }
+                )
+                continue
+            checked_plan_ids_for_task[task_id] = str(resolved_ver)
+
+            try:
+                versioned_plugin = get_task(task_id, version=str(resolved_ver))
+            except KeyError:
+                semantic_mismatches.append(
+                    {
+                        'snapshot_id': snapshot_id,
+                        'plan_id': pid,
+                        'call_id': cid,
+                        'tool_name': tname,
+                        'result_id': rid,
+                        'claim_id': None,
+                        'file': 'results.json',
+                        'field': 'task_version',
+                        'expected': list_task_versions(task_id),
+                        'actual': f'{task_id}@{resolved_ver}',
+                        'message': f'不支持或未注册的任务版本 {task_id}@{resolved_ver}，禁止静默套用其他版本重算',
+                    }
+                )
+                continue
+
+            if _canonical_params_view(plan_params, task_version=str(resolved_ver)) != _canonical_params_view(res_obj.get('params'), task_version=str(resolved_ver)):
                 semantic_mismatches.append(
                     {
                         'snapshot_id': snapshot_id,
@@ -1334,19 +1389,21 @@ def verify_bundle(bundle_path: Path | str, *, csv_path: Path | str | None = None
                         'claim_id': None,
                         'file': 'results.json',
                         'field': 'plan_params',
-                        'expected': _canonical_params_view(plan_params),
-                        'actual': _canonical_params_view(res_obj.get('params')),
+                        'expected': _canonical_params_view(plan_params, task_version=str(resolved_ver)),
+                        'actual': _canonical_params_view(res_obj.get('params'), task_version=str(resolved_ver)),
                         'message': f'results.json 中 {rid} 的方案参数与 plans.json 不一致',
                     }
                 )
                 continue
 
             exclude_codes = (plan_rec.get('assumptions') or {}).get('exclude_codes') or res_entry.get('exclude_codes') or []
-            exp_res = _recompute_from_csv_and_plan(csv_blob, plan_params, exclude_codes=exclude_codes)
+            ex_set = {str(c).strip() for c in exclude_codes if str(c).strip()}
+            exp_res = versioned_plugin.recompute_from_csv(csv_blob, plan_params, exclude_codes=ex_set)
             recomputed_by_rid[rid] = exp_res
             plan_id_by_rid[rid] = pid
             call_id_by_rid[rid] = cid
             tool_by_rid[rid] = tname
+            task_version_by_rid[rid] = str(resolved_ver)
 
             semantic_mismatches.extend(
                 _compare_single_result_dicts(
@@ -1362,6 +1419,7 @@ def verify_bundle(bundle_path: Path | str, *, csv_path: Path | str | None = None
                     saved_group_diff_pp=res_entry.get('group_diff_pp'),
                     has_group_diff_field=True,
                     saved_exact_groups=res_entry.get('exact_groups'),
+                    task_version=str(resolved_ver),
                 )
             )
 
@@ -1376,6 +1434,79 @@ def verify_bundle(bundle_path: Path | str, *, csv_path: Path | str | None = None
                     expected_res=exp_res,
                 )
             )
+
+        # Cross-check manifest.task_versions and any unlinked calls.jsonl rows
+        for m_tid, m_tver in manifest_task_versions.items():
+            m_ver_str = str(m_tver).strip() if m_tver is not None else ''
+            expected_tver = checked_plan_ids_for_task.get(m_tid)
+            if expected_tver is not None and m_ver_str != expected_tver:
+                semantic_mismatches.append(
+                    {
+                        'snapshot_id': snapshot_id,
+                        'plan_id': None,
+                        'call_id': None,
+                        'tool_name': 'manifest',
+                        'result_id': None,
+                        'claim_id': None,
+                        'file': 'manifest.json',
+                        'field': 'task_version',
+                        'expected': expected_tver,
+                        'actual': m_ver_str,
+                        'message': f'manifest.json 中任务 {m_tid} 的版本 ({m_ver_str}) 与结果版本 ({expected_tver}) 冲突',
+                    }
+                )
+            elif not m_ver_str or not has_task(m_tid, version=m_ver_str):
+                semantic_mismatches.append(
+                    {
+                        'snapshot_id': snapshot_id,
+                        'plan_id': None,
+                        'call_id': None,
+                        'tool_name': 'manifest',
+                        'result_id': None,
+                        'claim_id': None,
+                        'file': 'manifest.json',
+                        'field': 'task_version',
+                        'expected': list_task_versions(m_tid),
+                        'actual': m_ver_str,
+                        'message': f'manifest.json 声明了未注册或无效的任务版本 {m_tid}@{m_ver_str}',
+                    }
+                )
+        for cr in calls_records:
+            if not isinstance(cr, dict):
+                continue
+            cr_cid = str(cr.get('call_id') or '')
+            cr_pid = str(cr.get('plan_id') or '')
+            cr_raw_ver = cr.get('task_version')
+            if cr_raw_ver is None:
+                continue
+            cr_ver = str(cr_raw_ver).strip()
+            p_rec = plans_by_id.get(cr_pid)
+            p_tid = str(cr.get('task_id') or ((p_rec or {}).get('params') or {}).get('task') or (p_rec or {}).get('task_id') or 'compare')
+            exp_ver = None
+            if isinstance(p_rec, dict):
+                raw_pv = p_rec.get('task_version') or (p_rec.get('assumptions') or {}).get('task_version')
+                if raw_pv is not None:
+                    exp_ver = str(raw_pv).strip()
+            if exp_ver is None:
+                exp_ver = checked_plan_ids_for_task.get(p_tid)
+            if exp_ver is not None and cr_ver != exp_ver:
+                # Only add if not already emitted for this call_id above
+                if not any(m.get('file') == 'calls.jsonl' and m.get('field') == 'task_version' and m.get('call_id') == cr_cid for m in semantic_mismatches):
+                    semantic_mismatches.append(
+                        {
+                            'snapshot_id': snapshot_id,
+                            'plan_id': cr_pid or None,
+                            'call_id': cr_cid or None,
+                            'tool_name': str(cr.get('tool_name') or 'call'),
+                            'result_id': None,
+                            'claim_id': None,
+                            'file': 'calls.jsonl',
+                            'field': 'task_version',
+                            'expected': exp_ver,
+                            'actual': cr_ver,
+                            'message': f'calls.jsonl 中 {cr_cid} 的任务版本 ({cr_ver}) 与方案/清单版本 ({exp_ver}) 冲突',
+                        }
+                    )
 
         # Verify charts tables
         for ch in manifest.get('charts') or []:
@@ -1440,6 +1571,7 @@ def verify_bundle(bundle_path: Path | str, *, csv_path: Path | str | None = None
                 plan_id_by_rid=plan_id_by_rid,
                 call_id_by_rid=call_id_by_rid,
                 tool_by_rid=tool_by_rid,
+                task_version_by_rid=task_version_by_rid,
             )
         )
 
@@ -1465,6 +1597,7 @@ def verify_bundle(bundle_path: Path | str, *, csv_path: Path | str | None = None
                     plan_id_by_rid=plan_id_by_rid,
                     call_id_by_rid=call_id_by_rid,
                     tool_by_rid=tool_by_rid,
+                    task_version_by_rid=task_version_by_rid,
                 )
             )
 

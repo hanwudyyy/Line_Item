@@ -25,6 +25,7 @@ from .query import execute_confirmed_plan
 from .report import build_report_bundle_zip, generate_study_report
 from .schema import normalize_stock_code
 from .storage import _authorize_snapshot, _connect, init_db, run_db_write
+from .tasks import get_task, has_task
 
 _T = TypeVar('_T')
 
@@ -500,6 +501,15 @@ class InMemoryStudyStore:
                 'group_diff_pp': committed_exec.get('group_diff_pp'),
             }
             unit = 'percentage_point' if plan.get('task') == 'compare' else 'ratio'
+            task_id = str(plan.get('task') or 'compare').strip() or 'compare'
+            task_version = get_task(task_id).task_version if has_task(task_id) else None
+            assumptions = {
+                'mode': committed_exec.get('mode'),
+                'universe_digest': committed_exec.get('universe_digest'),
+                'exclude_codes': list(committed_exec.get('exclude_codes') or []),
+                'task_id': task_id,
+                'task_version': task_version,
+            }
             self._results[result_id] = {
                 'result_id': result_id,
                 'call_id': call_id,
@@ -509,6 +519,9 @@ class InMemoryStudyStore:
                 'call_params': deepcopy(plan),
                 'study_id': active_sid,
                 'params': deepcopy(plan),
+                'assumptions': assumptions,
+                'task_id': task_id,
+                'task_version': task_version,
                 'session_id': session_id,
                 'snapshot_id': snapshot_id,
                 'snapshot_dataset_sha256': dataset_sha256 or (result.get('dataset') or ''),

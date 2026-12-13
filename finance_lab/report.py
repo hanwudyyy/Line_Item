@@ -27,6 +27,7 @@ from .evidence import (
 from .samples import SAMPLES, load_sample
 from .skills import SKILLS_VERSION
 from .storage import RULE_VERSION, _authorize_snapshot, _connect, get_field_provenance, init_db
+from .tasks import LEGACY_DEFAULT_TASK_VERSIONS, get_task, has_task
 from .tools import build_chart_table_and_svg, classify_comparison_evidence, compare_recomputed_bundles
 
 BUNDLE_VERSION = '0.2'
@@ -106,46 +107,35 @@ def _fraction_str(val: Fraction | None) -> str | None:
     return f'{val.numerator}/{val.denominator}'
 
 
-def _build_exact_groups_info(recomp: dict, summary_groups: list[dict], task: str) -> list[dict]:
-    if task == 'screen':
-        obs_n = int(recomp['observed']['n'])
-        ctrl_n = int(recomp['control']['n'])
-        total = obs_n + ctrl_n
-        obs_share = Fraction(obs_n, total) if total else None
-        ctrl_share = Fraction(ctrl_n, total) if total else None
-        return [
-            {
-                'group': 'observed',
-                'n': obs_n,
-                'matched': obs_n,
-                'rate_fraction': _fraction_str(obs_share),
-                'rate': float(obs_share) if obs_share is not None else None,
-            },
-            {
-                'group': 'control',
-                'n': ctrl_n,
-                'matched': 0,
-                'rate_fraction': _fraction_str(ctrl_share),
-                'rate': float(ctrl_share) if ctrl_share is not None else None,
-            },
-        ]
+def _resolve_recorded_task_version(
+    task_id: str,
+    assumptions: dict[str, Any] | None,
+    *,
+    context_label: str,
+) -> str:
+    raw_ver = (assumptions or {}).get('task_version')
+    if isinstance(raw_ver, str) and raw_ver.strip():
+        ver = raw_ver.strip()
+    elif task_id in LEGACY_DEFAULT_TASK_VERSIONS:
+        ver = LEGACY_DEFAULT_TASK_VERSIONS[task_id]
+    else:
+        raise ValueError(f'{context_label} 缺少已记录的 task_version（任务 {task_id}）')
+    if not has_task(task_id, version=ver):
+        raise ValueError(f'{context_label} 引用的任务版本未注册: {task_id}@{ver}')
+    return ver
 
-    summary_kind = recomp['canon_plan'].get('summary') or 'event_rate'
-    out = []
-    for idx, key in enumerate(('observed', 'control')):
-        grp = recomp[key]
-        s_grp = summary_groups[idx] if idx < len(summary_groups) else {}
-        item: dict[str, Any] = {
-            'group': key,
-            'n': int(grp['n']),
-            'count': int(grp['count']),
-            'rate_fraction': _fraction_str(grp['rate']),
-            'rate': float(grp['rate']) if grp['rate'] is not None else None,
-        }
-        if summary_kind == 'mean_diff':
-            item['mean_change'] = s_grp.get('mean_change')
-        out.append(item)
-    return out
+
+def _build_exact_groups_info(
+    recomp: dict,
+    summary_groups: list[dict],
+    task: str,
+    *,
+    task_version: str | None = None,
+) -> list[dict]:
+    ver = task_version or recomp.get('task_version')
+    if has_task(task, version=ver):
+        return get_task(task, version=ver).build_exact_groups(recomp, summary_groups)
+    return get_task('compare').build_exact_groups(recomp, summary_groups)
 
 
 def _determine_shareability(
@@ -268,66 +258,14 @@ def _build_auto_claims_for_study(
     primary = next((ex for ex in executions if ex['is_primary']), executions[0])
     p_recomp = primary['recomp']
     p_plan = p_recomp['canon_plan']
-    auto_claims: list[dict] = []
-    idx_counter = 1
-
-    if p_plan.get('task') == 'compare' and p_plan.get('summary') == 'event_rate':
-        obs_rate = p_recomp['observed']['rate']
-        ctrl_rate = p_recomp['control']['rate']
-        event = p_recomp['plan_event']
-        rate_field_suffix = 'up_rate' if event == 'increase' else 'down_rate'
-        if obs_rate is not None and ctrl_rate is not None:
-            if obs_rate > ctrl_rate:
-                direction = 'higher'
-            elif obs_rate < ctrl_rate:
-                direction = 'lower'
-            else:
-                direction = 'equal'
-            auto_claims.append(
-                {
-                    'claim_id': make_scoped_claim_id(study_id, f'K{idx_counter:02d}'),
-                    'kind': 'group_comparison',
-                    'result_id': primary['result_id'],
-                    'left': f'observed.{rate_field_suffix}',
-                    'right': f'control.{rate_field_suffix}',
-                    'direction': direction,
-                    'unit': 'percentage_point',
-                    '_auto_generated': True,
-                }
-            )
-            idx_counter += 1
-
-        if p_recomp['observed']['n'] > 0:
-            c_key = 'up' if event == 'increase' else 'down'
-            auto_claims.append(
-                {
-                    'claim_id': make_scoped_claim_id(study_id, f'K{idx_counter:02d}'),
-                    'kind': 'group_rate',
-                    'result_id': primary['result_id'],
-                    'group': 'observed',
-                    'event': event,
-                    c_key: int(p_recomp['observed']['count']),
-                    'n': int(p_recomp['observed']['n']),
-                    '_auto_generated': True,
-                }
-            )
-            idx_counter += 1
-
-        if p_recomp['control']['n'] > 0:
-            c_key = 'up' if event == 'increase' else 'down'
-            auto_claims.append(
-                {
-                    'claim_id': make_scoped_claim_id(study_id, f'K{idx_counter:02d}'),
-                    'kind': 'group_rate',
-                    'result_id': primary['result_id'],
-                    'group': 'control',
-                    'event': event,
-                    c_key: int(p_recomp['control']['count']),
-                    'n': int(p_recomp['control']['n']),
-                    '_auto_generated': True,
-                }
-            )
-            idx_counter += 1
+    task = p_plan.get('task') or 'compare'
+    task_version = p_recomp.get('task_version')
+    auto_claims: list[dict] = (
+        get_task(task, version=task_version).build_auto_claims(study_id, primary, make_scoped_claim_id)
+        if has_task(task, version=task_version)
+        else []
+    )
+    idx_counter = len(auto_claims) + 1
 
     for ex in executions:
         if ex['plan_id'] == primary['plan_id']:
@@ -558,57 +496,34 @@ def _build_verified_evidence(
     )
 
 
-def _format_plan_condition_zh(plan: dict, exclude_codes: list[str] | None = None) -> str:
-    gb = plan.get('group_by') or {}
-    out = plan.get('outcome') or {}
+def _format_plan_condition_zh(
+    plan: dict,
+    exclude_codes: list[str] | None = None,
+    *,
+    task_version: str | None = None,
+) -> str:
     task = plan.get('task') or 'compare'
-    g_metric = _METRIC_LABELS_ZH.get(gb.get('metric'), str(gb.get('metric') or '-'))
-    op_sym = _OP_SYMBOLS.get(gb.get('op'), str(gb.get('op') or ''))
-    th_val = gb.get('threshold_pp')
-    th_str = f'{th_val:g}' if isinstance(th_val, (int, float)) else str(th_val)
-
-    if task == 'screen':
-        unit_s = '%' if gb.get('metric') in ('revenue_growth_pct', 'ar_growth_pct') else ' pp'
-        desc = f'筛选：{g_metric} {op_sym} {th_str}{unit_s}'
-    else:
-        out_label = _METRIC_LABELS_ZH.get(out.get('metric'), str(out.get('metric') or '-'))
-        summary_kind = plan.get('summary') or 'event_rate'
-        if summary_kind == 'mean_diff':
-            desc = f'分组：{g_metric} {op_sym} {th_str} pp；结果：{out_label}均值变化（pp）'
-        else:
-            ev_zh = '上升' if out.get('event') == 'increase' else '下降'
-            desc = f'分组：{g_metric} {op_sym} {th_str} pp；结果：{out_label}{ev_zh}（比例）'
-
-    if exclude_codes:
-        desc += f"；移除 `{','.join(exclude_codes)}`"
-    return desc
+    plugin = get_task(task, version=task_version) if has_task(task, version=task_version) else get_task('compare')
+    return plugin.format_condition(
+        plan,
+        metric_labels=_METRIC_LABELS_ZH,
+        op_symbols=_OP_SYMBOLS,
+        exclude_codes=exclude_codes,
+    )
 
 
 def _format_group_summary_cell(recomp: dict, summary_groups: list[dict], group_key: str) -> str:
-    canon = recomp['canon_plan']
-    task = canon.get('task') or 'compare'
-    idx = 0 if group_key == 'observed' else 1
-    s_grp = summary_groups[idx] if idx < len(summary_groups) else {}
-    grp = recomp[group_key]
-    n = int(grp['n'])
-    if task == 'screen':
-        return f'命中 {n} 家' if group_key == 'observed' else f'未命中 {n} 家'
-    if n == 0:
-        return '无样本'
-    if canon.get('summary') == 'mean_diff':
-        mc = s_grp.get('mean_change')
-        return f'均值 {mc:+.2f} pp ({n}家)' if mc is not None else f'0/{n}'
-    ev_zh = '上升' if recomp['plan_event'] == 'increase' else '下降'
-    return f"{ev_zh} {grp['count']}/{n}"
+    task = recomp['canon_plan'].get('task') or 'compare'
+    t_ver = recomp.get('task_version')
+    plugin = get_task(task, version=t_ver) if has_task(task, version=t_ver) else get_task('compare')
+    return plugin.format_group_summary(recomp, summary_groups, group_key)
 
 
 def _format_diff_cell(recomp: dict) -> str:
-    canon = recomp['canon_plan']
-    if canon.get('task') == 'screen':
-        return '不适用（筛选）'
-    if recomp['diff_pp'] is None:
-        return '不可估计'
-    return f"{recomp['diff_pp']:+.2f} pp"
+    task = recomp['canon_plan'].get('task') or 'compare'
+    t_ver = recomp.get('task_version')
+    plugin = get_task(task, version=t_ver) if has_task(task, version=t_ver) else get_task('compare')
+    return plugin.format_diff(recomp)
 
 
 def _describe_evidence_item(item: dict) -> str:
@@ -898,6 +813,7 @@ def generate_study_report(
             'bundle': bdl,
             'summary': bdl['summary'],
             'recomp': recomp,
+            'task_version': recomp.get('task_version'),
         }
         executions.append(ex_item)
         executions_by_id[rid] = ex_item
@@ -1013,15 +929,34 @@ def generate_study_report(
 
     # Build plans.json payload
     plans_payload = []
+    plan_versions_by_id: dict[str, tuple[str, str | None]] = {}
+    task_versions_manifest: dict[str, str] = {}
     for pr in plan_rows:
+        p_params = json.loads(pr[2])
+        p_assump = json.loads(pr[4]) if pr[4] else {}
+        t_id = str(p_params.get('task') or p_assump.get('task_id') or 'compare')
+        t_ver = _resolve_recorded_task_version(
+            t_id,
+            p_assump,
+            context_label=f'研究 {study_id} 的方案 {pr[0]}',
+        )
+        prev_ver = task_versions_manifest.get(t_id)
+        if prev_ver is not None and prev_ver != t_ver:
+            raise ValueError(f'研究 {study_id} 内任务 {t_id} 存在冲突版本: {prev_ver} vs {t_ver}')
+        p_assump['task_id'] = t_id
+        p_assump['task_version'] = t_ver
+        task_versions_manifest[t_id] = t_ver
+        plan_versions_by_id[pr[0]] = (t_id, t_ver)
         plans_payload.append(
             {
                 'plan_id': pr[0],
                 'study_id': study_id,
                 'parent_plan_id': pr[1],
-                'params': json.loads(pr[2]),
+                'task_id': t_id,
+                'task_version': t_ver,
+                'params': p_params,
                 'changes': json.loads(pr[3]) if pr[3] else [],
-                'assumptions': json.loads(pr[4]) if pr[4] else {},
+                'assumptions': p_assump,
                 'is_primary': bool(pr[5]),
                 'created_at': pr[6].isoformat() if hasattr(pr[6], 'isoformat') else str(pr[6]),
             }
@@ -1030,20 +965,23 @@ def generate_study_report(
     # Build calls.jsonl lines
     calls_records = []
     for cr in call_rows:
-        calls_records.append(
-            {
-                'call_id': cr[0],
-                'plan_id': cr[1],
-                'round_no': int(cr[2]),
-                'tool_name': cr[3],
-                'params': json.loads(cr[4]) if cr[4] else {},
-                'input_summary': cr[5],
-                'started_at': cr[6].isoformat() if hasattr(cr[6], 'isoformat') else str(cr[6]),
-                'ended_at': cr[7].isoformat() if cr[7] is not None and hasattr(cr[7], 'isoformat') else (str(cr[7]) if cr[7] is not None else None),
-                'error': cr[8],
-                'retry_no': int(cr[9]),
-            }
-        )
+        t_id_ver = plan_versions_by_id.get(cr[1])
+        rec_call = {
+            'call_id': cr[0],
+            'plan_id': cr[1],
+            'round_no': int(cr[2]),
+            'tool_name': cr[3],
+            'params': json.loads(cr[4]) if cr[4] else {},
+            'input_summary': cr[5],
+            'started_at': cr[6].isoformat() if hasattr(cr[6], 'isoformat') else str(cr[6]),
+            'ended_at': cr[7].isoformat() if cr[7] is not None and hasattr(cr[7], 'isoformat') else (str(cr[7]) if cr[7] is not None else None),
+            'error': cr[8],
+            'retry_no': int(cr[9]),
+        }
+        if t_id_ver is not None:
+            rec_call['task_id'] = t_id_ver[0]
+            rec_call['task_version'] = t_id_ver[1]
+        calls_records.append(rec_call)
     calls_jsonl_text = '\n'.join(json.dumps(c, ensure_ascii=False, sort_keys=True) for c in calls_records)
     if calls_jsonl_text:
         calls_jsonl_text += '\n'
@@ -1053,12 +991,30 @@ def generate_study_report(
     for ex in executions:
         recomp = ex['recomp']
         task = recomp['canon_plan'].get('task') or 'compare'
-        exact_groups = _build_exact_groups_info(recomp, ex['summary'].get('groups') or [], task)
+        _, p_tver = plan_versions_by_id.get(ex['plan_id'], (task, None))
+        t_ver = recomp.get('task_version') or p_tver
+        if not isinstance(t_ver, str) or not t_ver:
+            t_ver = _resolve_recorded_task_version(
+                task,
+                ex.get('assumptions'),
+                context_label=f"研究 {study_id} 的结果 {ex['result_id']}",
+            )
+        if p_tver is not None and t_ver != p_tver:
+            raise ValueError(
+                f"研究 {study_id} 的结果 {ex['result_id']} 版本 {t_ver} 与方案 {ex['plan_id']} 版本 {p_tver} 冲突"
+            )
+        prev_ver = task_versions_manifest.get(task)
+        if prev_ver is not None and prev_ver != t_ver:
+            raise ValueError(f'研究 {study_id} 内任务 {task} 存在冲突版本: {prev_ver} vs {t_ver}')
+        task_versions_manifest[task] = t_ver
+        exact_groups = _build_exact_groups_info(recomp, ex['summary'].get('groups') or [], task, task_version=t_ver)
         res_entry = {
             'result_id': ex['result_id'],
             'call_id': ex['call_id'],
             'plan_id': ex['plan_id'],
             'parent_plan_id': ex['parent_plan_id'],
+            'task_id': task,
+            'task_version': t_ver,
             'is_primary': ex['is_primary'],
             'round_no': ex['round_no'],
             'tool_name': ex['tool_name'],
@@ -1242,6 +1198,7 @@ def generate_study_report(
         'dataset_sha256': snapshot_info['dataset_sha256'],
         'metadata_sha256': snapshot_info['metadata_sha256'],
         'rule_version': snapshot_info.get('rule_version') or RULE_VERSION,
+        'task_versions': task_versions_manifest,
         'dict_version': study_row[4] or DICT_VERSION,
         'skills_version': SKILLS_VERSION,
         'agent_prompt_version': AGENT_PROMPT_VERSION,
@@ -1359,42 +1316,10 @@ def _render_report_markdown(
         ex_str = '；'.join(f'`{code}`（{reason}）' for code, reason in sorted(excluded.items()))
         lines.append(f'- **排除明细**：{ex_str}')
 
-    if p_plan.get('task') == 'screen':
-        g0 = (p_sum.get('groups') or [{}])[0]
-        matched_names = '、'.join(f"{r['name']}({r['code']})" for r in recs if r.get('observed')) or '无'
-        lines.append(f"- **筛选命中**：`{g0.get('n', 0)}/{len(recs)}` 家（{matched_names}）")
-    elif p_plan.get('summary') == 'mean_diff':
-        for label, gkey, idx in (('观察组', 'observed', 0), ('对照组', 'control', 1)):
-            grp = (p_sum.get('groups') or [])[idx] if idx < len(p_sum.get('groups') or []) else {}
-            names = '、'.join(f"{r['name']}({r['code']})" for r in p_recomp[gkey]['records']) or '无'
-            if grp.get('n') and grp.get('mean_change') is not None:
-                lines.append(f"- **{label}**（{grp['n']} 家：{names}）：平均变化 `{grp['mean_change']:+.2f}` 个百分点")
-            else:
-                lines.append(f'- **{label}**：无样本')
-        if p_recomp['diff_pp'] is not None:
-            lines.append(f"- **组间均值差（观察组减对照组）**：`{p_recomp['diff_pp']:+.2f}` 个百分点（精确分数 `{_fraction_str(p_recomp['exact_diff_pp'])}`）")
-    else:
-        ev_zh = '上升' if p_recomp['plan_event'] == 'increase' else '下降'
-        for label, gkey in (('观察组', 'observed'), ('对照组', 'control')):
-            grp = p_recomp[gkey]
-            all_names = '、'.join(f"{r['name']}({r['code']})" for r in grp['records']) or '无'
-            hit_names = '、'.join(
-                f"{r['name']}({r['code']})"
-                for r in grp['records']
-                if r.get('event_hit', r.get('down'))
-            ) or '无'
-            if grp['n']:
-                lines.append(
-                    f"- **{label}**（{all_names}）：{ev_zh} `{grp['count']}/{grp['n']}`（`{float(grp['rate']):.1%}`），命中公司：{hit_names}"
-                )
-            else:
-                lines.append(f'- **{label}**：无样本')
-        if p_recomp['diff_pp'] is not None:
-            lines.append(
-                f"- **组间差（观察组减对照组）**：`{p_recomp['diff_pp']:+.2f}` 个百分点（精确分数 `{_fraction_str(p_recomp['exact_diff_pp'])}`）"
-            )
-        else:
-            lines.append('- **组间差**：因存在空组，停止组间差值计算（不可估计）')
+    p_task = p_plan.get('task') or 'compare'
+    p_tver = p_recomp.get('task_version')
+    p_plugin = get_task(p_task, version=p_tver) if has_task(p_task, version=p_tver) else get_task('compare')
+    lines.extend(p_plugin.render_primary_lines(primary_exec, p_sum, p_recomp))
     lines.append('')
 
     # Claims verification ledger
@@ -1425,7 +1350,7 @@ def _render_report_markdown(
         for ex in extra_execs:
             rc = ex['recomp']
             pl = rc['canon_plan']
-            cond = _format_plan_condition_zh(pl, ex.get('exclude_codes'))
+            cond = _format_plan_condition_zh(pl, ex.get('exclude_codes'), task_version=rc.get('task_version'))
             s_groups = ex['summary'].get('groups') or []
             obs_s = _format_group_summary_cell(rc, s_groups, 'observed')
             ctrl_s = _format_group_summary_cell(rc, s_groups, 'control')

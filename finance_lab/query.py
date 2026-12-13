@@ -16,6 +16,7 @@ from .import_csv import _detect_csv_layout
 from .intent import validate_plan
 from .metrics_engine import evaluate_metric
 from .storage import RULE_VERSION, _authorize_snapshot, _connect, run_from_snapshot
+from .tasks import get_task, has_task
 
 _OPS = {
     'gt': lambda a, b: a > b,
@@ -39,6 +40,10 @@ def _compute_universe_digest(dataset: str, year: int, industry: str, result: dic
 
 
 def _compute_group_diff_pp(result: dict, summary: str | None) -> float | None:
+    params = result.get('params') or {}
+    task = params.get('task')
+    if isinstance(task, str) and has_task(task):
+        return get_task(task).compute_group_diff_pp(result, summary)
     groups = result.get('groups') or []
     if len(groups) < 2:
         return None
@@ -215,34 +220,19 @@ def _execute_extended_dsl(
     exclude_set: set[str],
 ) -> dict:
     task = plan['task']
+    plugin = get_task(task)
     year = plan['year']
     industry = plan['industry']
-    gb = plan['group_by']
-    g_metric = gb['metric']
-    g_op = gb['op']
-    threshold = Fraction(str(gb['threshold_pp']))
-
-    def _window_for(metric_id: str, at_year: int) -> set[int]:
-        try:
-            offs = get_metric(canonical_metric_id(metric_id)).get('window_offsets') or [0]
-        except KeyError:
-            offs = [-1, 0]
-        return {at_year + int(off) for off in offs}
-
-    years_needed = {year - 1, year} | _window_for(g_metric, year)
-    if task == 'compare':
-        o_metric = plan['outcome']['metric']
-        horizon = plan['outcome']['horizon']
-        years_needed |= _window_for(o_metric, year) | _window_for(o_metric, year + horizon)
+    years_needed = sorted(plugin.required_years(plan))
 
     excluded: dict[str, str] = {}
     if db_path is not None and snapshot_id is not None:
         dataset_sha256, selected = _load_panel_from_snapshot(
-            db_path, snapshot_id, year, industry, sorted(years_needed), session_id, pre_excluded=excluded
+            db_path, snapshot_id, year, industry, years_needed, session_id, pre_excluded=excluded
         )
     elif blob is not None:
         dataset_sha256, selected = _load_panel_from_blob(
-            blob, year, industry, sorted(years_needed), pre_excluded=excluded
+            blob, year, industry, years_needed, pre_excluded=excluded
         )
     else:
         raise ValueError('缺少数据源：需提供 blob 或 db_path+snapshot_id')
@@ -250,118 +240,15 @@ def _execute_extended_dsl(
     if not selected:
         raise ValueError('基准年或行业无数据')
 
-    op_fn = _OPS[g_op]
-    records = []
-    exact_changes: dict[str, Fraction] = {}
-
-    for code, name, ymap in selected:
-        if code in exclude_set:
-            excluded[code] = '已按指定条件移除'
-            continue
-
-        g_val, g_err = _compute_metric(g_metric, ymap, year)
-        if g_err is not None or g_val is None:
-            excluded[code] = g_err or '缺少必要字段'
-            continue
-
-        observed = op_fn(g_val, threshold)
-
-        if task == 'screen':
-            records.append(
-                {
-                    'code': code,
-                    'name': name,
-                    'metric_value': float(g_val),
-                    'matched': observed,
-                    'observed': observed,
-                }
-            )
-            continue
-
-        outcome = plan['outcome']
-        o_metric = outcome['metric']
-        horizon = outcome['horizon']
-        event = outcome['event']
-
-        now_val, now_err = _compute_metric(o_metric, ymap, year)
-        later_val, later_err = _compute_metric(o_metric, ymap, year + horizon)
-        if now_err is not None or later_err is not None or now_val is None or later_val is None:
-            excluded[code] = now_err or later_err or '缺次年结果字段'
-            continue
-
-        delta = later_val - now_val
-        exact_changes[code] = delta
-        if event == 'increase':
-            event_hit = later_val > now_val
-        else:
-            event_hit = later_val < now_val
-
-        rec = {
-            'code': code,
-            'name': name,
-            'metric_value': float(g_val),
-            'outcome_pct': float(now_val),
-            'next_outcome_pct': float(later_val),
-            'change_pct': float(delta),
-            'down': later_val < now_val,
-            'event': event,
-            'event_hit': event_hit,
-            'observed': observed,
-        }
-        if event == 'increase':
-            rec['up'] = event_hit
-        if g_metric == 'ar_minus_revenue_growth_pp':
-            rec['gap_pp'] = float(g_val)
-        if o_metric == 'roa':
-            rec['roa_pct'] = float(now_val)
-            rec['next_roa_pct'] = float(later_val)
-        records.append(rec)
-
-    groups = []
-    if task == 'screen':
-        for flag in (True, False):
-            subset = [r for r in records if r['observed'] == flag]
-            groups.append(
-                {
-                    'n': len(subset),
-                    'matched': len(subset) if flag else 0,
-                    'rate': len(subset) / len(records) if records else None,
-                }
-            )
-    else:
-        summary_kind = plan['summary']
-        for flag in (True, False):
-            subset = [r for r in records if r['observed'] == flag]
-            n = len(subset)
-            k = sum(1 for r in subset if r['event_hit'])
-            mean_chg = (
-                float(sum((exact_changes[r['code']] for r in subset), Fraction(0)) / n)
-                if n
-                else None
-            )
-            entry: dict = {
-                'n': n,
-                'event': event,
-                'event_count': k,
-                'down': k,
-                'rate': k / n if n else None,
-            }
-            if event == 'increase':
-                entry['up'] = k
-            if summary_kind == 'mean_diff':
-                entry['mean_change'] = mean_chg
-            groups.append(entry)
-
-    result = {
-        'version': RULE_VERSION,
-        'dataset': dataset_sha256,
-        'params': deepcopy(plan),
-        'records': records,
-        'excluded': excluded,
-        'groups': groups,
-    }
-    result['id'] = hashlib.sha256(json.dumps(result, sort_keys=True).encode()).hexdigest()[:16]
-    return result
+    return plugin.execute(
+        plan,
+        selected=selected,
+        dataset_sha256=dataset_sha256,
+        exclude_set=exclude_set,
+        excluded=excluded,
+        compute_metric=_compute_metric,
+        rule_version=RULE_VERSION,
+    )
 
 
 def execute_confirmed_plan(
@@ -403,14 +290,8 @@ def execute_confirmed_plan(
     effective_snapshot_id = snapshot_id or context.get('snapshot_id')
     exclude_set = {str(c).strip() for c in (exclude_codes or []) if str(c).strip()}
 
-    is_v01_standard = (
-        validated_plan['task'] == 'compare'
-        and validated_plan['group_by']['metric'] == 'ar_minus_revenue_growth_pp'
-        and validated_plan['group_by']['op'] in ('gt', 'ge')
-        and validated_plan.get('outcome') == {'metric': 'roa', 'horizon': 1, 'event': 'decrease'}
-        and validated_plan.get('summary') == 'event_rate'
-        and not exclude_set
-    )
+    plugin = get_task(validated_plan['task'])
+    is_v01_standard = plugin.is_v01_standard(validated_plan, exclude_set)
 
     if is_v01_standard:
         gb = validated_plan['group_by']

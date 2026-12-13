@@ -10,6 +10,7 @@ from pathlib import Path
 
 from .dictionary import DICT_VERSION
 from .storage import _authorize_snapshot, _connect, get_field_provenance, init_db, run_db_write
+from .tasks import LEGACY_DEFAULT_TASK_VERSIONS, get_task, has_task
 
 _DISALLOWED_WORDING = (
     '显著',
@@ -46,43 +47,30 @@ def _check_wording(statement_text: str | None) -> list[str]:
     return [tok for tok in _DISALLOWED_WORDING if tok in low]
 
 
-def _canonical_params_view(params: dict | None) -> dict:
-    """Normalize 0.1 flat params and full A1/A2 DSL plans into one comparable dict."""
+def _canonical_params_view(params: dict | None, *, task_version: str | None = None) -> dict:
+    """Normalize 0.1 flat params and any registered or unregistered task DSL plans consistently."""
     if not isinstance(params, dict):
         return {}
-    if 'group_by' in params:
-        gb = params.get('group_by') or {}
-        out = params.get('outcome') or {}
-        threshold = gb.get('threshold_pp')
-        norm_th = float(Fraction(str(threshold))) if threshold is not None else None
-        extra = {
-            k: v
-            for k, v in params.items()
-            if k not in {'task', 'sample', 'year', 'industry', 'group_by', 'outcome', 'summary'}
-        }
+    raw_task = params.get('task')
+    if isinstance(raw_task, str) and raw_task.strip():
+        task_id = raw_task.strip()
+        if has_task(task_id, version=task_version):
+            return get_task(task_id, version=task_version).canonical_params_view(params)
+        if task_version is None and has_task(task_id):
+            return get_task(task_id).canonical_params_view(params)
         view = {
-            'task': params.get('task', 'compare'),
+            'task': task_id,
             'year': int(params['year']) if params.get('year') is not None else None,
             'industry': params.get('industry'),
-            'group_by': {
-                'metric': gb.get('metric'),
-                'op': gb.get('op'),
-                'threshold_pp': norm_th,
-            },
-            'outcome': (
-                {
-                    'metric': out.get('metric'),
-                    'horizon': int(out['horizon']) if out.get('horizon') is not None else None,
-                    'event': out.get('event'),
-                }
-                if out
-                else None
-            ),
-            'summary': params.get('summary'),
         }
+        known = {'task', 'sample', 'year', 'industry'}
+        extra = {k: v for k, v in params.items() if k not in known}
         if extra:
             view['_extra'] = extra
         return view
+
+    if 'group_by' in params:
+        return get_task('compare').canonical_params_view(params)
 
     threshold = params.get('threshold_pp')
     norm_th = float(Fraction(str(threshold))) if threshold is not None else None
@@ -257,6 +245,8 @@ def _register_execution_in_con(
     result_id = _new_id('RS')
     now_ts = _now_ts()
 
+    task_id = str(plan.get('task') or 'compare')
+    task_version = get_task(task_id).task_version if has_task(task_id) else None
     con.execute(
         '''INSERT INTO plans(
             plan_id, study_id, parent_plan_id, params_json,
@@ -273,6 +263,8 @@ def _register_execution_in_con(
                     'mode': execution.get('mode'),
                     'universe_digest': execution.get('universe_digest'),
                     'exclude_codes': execution.get('exclude_codes') or [],
+                    'task_id': task_id,
+                    'task_version': task_version,
                 },
                 ensure_ascii=False,
             ),
@@ -425,7 +417,8 @@ def _load_result_bundle(con, result_id: str, *, session_id: str) -> dict:
     row = con.execute(
         '''SELECT r.result_id, r.call_id, r.member_summary_json, r.unit,
                   c.plan_id, c.params_json, p.study_id, p.params_json,
-                  s.session_id, s.snapshot_id, sn.dataset_sha256
+                  s.session_id, s.snapshot_id, sn.dataset_sha256,
+                  p.assumptions_json
            FROM results r
            JOIN calls c ON c.call_id = r.call_id
            JOIN plans p ON p.plan_id = c.plan_id
@@ -464,6 +457,11 @@ def _load_result_bundle(con, result_id: str, *, session_id: str) -> dict:
         for mr in members_rows
     ]
 
+    params = json.loads(row[7])
+    assumptions = json.loads(row[11]) if row[11] else {}
+    task_id = str(params.get('task') or assumptions.get('task_id') or 'compare').strip() or 'compare'
+    task_version = assumptions.get('task_version')
+
     return {
         'result_id': row[0],
         'call_id': row[1],
@@ -472,7 +470,10 @@ def _load_result_bundle(con, result_id: str, *, session_id: str) -> dict:
         'plan_id': row[4],
         'call_params': json.loads(row[5]),
         'study_id': row[6],
-        'params': json.loads(row[7]),
+        'params': params,
+        'assumptions': assumptions,
+        'task_id': task_id,
+        'task_version': task_version,
         'session_id': row[8],
         'snapshot_id': row[9],
         'snapshot_dataset_sha256': row[10],
@@ -497,9 +498,14 @@ def _recompute_and_validate_bundle(bundle: dict) -> dict:
     if summary.get('snapshot_id') != bundle['snapshot_id']:
         failed.append('snapshot_id')
 
-    canon_plan = _canonical_params_view(bundle['params'])
-    canon_call = _canonical_params_view(bundle['call_params'])
-    canon_summary = _canonical_params_view(summary.get('params'))
+    assumptions = bundle.get('assumptions') or {}
+    raw_task_id = str(bundle.get('task_id') or (bundle.get('params') or {}).get('task') or assumptions.get('task_id') or 'compare').strip() or 'compare'
+    raw_ver = bundle.get('task_version') or assumptions.get('task_version')
+    resolved_ver = str(raw_ver).strip() if isinstance(raw_ver, str) and raw_ver.strip() else LEGACY_DEFAULT_TASK_VERSIONS.get(raw_task_id)
+
+    canon_plan = _canonical_params_view(bundle['params'], task_version=resolved_ver)
+    canon_call = _canonical_params_view(bundle['call_params'], task_version=resolved_ver)
+    canon_summary = _canonical_params_view(summary.get('params'), task_version=resolved_ver)
     if not (canon_plan == canon_call == canon_summary):
         failed.append('plan_params')
 
@@ -536,105 +542,37 @@ def _recompute_and_validate_bundle(bundle: dict) -> dict:
                 failed.append('members')
                 break
 
-    outcome = canon_plan.get('outcome') or {}
-    plan_event = outcome.get('event', 'decrease')
-
-    def _hit_for_record(rec: dict) -> bool:
-        if 'event_hit' in rec:
-            return bool(rec['event_hit'])
-        return bool(rec.get('down'))
-
-    obs_records = [r for r in records if r.get('observed') is True]
-    ctrl_records = [r for r in records if r.get('observed') is False]
-    obs_n = len(obs_records)
-    ctrl_n = len(ctrl_records)
-    obs_count = sum(1 for r in obs_records if _hit_for_record(r))
-    ctrl_count = sum(1 for r in ctrl_records if _hit_for_record(r))
-
-    obs_rate = Fraction(obs_count, obs_n) if obs_n else None
-    ctrl_rate = Fraction(ctrl_count, ctrl_n) if ctrl_n else None
-
-    if len(groups) < 2:
-        failed.append('groups')
-    elif canon_plan.get('task') == 'screen':
-        g0, g1 = groups[0], groups[1]
-        total_n = len(records)
-        obs_share = Fraction(obs_n, total_n) if total_n else None
-        ctrl_share = Fraction(ctrl_n, total_n) if total_n else None
-        if g0.get('n') != obs_n:
-            failed.append('denominator')
-        if g0.get('matched') != obs_n:
-            failed.append('matched')
-        if g1.get('n') != ctrl_n:
-            failed.append('denominator')
-        if g1.get('matched') != 0:
-            failed.append('matched')
-        if obs_share is None and g0.get('rate') is not None:
-            failed.append('rate')
-        elif obs_share is not None and (g0.get('rate') is None or abs(float(obs_share) - float(g0['rate'])) > 1e-12):
-            failed.append('rate')
-        if ctrl_share is None and g1.get('rate') is not None:
-            failed.append('rate')
-        elif ctrl_share is not None and (g1.get('rate') is None or abs(float(ctrl_share) - float(g1['rate'])) > 1e-12):
-            failed.append('rate')
+    task_id = str(canon_plan.get('task') or raw_task_id or 'compare')
+    if resolved_ver is None:
+        failed.append('task_version')
+    if resolved_ver is not None and has_task(task_id, version=resolved_ver):
+        plugin = get_task(task_id, version=resolved_ver)
+        task_v = plugin.validate_result_bundle(
+            summary=summary,
+            canon_plan=canon_plan,
+            records=records,
+            groups=groups,
+        )
+        failed.extend(task_v['failed_fields'])
+        plan_event = task_v['plan_event']
+        obs_info = task_v['observed']
+        ctrl_info = task_v['control']
+        obs_n, obs_count, obs_rate, obs_records = obs_info['n'], obs_info['count'], obs_info['rate'], obs_info['records']
+        ctrl_n, ctrl_count, ctrl_rate, ctrl_records = ctrl_info['n'], ctrl_info['count'], ctrl_info['rate'], ctrl_info['records']
+        exact_diff_pp = task_v['exact_diff_pp']
+        recomputed_diff_pp = task_v['diff_pp']
     else:
-        g0, g1 = groups[0], groups[1]
-        g0_cnt = g0.get('event_count') if 'event_count' in g0 else g0.get('down')
-        g1_cnt = g1.get('event_count') if 'event_count' in g1 else g1.get('down')
-        if g0.get('n') != obs_n or g0_cnt != obs_count:
-            failed.append('denominator' if g0.get('n') != obs_n else 'numerator')
-        if g1.get('n') != ctrl_n or g1_cnt != ctrl_count:
-            failed.append('denominator' if g1.get('n') != ctrl_n else 'numerator')
-        if obs_rate is None and g0.get('rate') is not None:
-            failed.append('rate')
-        elif obs_rate is not None and (g0.get('rate') is None or abs(float(obs_rate) - float(g0['rate'])) > 1e-12):
-            failed.append('rate')
-        if ctrl_rate is None and g1.get('rate') is not None:
-            failed.append('rate')
-        elif ctrl_rate is not None and (g1.get('rate') is None or abs(float(ctrl_rate) - float(g1['rate'])) > 1e-12):
-            failed.append('rate')
-
-    summary_kind = canon_plan.get('summary') or 'event_rate'
-    exact_diff_pp: Fraction | None = None
-    recomputed_diff_pp: float | None = None
-    if canon_plan.get('task') == 'compare':
-        if summary_kind == 'mean_diff':
-            if any(r.get('change_pct') is None for r in obs_records + ctrl_records):
-                failed.append('mean_change')
-                obs_mean = None
-                ctrl_mean = None
-            else:
-                obs_mean = (
-                    sum((Fraction(str(r['change_pct'])) for r in obs_records), Fraction(0)) / obs_n
-                    if obs_n
-                    else None
-                )
-                ctrl_mean = (
-                    sum((Fraction(str(r['change_pct'])) for r in ctrl_records), Fraction(0)) / ctrl_n
-                    if ctrl_n
-                    else None
-                )
-            if len(groups) >= 2:
-                g0, g1 = groups[0], groups[1]
-                if obs_mean is None and g0.get('mean_change') is not None:
-                    failed.append('mean_change')
-                elif obs_mean is not None and (
-                    g0.get('mean_change') is None or abs(float(obs_mean) - float(g0['mean_change'])) > 1e-6
-                ):
-                    failed.append('mean_change')
-                if ctrl_mean is None and g1.get('mean_change') is not None:
-                    failed.append('mean_change')
-                elif ctrl_mean is not None and (
-                    g1.get('mean_change') is None or abs(float(ctrl_mean) - float(g1['mean_change'])) > 1e-6
-                ):
-                    failed.append('mean_change')
-            if obs_mean is not None and ctrl_mean is not None:
-                exact_diff_pp = obs_mean - ctrl_mean
-                recomputed_diff_pp = float(exact_diff_pp)
-        else:
-            if obs_rate is not None and ctrl_rate is not None:
-                exact_diff_pp = 100 * (obs_rate - ctrl_rate)
-                recomputed_diff_pp = float(exact_diff_pp)
+        if resolved_ver is not None:
+            failed.append('task_version' if has_task(task_id) else 'task')
+        elif not has_task(task_id):
+            failed.append('task')
+        plan_event = 'decrease'
+        obs_records = [r for r in records if r.get('observed') is True]
+        ctrl_records = [r for r in records if r.get('observed') is False]
+        obs_n, obs_count, obs_rate = len(obs_records), 0, None
+        ctrl_n, ctrl_count, ctrl_rate = len(ctrl_records), 0, None
+        exact_diff_pp = None
+        recomputed_diff_pp = None
 
     stored_diff = summary.get('group_diff_pp')
     if recomputed_diff_pp is None:
@@ -649,6 +587,8 @@ def _recompute_and_validate_bundle(bundle: dict) -> dict:
     return {
         'ok': not failed,
         'failed_fields': sorted(set(failed)),
+        'task_id': task_id,
+        'task_version': resolved_ver,
         'canon_plan': canon_plan,
         'plan_event': plan_event,
         'observed': {'n': obs_n, 'count': obs_count, 'rate': obs_rate, 'records': obs_records},
@@ -679,7 +619,7 @@ def verify_claim(db_path: Path | str, claim: dict, *, session_id: str) -> dict:
     claim_id = str(claim.get('claim_id') or '').strip()
     kind = claim.get('kind')
     result_id = str(claim.get('result_id') or '').strip()
-    if not claim_id or not result_id or kind not in ('group_comparison', 'cross_plan_comparison', 'group_rate'):
+    if not claim_id or not result_id or kind not in ('group_comparison', 'cross_plan_comparison', 'group_rate', 'task_claim'):
         return _fail_claim(claim_id or 'UNKNOWN', 'invalid_claim', ['claim'], '声明缺少 claim_id、result_id 或非法 kind')
 
     wording_hits = _check_wording(claim.get('statement_text'))
@@ -724,6 +664,31 @@ def verify_claim(db_path: Path | str, claim: dict, *, session_id: str) -> dict:
 
     canon_plan = recomp['canon_plan']
     plan_event = recomp['plan_event']
+
+    if kind == 'task_claim':
+        task_id = str(canon_plan.get('task') or 'compare')
+        task_version = recomp.get('task_version')
+        if not has_task(task_id, version=task_version):
+            return _fail_claim(claim_id, 'unsupported_task', ['task'], f'未知任务类型或版本: {task_id}@{task_version}')
+        tv = get_task(task_id, version=task_version).verify_task_claim(claim, stats=recomp, result=bundle['summary'])
+        if not tv.get('ok'):
+            return _fail_claim(
+                claim_id,
+                tv.get('error_code') or 'task_claim_mismatch',
+                tv.get('failed_fields') or ['claim'],
+                tv.get('reason') or '自定义任务声明核验失败',
+            )
+        return {
+            'ok': True,
+            'claim_id': claim_id,
+            'verify_status': 'verified',
+            'error_code': None,
+            'failed_fields': [],
+            'reason': None,
+            'recomputed': tv.get('recomputed'),
+            'rendered_text': tv.get('rendered_text'),
+            '_result_ids': [result_id],
+        }
 
     if kind == 'group_rate':
         if canon_plan.get('task') != 'compare' or canon_plan.get('summary') != 'event_rate':

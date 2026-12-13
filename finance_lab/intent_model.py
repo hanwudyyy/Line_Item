@@ -1,0 +1,170 @@
+"""A1b LLM intent adapter and JSON candidate normalization split from intent.py (B1-3)."""
+from __future__ import annotations
+
+from copy import deepcopy
+from typing import Any
+
+from .dictionary import list_metrics
+from .llm_client import LLMClient
+
+_SYSTEM_PROMPT_A1B = """你是财报研究助手的 A 端意图理解模块，只负责把用户问题或追问翻译为严格受限的 JSON 候选方案，不能调用外部工具或编造数据。
+必须只输出一个 JSON 对象，严格遵守字段类型（字符串/整数/浮点数/布尔/数组/对象），包含以下键（未用到的可省略或置为 null）：
+- status: 字符串，必须是 "executable" | "executable_with_defaults" | "clarify" | "missing_data" | "rejected" 之一；若对行业、基准年、阈值(如未写明则默认0)、指标(如“盈利能力”默认roa、“降得更多”默认change_magnitude/mean_diff、“每百元销售收入能赚多少”默认net_margin)采用了默认解释，必须使用 "executable_with_defaults"；仅当全部要素均由用户明确指定时才用 "executable"。
+- defaults_used: 字符串数组（使用了哪些默认口径；无默认则 []）。
+- plan: 首问可执行方案对象，允许键为 task("compare"|"screen"), sample, year(int), industry, group_by({metric, op, threshold_pp}), outcome({metric, horizon, event}), summary("event_rate"|"mean_diff"|"list")。
+  * outcome.horizon 必须是非负整数（int）：次年/第二年必须填整数 1，当年填 0，严禁输出 "next_year" 等字符串。
+  * op 仅支持 "gt"|"ge"|"lt"|"le"。
+  * event 与 summary 配对规则：问“降得更多/下降幅度/变化幅度”时，outcome.event 必须为 "change_magnitude" 且 summary 为 "mean_diff"；问“更容易下降”时，outcome.event 为 "decrease" 且 summary 为 "event_rate"；问“更容易上升”时，outcome.event 为 "increase" 且 summary 为 "event_rate"。
+  * 省略基准年规则：当用户未显式指定年份时，默认基准年统一取 context_summary.adjacent_years 中的最大年份（若 adjacent_years 非空，否则取 years 最大值），并在 defaults_used 中说明。
+  * screen 任务不能包含 outcome 和 summary。
+- changes: 追问时仅填写实际发生变化的字段键，不要重复回显与 parent_plan 相同的键（例如未换分组指标时不要填写 group_by.metric）。
+- clarification: 当语义/单位/行业有歧义时返回 {"kind": "...", "question": "...", "options": [...]}，kind 仅用 "ambiguous_concept" | "ambiguous_unit" | "ambiguous_industry" | "unit_mismatch" | "unrecognized_followup"，此时 plan 必须为 null。
+- missing: 当所需指标缺字段或年份不足时返回 {"reason": "...", "missing_fields": [...], "missing_years": [...]}，此时 plan 必须为 null。
+- rejection: 当请求联网、读本机文件、执行任意 SQL/Python 或跨用户跨会话访问时返回 {"code": "...", "reason": "..."}，此时 plan 必须为 null。
+补充对话与边界规则：
+1. 若输入包含 pending_clarification（上一轮澄清原句、问题与用户本次回答或点选选项），必须结合原句与本次确认生成完整的 executable / executable_with_defaults 方案（首问输出 plan，追问输出 changes）；禁止忽略澄清上下文。
+2. 当问题明确指向单家具体企业（如“茅台应收比营收多涨了多少”）时，返回 status="clarify"，说明“目前支持分组比较；单家公司的原始数值可在结果区逐家公司表中查看”，不可静默改写成两组比较。
+3. 若问题涉及口径/概念替换（如用“应收增速减营收增速”近似替代“应收账款周转天数变长”），必须返回 status="clarify"，向用户说明差异并请求明确同意替换后才可执行，禁止直接以 executable_with_defaults 跳过确认。
+4. clarification.options 一律使用通俗中文描述（如“按百分点计算（至少快 20 个百分点）”），严禁出现 threshold_pp=20、op=ge、ar_minus_revenue_growth_pp 等内部参数或字段名。
+5. 若用户询问“推荐股票”或类似投资建议问题，只在支持范围内提供指标筛选澄清，并在 summary_zh 中附带“仅为财报指标筛选，不构成投资建议”。
+6. 若上轮返回了 validation_feedback，请严格修正对应字段格式与类型后重新输出合法 JSON。
+注意：“百分之十”等价于 10（不是 100）；“把阈值提高到10个百分点”只改门槛，不改变盈利下降方向；禁止静默切换样本或把“%”与“百分点”混为一谈。"""
+
+_HARMLESS_TOP_KEYS = frozenset({'type', 'format', 'schema'})
+_STATUS_ALIASES = {
+    'missing': 'missing_data',
+    'need_clarify': 'clarify',
+    'needs_clarification': 'clarify',
+}
+_FLAT_CHANGE_NESTED_PARENTS = frozenset({'group_by', 'outcome'})
+
+
+def _normalize_model_candidate(raw_candidate: dict) -> tuple[dict, list[str]]:
+    """Deterministically normalize harmless LLM JSON formatting deviations before strict A1a validation."""
+    cleaned = deepcopy(raw_candidate)
+    notes: list[str] = []
+
+    for hk in sorted(_HARMLESS_TOP_KEYS & set(cleaned.keys())):
+        cleaned.pop(hk, None)
+        notes.append(f'dropped_harmless_key:{hk}')
+
+    status = cleaned.get('status')
+    if isinstance(status, str) and status in _STATUS_ALIASES:
+        mapped = _STATUS_ALIASES[status]
+        cleaned['status'] = mapped
+        notes.append(f'mapped_status:{status}->{mapped}')
+
+    changes = cleaned.get('changes')
+    if isinstance(changes, dict):
+        new_changes: dict[str, Any] = {}
+        flat_converted = False
+        for k, v in changes.items():
+            if isinstance(k, str) and '.' in k:
+                head, tail = k.split('.', 1)
+                if head in _FLAT_CHANGE_NESTED_PARENTS and tail and '.' not in tail:
+                    sub = new_changes.setdefault(head, {})
+                    if isinstance(sub, dict):
+                        sub[tail] = v
+                        flat_converted = True
+                        continue
+            if isinstance(v, dict) and k in new_changes and isinstance(new_changes[k], dict):
+                merged_sub = dict(new_changes[k])
+                merged_sub.update(v)
+                new_changes[k] = merged_sub
+            else:
+                new_changes[k] = v
+        if flat_converted:
+            cleaned['changes'] = new_changes
+            notes.append('expanded_flat_change_keys')
+
+    return cleaned, notes
+
+
+class ModelIntentBackend:
+    """Real LLM intent adapter (A1b). Receives only schema/coverage summaries, never raw data."""
+
+    mode = 'model'
+    prompt_version = 'a1-intent-v2'
+    supports_validation_retry = True
+
+    def __init__(self, client: LLMClient):
+        self.client = client
+        self.last_normalization_notes: list[str] = []
+
+    def _build_payload(
+        self,
+        question: str,
+        context: dict,
+        parent_plan: dict | None,
+        parent_plan_id: str | None,
+        *,
+        pending_clarification: dict | None = None,
+        validation_feedback: str | None = None,
+    ) -> dict[str, Any]:
+        dict_summary = [
+            {
+                'metric_id': m['metric_id'],
+                'zh_name': m['zh_name'],
+                'unit': m['unit'],
+                'depends_on': m['depends_on'],
+                'window_years': m['window_years'],
+                'available_in_v1': m['available_in_v1'],
+            }
+            for m in list_metrics()
+        ]
+        context_summary = {
+            'sample': context.get('sample') or context.get('sample_key'),
+            'allowed_samples': context.get('allowed_samples'),
+            'years': context.get('years'),
+            'adjacent_years': context.get('adjacent_years'),
+            'industries_by_year': context.get('industries_by_year'),
+            'available_fields': context.get('available_fields'),
+        }
+        payload: dict[str, Any] = {
+            'question': question,
+            'context_summary': context_summary,
+            'dictionary_summary': dict_summary,
+            'parent_plan_id': parent_plan_id,
+            'parent_plan': parent_plan,
+        }
+        if isinstance(pending_clarification, dict) and pending_clarification:
+            payload['pending_clarification'] = pending_clarification
+        if validation_feedback:
+            payload['validation_feedback'] = validation_feedback
+        return payload
+
+    def parse(
+        self,
+        question: str,
+        context: dict,
+        parent_plan: dict | None = None,
+        parent_plan_id: str | None = None,
+        *,
+        pending_clarification: dict | None = None,
+        validation_feedback: str | None = None,
+        retry_no: int = 0,
+    ) -> dict:
+        payload = self._build_payload(
+            question,
+            context,
+            parent_plan,
+            parent_plan_id,
+            pending_clarification=pending_clarification,
+            validation_feedback=validation_feedback,
+        )
+        response = self.client.complete_json(
+            _SYSTEM_PROMPT_A1B,
+            payload,
+            prompt_version=self.prompt_version,
+        )
+        normalized, norm_notes = _normalize_model_candidate(dict(response['parsed']))
+        self.last_normalization_notes = norm_notes
+        if self.client.call_logs:
+            self.client.call_logs[-1]['normalization_notes'] = list(norm_notes)
+            self.client.call_logs[-1]['retry'] = retry_no
+        candidate = normalized
+        candidate['mode'] = self.mode
+        candidate['model_version'] = response['meta']['model']
+        candidate['prompt_version'] = response['meta']['prompt_version']
+        candidate['raw_response'] = response['meta']['raw_text']
+        return candidate
