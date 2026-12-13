@@ -284,6 +284,45 @@ _DDL_STATEMENTS = (
         created_at TIMESTAMP NOT NULL
     )
     """,
+    """
+    CREATE TABLE IF NOT EXISTS study_drafts (
+        session_id VARCHAR NOT NULL,
+        dataset_key VARCHAR NOT NULL,
+        snapshot_id VARCHAR NOT NULL,
+        active_study_id VARCHAR,
+        pending_candidate_json VARCHAR,
+        pending_clarification_json VARCHAR,
+        updated_at TIMESTAMP NOT NULL,
+        PRIMARY KEY (session_id, dataset_key)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS study_state (
+        study_id VARCHAR PRIMARY KEY,
+        session_id VARCHAR NOT NULL,
+        snapshot_id VARCHAR NOT NULL,
+        dataset_key VARCHAR NOT NULL,
+        revision INT NOT NULL,
+        last_result_id VARCHAR,
+        pending_candidate_json VARCHAR,
+        pending_clarification_json VARCHAR,
+        updated_at TIMESTAMP NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS study_operations (
+        operation_id VARCHAR PRIMARY KEY,
+        study_id VARCHAR NOT NULL,
+        session_id VARCHAR NOT NULL,
+        revision_before INT NOT NULL,
+        revision_after INT NOT NULL,
+        candidate_digest VARCHAR NOT NULL,
+        result_id VARCHAR NOT NULL,
+        execution_json VARCHAR NOT NULL,
+        created_at TIMESTAMP NOT NULL,
+        UNIQUE (study_id, operation_id)
+    )
+    """,
 )
 
 _METRICS_VIEW_SQL = f"""

@@ -18,20 +18,13 @@ from finance_lab.core import (
     detect_industry_inconsistencies,
     run,
 )
-from finance_lab.evidence import (
-    create_study,
-    get_result_record,
-    list_study_executions,
-    register_execution,
-)
 from finance_lab.import_csv import validate_metadata
-from finance_lab.intent import ModelIntentBackend, interpret_question
+from finance_lab.intent import ModelIntentBackend
 from finance_lab.llm_client import LLMClient, LLMConfig, LLMServiceError
-from finance_lab.query import execute_confirmed_plan
-from finance_lab.report import build_report_bundle_zip, generate_study_report
 from finance_lab.samples import SAMPLES, load_sample
 from finance_lab.schema import STANDARD_FIELDS
 from finance_lab.storage import DEFAULT_DB, get_snapshot_coverage, import_snapshot
+from finance_lab.study_service import DuckDBStudyStore, StaleCandidateError, StudyService
 
 st.set_page_config(page_title='财报研究助手 · 复算实验')
 st.title('应收增速与次年盈利能力')
@@ -144,6 +137,7 @@ st.divider()
 st.subheader('自然语言研究问法与方案确认（A1 / A2）')
 
 db_path = Path(os.getenv('FINANCE_LAB_DB') or DEFAULT_DB)
+study_service = StudyService(DuckDBStudyStore(db_path))
 qp_session_id = str(st.query_params.get('session_id') or '').strip()
 if 'nl_session_id' not in st.session_state:
     st.session_state['nl_session_id'] = qp_session_id or f'web_{uuid.uuid4().hex[:12]}'
@@ -205,101 +199,71 @@ elif (st.session_state.get('nl_snapshot_cache') or {}).get('key') == snap_cache_
 _NL_STATE_KEYS = (
     'nl_candidate',
     'nl_candidate_sig',
-    'nl_candidate_token',
-    'nl_pending_clarify',
+    'nl_candidate_meta',
     'nl_parent_exec',
     'nl_parent_reg',
     'nl_study_id',
     'nl_history',
     'r1_report_bundle',
-    'nl_executed_tokens',
 )
-by_sample = st.session_state.setdefault('nl_by_sample', {})
 prev_fp = st.session_state.get('nl_fingerprint')
-if prev_fp != dataset_fp:
-    if prev_fp is not None:
-        prev_study_id = st.session_state.get('nl_study_id')
-        by_sample[prev_fp] = {k: st.session_state.get(k) for k in _NL_STATE_KEYS}
-        if prev_study_id and (st.session_state.get('nl_history') or []):
-            st.info(f'已切换数据集，已暂存研究 {prev_study_id} 的分析记录，切回原数据集可继续。')
-    st.session_state['nl_fingerprint'] = dataset_fp
-    restored_sample = by_sample.get(dataset_fp)
-    if isinstance(restored_sample, dict):
-        for k in _NL_STATE_KEYS:
-            st.session_state[k] = restored_sample.get(k, [] if k in ('nl_history', 'nl_executed_tokens') else None)
-        restored_study = st.session_state.get('nl_study_id')
-        if restored_study:
-            st.query_params['study_id'] = restored_study
-        elif 'study_id' in st.query_params:
-            del st.query_params['study_id']
-    else:
-        for k in _NL_STATE_KEYS:
-            st.session_state[k] = [] if k in ('nl_history', 'nl_executed_tokens') else None
-        if prev_fp is not None and 'study_id' in st.query_params:
-            del st.query_params['study_id']
-
-
-def _restore_study_executions(study_id_to_load: str) -> str | None:
-    try:
-        items = list_study_executions(db_path, study_id_to_load, session_id=nl_session_id)
-    except (KeyError, PermissionError, ValueError) as exc:
-        return str(exc)
-    if not items:
-        return None
-    if snapshot_id is not None and items[0]['snapshot_id'] != snapshot_id:
-        return 'URL 中的研究编号与当前数据样本快照不一致，未自动恢复。'
-    restored: list[dict] = []
-    for idx, item in enumerate(items):
-        moved_companies: list[dict] = []
-        if idx > 0:
-            prev_recs = {r['code']: r for r in items[idx - 1]['result'].get('records') or []}
-            curr_recs = {r['code']: r for r in item['result'].get('records') or []}
-            for code in sorted(set(prev_recs) & set(curr_recs)):
-                if bool(prev_recs[code].get('observed')) != bool(curr_recs[code].get('observed')):
-                    moved_companies.append(
-                        {
-                            'code': code,
-                            'name': curr_recs[code]['name'],
-                            'from_observed': bool(prev_recs[code]['observed']),
-                            'to_observed': bool(curr_recs[code]['observed']),
-                        }
-                    )
-        restored.append(
-            {
-                'plan': item['plan'],
-                'parent_plan_id': item['parent_plan_id'],
-                'diff': item['diff'],
-                'mode': item['mode'],
-                'model_version': item['model_version'],
-                'prompt_version': item['prompt_version'],
-                'confirmed': True,
-                'snapshot_id': item['snapshot_id'],
-                'result': item['result'],
-                'universe_digest': item['universe_digest'],
-                'moved_companies': moved_companies,
-                'group_diff_pp': item['group_diff_pp'],
-                'exclude_codes': item['exclude_codes'],
-                'e1': {
-                    'study_id': item['study_id'],
-                    'plan_id': item['plan_id'],
-                    'call_id': item['call_id'],
-                    'result_id': item['result_id'],
-                },
-            }
-        )
-    st.session_state['nl_study_id'] = study_id_to_load
-    st.session_state['nl_history'] = restored
-    st.session_state['nl_parent_exec'] = restored[-1]
-    st.session_state['nl_parent_reg'] = restored[-1]['e1']
-    st.session_state['r1_report_bundle'] = None
-    return None
-
-
+prev_study_id = st.session_state.get('nl_study_id')
+prev_has_history = bool(st.session_state.get('nl_history'))
 qp_study_id = str(st.query_params.get('study_id') or '').strip()
-if prev_fp is None and qp_study_id and not st.session_state.get('nl_history'):
-    restore_notice = _restore_study_executions(qp_study_id)
-    if restore_notice:
-        st.warning(f'未能恢复研究记录：{restore_notice}')
+explicit_restore_sid = qp_study_id if (prev_fp is None and qp_study_id) else None
+
+if explicit_restore_sid and snapshot_id is None:
+    try:
+        snapshot_id, nl_context = _ensure_authorized_snapshot()
+    except duckdb.Error:
+        st.error('系统繁忙，数据库写入冲突，请稍后重试。')
+        st.stop()
+
+
+def _sync_workspace_from_service(ws: dict) -> None:
+    executions = ws.get('executions') or []
+    parent_exec_ws = ws.get('parent_execution')
+    st.session_state['nl_study_id'] = ws.get('study_id')
+    st.session_state['nl_history'] = executions
+    st.session_state['nl_parent_exec'] = parent_exec_ws
+    st.session_state['nl_parent_reg'] = (parent_exec_ws or {}).get('e1')
+    restored_sid = ws.get('study_id')
+    if restored_sid:
+        st.query_params['study_id'] = restored_sid
+    elif 'study_id' in st.query_params:
+        del st.query_params['study_id']
+
+
+if prev_fp != dataset_fp:
+    if prev_fp is not None and prev_study_id and prev_has_history:
+        st.info(f'已切换数据集，已暂存研究 {prev_study_id} 的分析记录，切回原数据集可继续。')
+    st.session_state['nl_fingerprint'] = dataset_fp
+    for k in _NL_STATE_KEYS:
+        st.session_state[k] = [] if k == 'nl_history' else None
+    if snapshot_id is not None:
+        try:
+            ws_loaded = study_service.open_workspace(
+                nl_session_id,
+                snapshot_id=snapshot_id,
+                dataset_key=dataset_fp,
+                study_id=explicit_restore_sid,
+            )
+            _sync_workspace_from_service(ws_loaded)
+        except (KeyError, PermissionError, ValueError) as exc:
+            if explicit_restore_sid:
+                st.warning(f'未能恢复研究记录：{exc}')
+                if 'study_id' in st.query_params:
+                    del st.query_params['study_id']
+                ws_loaded = study_service.open_workspace(
+                    nl_session_id,
+                    snapshot_id=snapshot_id,
+                    dataset_key=dataset_fp,
+                )
+                _sync_workspace_from_service(ws_loaded)
+            else:
+                st.warning(f'加载研究工作区失败：{exc}')
+    elif prev_fp is not None and 'study_id' in st.query_params:
+        del st.query_params['study_id']
 
 nl_mode_choice = st.radio(
     '自然语言解析模式',
@@ -324,62 +288,68 @@ parse_clicked = col_parse.button('解析问题', key='nl_parse_btn')
 cancel_clicked = col_cancel.button('取消方案', key='nl_cancel_btn')
 reset_clicked = col_reset.button('重置对话', key='nl_reset_btn')
 
-def _run_parse(
-    question_text: str,
-    *,
-    parent_plan: dict | None,
-    parent_plan_id: str | None,
-    pending_clar: dict | None,
-) -> dict:
-    backend = None
-    backend_init_err = None
+def _parse_via_service(question_text: str) -> None:
+    nonlocal_sid = snapshot_id
+    nonlocal_ctx = nl_context
+    if nonlocal_sid is None:
+        nonlocal_sid, nonlocal_ctx = _ensure_authorized_snapshot()
     is_real_model = nl_mode_choice.startswith('真实模型')
+    mode_code = 'model' if is_real_model else 'rule'
+    backend = None
     if is_real_model:
         try:
             backend = ModelIntentBackend(LLMClient(LLMConfig.from_env()))
         except LLMServiceError as exc:
-            backend_init_err = str(exc)
+            st.session_state['nl_candidate'] = {
+                'status': 'backend_error',
+                'mode': 'model',
+                'summary_zh': str(exc),
+                'plan': None,
+                'requires_confirmation': False,
+                'validation': {'ok': False, 'status': 'backend_error'},
+            }
+            st.session_state['nl_candidate_sig'] = current_input_sig
+            st.session_state['nl_candidate_meta'] = None
+            return
 
-    if backend_init_err is not None:
-        return {
-            'status': 'backend_error',
-            'mode': 'model',
-            'summary_zh': backend_init_err,
-            'plan': None,
-            'requires_confirmation': False,
-            'validation': {'ok': False, 'status': 'backend_error'},
-        }
     if is_real_model:
         with st.spinner('正在请模型解析问题，通常需要 10–30 秒…'):
-            return interpret_question(
-                question_text,
-                nl_context,
-                parent_plan=parent_plan,
-                parent_plan_id=parent_plan_id,
+            parsed_out = study_service.parse_question(
+                nl_session_id,
+                snapshot_id=nonlocal_sid,
+                dataset_key=dataset_fp,
+                context=nonlocal_ctx,
+                question=question_text,
+                mode=mode_code,
                 backend=backend,
-                pending_clarification=pending_clar,
+                study_id=st.session_state.get('nl_study_id'),
             )
-    return interpret_question(
-        question_text,
-        nl_context,
-        parent_plan=parent_plan,
-        parent_plan_id=parent_plan_id,
-        backend=backend,
-        pending_clarification=pending_clar,
-    )
+    else:
+        parsed_out = study_service.parse_question(
+            nl_session_id,
+            snapshot_id=nonlocal_sid,
+            dataset_key=dataset_fp,
+            context=nonlocal_ctx,
+            question=question_text,
+            mode=mode_code,
+            backend=backend,
+            study_id=st.session_state.get('nl_study_id'),
+        )
+    st.session_state['nl_candidate'] = parsed_out['candidate']
+    st.session_state['nl_candidate_sig'] = current_input_sig
+    st.session_state['nl_candidate_meta'] = {
+        'operation_id': parsed_out['operation_id'],
+        'candidate_digest': parsed_out['candidate_digest'],
+        'expected_revision': parsed_out['expected_revision'],
+        'question': str(question_text or '').strip(),
+        'mode': mode_code,
+    }
 
 
 if reset_clicked:
-    st.session_state['nl_candidate'] = None
-    st.session_state['nl_candidate_sig'] = None
-    st.session_state['nl_candidate_token'] = None
-    st.session_state['nl_pending_clarify'] = None
-    st.session_state['nl_parent_exec'] = None
-    st.session_state['nl_parent_reg'] = None
-    st.session_state['nl_study_id'] = None
-    st.session_state['nl_history'] = []
-    st.session_state['r1_report_bundle'] = None
-    by_sample.pop(dataset_fp, None)
+    study_service.reset_workspace(nl_session_id, dataset_key=dataset_fp)
+    for k in _NL_STATE_KEYS:
+        st.session_state[k] = [] if k == 'nl_history' else None
     if 'study_id' in st.query_params:
         del st.query_params['study_id']
     parent_exec = None
@@ -387,111 +357,68 @@ if reset_clicked:
     parent_plan_id = None
     parent_result_id = None
 elif cancel_clicked:
+    if snapshot_id is not None:
+        study_service.cancel_candidate(
+            nl_session_id,
+            snapshot_id=snapshot_id,
+            dataset_key=dataset_fp,
+            study_id=st.session_state.get('nl_study_id'),
+        )
     st.session_state['nl_candidate'] = None
     st.session_state['nl_candidate_sig'] = None
-    st.session_state['nl_candidate_token'] = None
-    st.session_state['nl_pending_clarify'] = None
+    st.session_state['nl_candidate_meta'] = None
 elif parse_clicked:
     try:
-        if snapshot_id is None:
-            snapshot_id, nl_context = _ensure_authorized_snapshot()
-        parent_plan = parent_exec['plan'] if parent_exec else None
-        current_base_sig = (dataset_fp, nl_mode_choice, parent_result_id)
-        pending_clar = st.session_state.get('nl_pending_clarify')
-        if not isinstance(pending_clar, dict) or pending_clar.get('base_sig') != current_base_sig:
-            pending_clar = None
-        parsed_candidate = _run_parse(
-            nl_question,
-            parent_plan=parent_plan,
-            parent_plan_id=parent_plan_id,
-            pending_clar=pending_clar,
-        )
-        st.session_state['nl_candidate'] = parsed_candidate
-        st.session_state['nl_candidate_sig'] = current_input_sig
-        st.session_state['nl_candidate_token'] = uuid.uuid4().hex[:12]
-        if parsed_candidate.get('status') == 'clarify':
-            st.session_state['nl_pending_clarify'] = {
-                **(parsed_candidate.get('clarification') or {}),
-                'original_question': nl_question.strip(),
-                'base_sig': current_base_sig,
-            }
-        else:
-            st.session_state['nl_pending_clarify'] = None
+        _parse_via_service(nl_question)
     except duckdb.Error:
         st.error('系统繁忙，数据库写入冲突，请稍后重试。')
 elif st.session_state.get('nl_candidate') is not None and st.session_state.get('nl_candidate_sig') != current_input_sig:
-    # Any edit to question, mode, dataset, or parent invalidates the stale candidate immediately (keep pending clarify).
+    # Any edit to question, mode, dataset, or parent invalidates the stale UI candidate immediately.
     st.session_state['nl_candidate'] = None
     st.session_state['nl_candidate_sig'] = None
-    st.session_state['nl_candidate_token'] = None
+    st.session_state['nl_candidate_meta'] = None
 
 candidate = st.session_state.get('nl_candidate')
-candidate_token = st.session_state.get('nl_candidate_token')
-executed_tokens = set(st.session_state.get('nl_executed_tokens') or [])
+cand_meta = st.session_state.get('nl_candidate_meta')
 can_confirm = bool(
     isinstance(candidate, dict)
-    and candidate_token
-    and candidate_token not in executed_tokens
+    and isinstance(cand_meta, dict)
     and st.session_state.get('nl_candidate_sig') == current_input_sig
     and candidate.get('status') in ('executable', 'executable_with_defaults')
     and (candidate.get('validation') or {}).get('ok') is True
 )
 confirm_clicked = col_confirm.button('确认并执行', disabled=not can_confirm, key='nl_confirm_btn')
 
-if confirm_clicked and can_confirm and isinstance(candidate, dict):
+if confirm_clicked and can_confirm and isinstance(cand_meta, dict):
     try:
         if snapshot_id is None:
             snapshot_id, nl_context = _ensure_authorized_snapshot()
-        execution = execute_confirmed_plan(
-            candidate,
-            confirmed=True,
-            context=nl_context,
-            db_path=db_path,
+        exec_res = study_service.confirm_and_execute(
+            nl_session_id,
             snapshot_id=snapshot_id,
-            session_id=nl_session_id,
-            parent_execution=parent_exec,
+            dataset_key=dataset_fp,
+            context=nl_context,
+            candidate_digest=cand_meta['candidate_digest'],
+            operation_id=cand_meta['operation_id'],
+            expected_revision=cand_meta['expected_revision'],
+            question=cand_meta['question'],
+            mode=cand_meta['mode'],
+            study_id=st.session_state.get('nl_study_id'),
         )
-        history = list(st.session_state.get('nl_history') or [])
-        study_id = st.session_state.get('nl_study_id')
-        if not study_id:
-            study_id = create_study(
-                db_path,
-                session_id=nl_session_id,
-                question=nl_question.strip() or candidate.get('summary_zh') or '自然语言研究',
-                snapshot_id=snapshot_id,
-                model_version=candidate.get('model_version'),
-                prompt_version=candidate.get('prompt_version'),
-            )
-            st.session_state['nl_study_id'] = study_id
-        real_parent_plan_id = parent_reg['plan_id'] if parent_reg else None
-        reg = register_execution(
-            db_path,
-            study_id=study_id,
-            session_id=nl_session_id,
-            execution=execution,
-            parent_plan_id=real_parent_plan_id,
-            round_no=len(history) + 1,
-            tool_name='group_compare',
-            is_primary=(real_parent_plan_id is None),
-        )
-        execution['e1'] = reg
-        history.append(execution)
-        executed_tokens.add(candidate_token)
-        st.session_state['nl_executed_tokens'] = list(executed_tokens)
-        st.session_state['nl_history'] = history
-        st.session_state['nl_parent_exec'] = execution
-        st.session_state['nl_parent_reg'] = reg
+        st.session_state['nl_history'] = exec_res['executions']
+        st.session_state['nl_study_id'] = exec_res['study_id']
+        st.session_state['nl_parent_exec'] = exec_res['parent_execution']
+        st.session_state['nl_parent_reg'] = (exec_res['parent_execution'] or {}).get('e1')
         st.session_state['nl_candidate'] = None
         st.session_state['nl_candidate_sig'] = None
-        st.session_state['nl_candidate_token'] = None
-        st.session_state['nl_pending_clarify'] = None
+        st.session_state['nl_candidate_meta'] = None
         st.session_state['r1_report_bundle'] = None
         st.query_params['session_id'] = nl_session_id
-        st.query_params['study_id'] = study_id
+        st.query_params['study_id'] = exec_res['study_id']
         candidate = None
     except duckdb.Error:
         st.error('系统繁忙，数据库写入冲突，请稍后重试。')
-    except (ValueError, KeyError, PermissionError) as exc:
+    except (StaleCandidateError, ValueError, KeyError, PermissionError) as exc:
         st.error(f'无法执行方案：{exc}')
 
 if isinstance(candidate, dict):
@@ -519,30 +446,7 @@ if isinstance(candidate, dict):
             for opt_idx, (opt_col, opt_text) in enumerate(zip(opt_cols, opts)):
                 if opt_col.button(opt_text, key=f'nl_clarify_opt_{opt_idx}'):
                     try:
-                        if snapshot_id is None:
-                            snapshot_id, nl_context = _ensure_authorized_snapshot()
-                        parent_plan = parent_exec['plan'] if parent_exec else None
-                        current_base_sig = (dataset_fp, nl_mode_choice, parent_result_id)
-                        pending_clar = st.session_state.get('nl_pending_clarify')
-                        if not isinstance(pending_clar, dict) or pending_clar.get('base_sig') != current_base_sig:
-                            pending_clar = clar
-                        next_candidate = _run_parse(
-                            opt_text,
-                            parent_plan=parent_plan,
-                            parent_plan_id=parent_plan_id,
-                            pending_clar=pending_clar,
-                        )
-                        st.session_state['nl_candidate'] = next_candidate
-                        st.session_state['nl_candidate_sig'] = current_input_sig
-                        st.session_state['nl_candidate_token'] = uuid.uuid4().hex[:12]
-                        if next_candidate.get('status') == 'clarify':
-                            st.session_state['nl_pending_clarify'] = {
-                                **(next_candidate.get('clarification') or {}),
-                                'original_question': nl_question.strip(),
-                                'base_sig': current_base_sig,
-                            }
-                        else:
-                            st.session_state['nl_pending_clarify'] = None
+                        _parse_via_service(opt_text)
                         st.rerun()
                     except duckdb.Error:
                         st.error('系统繁忙，数据库写入冲突，请稍后重试。')
@@ -657,7 +561,7 @@ with st.expander('按 E1 结果编号追溯（授权范围内）'):
     trace_rid = st.text_input('输入 E1 结果编号（如 RS_...）', key='e1_trace_result_id').strip()
     if st.button('追溯结果记录', key='e1_trace_btn') and trace_rid:
         try:
-            traced = get_result_record(db_path, trace_rid, session_id=nl_session_id)
+            traced = study_service.trace_result(nl_session_id, result_id=trace_rid)
             st.session_state['e1_trace_payload'] = traced
             st.session_state['e1_trace_error'] = None
         except (KeyError, PermissionError, ValueError) as exc:
@@ -687,17 +591,15 @@ with st.expander('按 E1 结果编号追溯（授权范围内）'):
         st.dataframe(tr['members'], hide_index=True)
         if st.button('重新生成该研究的复算包', key='e1_trace_regen_btn'):
             try:
-                regen_bundle = generate_study_report(
-                    db_path,
+                regen_bundle = study_service.export_study(
+                    nl_session_id,
                     study_id=tr['study_id'],
-                    session_id=nl_session_id,
                 )
-                regen_zip = build_report_bundle_zip(regen_bundle)
                 st.session_state['e1_trace_bundle'] = {
                     'result_id': tr['result_id'],
                     'study_id': tr['study_id'],
                     'report_md': regen_bundle['report_md'],
-                    'zip_bytes': regen_zip,
+                    'zip_bytes': regen_bundle['zip_bytes'],
                 }
             except (ValueError, KeyError, PermissionError, duckdb.Error) as exc:
                 st.error(f'重新生成复算包失败：{exc}')
@@ -729,21 +631,19 @@ if active_study_id and nl_history:
     )
     if st.button('生成可复算研究报告与导出包', key='r1_generate_btn'):
         try:
-            bundle = generate_study_report(
-                db_path,
+            bundle = study_service.export_study(
+                nl_session_id,
                 study_id=active_study_id,
-                session_id=nl_session_id,
                 raw_csv_blob=blob if sample != 'upload' else None,
                 raw_metadata=metadata if sample != 'upload' else None,
             )
-            zip_bytes = build_report_bundle_zip(bundle)
             st.session_state['r1_report_bundle'] = {
                 'study_id': active_study_id,
-                'result_ids': current_result_ids,
+                'result_ids': bundle['result_ids'],
                 'report_md': bundle['report_md'],
                 'manifest': bundle['manifest'],
                 'provenance': bundle['provenance'],
-                'zip_bytes': zip_bytes,
+                'zip_bytes': bundle['zip_bytes'],
             }
         except (ValueError, KeyError, PermissionError, duckdb.Error) as exc:
             st.error(f'生成报告失败：{exc}')
