@@ -5,8 +5,9 @@ from .core import run, verify
 from .schema import validate_mapping
 
 
-def load_pair(csv_path, meta_path):
-    metadata=json.loads(Path(meta_path).read_text(encoding='utf-8'))
+def validate_metadata(metadata):
+    if not isinstance(metadata, dict):
+        raise ValueError('元数据应为 JSON 对象')
     for field in ('source','unit','scope','industry_version','columns','as_of','kind'):
         if not metadata.get(field):
             raise ValueError('缺少元数据 '+field)
@@ -20,7 +21,12 @@ def load_pair(csv_path, meta_path):
             raise ValueError('检查手工字段映射')
     else:
         raise ValueError('未知来源类型')
-    return Path(csv_path).read_bytes(),metadata
+    return metadata
+
+
+def load_pair(csv_path, meta_path):
+    metadata = json.loads(Path(meta_path).read_text(encoding='utf-8'))
+    return Path(csv_path).read_bytes(), validate_metadata(metadata)
 
 
 def compare(path,metadata,year,industry):
