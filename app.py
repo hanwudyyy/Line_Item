@@ -1,17 +1,28 @@
 import hashlib
 import io
 import json
+import os
+import uuid
 from decimal import InvalidOperation
+from pathlib import Path
 
 import pandas as pd
 import streamlit as st
 
 from finance_lab.core import FIELDS, run
+from finance_lab.evidence import (
+    create_study,
+    get_result_record,
+    list_study_executions,
+    register_execution,
+)
 from finance_lab.import_csv import validate_metadata
 from finance_lab.intent import ModelIntentBackend, interpret_question
 from finance_lab.llm_client import LLMClient, LLMConfig, LLMServiceError
 from finance_lab.query import execute_confirmed_plan
 from finance_lab.samples import SAMPLES, load_sample
+from finance_lab.schema import STANDARD_FIELDS
+from finance_lab.storage import DEFAULT_DB, get_snapshot_coverage, import_snapshot
 
 st.set_page_config(page_title='财报研究助手 · 复算实验')
 st.title('应收增速与次年盈利能力')
@@ -88,27 +99,135 @@ with st.expander('核对三年原始数据'):
 st.divider()
 st.subheader('自然语言研究问法与方案确认（A1 / A2）')
 
+db_path = Path(os.getenv('FINANCE_LAB_DB') or DEFAULT_DB)
+qp_session_id = str(st.query_params.get('session_id') or '').strip()
+if 'nl_session_id' not in st.session_state:
+    st.session_state['nl_session_id'] = qp_session_id or f'web_{uuid.uuid4().hex[:12]}'
+elif qp_session_id and st.session_state['nl_session_id'] != qp_session_id:
+    st.session_state['nl_session_id'] = qp_session_id
+nl_session_id = st.session_state['nl_session_id']
+
 all_years = sorted({int(v) for v in raw['year']})
 adjacent_years = [v for v in all_years if (v - 1) in all_years and (v + 1) in all_years]
 industries_by_year = {
     yr: sorted(set(raw.loc[raw['year'].astype(int).eq(yr), 'industry'].str.strip()) - {''})
     for yr in all_years
 }
-nl_context = {
+raw_nl_context = {
     'sample': sample,
     'years': all_years,
     'adjacent_years': adjacent_years,
     'industries_by_year': industries_by_year,
-    'available_fields': ['ar', 'revenue', 'assets', 'profit'],
+    'available_fields': list(STANDARD_FIELDS),
+    'session_id': nl_session_id,
 }
 
 dataset_fp = f"{hashlib.sha256(blob).hexdigest()}|{year}|{industry}"
-if st.session_state.get('nl_fingerprint') != dataset_fp:
+snap_cache_key = (str(db_path), sample, dataset_fp, '' if sample != 'upload' else nl_session_id)
+
+
+def _ensure_authorized_snapshot() -> tuple[str, dict]:
+    cached = st.session_state.get('nl_snapshot_cache') or {}
+    if cached.get('key') == snap_cache_key:
+        return cached['snapshot_id'], cached['context']
+    owner = None if sample != 'upload' else nl_session_id
+    s_key = sample if sample != 'upload' else None
+    snap_info = import_snapshot(db_path, blob, metadata, sample_key=s_key, owner_session=owner)
+    sid = snap_info['snapshot_id']
+    cov = get_snapshot_coverage(db_path, sid, session_id=nl_session_id)
+    ctx = {
+        **raw_nl_context,
+        **cov,
+        'sample': cov.get('sample') or sample,
+        'session_id': nl_session_id,
+    }
+    st.session_state['nl_snapshot_cache'] = {'key': snap_cache_key, 'snapshot_id': sid, 'context': ctx}
+    return sid, ctx
+
+
+snapshot_id: str | None = None
+nl_context = raw_nl_context
+if sample != 'upload':
+    snapshot_id, nl_context = _ensure_authorized_snapshot()
+elif (st.session_state.get('nl_snapshot_cache') or {}).get('key') == snap_cache_key:
+    cached_snap = st.session_state['nl_snapshot_cache']
+    snapshot_id = cached_snap['snapshot_id']
+    nl_context = cached_snap['context']
+
+prev_fp = st.session_state.get('nl_fingerprint')
+if prev_fp != dataset_fp:
     st.session_state['nl_fingerprint'] = dataset_fp
     st.session_state['nl_candidate'] = None
     st.session_state['nl_candidate_sig'] = None
+    st.session_state['nl_candidate_token'] = None
     st.session_state['nl_parent_exec'] = None
+    st.session_state['nl_parent_reg'] = None
+    st.session_state['nl_study_id'] = None
     st.session_state['nl_history'] = []
+    if prev_fp is not None and 'study_id' in st.query_params:
+        del st.query_params['study_id']
+
+
+def _restore_study_executions(study_id_to_load: str) -> str | None:
+    try:
+        items = list_study_executions(db_path, study_id_to_load, session_id=nl_session_id)
+    except (KeyError, PermissionError, ValueError) as exc:
+        return str(exc)
+    if not items:
+        return None
+    if snapshot_id is not None and items[0]['snapshot_id'] != snapshot_id:
+        return 'URL 中的研究编号与当前数据样本快照不一致，未自动恢复。'
+    restored: list[dict] = []
+    for idx, item in enumerate(items):
+        moved_companies: list[dict] = []
+        if idx > 0:
+            prev_recs = {r['code']: r for r in items[idx - 1]['result'].get('records') or []}
+            curr_recs = {r['code']: r for r in item['result'].get('records') or []}
+            for code in sorted(set(prev_recs) & set(curr_recs)):
+                if bool(prev_recs[code].get('observed')) != bool(curr_recs[code].get('observed')):
+                    moved_companies.append(
+                        {
+                            'code': code,
+                            'name': curr_recs[code]['name'],
+                            'from_observed': bool(prev_recs[code]['observed']),
+                            'to_observed': bool(curr_recs[code]['observed']),
+                        }
+                    )
+        restored.append(
+            {
+                'plan': item['plan'],
+                'parent_plan_id': item['parent_plan_id'],
+                'diff': item['diff'],
+                'mode': item['mode'],
+                'model_version': item['model_version'],
+                'prompt_version': item['prompt_version'],
+                'confirmed': True,
+                'snapshot_id': item['snapshot_id'],
+                'result': item['result'],
+                'universe_digest': item['universe_digest'],
+                'moved_companies': moved_companies,
+                'group_diff_pp': item['group_diff_pp'],
+                'exclude_codes': item['exclude_codes'],
+                'e1': {
+                    'study_id': item['study_id'],
+                    'plan_id': item['plan_id'],
+                    'call_id': item['call_id'],
+                    'result_id': item['result_id'],
+                },
+            }
+        )
+    st.session_state['nl_study_id'] = study_id_to_load
+    st.session_state['nl_history'] = restored
+    st.session_state['nl_parent_exec'] = restored[-1]
+    st.session_state['nl_parent_reg'] = restored[-1]['e1']
+    return None
+
+
+qp_study_id = str(st.query_params.get('study_id') or '').strip()
+if prev_fp is None and qp_study_id and not st.session_state.get('nl_history'):
+    restore_notice = _restore_study_executions(qp_study_id)
+    if restore_notice:
+        st.warning(f'未能恢复研究记录：{restore_notice}')
 
 nl_mode_choice = st.radio(
     '自然语言解析模式',
@@ -123,21 +242,37 @@ nl_question = st.text_input(
 )
 
 parent_exec = st.session_state.get('nl_parent_exec')
-parent_result_id = parent_exec['result']['id'] if parent_exec else None
+parent_reg = st.session_state.get('nl_parent_reg')
+parent_plan_id = parent_reg['plan_id'] if parent_reg else (parent_exec['result']['id'] if parent_exec else None)
+parent_result_id = parent_reg['result_id'] if parent_reg else (parent_exec['result']['id'] if parent_exec else None)
 current_input_sig = (dataset_fp, nl_mode_choice, nl_question.strip(), parent_result_id)
 
-col_parse, col_confirm, col_reset = st.columns(3)
+col_parse, col_confirm, col_cancel, col_reset = st.columns(4)
 parse_clicked = col_parse.button('解析问题', key='nl_parse_btn')
+cancel_clicked = col_cancel.button('取消方案', key='nl_cancel_btn')
 reset_clicked = col_reset.button('重置对话', key='nl_reset_btn')
 
 if reset_clicked:
     st.session_state['nl_candidate'] = None
     st.session_state['nl_candidate_sig'] = None
+    st.session_state['nl_candidate_token'] = None
     st.session_state['nl_parent_exec'] = None
+    st.session_state['nl_parent_reg'] = None
+    st.session_state['nl_study_id'] = None
     st.session_state['nl_history'] = []
+    if 'study_id' in st.query_params:
+        del st.query_params['study_id']
     parent_exec = None
+    parent_reg = None
+    parent_plan_id = None
     parent_result_id = None
+elif cancel_clicked:
+    st.session_state['nl_candidate'] = None
+    st.session_state['nl_candidate_sig'] = None
+    st.session_state['nl_candidate_token'] = None
 elif parse_clicked:
+    if snapshot_id is None:
+        snapshot_id, nl_context = _ensure_authorized_snapshot()
     parent_plan = parent_exec['plan'] if parent_exec else None
     backend = None
     backend_init_err = None
@@ -161,19 +296,25 @@ elif parse_clicked:
             nl_question,
             nl_context,
             parent_plan=parent_plan,
-            parent_plan_id=parent_result_id,
+            parent_plan_id=parent_plan_id,
             backend=backend,
         )
     st.session_state['nl_candidate'] = parsed_candidate
     st.session_state['nl_candidate_sig'] = current_input_sig
+    st.session_state['nl_candidate_token'] = uuid.uuid4().hex[:12]
 elif st.session_state.get('nl_candidate') is not None and st.session_state.get('nl_candidate_sig') != current_input_sig:
     # Any edit to question, mode, dataset, or parent invalidates the stale candidate immediately.
     st.session_state['nl_candidate'] = None
     st.session_state['nl_candidate_sig'] = None
+    st.session_state['nl_candidate_token'] = None
 
 candidate = st.session_state.get('nl_candidate')
+candidate_token = st.session_state.get('nl_candidate_token')
+executed_tokens = set(st.session_state.get('nl_executed_tokens') or [])
 can_confirm = bool(
     isinstance(candidate, dict)
+    and candidate_token
+    and candidate_token not in executed_tokens
     and st.session_state.get('nl_candidate_sig') == current_input_sig
     and candidate.get('status') in ('executable', 'executable_with_defaults')
     and (candidate.get('validation') or {}).get('ok') is True
@@ -182,21 +323,54 @@ confirm_clicked = col_confirm.button('确认并执行', disabled=not can_confirm
 
 if confirm_clicked and can_confirm and isinstance(candidate, dict):
     try:
+        if snapshot_id is None:
+            snapshot_id, nl_context = _ensure_authorized_snapshot()
         execution = execute_confirmed_plan(
             candidate,
             confirmed=True,
             context=nl_context,
-            blob=blob,
+            db_path=db_path,
+            snapshot_id=snapshot_id,
+            session_id=nl_session_id,
             parent_execution=parent_exec,
         )
         history = list(st.session_state.get('nl_history') or [])
+        study_id = st.session_state.get('nl_study_id')
+        if not study_id:
+            study_id = create_study(
+                db_path,
+                session_id=nl_session_id,
+                question=nl_question.strip() or candidate.get('summary_zh') or '自然语言研究',
+                snapshot_id=snapshot_id,
+                model_version=candidate.get('model_version'),
+                prompt_version=candidate.get('prompt_version'),
+            )
+            st.session_state['nl_study_id'] = study_id
+        real_parent_plan_id = parent_reg['plan_id'] if parent_reg else None
+        reg = register_execution(
+            db_path,
+            study_id=study_id,
+            session_id=nl_session_id,
+            execution=execution,
+            parent_plan_id=real_parent_plan_id,
+            round_no=len(history) + 1,
+            tool_name='group_compare',
+            is_primary=(real_parent_plan_id is None),
+        )
+        execution['e1'] = reg
         history.append(execution)
+        executed_tokens.add(candidate_token)
+        st.session_state['nl_executed_tokens'] = list(executed_tokens)
         st.session_state['nl_history'] = history
         st.session_state['nl_parent_exec'] = execution
+        st.session_state['nl_parent_reg'] = reg
         st.session_state['nl_candidate'] = None
         st.session_state['nl_candidate_sig'] = None
+        st.session_state['nl_candidate_token'] = None
+        st.query_params['session_id'] = nl_session_id
+        st.query_params['study_id'] = study_id
         candidate = None
-    except ValueError as exc:
+    except (ValueError, KeyError, PermissionError) as exc:
         st.error(f'无法执行方案：{exc}')
 
 if isinstance(candidate, dict):
@@ -255,6 +429,12 @@ if nl_history:
                 if exec_item['group_diff_pp'] is not None:
                     st.write(f"组间差：{exec_item['group_diff_pp']:.2f} 个百分点")
             st.caption(f"自然语言结果编号 {res_obj['id']} · 母样本摘要 {exec_item['universe_digest']}")
+            e1_info = exec_item.get('e1') or {}
+            if e1_info.get('result_id'):
+                st.caption(
+                    f"E1 持久化编号 {e1_info['result_id']} · 研究 {e1_info['study_id']} · "
+                    f"方案 {e1_info['plan_id']} · 快照 {exec_item.get('snapshot_id') or snapshot_id}"
+                )
             st.download_button(
                 '下载自然语言计算记录',
                 json.dumps(res_obj, ensure_ascii=False, indent=2),
@@ -269,3 +449,23 @@ if nl_history:
         st.write('自然语言追问换组企业：' + '、'.join(moved_names))
     elif len(nl_history) >= 2:
         st.write('自然语言追问换组企业：无')
+
+with st.expander('按 E1 结果编号追溯（授权范围内）'):
+    study_caption = f" · 当前研究：{st.session_state['nl_study_id']}" if st.session_state.get('nl_study_id') else ''
+    st.caption(f'当前会话：{nl_session_id}{study_caption}')
+    trace_rid = st.text_input('输入 E1 结果编号（如 RS_...）', key='e1_trace_result_id').strip()
+    if st.button('追溯结果记录', key='e1_trace_btn') and trace_rid:
+        try:
+            traced = get_result_record(db_path, trace_rid, session_id=nl_session_id)
+            st.session_state['e1_trace_payload'] = traced
+            st.session_state['e1_trace_error'] = None
+        except (KeyError, PermissionError, ValueError) as exc:
+            st.session_state['e1_trace_payload'] = None
+            st.session_state['e1_trace_error'] = str(exc)
+    if st.session_state.get('e1_trace_error'):
+        st.error(f"追溯失败：{st.session_state['e1_trace_error']}")
+    elif st.session_state.get('e1_trace_payload'):
+        tr = st.session_state['e1_trace_payload']
+        st.write(f"结果 {tr['result_id']} · 研究 {tr['study_id']} · 快照 {tr['snapshot_id']}")
+        st.json(tr['params'])
+        st.dataframe(tr['members'], hide_index=True)

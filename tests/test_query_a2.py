@@ -163,3 +163,80 @@ def test_app_natural_language_confirmation_and_sample_reset():
     page.radio[0].set_value('annual').run()
     assert not page.exception
     assert not any('自然语言结果编号' in node.value for node in page.caption)
+
+
+def test_app_e1_persistence_refresh_and_cancel(tmp_path, monkeypatch):
+    import duckdb
+
+    db_path = tmp_path / 'web_e1.duckdb'
+    monkeypatch.setenv('FINANCE_LAB_DB', str(db_path))
+    app_path = str(Path(__file__).resolve().parents[1] / 'app.py')
+
+    # 1. Cancel parsed candidate -> zero writes to studies/plans/results
+    page = AppTest.from_file(app_path, default_timeout=20).run()
+    assert not page.exception
+    sess_id = page.session_state['nl_session_id']
+    page.text_input(key='nl_question').set_value(
+        '制造业里，应收账款比营收涨得快的公司，第二年盈利能力更容易下降吗？'
+    ).run()
+    page.button(key='nl_parse_btn').click().run()
+    assert not page.button(key='nl_confirm_btn').disabled
+    page.button(key='nl_cancel_btn').click().run()
+    assert page.button(key='nl_confirm_btn').disabled
+    with duckdb.connect(str(db_path), read_only=True) as con:
+        assert con.execute('SELECT COUNT(*) FROM studies').fetchone()[0] == 0
+        assert con.execute('SELECT COUNT(*) FROM results').fetchone()[0] == 0
+
+    # 2. Confirm initial question -> persists study + primary plan + result
+    page.button(key='nl_parse_btn').click().run()
+    page.button(key='nl_confirm_btn').click().run()
+    assert not page.exception
+    study_id = page.session_state['nl_study_id']
+    first_reg = page.session_state['nl_parent_reg']
+    assert study_id and first_reg['result_id'].startswith('RS_')
+    assert any(f"E1 持久化编号 {first_reg['result_id']}" in node.value for node in page.caption)
+
+    # 3. Follow-up question -> persists round 2 linked via real parent_plan_id
+    page.text_input(key='nl_question').set_value('至少快十个百分点呢？').run()
+    page.button(key='nl_parse_btn').click().run()
+    page.button(key='nl_confirm_btn').click().run()
+    assert not page.exception
+    second_reg = page.session_state['nl_parent_reg']
+    assert second_reg['result_id'] != first_reg['result_id']
+
+    with duckdb.connect(str(db_path), read_only=True) as con:
+        assert con.execute('SELECT COUNT(*) FROM studies').fetchone()[0] == 1
+        plan_rows = con.execute(
+            'SELECT plan_id, parent_plan_id, is_primary FROM plans ORDER BY created_at ASC'
+        ).fetchall()
+        assert len(plan_rows) == 2
+        assert plan_rows[0] == (first_reg['plan_id'], None, True)
+        assert plan_rows[1] == (second_reg['plan_id'], first_reg['plan_id'], False)
+        assert con.execute('SELECT COUNT(*) FROM results').fetchone()[0] == 2
+
+    # 4. Simulated browser refresh in same session restores study & supports authorized trace
+    refreshed = AppTest.from_file(app_path, default_timeout=20)
+    refreshed.query_params['session_id'] = sess_id
+    refreshed.query_params['study_id'] = study_id
+    refreshed.run()
+    assert not refreshed.exception
+    assert any(f"E1 持久化编号 {first_reg['result_id']}" in node.value for node in refreshed.caption)
+    assert any(f"E1 持久化编号 {second_reg['result_id']}" in node.value for node in refreshed.caption)
+
+    refreshed.text_input(key='e1_trace_result_id').set_value(first_reg['result_id']).run()
+    refreshed.button(key='e1_trace_btn').click().run()
+    assert not refreshed.exception and not refreshed.error
+    assert refreshed.session_state['e1_trace_payload']['result_id'] == first_reg['result_id']
+
+    # 5. Another session cannot trace or restore the first session's study/result
+    other = AppTest.from_file(app_path, default_timeout=20)
+    other.query_params['session_id'] = 'web_other_user'
+    other.query_params['study_id'] = study_id
+    other.run()
+    assert not other.exception
+    assert other.session_state['nl_history'] == []
+    assert any('未能恢复研究记录' in node.value for node in other.warning)
+
+    other.text_input(key='e1_trace_result_id').set_value(first_reg['result_id']).run()
+    other.button(key='e1_trace_btn').click().run()
+    assert any('追溯失败' in node.value for node in other.error)

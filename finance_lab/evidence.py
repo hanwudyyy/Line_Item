@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import time
 import uuid
 from datetime import datetime, timezone
 from fractions import Fraction
@@ -150,6 +151,9 @@ def register_execution(
     round_no: int = 1,
     tool_name: str = 'group_compare',
     is_primary: bool = True,
+    retry_no: int = 0,
+    request_id: str | None = None,
+    deadline: float | None = None,
 ) -> dict:
     """Persist an A2 execution result (plan, members, call, result) in a single transaction."""
     if execution.get('confirmed') is not True:
@@ -307,11 +311,12 @@ def register_execution(
                     int(round_no),
                     tool_name,
                     json.dumps(plan, sort_keys=True, ensure_ascii=False),
-                    f"snapshot={snapshot_id}; universe={execution.get('universe_digest')}",
+                    f"snapshot={snapshot_id}; universe={execution.get('universe_digest')}"
+                    + (f'; req={request_id}' if request_id else ''),
                     now_ts,
                     now_ts,
                     None,
-                    0,
+                    int(retry_no),
                 ],
             )
 
@@ -332,6 +337,8 @@ def register_execution(
                     f"{len(result.get('records') or [])} 家合格企业",
                 ],
             )
+            if deadline is not None and time.monotonic() > deadline:
+                raise TimeoutError('执行结果提交前已超时，事务已回滚')
             con.execute('COMMIT')
         except Exception:
             con.execute('ROLLBACK')
@@ -481,6 +488,27 @@ def _recompute_and_validate_bundle(bundle: dict) -> dict:
 
     if len(groups) < 2:
         failed.append('groups')
+    elif canon_plan.get('task') == 'screen':
+        g0, g1 = groups[0], groups[1]
+        total_n = len(records)
+        obs_share = Fraction(obs_n, total_n) if total_n else None
+        ctrl_share = Fraction(ctrl_n, total_n) if total_n else None
+        if g0.get('n') != obs_n:
+            failed.append('denominator')
+        if g0.get('matched') != obs_n:
+            failed.append('matched')
+        if g1.get('n') != ctrl_n:
+            failed.append('denominator')
+        if g1.get('matched') != 0:
+            failed.append('matched')
+        if obs_share is None and g0.get('rate') is not None:
+            failed.append('rate')
+        elif obs_share is not None and (g0.get('rate') is None or abs(float(obs_share) - float(g0['rate'])) > 1e-12):
+            failed.append('rate')
+        if ctrl_share is None and g1.get('rate') is not None:
+            failed.append('rate')
+        elif ctrl_share is not None and (g1.get('rate') is None or abs(float(ctrl_share) - float(g1['rate'])) > 1e-12):
+            failed.append('rate')
     else:
         g0, g1 = groups[0], groups[1]
         g0_cnt = g0.get('event_count') if 'event_count' in g0 else g0.get('down')
@@ -498,6 +526,55 @@ def _recompute_and_validate_bundle(bundle: dict) -> dict:
         elif ctrl_rate is not None and (g1.get('rate') is None or abs(float(ctrl_rate) - float(g1['rate'])) > 1e-12):
             failed.append('rate')
 
+    summary_kind = canon_plan.get('summary') or 'event_rate'
+    recomputed_diff_pp: float | None = None
+    if canon_plan.get('task') == 'compare':
+        if summary_kind == 'mean_diff':
+            if any(r.get('change_pct') is None for r in obs_records + ctrl_records):
+                failed.append('mean_change')
+                obs_mean = None
+                ctrl_mean = None
+            else:
+                obs_mean = (
+                    sum((Fraction(str(r['change_pct'])) for r in obs_records), Fraction(0)) / obs_n
+                    if obs_n
+                    else None
+                )
+                ctrl_mean = (
+                    sum((Fraction(str(r['change_pct'])) for r in ctrl_records), Fraction(0)) / ctrl_n
+                    if ctrl_n
+                    else None
+                )
+            if len(groups) >= 2:
+                g0, g1 = groups[0], groups[1]
+                if obs_mean is None and g0.get('mean_change') is not None:
+                    failed.append('mean_change')
+                elif obs_mean is not None and (
+                    g0.get('mean_change') is None or abs(float(obs_mean) - float(g0['mean_change'])) > 1e-6
+                ):
+                    failed.append('mean_change')
+                if ctrl_mean is None and g1.get('mean_change') is not None:
+                    failed.append('mean_change')
+                elif ctrl_mean is not None and (
+                    g1.get('mean_change') is None or abs(float(ctrl_mean) - float(g1['mean_change'])) > 1e-6
+                ):
+                    failed.append('mean_change')
+            if obs_mean is not None and ctrl_mean is not None:
+                recomputed_diff_pp = float(obs_mean - ctrl_mean)
+        else:
+            if obs_rate is not None and ctrl_rate is not None:
+                recomputed_diff_pp = float(100 * (obs_rate - ctrl_rate))
+
+    stored_diff = summary.get('group_diff_pp')
+    if recomputed_diff_pp is None:
+        if stored_diff is not None:
+            failed.append('group_diff_pp')
+    else:
+        if stored_diff is None or type(stored_diff) not in (int, float):
+            failed.append('group_diff_pp')
+        elif abs(float(stored_diff) - recomputed_diff_pp) > 1e-6:
+            failed.append('group_diff_pp')
+
     return {
         'ok': not failed,
         'failed_fields': sorted(set(failed)),
@@ -505,7 +582,7 @@ def _recompute_and_validate_bundle(bundle: dict) -> dict:
         'plan_event': plan_event,
         'observed': {'n': obs_n, 'count': obs_count, 'rate': obs_rate, 'records': obs_records},
         'control': {'n': ctrl_n, 'count': ctrl_count, 'rate': ctrl_rate, 'records': ctrl_records},
-        'diff_pp': float(100 * (obs_rate - ctrl_rate)) if (obs_rate is not None and ctrl_rate is not None) else None,
+        'diff_pp': recomputed_diff_pp,
     }
 
 
@@ -1012,4 +1089,147 @@ def trace_claim_to_sources(db_path: Path | str, claim_id: str, *, session_id: st
             'verify_status': claim_row[5],
         },
         'results': traced_results,
+    }
+
+
+def make_scoped_claim_id(study_id: str, label: str = 'K01') -> str:
+    """Build a study-scoped unique claim_id while keeping a readable per-study display label."""
+    if not isinstance(study_id, str) or not study_id.strip():
+        raise ValueError('必须提供有效的 study_id')
+    if not isinstance(label, str) or not label.strip():
+        raise ValueError('必须提供有效的声明展示编号 label')
+    return f'{study_id.strip()}:{label.strip()}'
+
+
+def list_study_executions(db_path: Path | str, study_id: str, *, session_id: str) -> list[dict]:
+    """List persisted executions for a study in round order after enforcing session ownership."""
+    with _connect(db_path, read_only=True) as con:
+        study_row = con.execute(
+            'SELECT session_id, snapshot_id, question, model_version, prompt_version FROM studies WHERE study_id = ?',
+            [study_id],
+        ).fetchone()
+        if study_row is None:
+            raise KeyError(f'研究记录不存在: {study_id}')
+        if study_row[0] != session_id:
+            raise PermissionError(f'跨会话禁止访问研究记录: {study_id}')
+
+        rows = con.execute(
+            '''SELECT p.plan_id, p.parent_plan_id, p.params_json, p.changes_json,
+                      p.assumptions_json, p.is_primary,
+                      c.call_id, c.round_no,
+                      r.result_id, r.member_summary_json, r.chart_path
+               FROM plans p
+               JOIN calls c ON c.plan_id = p.plan_id
+               JOIN results r ON r.call_id = c.call_id
+               WHERE p.study_id = ?
+               ORDER BY c.round_no ASC, p.created_at ASC, r.result_id ASC''',
+            [study_id],
+        ).fetchall()
+
+    items: list[dict] = []
+    for row in rows:
+        summary = json.loads(row[9])
+        assumptions = json.loads(row[4]) if row[4] else {}
+        diff = json.loads(row[3]) if row[3] else []
+        plan = json.loads(row[2])
+        result_obj = {
+            'id': summary.get('result_id_v01'),
+            'dataset': summary.get('dataset'),
+            'version': summary.get('version'),
+            'params': summary.get('params'),
+            'groups': summary.get('groups'),
+            'records': summary.get('records'),
+            'excluded': summary.get('excluded'),
+        }
+        items.append(
+            {
+                'study_id': study_id,
+                'snapshot_id': study_row[1],
+                'question': study_row[2],
+                'model_version': study_row[3],
+                'prompt_version': study_row[4],
+                'plan_id': row[0],
+                'parent_plan_id': row[1],
+                'plan': plan,
+                'diff': diff,
+                'assumptions': assumptions,
+                'mode': assumptions.get('mode'),
+                'universe_digest': assumptions.get('universe_digest'),
+                'exclude_codes': assumptions.get('exclude_codes') or [],
+                'is_primary': bool(row[5]),
+                'call_id': row[6],
+                'round_no': int(row[7]),
+                'result_id': row[8],
+                'group_diff_pp': summary.get('group_diff_pp'),
+                'result': result_obj,
+                'chart_path': row[10],
+            }
+        )
+    return items
+
+
+def get_execution_by_plan_id(
+    db_path: Path | str,
+    plan_id: str,
+    *,
+    study_id: str,
+    session_id: str,
+    snapshot_id: str,
+) -> dict:
+    """Restore a validated persisted execution by plan_id for follow-up parent comparisons."""
+    with _connect(db_path, read_only=True) as con:
+        plan_row = con.execute(
+            '''SELECT p.study_id, s.session_id, s.snapshot_id, p.params_json, p.assumptions_json
+               FROM plans p
+               JOIN studies s ON s.study_id = p.study_id
+               WHERE p.plan_id = ?''',
+            [plan_id],
+        ).fetchone()
+        if plan_row is None:
+            raise KeyError(f'父方案不存在: {plan_id}')
+        if plan_row[1] != session_id:
+            raise PermissionError(f'跨会话禁止引用父方案: {plan_id}')
+        if plan_row[0] != study_id:
+            raise ValueError(f'父方案 {plan_id} 不属于当前研究 {study_id}')
+        if plan_row[2] != snapshot_id:
+            raise ValueError(f'父方案 {plan_id} 快照 {plan_row[2]} 与当前快照 {snapshot_id} 不一致')
+
+        res_row = con.execute(
+            '''SELECT r.result_id
+               FROM calls c
+               JOIN results r ON r.call_id = c.call_id
+               WHERE c.plan_id = ?
+               ORDER BY c.round_no DESC, r.result_id DESC
+               LIMIT 1''',
+            [plan_id],
+        ).fetchone()
+        if res_row is None:
+            raise ValueError(f'父方案 {plan_id} 缺少已登记结果，无法恢复对比')
+
+        bundle = _load_result_bundle(con, res_row[0], session_id=session_id)
+
+    recomp = _recompute_and_validate_bundle(bundle)
+    if not recomp['ok']:
+        raise ValueError(f"父方案 {plan_id} 证据核验失败: {', '.join(recomp['failed_fields'])}")
+
+    summary = bundle['summary']
+    assumptions = json.loads(plan_row[4]) if plan_row[4] else {}
+    return {
+        'study_id': study_id,
+        'snapshot_id': snapshot_id,
+        'plan_id': plan_id,
+        'result_id': bundle['result_id'],
+        'plan': bundle['params'],
+        'universe_digest': assumptions.get('universe_digest'),
+        'exclude_codes': assumptions.get('exclude_codes') or [],
+        'group_diff_pp': recomp['diff_pp'],
+        'result': {
+            'id': summary.get('result_id_v01'),
+            'dataset': summary.get('dataset'),
+            'version': summary.get('version'),
+            'params': summary.get('params'),
+            'groups': summary.get('groups'),
+            'records': summary.get('records'),
+            'excluded': summary.get('excluded'),
+        },
     }
