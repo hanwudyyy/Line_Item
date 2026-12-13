@@ -1,0 +1,1310 @@
+"""Persistent DuckDB snapshot storage, provenance tracking, and 0.1-compatible queries."""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from datetime import date, datetime, timezone
+from decimal import Decimal, InvalidOperation
+from fractions import Fraction
+from pathlib import Path
+
+import duckdb
+
+from .core import ROOT
+from .dictionary import DICT_VERSION, export_for_db
+from .import_csv import parse_and_validate_csv
+from .schema import STANDARD_FIELDS
+
+DEFAULT_DB = ROOT / 'data' / 'processed' / 'finance_lab.duckdb'
+RULE_VERSION = '0.1'
+
+_CROSSCHECK_FIELD_MAP = {
+    'ACCOUNTS_RECE': 'ar',
+    'TOTAL_ASSETS': 'assets',
+    'OPERATE_INCOME': 'revenue',
+    'NETPROFIT': 'profit',
+}
+
+_DDL_STATEMENTS = (
+    """
+    CREATE TABLE IF NOT EXISTS companies (
+        company_id VARCHAR PRIMARY KEY,
+        market VARCHAR NOT NULL,
+        code VARCHAR NOT NULL,
+        name VARCHAR NOT NULL,
+        list_date DATE,
+        delist_date DATE
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS industry_history (
+        company_id VARCHAR NOT NULL,
+        standard VARCHAR NOT NULL,
+        valid_from DATE NOT NULL,
+        valid_to DATE,
+        industry_code VARCHAR,
+        industry_name VARCHAR NOT NULL,
+        version VARCHAR NOT NULL,
+        basis VARCHAR,
+        PRIMARY KEY (company_id, standard, valid_from)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS sources (
+        source_id VARCHAR PRIMARY KEY,
+        source_type VARCHAR NOT NULL,
+        location VARCHAR,
+        content_sha256 VARCHAR,
+        notice_date DATE,
+        fetched_at TIMESTAMP NOT NULL,
+        license_scope VARCHAR,
+        verified BOOLEAN NOT NULL,
+        metadata_json VARCHAR
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS snapshots (
+        snapshot_id VARCHAR PRIMARY KEY,
+        sample_key VARCHAR,
+        dataset_sha256 VARCHAR NOT NULL,
+        metadata_sha256 VARCHAR NOT NULL,
+        as_of DATE NOT NULL,
+        rule_version VARCHAR NOT NULL,
+        status VARCHAR NOT NULL,
+        prev_snapshot_id VARCHAR,
+        unit VARCHAR NOT NULL,
+        scope VARCHAR NOT NULL,
+        industry_standard VARCHAR NOT NULL,
+        industry_version VARCHAR NOT NULL,
+        source_summary VARCHAR,
+        owner_session VARCHAR,
+        row_count INT NOT NULL,
+        stats_json VARCHAR,
+        created_at TIMESTAMP NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS financials (
+        snapshot_id VARCHAR NOT NULL,
+        company_id VARCHAR NOT NULL,
+        year INT NOT NULL,
+        report_date DATE NOT NULL,
+        display_name VARCHAR NOT NULL,
+        industry_name VARCHAR NOT NULL,
+        industry_standard VARCHAR NOT NULL,
+        industry_version VARCHAR NOT NULL,
+        scope VARCHAR NOT NULL,
+        currency VARCHAR NOT NULL,
+        ar DECIMAL(24,2),
+        revenue DECIMAL(24,2),
+        assets DECIMAL(24,2),
+        profit DECIMAL(24,2),
+        PRIMARY KEY (snapshot_id, company_id, year)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS field_sources (
+        snapshot_id VARCHAR NOT NULL,
+        company_id VARCHAR NOT NULL,
+        year INT NOT NULL,
+        field VARCHAR NOT NULL,
+        source_id VARCHAR NOT NULL,
+        raw_item VARCHAR,
+        raw_value VARCHAR,
+        raw_unit VARCHAR NOT NULL,
+        unit_multiplier DECIMAL(18,6) NOT NULL,
+        pages VARCHAR,
+        comparative_col BOOLEAN NOT NULL,
+        version_basis VARCHAR,
+        verify_status VARCHAR NOT NULL,
+        PRIMARY KEY (snapshot_id, company_id, year, field)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS field_verifications (
+        verification_id VARCHAR PRIMARY KEY,
+        snapshot_id VARCHAR NOT NULL,
+        dataset_sha256 VARCHAR NOT NULL,
+        company_id VARCHAR NOT NULL,
+        year INT NOT NULL,
+        report_date DATE NOT NULL,
+        field VARCHAR NOT NULL,
+        verified_raw_value VARCHAR NOT NULL,
+        verified_amount DECIMAL(24,2) NOT NULL,
+        verified_unit VARCHAR NOT NULL,
+        report_version VARCHAR,
+        basis VARCHAR NOT NULL,
+        matched BOOLEAN NOT NULL,
+        verified_at TIMESTAMP NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS indicator_dictionary (
+        metric_id VARCHAR NOT NULL,
+        version VARCHAR NOT NULL,
+        zh_name VARCHAR NOT NULL,
+        aliases_json VARCHAR NOT NULL,
+        formula VARCHAR NOT NULL,
+        depends_on_json VARCHAR NOT NULL,
+        unit VARCHAR NOT NULL,
+        window_years INT NOT NULL,
+        scope_rule VARCHAR,
+        anomaly_rule VARCHAR,
+        test_cases_json VARCHAR,
+        PRIMARY KEY (metric_id, version)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS studies (
+        study_id VARCHAR PRIMARY KEY,
+        session_id VARCHAR,
+        question VARCHAR NOT NULL,
+        snapshot_id VARCHAR NOT NULL,
+        dict_version VARCHAR NOT NULL,
+        model_version VARCHAR,
+        prompt_version VARCHAR,
+        status VARCHAR NOT NULL,
+        created_at TIMESTAMP NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS plans (
+        plan_id VARCHAR PRIMARY KEY,
+        study_id VARCHAR NOT NULL,
+        parent_plan_id VARCHAR,
+        params_json VARCHAR NOT NULL,
+        changes_json VARCHAR,
+        assumptions_json VARCHAR,
+        is_primary BOOLEAN NOT NULL,
+        created_at TIMESTAMP NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS members (
+        plan_id VARCHAR NOT NULL,
+        company_id VARCHAR NOT NULL,
+        year INT NOT NULL,
+        eligible BOOLEAN NOT NULL,
+        exclude_reason VARCHAR,
+        group_name VARCHAR,
+        metric_value DOUBLE,
+        next_outcome DOUBLE,
+        PRIMARY KEY (plan_id, company_id, year)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS calls (
+        call_id VARCHAR PRIMARY KEY,
+        plan_id VARCHAR NOT NULL,
+        round_no INT NOT NULL,
+        tool_name VARCHAR NOT NULL,
+        params_json VARCHAR NOT NULL,
+        input_summary VARCHAR,
+        started_at TIMESTAMP NOT NULL,
+        ended_at TIMESTAMP,
+        error VARCHAR,
+        retry_no INT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS results (
+        result_id VARCHAR PRIMARY KEY,
+        call_id VARCHAR NOT NULL,
+        member_summary_json VARCHAR NOT NULL,
+        numerator DOUBLE,
+        denominator DOUBLE,
+        value DOUBLE,
+        unit VARCHAR,
+        chart_path VARCHAR,
+        summary_text VARCHAR
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS claims (
+        claim_id VARCHAR PRIMARY KEY,
+        claim_type VARCHAR NOT NULL,
+        template VARCHAR,
+        scope_text VARCHAR,
+        evidence_field VARCHAR,
+        verify_status VARCHAR NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS claim_refs (
+        claim_id VARCHAR NOT NULL,
+        result_id VARCHAR NOT NULL,
+        field VARCHAR NOT NULL,
+        PRIMARY KEY (claim_id, result_id, field)
+    )
+    """,
+)
+
+_METRICS_VIEW_SQL = f"""
+CREATE OR REPLACE VIEW metrics AS
+SELECT
+    f.snapshot_id,
+    f.company_id,
+    f.year,
+    'roa' AS metric_id,
+    '{DICT_VERSION}' AS version,
+    CASE
+        WHEN f.profit IS NOT NULL AND b.assets > 0 AND f.assets > 0
+        THEN 200.0 * CAST(f.profit AS DOUBLE) / (CAST(b.assets AS DOUBLE) + CAST(f.assets AS DOUBLE))
+        ELSE NULL
+    END AS value,
+    CASE
+        WHEN f.profit IS NOT NULL AND b.assets > 0 AND f.assets > 0 THEN 'ok'
+        ELSE 'missing'
+    END AS status,
+    CASE
+        WHEN b.assets IS NULL THEN '缺上年末总资产'
+        WHEN f.assets IS NULL OR f.profit IS NULL THEN '缺当年资产或净利润'
+        WHEN b.assets <= 0 OR f.assets <= 0 THEN '总资产非正'
+        ELSE NULL
+    END AS missing_reason
+FROM financials f
+LEFT JOIN financials b
+    ON b.snapshot_id = f.snapshot_id AND b.company_id = f.company_id AND b.year = f.year - 1
+
+UNION ALL
+
+SELECT
+    f.snapshot_id,
+    f.company_id,
+    f.year,
+    'net_margin' AS metric_id,
+    '{DICT_VERSION}' AS version,
+    CASE
+        WHEN f.profit IS NOT NULL AND f.revenue > 0
+        THEN 100.0 * CAST(f.profit AS DOUBLE) / CAST(f.revenue AS DOUBLE)
+        ELSE NULL
+    END AS value,
+    CASE
+        WHEN f.profit IS NOT NULL AND f.revenue > 0 THEN 'ok'
+        ELSE 'missing'
+    END AS status,
+    CASE
+        WHEN f.revenue IS NULL OR f.profit IS NULL THEN '缺当年营收或净利润'
+        WHEN f.revenue <= 0 THEN '当年营收非正'
+        ELSE NULL
+    END AS missing_reason
+FROM financials f
+
+UNION ALL
+
+SELECT
+    f.snapshot_id,
+    f.company_id,
+    f.year,
+    'ar_growth_pct' AS metric_id,
+    '{DICT_VERSION}' AS version,
+    CASE
+        WHEN f.ar IS NOT NULL AND b.ar > 0
+        THEN 100.0 * (CAST(f.ar AS DOUBLE) - CAST(b.ar AS DOUBLE)) / CAST(b.ar AS DOUBLE)
+        ELSE NULL
+    END AS value,
+    CASE
+        WHEN f.ar IS NOT NULL AND b.ar > 0 THEN 'ok'
+        ELSE 'missing'
+    END AS status,
+    CASE
+        WHEN b.ar IS NULL OR f.ar IS NULL THEN '缺上年或当年应收账款'
+        WHEN b.ar <= 0 THEN '基期应收账款非正'
+        ELSE NULL
+    END AS missing_reason
+FROM financials f
+LEFT JOIN financials b
+    ON b.snapshot_id = f.snapshot_id AND b.company_id = f.company_id AND b.year = f.year - 1
+
+UNION ALL
+
+SELECT
+    f.snapshot_id,
+    f.company_id,
+    f.year,
+    'revenue_growth_pct' AS metric_id,
+    '{DICT_VERSION}' AS version,
+    CASE
+        WHEN f.revenue IS NOT NULL AND b.revenue > 0
+        THEN 100.0 * (CAST(f.revenue AS DOUBLE) - CAST(b.revenue AS DOUBLE)) / CAST(b.revenue AS DOUBLE)
+        ELSE NULL
+    END AS value,
+    CASE
+        WHEN f.revenue IS NOT NULL AND b.revenue > 0 THEN 'ok'
+        ELSE 'missing'
+    END AS status,
+    CASE
+        WHEN b.revenue IS NULL OR f.revenue IS NULL THEN '缺上年或当年营业收入'
+        WHEN b.revenue <= 0 THEN '基期营业收入非正'
+        ELSE NULL
+    END AS missing_reason
+FROM financials f
+LEFT JOIN financials b
+    ON b.snapshot_id = f.snapshot_id AND b.company_id = f.company_id AND b.year = f.year - 1
+
+UNION ALL
+
+SELECT
+    f.snapshot_id,
+    f.company_id,
+    f.year,
+    'ar_minus_revenue_growth_pp' AS metric_id,
+    '{DICT_VERSION}' AS version,
+    CASE
+        WHEN f.ar IS NOT NULL AND f.revenue IS NOT NULL AND b.ar > 0 AND b.revenue > 0
+        THEN 100.0 * (CAST(f.ar AS DOUBLE) / CAST(b.ar AS DOUBLE) - CAST(f.revenue AS DOUBLE) / CAST(b.revenue AS DOUBLE))
+        ELSE NULL
+    END AS value,
+    CASE
+        WHEN f.ar IS NOT NULL AND f.revenue IS NOT NULL AND b.ar > 0 AND b.revenue > 0 THEN 'ok'
+        ELSE 'missing'
+    END AS status,
+    CASE
+        WHEN b.ar IS NULL OR b.revenue IS NULL OR f.ar IS NULL OR f.revenue IS NULL THEN '缺相邻年份应收或营收'
+        WHEN b.ar <= 0 OR b.revenue <= 0 THEN '基期应收或营收非正'
+        ELSE NULL
+    END AS missing_reason
+FROM financials f
+LEFT JOIN financials b
+    ON b.snapshot_id = f.snapshot_id AND b.company_id = f.company_id AND b.year = f.year - 1
+"""
+
+
+def _connect(db_path: Path | str, read_only: bool = False) -> duckdb.DuckDBPyConnection:
+    path = Path(db_path)
+    if not read_only:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    return duckdb.connect(str(path), read_only=read_only)
+
+
+def _canonical_json(obj: object) -> str:
+    return json.dumps(obj, sort_keys=True, ensure_ascii=False, separators=(',', ':'))
+
+
+def _short_hash(text: str) -> str:
+    return hashlib.sha256(text.encode('utf-8')).hexdigest()[:16]
+
+
+def _parse_as_of(value: str) -> date:
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except ValueError as exc:
+        raise ValueError(f'元数据 as_of 日期格式非法: {value!r}') from exc
+
+
+def _parse_strict_iso_date(value: object) -> date | None:
+    """Parse strictly formatted YYYY-MM-DD dates; reject missing, year-only, or invalid dates."""
+    if isinstance(value, date) and not isinstance(value, datetime):
+        return value
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', text):
+        return None
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        return None
+
+
+def has_current_schema(db_path: Path | str = DEFAULT_DB) -> bool:
+    """Return True if an existing DuckDB file matches the frozen-snapshot schema."""
+    path = Path(db_path)
+    if not path.exists():
+        return False
+    try:
+        with _connect(path, read_only=True) as con:
+            fin_cols = {
+                row[1]
+                for row in con.execute("PRAGMA table_info('financials')").fetchall()
+            }
+            fv_cols = {
+                row[1]
+                for row in con.execute("PRAGMA table_info('field_verifications')").fetchall()
+            }
+            return (
+                {'display_name', 'industry_name', 'industry_standard', 'industry_version'} <= fin_cols
+                and 'report_date' in fv_cols
+            )
+    except Exception:
+        return False
+
+
+def init_db(db_path: Path | str = DEFAULT_DB) -> Path:
+    """Create persistent tables and derived metrics view if they do not exist."""
+    path = Path(db_path)
+    with _connect(path) as con:
+        for ddl in _DDL_STATEMENTS:
+            con.execute(ddl)
+        con.execute(_METRICS_VIEW_SQL)
+    return path
+
+
+def sync_indicator_dictionary(db_path: Path | str = DEFAULT_DB) -> int:
+    """Idempotently sync the Python indicator dictionary into DuckDB."""
+    init_db(db_path)
+    rows = export_for_db()
+    with _connect(db_path) as con:
+        con.execute('BEGIN TRANSACTION')
+        try:
+            for row in rows:
+                con.execute(
+                    'DELETE FROM indicator_dictionary WHERE metric_id = ? AND version = ?',
+                    [row['metric_id'], row['version']],
+                )
+                con.execute(
+                    '''INSERT INTO indicator_dictionary(
+                        metric_id, version, zh_name, aliases_json, formula,
+                        depends_on_json, unit, window_years, scope_rule,
+                        anomaly_rule, test_cases_json
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                    [
+                        row['metric_id'],
+                        row['version'],
+                        row['zh_name'],
+                        row['aliases_json'],
+                        row['formula'],
+                        row['depends_on_json'],
+                        row['unit'],
+                        row['window_years'],
+                        row['scope_rule'],
+                        row['anomaly_rule'],
+                        row['test_cases_json'],
+                    ],
+                )
+            con.execute('COMMIT')
+        except Exception:
+            con.execute('ROLLBACK')
+            raise
+    return len(rows)
+
+
+def _index_reports(metadata: dict) -> dict[tuple[str, int], dict]:
+    index: dict[tuple[str, int], dict] = {}
+    for report in metadata.get('reports') or []:
+        code = str(report['code']).strip()
+        for yr in report.get('covers') or []:
+            index[(code, int(yr))] = report
+    return index
+
+
+def _authorize_snapshot(con: duckdb.DuckDBPyConnection, snapshot_id: str, session_id: str | None = None) -> dict:
+    row = con.execute(
+        '''SELECT snapshot_id, sample_key, dataset_sha256, metadata_sha256, as_of,
+                  rule_version, status, unit, scope, industry_standard,
+                  industry_version, source_summary, owner_session, row_count, stats_json
+           FROM snapshots WHERE snapshot_id = ?''',
+        [snapshot_id],
+    ).fetchone()
+    if row is None:
+        raise ValueError(f'快照不存在: {snapshot_id}')
+    columns = [
+        'snapshot_id', 'sample_key', 'dataset_sha256', 'metadata_sha256', 'as_of',
+        'rule_version', 'status', 'unit', 'scope', 'industry_standard',
+        'industry_version', 'source_summary', 'owner_session', 'row_count', 'stats_json',
+    ]
+    info = dict(zip(columns, row))
+    if info['status'] != 'ready':
+        raise ValueError(f'快照尚未就绪: {snapshot_id}')
+    owner = info['owner_session']
+    if owner is not None and owner != session_id:
+        raise PermissionError(f'无权访问其他会话的快照: {snapshot_id}')
+    return info
+
+
+def import_snapshot(
+    db_path: Path | str,
+    blob: bytes,
+    metadata: dict,
+    *,
+    sample_key: str | None = None,
+    owner_session: str | None = None,
+    prev_snapshot_id: str | None = None,
+    _fail_after_staging: bool = False,
+) -> dict:
+    """Validate and atomically import a CSV + metadata snapshot into DuckDB."""
+    parsed = parse_and_validate_csv(blob, metadata)
+    validated_meta = parsed['metadata']
+    rows = parsed['rows']
+    stats = parsed['stats']
+
+    dataset_sha256 = hashlib.sha256(blob).hexdigest()
+    metadata_sha256 = hashlib.sha256(_canonical_json(validated_meta).encode('utf-8')).hexdigest()
+    snapshot_id = _short_hash(f'{dataset_sha256}|{metadata_sha256}|{RULE_VERSION}|{owner_session or ""}')
+    as_of_date = _parse_as_of(validated_meta['as_of'])
+    now_ts = datetime.now(timezone.utc).replace(tzinfo=None)
+
+    init_db(db_path)
+
+    with _connect(db_path) as con:
+        existing = con.execute(
+            'SELECT status, row_count FROM snapshots WHERE snapshot_id = ?',
+            [snapshot_id],
+        ).fetchone()
+        if existing is not None and existing[0] == 'ready':
+            return {
+                'snapshot_id': snapshot_id,
+                'reused': True,
+                'row_count': int(existing[1]),
+                'dataset_sha256': dataset_sha256,
+                'metadata_sha256': metadata_sha256,
+                'stats': stats,
+            }
+
+        report_index = _index_reports(validated_meta)
+        standard = str(validated_meta.get('industry_standard', validated_meta['industry_version']))
+        unit_multiplier = Decimal(stats['unit_multiplier'])
+        base_source_id = _short_hash(f'dataset|{dataset_sha256}|{metadata_sha256}')
+
+        con.execute('BEGIN TRANSACTION')
+        try:
+            # 1. Sources (never pre-mark verified before value-bound checks)
+            if not con.execute('SELECT 1 FROM sources WHERE source_id = ?', [base_source_id]).fetchone():
+                con.execute(
+                    '''INSERT INTO sources(
+                        source_id, source_type, location, content_sha256,
+                        notice_date, fetched_at, license_scope, verified, metadata_json
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                    [
+                        base_source_id,
+                        validated_meta['kind'],
+                        validated_meta['source'],
+                        dataset_sha256,
+                        None,
+                        now_ts,
+                        validated_meta.get('license_scope', 'local'),
+                        False,
+                        _canonical_json(validated_meta),
+                    ],
+                )
+
+            report_source_ids: dict[tuple[str, int], str] = {}
+            for (rep_code, rep_year), report in report_index.items():
+                src_id = _short_hash('report|' + _canonical_json(report))
+                report_source_ids[(rep_code, rep_year)] = src_id
+                if not con.execute('SELECT 1 FROM sources WHERE source_id = ?', [src_id]).fetchone():
+                    con.execute(
+                        '''INSERT INTO sources(
+                            source_id, source_type, location, content_sha256,
+                            notice_date, fetched_at, license_scope, verified, metadata_json
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                        [
+                            src_id,
+                            validated_meta['kind'],
+                            report.get('url'),
+                            dataset_sha256,
+                            None,
+                            now_ts,
+                            validated_meta.get('license_scope', 'public'),
+                            False,
+                            _canonical_json(report),
+                        ],
+                    )
+
+            # 2. Companies & industry history
+            seen_companies: set[str] = set()
+            for row in rows:
+                company_id = row['company_id']
+                if company_id not in seen_companies:
+                    seen_companies.add(company_id)
+                    if not con.execute('SELECT 1 FROM companies WHERE company_id = ?', [company_id]).fetchone():
+                        con.execute(
+                            'INSERT INTO companies(company_id, market, code, name) VALUES (?, ?, ?, ?)',
+                            [company_id, row['market'], row['code'], row['name']],
+                        )
+
+                valid_from = date(row['year'], 1, 1)
+                valid_to = date(row['year'], 12, 31)
+                overlaps = con.execute(
+                    '''SELECT valid_from, valid_to, industry_name, version
+                       FROM industry_history
+                       WHERE company_id = ? AND standard = ?
+                         AND valid_from <= ?
+                         AND (valid_to IS NULL OR valid_to >= ?)''',
+                    [company_id, standard, valid_to, valid_from],
+                ).fetchall()
+                exact_match = False
+                for ov_from, ov_to, ov_name, ov_ver in overlaps:
+                    if (
+                        ov_from == valid_from
+                        and ov_to == valid_to
+                        and ov_name == row['industry']
+                        and ov_ver == validated_meta['industry_version']
+                    ):
+                        exact_match = True
+                    else:
+                        raise ValueError(
+                            f'行业有效区间重叠冲突: {company_id} {valid_from}..{valid_to} '
+                            f'({row["industry"]} vs {ov_name})'
+                        )
+                if not exact_match:
+                    con.execute(
+                        '''INSERT INTO industry_history(
+                            company_id, standard, valid_from, valid_to,
+                            industry_code, industry_name, version, basis
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)''',
+                        [
+                            company_id,
+                            standard,
+                            valid_from,
+                            valid_to,
+                            None,
+                            row['industry'],
+                            validated_meta['industry_version'],
+                            validated_meta['source'],
+                        ],
+                    )
+
+            # 3. Staging snapshot record
+            con.execute(
+                '''INSERT INTO snapshots(
+                    snapshot_id, sample_key, dataset_sha256, metadata_sha256, as_of,
+                    rule_version, status, prev_snapshot_id, unit, scope,
+                    industry_standard, industry_version, source_summary,
+                    owner_session, row_count, stats_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                [
+                    snapshot_id,
+                    sample_key,
+                    dataset_sha256,
+                    metadata_sha256,
+                    as_of_date,
+                    RULE_VERSION,
+                    'staging',
+                    prev_snapshot_id,
+                    validated_meta['unit'],
+                    validated_meta['scope'],
+                    standard,
+                    validated_meta['industry_version'],
+                    validated_meta['source'],
+                    owner_session,
+                    len(rows),
+                    _canonical_json(stats),
+                    now_ts,
+                ],
+            )
+
+            # 4. Financials (with frozen display_name and industry) & field_sources
+            columns_map = validated_meta['columns']
+            for row in rows:
+                company_id = row['company_id']
+                yr = row['year']
+                yuan = row['yuan_amounts']
+                con.execute(
+                    '''INSERT INTO financials(
+                        snapshot_id, company_id, year, report_date,
+                        display_name, industry_name, industry_standard, industry_version,
+                        scope, currency, ar, revenue, assets, profit
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                    [
+                        snapshot_id,
+                        company_id,
+                        yr,
+                        date(yr, 12, 31),
+                        row['name'],
+                        row['industry'],
+                        standard,
+                        validated_meta['industry_version'],
+                        validated_meta['scope'],
+                        'CNY',
+                        str(yuan['ar']) if yuan['ar'] is not None else None,
+                        str(yuan['revenue']) if yuan['revenue'] is not None else None,
+                        str(yuan['assets']) if yuan['assets'] is not None else None,
+                        str(yuan['profit']) if yuan['profit'] is not None else None,
+                    ],
+                )
+
+                report = report_index.get((row['code'], yr))
+                src_id = report_source_ids.get((row['code'], yr), base_source_id)
+                for field in STANDARD_FIELDS:
+                    if report is not None:
+                        pages = report.get('balance_pages') if field in ('ar', 'assets') else report.get('income_pages')
+                        comparative_col = yr < int(report['annual_report'])
+                        col_kind = '比较列' if comparative_col else '当期列'
+                        version_basis = f"{report['annual_report']}年报{col_kind}"
+                    else:
+                        pages = None
+                        comparative_col = False
+                        version_basis = validated_meta['source']
+
+                    # Default is always 'declared'; 'verified' requires explicit value-bound check.
+                    con.execute(
+                        '''INSERT INTO field_sources(
+                            snapshot_id, company_id, year, field, source_id,
+                            raw_item, raw_value, raw_unit, unit_multiplier,
+                            pages, comparative_col, version_basis, verify_status
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                        [
+                            snapshot_id,
+                            company_id,
+                            yr,
+                            field,
+                            src_id,
+                            columns_map.get(field),
+                            row['raw_amounts'][field],
+                            validated_meta['unit'],
+                            str(unit_multiplier),
+                            pages,
+                            comparative_col,
+                            version_basis,
+                            'declared',
+                        ],
+                    )
+
+            if _fail_after_staging:
+                raise RuntimeError('模拟暂存后故障')
+
+            # 5. Staging integrity checks before publishing
+            fin_count = con.execute(
+                'SELECT count(*) FROM financials WHERE snapshot_id = ?',
+                [snapshot_id],
+            ).fetchone()[0]
+            if fin_count != len(rows):
+                raise ValueError('暂存区财务行数校验失败')
+
+            orphan_companies = con.execute(
+                '''SELECT count(*) FROM financials f
+                   LEFT JOIN companies c ON c.company_id = f.company_id
+                   WHERE f.snapshot_id = ? AND c.company_id IS NULL''',
+                [snapshot_id],
+            ).fetchone()[0]
+            if orphan_companies:
+                raise ValueError('暂存区存在未登记公司引用')
+
+            fs_count = con.execute(
+                'SELECT count(*) FROM field_sources WHERE snapshot_id = ?',
+                [snapshot_id],
+            ).fetchone()[0]
+            if fs_count != len(rows) * len(STANDARD_FIELDS):
+                raise ValueError('暂存区溯源字段数量校验失败')
+
+            orphan_sources = con.execute(
+                '''SELECT count(*) FROM field_sources fs
+                   LEFT JOIN sources s ON s.source_id = fs.source_id
+                   WHERE fs.snapshot_id = ? AND s.source_id IS NULL''',
+                [snapshot_id],
+            ).fetchone()[0]
+            if orphan_sources:
+                raise ValueError('暂存区存在未登记来源引用')
+
+            con.execute(
+                "UPDATE snapshots SET status = 'ready' WHERE snapshot_id = ?",
+                [snapshot_id],
+            )
+            con.execute('COMMIT')
+        except Exception:
+            con.execute('ROLLBACK')
+            raise
+
+    return {
+        'snapshot_id': snapshot_id,
+        'reused': False,
+        'row_count': len(rows),
+        'dataset_sha256': dataset_sha256,
+        'metadata_sha256': metadata_sha256,
+        'stats': stats,
+    }
+
+
+def _aggregate_field_verifications(
+    fv_rows: list[tuple],
+    *,
+    dataset_sha256: str,
+    report_date: date,
+    raw_value: str | None,
+    raw_unit: str,
+) -> dict:
+    """Order-independent verification aggregation: any unresolved conflict yields mismatch."""
+    matched_ids: list[str] = []
+    matched_bases: list[str] = []
+    mismatched_ids: list[str] = []
+    mismatched_bases: list[str] = []
+
+    for fv_id, fv_rep_date, fv_matched, fv_sha, fv_raw_val, fv_unit, fv_basis in fv_rows:
+        if fv_sha != dataset_sha256 or fv_rep_date != report_date:
+            continue
+        if fv_matched is True and fv_raw_val == raw_value and fv_unit == raw_unit:
+            matched_ids.append(fv_id)
+            matched_bases.append(fv_basis)
+        elif fv_matched is False:
+            mismatched_ids.append(fv_id)
+            mismatched_bases.append(fv_basis)
+
+    has_conflict = bool(mismatched_ids)
+    if has_conflict:
+        verify_status = 'mismatch'
+    elif matched_ids:
+        verify_status = 'verified'
+    else:
+        verify_status = 'declared'
+
+    return {
+        'verify_status': verify_status,
+        'has_conflict': has_conflict,
+        'all_ids': matched_ids + mismatched_ids,
+        'matched_ids': matched_ids,
+        'matched_bases': matched_bases,
+        'mismatched_ids': mismatched_ids,
+        'mismatched_bases': mismatched_bases,
+    }
+
+
+def apply_crosscheck_verification(
+    db_path: Path | str,
+    snapshot_id: str,
+    crosscheck: Path | str | dict,
+    *,
+    basis: str = 'docs/annual_crosscheck.json',
+    unit: str = '元',
+    session_id: str | None = None,
+) -> dict:
+    """Bind field_sources verify_status to exact report_date, value, and dataset_sha256 records."""
+    if isinstance(crosscheck, (Path, str)):
+        payload = json.loads(Path(crosscheck).read_text(encoding='utf-8'))
+    elif isinstance(crosscheck, dict):
+        payload = crosscheck
+    else:
+        raise ValueError('crosscheck 必须为路径或字典')
+
+    items = payload.get('fields') or []
+    now_ts = datetime.now(timezone.utc).replace(tzinfo=None)
+
+    checked = 0
+    matched_count = 0
+    mismatch_count = 0
+    period_mismatched = 0
+    invalid_date = 0
+
+    with _connect(db_path) as con:
+        info = _authorize_snapshot(con, snapshot_id, session_id=session_id)
+        dataset_sha256 = info['dataset_sha256']
+
+        con.execute('BEGIN TRANSACTION')
+        try:
+            for item in items:
+                std_field = _CROSSCHECK_FIELD_MAP.get(str(item.get('field', '')).strip())
+                if not std_field:
+                    continue
+
+                parsed_date = _parse_strict_iso_date(item.get('date'))
+                if parsed_date is None:
+                    invalid_date += 1
+                    continue
+
+                code = str(item.get('code', '')).strip()
+                row = con.execute(
+                    f'''SELECT fs.company_id, fs.year, f.report_date, fs.raw_value, fs.raw_unit, f.{std_field}
+                        FROM field_sources fs
+                        JOIN companies c ON c.company_id = fs.company_id
+                        JOIN financials f
+                          ON f.snapshot_id = fs.snapshot_id
+                         AND f.company_id = fs.company_id
+                         AND f.year = fs.year
+                        WHERE fs.snapshot_id = ?
+                          AND c.code = ?
+                          AND f.report_date = ?
+                          AND fs.field = ?''',
+                    [snapshot_id, code, parsed_date, std_field],
+                ).fetchone()
+                if row is None:
+                    # Period mismatch (e.g., 2022-06-30 vs 2022-12-31) must never verify or pollute existing rows.
+                    same_year = con.execute(
+                        '''SELECT 1 FROM financials f
+                           JOIN companies c ON c.company_id = f.company_id
+                           WHERE f.snapshot_id = ? AND c.code = ? AND f.year = ?''',
+                        [snapshot_id, code, parsed_date.year],
+                    ).fetchone()
+                    if same_year is not None:
+                        period_mismatched += 1
+                    continue
+
+                company_id, year, f_report_date, raw_value, raw_unit, amount_val = row
+                if raw_value is None or amount_val is None:
+                    continue
+
+                checked += 1
+                try:
+                    raw_dec = Decimal(str(raw_value))
+                    rep_dec = Decimal(str(item.get('report_value')))
+                    api_dec = Decimal(str(item.get('api_value')))
+                    values_match = (rep_dec == raw_dec) and (api_dec == raw_dec)
+                except (InvalidOperation, TypeError):
+                    values_match = False
+
+                matched = bool(item.get('match')) and (unit == raw_unit) and values_match
+                if matched:
+                    matched_count += 1
+                else:
+                    mismatch_count += 1
+
+                verification_id = _short_hash(f'{snapshot_id}|{company_id}|{year}|{std_field}|{basis}')
+                con.execute(
+                    'DELETE FROM field_verifications WHERE verification_id = ?',
+                    [verification_id],
+                )
+                con.execute(
+                    '''INSERT INTO field_verifications(
+                        verification_id, snapshot_id, dataset_sha256, company_id,
+                        year, report_date, field, verified_raw_value, verified_amount,
+                        verified_unit, report_version, basis, matched, verified_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                    [
+                        verification_id,
+                        snapshot_id,
+                        dataset_sha256,
+                        company_id,
+                        year,
+                        parsed_date,
+                        std_field,
+                        str(raw_value),
+                        str(amount_val),
+                        raw_unit,
+                        str(item.get('notice_date') or ''),
+                        basis,
+                        matched,
+                        now_ts,
+                    ],
+                )
+                fv_rows = con.execute(
+                    '''SELECT verification_id, report_date, matched, dataset_sha256,
+                              verified_raw_value, verified_unit, basis
+                       FROM field_verifications
+                       WHERE snapshot_id = ? AND company_id = ? AND year = ? AND field = ?
+                       ORDER BY verified_at ASC, verification_id ASC''',
+                    [snapshot_id, company_id, year, std_field],
+                ).fetchall()
+                agg = _aggregate_field_verifications(
+                    fv_rows,
+                    dataset_sha256=dataset_sha256,
+                    report_date=f_report_date,
+                    raw_value=raw_value,
+                    raw_unit=raw_unit,
+                )
+                con.execute(
+                    '''UPDATE field_sources
+                       SET verify_status = ?
+                       WHERE snapshot_id = ? AND company_id = ? AND year = ? AND field = ?''',
+                    [agg['verify_status'], snapshot_id, company_id, year, std_field],
+                )
+            con.execute('COMMIT')
+        except Exception:
+            con.execute('ROLLBACK')
+            raise
+
+    return {
+        'snapshot_id': snapshot_id,
+        'checked': checked,
+        'matched': matched_count,
+        'mismatched': mismatch_count,
+        'period_mismatched': period_mismatched,
+        'invalid_date': invalid_date,
+        'basis': basis,
+    }
+
+
+def get_snapshot_coverage(
+    db_path: Path | str,
+    snapshot_id: str,
+    session_id: str | None = None,
+) -> dict:
+    """Return read-only coverage summary frozen within this snapshot."""
+    with _connect(db_path, read_only=True) as con:
+        info = _authorize_snapshot(con, snapshot_id, session_id=session_id)
+        years_rows = con.execute(
+            'SELECT DISTINCT year FROM financials WHERE snapshot_id = ? ORDER BY year',
+            [snapshot_id],
+        ).fetchall()
+        years = [int(r[0]) for r in years_rows]
+        year_set = set(years)
+        adjacent_years = [yr for yr in years if (yr - 1) in year_set and (yr + 1) in year_set]
+
+        industries_by_year: dict[int, list[str]] = {}
+        for yr in years:
+            ind_rows = con.execute(
+                '''SELECT DISTINCT industry_name
+                   FROM financials
+                   WHERE snapshot_id = ? AND year = ?
+                   ORDER BY industry_name''',
+                [snapshot_id, yr],
+            ).fetchall()
+            industries_by_year[yr] = [r[0] for r in ind_rows]
+
+        company_count = con.execute(
+            'SELECT count(DISTINCT company_id) FROM financials WHERE snapshot_id = ?',
+            [snapshot_id],
+        ).fetchone()[0]
+
+    return {
+        'snapshot_id': info['snapshot_id'],
+        'sample': info['sample_key'] or info['snapshot_id'],
+        'sample_key': info['sample_key'],
+        'years': years,
+        'adjacent_years': adjacent_years,
+        'industries_by_year': industries_by_year,
+        'available_fields': list(STANDARD_FIELDS),
+        'company_count': int(company_count),
+        'unit': info['unit'],
+        'scope': info['scope'],
+        'industry_standard': info['industry_standard'],
+        'industry_version': info['industry_version'],
+        'source_summary': info['source_summary'],
+        'stats': json.loads(info['stats_json']) if info['stats_json'] else {},
+    }
+
+
+def panel_from_snapshot(
+    db_path: Path | str,
+    snapshot_id: str,
+    year: int,
+    industry: str,
+    session_id: str | None = None,
+) -> tuple[list, dict]:
+    """Query aligned t-1, t, t+1 records frozen inside a single snapshot."""
+    with _connect(db_path, read_only=True) as con:
+        _authorize_snapshot(con, snapshot_id, session_id=session_id)
+        selected = con.execute(
+            '''SELECT c.code, t.display_name,
+                      b.ar, b.revenue, b.assets,
+                      t.ar, t.revenue, t.assets, t.profit,
+                      u.assets, u.profit
+               FROM financials t
+               JOIN companies c ON c.company_id = t.company_id
+               LEFT JOIN financials b
+                 ON b.snapshot_id = t.snapshot_id AND b.company_id = t.company_id AND b.year = t.year - 1
+               LEFT JOIN financials u
+                 ON u.snapshot_id = t.snapshot_id AND u.company_id = t.company_id AND u.year = t.year + 1
+               WHERE t.snapshot_id = ? AND t.year = ? AND t.industry_name = ?
+               ORDER BY c.code''',
+            [snapshot_id, int(year), industry],
+        ).fetchall()
+
+    if not selected:
+        raise ValueError('基准年或行业无数据')
+
+    valid, excluded = [], {}
+    for code, name, *amounts in selected:
+        if None in amounts:
+            excluded[code] = '缺相邻年份或必要字段'
+            continue
+        ar0, rev0, a0, ar, rev, a, profit, a1, profit1 = (Fraction(val) for val in amounts)
+        if min(ar0, rev0, a0, a, a1) <= 0:
+            excluded[code] = '基期应收、营收或资产非正'
+            continue
+        gap = 100 * (ar / ar0 - rev / rev0)
+        now, later = 200 * profit / (a0 + a), 200 * profit1 / (a + a1)
+        valid.append((code, name, gap, now, later))
+    return valid, excluded
+
+
+def run_from_snapshot(
+    db_path: Path | str,
+    snapshot_id: str,
+    year: int = 2023,
+    industry: str = '制造业',
+    op: str = 'gt',
+    threshold_pp: int | float = 0,
+    session_id: str | None = None,
+) -> dict:
+    """Execute 0.1-compatible group comparison against a persisted DuckDB snapshot."""
+    if op not in ('gt', 'ge') or type(threshold_pp) not in (int, float):
+        raise ValueError('只支持 gt、ge 和数值门槛')
+    with _connect(db_path, read_only=True) as con:
+        info = _authorize_snapshot(con, snapshot_id, session_id=session_id)
+    threshold = Fraction(str(threshold_pp))
+    valid, excluded = panel_from_snapshot(db_path, snapshot_id, year, industry, session_id=session_id)
+    records = []
+    for code, name, gap, now, later in valid:
+        observed = gap > threshold if op == 'gt' else gap >= threshold
+        records.append(
+            dict(
+                code=code,
+                name=name,
+                gap_pp=float(gap),
+                roa_pct=float(now),
+                next_roa_pct=float(later),
+                down=later < now,
+                observed=observed,
+            )
+        )
+    groups = []
+    for flag in (True, False):
+        subset = [r for r in records if r['observed'] == flag]
+        k = sum(r['down'] for r in subset)
+        groups.append(dict(n=len(subset), down=k, rate=k / len(subset) if subset else None))
+    params = dict(year=year, industry=industry, op=op, threshold_pp=threshold_pp)
+    result = dict(
+        version=RULE_VERSION,
+        dataset=info['dataset_sha256'],
+        params=params,
+        records=records,
+        excluded=excluded,
+        groups=groups,
+    )
+    result['id'] = hashlib.sha256(json.dumps(result, sort_keys=True).encode()).hexdigest()[:16]
+    return result
+
+
+def get_field_provenance(
+    db_path: Path | str,
+    snapshot_id: str,
+    code: str,
+    year: int | None = None,
+    session_id: str | None = None,
+) -> list[dict]:
+    """Retrieve one summary row per (snapshot, company, year, field) with verification IDs."""
+    with _connect(db_path, read_only=True) as con:
+        info = _authorize_snapshot(con, snapshot_id, session_id=session_id)
+        sql = '''
+            SELECT fs.company_id, c.code, f.display_name, fs.year, f.report_date,
+                   fs.field, fs.raw_item, fs.raw_value, fs.raw_unit,
+                   CAST(fs.unit_multiplier AS VARCHAR), fs.pages,
+                   fs.comparative_col, fs.version_basis, fs.verify_status,
+                   s.source_type, s.location
+            FROM field_sources fs
+            JOIN companies c ON c.company_id = fs.company_id
+            JOIN financials f
+              ON f.snapshot_id = fs.snapshot_id
+             AND f.company_id = fs.company_id
+             AND f.year = fs.year
+            JOIN sources s ON s.source_id = fs.source_id
+            WHERE fs.snapshot_id = ? AND c.code = ?
+        '''
+        params: list = [snapshot_id, code]
+        if year is not None:
+            sql += ' AND fs.year = ?'
+            params.append(int(year))
+        sql += ' ORDER BY fs.year, fs.field'
+        rows = con.execute(sql, params).fetchall()
+
+        fv_sql = '''
+            SELECT fv.verification_id, fv.company_id, fv.year, fv.report_date,
+                   fv.field, fv.matched, fv.dataset_sha256, fv.verified_raw_value,
+                   fv.verified_unit, fv.basis
+            FROM field_verifications fv
+            JOIN companies c ON c.company_id = fv.company_id
+            WHERE fv.snapshot_id = ? AND c.code = ?
+        '''
+        fv_params: list = [snapshot_id, code]
+        if year is not None:
+            fv_sql += ' AND fv.year = ?'
+            fv_params.append(int(year))
+        fv_sql += ' ORDER BY fv.verified_at ASC, fv.verification_id ASC'
+        fv_rows = con.execute(fv_sql, fv_params).fetchall()
+
+    fv_by_key: dict[tuple[str, int, str], list[tuple]] = {}
+    for fv_id, comp_id, fv_yr, fv_rep_date, fv_field, fv_matched, fv_sha, fv_raw_val, fv_unit, fv_basis in fv_rows:
+        key = (comp_id, int(fv_yr), fv_field)
+        fv_by_key.setdefault(key, []).append(
+            (fv_id, fv_rep_date, fv_matched, fv_sha, fv_raw_val, fv_unit, fv_basis)
+        )
+
+    results = []
+    for row in rows:
+        (
+            company_id, r_code, display_name, r_year, f_report_date,
+            r_field, raw_item, raw_value, raw_unit, unit_mult,
+            pages, comp_col, ver_basis, _raw_status, source_type, location,
+        ) = row
+
+        agg = _aggregate_field_verifications(
+            fv_by_key.get((company_id, int(r_year), r_field), []),
+            dataset_sha256=info['dataset_sha256'],
+            report_date=f_report_date,
+            raw_value=raw_value,
+            raw_unit=raw_unit,
+        )
+
+        results.append(
+            {
+                'code': r_code,
+                'name': display_name,
+                'year': r_year,
+                'report_date': f_report_date.isoformat(),
+                'field': r_field,
+                'raw_item': raw_item,
+                'raw_value': raw_value,
+                'raw_unit': raw_unit,
+                'unit_multiplier': unit_mult,
+                'pages': pages,
+                'comparative_col': comp_col,
+                'version_basis': ver_basis,
+                'verify_status': agg['verify_status'],
+                'has_conflict': agg['has_conflict'],
+                'verification_ids': agg['all_ids'],
+                'matched_verification_ids': agg['matched_ids'],
+                'mismatched_verification_ids': agg['mismatched_ids'],
+                'verification_count': len(agg['matched_ids']),
+                'verification_bases': agg['matched_bases'],
+                'verification_basis': agg['matched_bases'][0] if agg['matched_bases'] else None,
+                'source_type': source_type,
+                'location': location,
+            }
+        )
+    return results
+
+
+def get_field_verifications(
+    db_path: Path | str,
+    snapshot_id: str,
+    *,
+    code: str | None = None,
+    year: int | None = None,
+    field: str | None = None,
+    verification_ids: list[str] | None = None,
+    session_id: str | None = None,
+) -> list[dict]:
+    """Retrieve detailed field_verifications records separately from field summaries."""
+    if verification_ids is not None and not verification_ids:
+        with _connect(db_path, read_only=True) as con:
+            _authorize_snapshot(con, snapshot_id, session_id=session_id)
+        return []
+
+    with _connect(db_path, read_only=True) as con:
+        _authorize_snapshot(con, snapshot_id, session_id=session_id)
+        sql = '''
+            SELECT fv.verification_id, fv.snapshot_id, fv.dataset_sha256,
+                   c.code, fv.year, fv.report_date, fv.field,
+                   fv.verified_raw_value, CAST(fv.verified_amount AS VARCHAR),
+                   fv.verified_unit, fv.report_version, fv.basis,
+                   fv.matched, fv.verified_at
+            FROM field_verifications fv
+            JOIN companies c ON c.company_id = fv.company_id
+            WHERE fv.snapshot_id = ?
+        '''
+        params: list = [snapshot_id]
+        if code is not None:
+            sql += ' AND c.code = ?'
+            params.append(code)
+        if year is not None:
+            sql += ' AND fv.year = ?'
+            params.append(int(year))
+        if field is not None:
+            sql += ' AND fv.field = ?'
+            params.append(field)
+        if verification_ids is not None:
+            placeholders = ','.join('?' for _ in verification_ids)
+            sql += f' AND fv.verification_id IN ({placeholders})'
+            params.extend(verification_ids)
+        sql += ' ORDER BY fv.year, fv.field, fv.verified_at, fv.verification_id'
+        rows = con.execute(sql, params).fetchall()
+
+    return [
+        {
+            'verification_id': r[0],
+            'snapshot_id': r[1],
+            'dataset_sha256': r[2],
+            'code': r[3],
+            'year': r[4],
+            'report_date': r[5].isoformat(),
+            'field': r[6],
+            'verified_raw_value': r[7],
+            'verified_amount': r[8],
+            'verified_unit': r[9],
+            'report_version': r[10],
+            'basis': r[11],
+            'matched': bool(r[12]),
+            'verified_at': r[13].isoformat(),
+        }
+        for r in rows
+    ]
