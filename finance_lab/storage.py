@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import shutil
 import threading
 import time
 from contextlib import contextmanager
@@ -50,9 +51,10 @@ def run_db_write(db_path: Path | str, fn: Callable[[], _T], *, retries: int = 5)
 _run_write_with_lock = run_db_write
 
 from .core import ROOT
-from .dictionary import DICT_VERSION, export_for_db
+from .dictionary import DICT_VERSION, INDICATOR_DICTIONARY, export_for_db
 from .import_csv import parse_and_validate_csv
-from .schema import STANDARD_FIELDS
+from .metrics_engine import evaluate_metric
+from .schema import ALL_REGISTERED_FIELDS, FIELD_REGISTRY, STANDARD_FIELDS
 
 DEFAULT_DB = ROOT / 'data' / 'processed' / 'finance_lab.duckdb'
 RULE_VERSION = '0.1'
@@ -63,6 +65,49 @@ _CROSSCHECK_FIELD_MAP = {
     'OPERATE_INCOME': 'revenue',
     'NETPROFIT': 'profit',
 }
+
+_FINANCIAL_PERIODS_DDL = """
+    CREATE TABLE IF NOT EXISTS financial_periods (
+        snapshot_id VARCHAR NOT NULL,
+        company_id VARCHAR NOT NULL,
+        year INT NOT NULL,
+        report_date DATE NOT NULL,
+        display_name VARCHAR NOT NULL,
+        industry_name VARCHAR NOT NULL,
+        sub_industry VARCHAR,
+        industry_standard VARCHAR NOT NULL,
+        industry_version VARCHAR NOT NULL,
+        scope VARCHAR NOT NULL,
+        currency VARCHAR NOT NULL,
+        PRIMARY KEY (snapshot_id, company_id, year)
+    )
+    """
+
+_FINANCIAL_VALUES_DDL = """
+    CREATE TABLE IF NOT EXISTS financial_values (
+        snapshot_id VARCHAR NOT NULL,
+        company_id VARCHAR NOT NULL,
+        year INT NOT NULL,
+        field VARCHAR NOT NULL,
+        amount DECIMAL(24,2),
+        value_state VARCHAR NOT NULL DEFAULT 'reported',
+        PRIMARY KEY (snapshot_id, company_id, year, field)
+    )
+    """
+
+_METRICS_TABLE_DDL = """
+    CREATE TABLE IF NOT EXISTS metrics (
+        snapshot_id VARCHAR NOT NULL,
+        company_id VARCHAR NOT NULL,
+        year INT NOT NULL,
+        metric_id VARCHAR NOT NULL,
+        version VARCHAR NOT NULL,
+        value DOUBLE,
+        status VARCHAR NOT NULL,
+        missing_reason VARCHAR,
+        PRIMARY KEY (snapshot_id, company_id, year, metric_id)
+    )
+    """
 
 _DDL_STATEMENTS = (
     """
@@ -122,25 +167,9 @@ _DDL_STATEMENTS = (
         created_at TIMESTAMP NOT NULL
     )
     """,
-    """
-    CREATE TABLE IF NOT EXISTS financials (
-        snapshot_id VARCHAR NOT NULL,
-        company_id VARCHAR NOT NULL,
-        year INT NOT NULL,
-        report_date DATE NOT NULL,
-        display_name VARCHAR NOT NULL,
-        industry_name VARCHAR NOT NULL,
-        industry_standard VARCHAR NOT NULL,
-        industry_version VARCHAR NOT NULL,
-        scope VARCHAR NOT NULL,
-        currency VARCHAR NOT NULL,
-        ar DECIMAL(24,2),
-        revenue DECIMAL(24,2),
-        assets DECIMAL(24,2),
-        profit DECIMAL(24,2),
-        PRIMARY KEY (snapshot_id, company_id, year)
-    )
-    """,
+    _FINANCIAL_PERIODS_DDL,
+    _FINANCIAL_VALUES_DDL,
+    _METRICS_TABLE_DDL,
     """
     CREATE TABLE IF NOT EXISTS field_sources (
         snapshot_id VARCHAR NOT NULL,
@@ -329,135 +358,103 @@ _DDL_STATEMENTS = (
     """,
 )
 
-_METRICS_VIEW_SQL = f"""
-CREATE OR REPLACE VIEW metrics AS
+_FINANCIALS_VIEW_SQL = """
+CREATE OR REPLACE VIEW financials AS
 SELECT
-    f.snapshot_id,
-    f.company_id,
-    f.year,
-    'roa' AS metric_id,
-    '{DICT_VERSION}' AS version,
-    CASE
-        WHEN f.profit IS NOT NULL AND b.assets > 0 AND f.assets > 0
-        THEN 200.0 * CAST(f.profit AS DOUBLE) / (CAST(b.assets AS DOUBLE) + CAST(f.assets AS DOUBLE))
-        ELSE NULL
-    END AS value,
-    CASE
-        WHEN f.profit IS NOT NULL AND b.assets > 0 AND f.assets > 0 THEN 'ok'
-        ELSE 'missing'
-    END AS status,
-    CASE
-        WHEN b.assets IS NULL THEN '缺上年末总资产'
-        WHEN f.assets IS NULL OR f.profit IS NULL THEN '缺当年资产或净利润'
-        WHEN b.assets <= 0 OR f.assets <= 0 THEN '总资产非正'
-        ELSE NULL
-    END AS missing_reason
-FROM financials f
-LEFT JOIN financials b
-    ON b.snapshot_id = f.snapshot_id AND b.company_id = f.company_id AND b.year = f.year - 1
-
-UNION ALL
-
-SELECT
-    f.snapshot_id,
-    f.company_id,
-    f.year,
-    'net_margin' AS metric_id,
-    '{DICT_VERSION}' AS version,
-    CASE
-        WHEN f.profit IS NOT NULL AND f.revenue > 0
-        THEN 100.0 * CAST(f.profit AS DOUBLE) / CAST(f.revenue AS DOUBLE)
-        ELSE NULL
-    END AS value,
-    CASE
-        WHEN f.profit IS NOT NULL AND f.revenue > 0 THEN 'ok'
-        ELSE 'missing'
-    END AS status,
-    CASE
-        WHEN f.revenue IS NULL OR f.profit IS NULL THEN '缺当年营收或净利润'
-        WHEN f.revenue <= 0 THEN '当年营收非正'
-        ELSE NULL
-    END AS missing_reason
-FROM financials f
-
-UNION ALL
-
-SELECT
-    f.snapshot_id,
-    f.company_id,
-    f.year,
-    'ar_growth_pct' AS metric_id,
-    '{DICT_VERSION}' AS version,
-    CASE
-        WHEN f.ar IS NOT NULL AND b.ar > 0
-        THEN 100.0 * (CAST(f.ar AS DOUBLE) - CAST(b.ar AS DOUBLE)) / CAST(b.ar AS DOUBLE)
-        ELSE NULL
-    END AS value,
-    CASE
-        WHEN f.ar IS NOT NULL AND b.ar > 0 THEN 'ok'
-        ELSE 'missing'
-    END AS status,
-    CASE
-        WHEN b.ar IS NULL OR f.ar IS NULL THEN '缺上年或当年应收账款'
-        WHEN b.ar <= 0 THEN '基期应收账款非正'
-        ELSE NULL
-    END AS missing_reason
-FROM financials f
-LEFT JOIN financials b
-    ON b.snapshot_id = f.snapshot_id AND b.company_id = f.company_id AND b.year = f.year - 1
-
-UNION ALL
-
-SELECT
-    f.snapshot_id,
-    f.company_id,
-    f.year,
-    'revenue_growth_pct' AS metric_id,
-    '{DICT_VERSION}' AS version,
-    CASE
-        WHEN f.revenue IS NOT NULL AND b.revenue > 0
-        THEN 100.0 * (CAST(f.revenue AS DOUBLE) - CAST(b.revenue AS DOUBLE)) / CAST(b.revenue AS DOUBLE)
-        ELSE NULL
-    END AS value,
-    CASE
-        WHEN f.revenue IS NOT NULL AND b.revenue > 0 THEN 'ok'
-        ELSE 'missing'
-    END AS status,
-    CASE
-        WHEN b.revenue IS NULL OR f.revenue IS NULL THEN '缺上年或当年营业收入'
-        WHEN b.revenue <= 0 THEN '基期营业收入非正'
-        ELSE NULL
-    END AS missing_reason
-FROM financials f
-LEFT JOIN financials b
-    ON b.snapshot_id = f.snapshot_id AND b.company_id = f.company_id AND b.year = f.year - 1
-
-UNION ALL
-
-SELECT
-    f.snapshot_id,
-    f.company_id,
-    f.year,
-    'ar_minus_revenue_growth_pp' AS metric_id,
-    '{DICT_VERSION}' AS version,
-    CASE
-        WHEN f.ar IS NOT NULL AND f.revenue IS NOT NULL AND b.ar > 0 AND b.revenue > 0
-        THEN 100.0 * (CAST(f.ar AS DOUBLE) / CAST(b.ar AS DOUBLE) - CAST(f.revenue AS DOUBLE) / CAST(b.revenue AS DOUBLE))
-        ELSE NULL
-    END AS value,
-    CASE
-        WHEN f.ar IS NOT NULL AND f.revenue IS NOT NULL AND b.ar > 0 AND b.revenue > 0 THEN 'ok'
-        ELSE 'missing'
-    END AS status,
-    CASE
-        WHEN b.ar IS NULL OR b.revenue IS NULL OR f.ar IS NULL OR f.revenue IS NULL THEN '缺相邻年份应收或营收'
-        WHEN b.ar <= 0 OR b.revenue <= 0 THEN '基期应收或营收非正'
-        ELSE NULL
-    END AS missing_reason
-FROM financials f
-LEFT JOIN financials b
-    ON b.snapshot_id = f.snapshot_id AND b.company_id = f.company_id AND b.year = f.year - 1
+    p.snapshot_id,
+    p.company_id,
+    p.year,
+    p.report_date,
+    p.display_name,
+    p.industry_name,
+    p.sub_industry,
+    p.industry_standard,
+    p.industry_version,
+    p.scope,
+    p.currency,
+    MAX(CASE WHEN v.field = 'ar' THEN v.amount END) AS ar,
+    MAX(CASE WHEN v.field = 'revenue' THEN v.amount END) AS revenue,
+    MAX(CASE WHEN v.field = 'assets' THEN v.amount END) AS assets,
+    MAX(CASE WHEN v.field = 'profit' THEN v.amount END) AS profit
+FROM financial_periods p
+LEFT JOIN financial_values v
+  ON v.snapshot_id = p.snapshot_id
+ AND v.company_id = p.company_id
+ AND v.year = p.year
+ AND v.field IN ('ar', 'revenue', 'assets', 'profit')
+GROUP BY
+    p.snapshot_id,
+    p.company_id,
+    p.year,
+    p.report_date,
+    p.display_name,
+    p.industry_name,
+    p.sub_industry,
+    p.industry_standard,
+    p.industry_version,
+    p.scope,
+    p.currency
 """
+
+
+def _populate_snapshot_metrics(con: duckdb.DuckDBPyConnection, snapshot_id: str) -> None:
+    """Compute and persist all derived/composite dictionary metrics into the metrics table."""
+    periods = con.execute(
+        '''SELECT DISTINCT company_id, year
+           FROM financial_periods
+           WHERE snapshot_id = ?
+           ORDER BY company_id, year''',
+        [snapshot_id],
+    ).fetchall()
+    if not periods:
+        return
+
+    val_rows = con.execute(
+        '''SELECT company_id, year, field, amount
+           FROM financial_values
+           WHERE snapshot_id = ? AND amount IS NOT NULL''',
+        [snapshot_id],
+    ).fetchall()
+    by_company: dict[str, dict[int, dict[str, Fraction | None]]] = {}
+    for company_id, yr, field, amount in val_rows:
+        ymap = by_company.setdefault(company_id, {})
+        frow = ymap.setdefault(int(yr), {})
+        frow[field] = Fraction(amount)
+
+    metric_ids = [
+        mid
+        for mid, spec in INDICATOR_DICTIONARY.items()
+        if spec.get('kind') != 'raw' and spec.get('expr_spec')
+    ]
+    rows_to_insert: list[tuple] = []
+    for company_id, yr in periods:
+        yr_int = int(yr)
+        ymap = by_company.get(company_id, {})
+        for metric_id in metric_ids:
+            val, err = evaluate_metric(metric_id, ymap, yr_int)
+            rows_to_insert.append(
+                (
+                    snapshot_id,
+                    company_id,
+                    yr_int,
+                    metric_id,
+                    DICT_VERSION,
+                    float(val) if val is not None else None,
+                    'ok' if err is None else 'missing',
+                    err,
+                )
+            )
+
+    con.execute('DELETE FROM metrics WHERE snapshot_id = ?', [snapshot_id])
+    if rows_to_insert:
+        insert_sql = '''INSERT INTO metrics(
+                snapshot_id, company_id, year, metric_id, version, value, status, missing_reason
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'''
+        if hasattr(con, 'executemany'):
+            con.executemany(insert_sql, rows_to_insert)
+        else:
+            for item in rows_to_insert:
+                con.execute(insert_sql, list(item))
 
 
 @contextmanager
@@ -504,37 +501,211 @@ def _parse_strict_iso_date(value: object) -> date | None:
 
 
 def has_current_schema(db_path: Path | str = DEFAULT_DB) -> bool:
-    """Return True if an existing DuckDB file matches the frozen-snapshot schema."""
+    """Return True if an existing DuckDB file matches the normalized B1+ schema."""
     path = Path(db_path)
     if not path.exists():
         return False
     try:
         with _connect(path, read_only=True) as con:
-            fin_cols = {
-                row[1]
-                for row in con.execute("PRAGMA table_info('financials')").fetchall()
+            tbl_types = {
+                row[0]: row[1]
+                for row in con.execute(
+                    """SELECT table_name, table_type
+                       FROM information_schema.tables
+                       WHERE table_schema = 'main'
+                         AND table_name IN ('financial_periods', 'financial_values', 'financials', 'metrics')"""
+                ).fetchall()
             }
-            fv_cols = {
-                row[1]
-                for row in con.execute("PRAGMA table_info('field_verifications')").fetchall()
-            }
+            if (
+                tbl_types.get('financial_periods') != 'BASE TABLE'
+                or tbl_types.get('financial_values') != 'BASE TABLE'
+                or tbl_types.get('metrics') != 'BASE TABLE'
+                or tbl_types.get('financials') != 'VIEW'
+            ):
+                return False
+            fp_cols = {row[1] for row in con.execute("PRAGMA table_info('financial_periods')").fetchall()}
+            val_cols = {row[1] for row in con.execute("PRAGMA table_info('financial_values')").fetchall()}
+            fv_cols = {row[1] for row in con.execute("PRAGMA table_info('field_verifications')").fetchall()}
             return (
-                {'display_name', 'industry_name', 'industry_standard', 'industry_version'} <= fin_cols
+                'sub_industry' in fp_cols
+                and 'value_state' in val_cols
                 and 'report_date' in fv_cols
             )
     except Exception:
         return False
 
 
+def _verify_legacy_migration(con: duckdb.DuckDBPyConnection) -> None:
+    """Validate counts, primary keys, values, and missing states before dropping legacy financials."""
+    old_cnt = int(con.execute('SELECT count(*) FROM financials').fetchone()[0] or 0)
+    new_cnt = int(con.execute('SELECT count(*) FROM financial_periods').fetchone()[0] or 0)
+    if new_cnt != old_cnt:
+        raise ValueError(f'旧库迁移期间行数不一致: financial_periods={new_cnt}, financials={old_cnt}')
+
+    val_cnt = int(con.execute('SELECT count(*) FROM financial_values').fetchone()[0] or 0)
+    if val_cnt != old_cnt * len(STANDARD_FIELDS):
+        raise ValueError(
+            f'旧库迁移长表数量不一致: financial_values={val_cnt}, expected={old_cnt * len(STANDARD_FIELDS)}'
+        )
+
+    diff_keys = int(
+        con.execute(
+            '''SELECT count(*) FROM (
+                   (SELECT snapshot_id, company_id, year FROM financials
+                    EXCEPT
+                    SELECT snapshot_id, company_id, year FROM financial_periods)
+                   UNION ALL
+                   (SELECT snapshot_id, company_id, year FROM financial_periods
+                    EXCEPT
+                    SELECT snapshot_id, company_id, year FROM financials)
+               )'''
+        ).fetchone()[0]
+        or 0
+    )
+    if diff_keys:
+        raise ValueError(f'旧库迁移主键集合不一致: diff={diff_keys}')
+
+    for field in STANDARD_FIELDS:
+        mismatch = int(
+            con.execute(
+                f'''SELECT count(*)
+                    FROM financials o
+                    JOIN financial_values v
+                      ON v.snapshot_id = o.snapshot_id
+                     AND v.company_id = o.company_id
+                     AND v.year = o.year
+                     AND v.field = ?
+                    WHERE o.{field} IS DISTINCT FROM v.amount''',
+                [field],
+            ).fetchone()[0]
+            or 0
+        )
+        if mismatch:
+            raise ValueError(f'旧库迁移字段金额不一致: {field}, diff={mismatch}')
+
+    bad_states = int(
+        con.execute(
+            '''SELECT count(*) FROM financial_values
+               WHERE (amount IS NULL AND value_state NOT IN ('missing', 'api_missing', 'not_separately_reported'))
+                  OR (amount IS NOT NULL AND value_state IN ('missing', 'api_missing', 'not_separately_reported'))'''
+        ).fetchone()[0]
+        or 0
+    )
+    if bad_states:
+        raise ValueError(f'旧库迁移状态一致性校验失败: bad_states={bad_states}')
+
+
 def init_db(db_path: Path | str = DEFAULT_DB) -> Path:
-    """Create persistent tables and derived metrics view if they do not exist."""
+    """Create persistent tables, compatibility financials view, and transactionally migrate pre-B1 schemas."""
     path = Path(db_path)
 
     def _op() -> Path:
         with _connect(path) as con:
-            for ddl in _DDL_STATEMENTS:
-                con.execute(ddl)
-            con.execute(_METRICS_VIEW_SQL)
+            tbl_types = {
+                row[0]: row[1]
+                for row in con.execute(
+                    """SELECT table_name, table_type
+                       FROM information_schema.tables
+                       WHERE table_schema = 'main'
+                         AND table_name IN ('financials', 'metrics')"""
+                ).fetchall()
+            }
+            is_legacy_table = tbl_types.get('financials') == 'BASE TABLE'
+            if is_legacy_table and path.is_file():
+                backup_path = path.with_name(path.name + '.pre_b1.bak')
+                if not backup_path.exists():
+                    shutil.copy2(path, backup_path)
+
+            con.execute('BEGIN TRANSACTION')
+            try:
+                if is_legacy_table:
+                    con.execute(_FINANCIAL_PERIODS_DDL)
+                    con.execute(_FINANCIAL_VALUES_DDL)
+                    # Explicit recovery from any non-transactional partial pre-fix state
+                    con.execute('DELETE FROM financial_values')
+                    con.execute('DELETE FROM financial_periods')
+                    con.execute(
+                        '''INSERT INTO financial_periods(
+                            snapshot_id, company_id, year, report_date,
+                            display_name, industry_name, sub_industry,
+                            industry_standard, industry_version, scope, currency
+                        )
+                        SELECT
+                            snapshot_id, company_id, year, report_date,
+                            display_name, industry_name, NULL,
+                            industry_standard, industry_version, scope, currency
+                        FROM financials'''
+                    )
+                    for field in STANDARD_FIELDS:
+                        con.execute(
+                            f'''INSERT INTO financial_values(
+                                snapshot_id, company_id, year, field, amount, value_state
+                            )
+                            SELECT
+                                snapshot_id, company_id, year, ?, {field},
+                                CASE
+                                    WHEN {field} IS NULL THEN 'missing'
+                                    WHEN {field} = 0 THEN 'reported_zero'
+                                    ELSE 'reported'
+                                END
+                            FROM financials''',
+                            [field],
+                        )
+                    _verify_legacy_migration(con)
+                    con.execute('DROP TABLE financials')
+
+                if tbl_types.get('metrics') == 'VIEW':
+                    con.execute('DROP VIEW IF EXISTS metrics')
+
+                for ddl in _DDL_STATEMENTS:
+                    con.execute(ddl)
+                con.execute(_FINANCIALS_VIEW_SQL)
+
+                pending_snapshots = [
+                    r[0]
+                    for r in con.execute(
+                        '''SELECT DISTINCT p.snapshot_id
+                           FROM financial_periods p
+                           JOIN snapshots s ON s.snapshot_id = p.snapshot_id
+                           WHERE s.status = 'ready'
+                             AND NOT EXISTS (
+                                 SELECT 1 FROM metrics m WHERE m.snapshot_id = p.snapshot_id
+                             )'''
+                    ).fetchall()
+                ]
+                derived_cnt = sum(
+                    1
+                    for spec in INDICATOR_DICTIONARY.values()
+                    if spec.get('kind') != 'raw' and spec.get('expr_spec')
+                )
+                for sid in pending_snapshots:
+                    _populate_snapshot_metrics(con, sid)
+                    period_cnt = int(
+                        con.execute(
+                            'SELECT count(*) FROM financial_periods WHERE snapshot_id = ?',
+                            [sid],
+                        ).fetchone()[0]
+                        or 0
+                    )
+                    metric_cnt = int(
+                        con.execute(
+                            'SELECT count(*) FROM metrics WHERE snapshot_id = ?',
+                            [sid],
+                        ).fetchone()[0]
+                        or 0
+                    )
+                    if metric_cnt != period_cnt * derived_cnt:
+                        raise ValueError(
+                            f'指标回填行数校验失败: snapshot={sid}, got={metric_cnt}, expected={period_cnt * derived_cnt}'
+                        )
+
+                con.execute('COMMIT')
+            except Exception:
+                try:
+                    con.execute('ROLLBACK')
+                except Exception:
+                    pass
+                raise
         return path
 
     return _run_write_with_lock(path, _op)
@@ -788,18 +959,22 @@ def import_snapshot(
                     ],
                 )
 
-                # 4. Financials (with frozen display_name and industry) & field_sources
-                columns_map = validated_meta['columns']
+                # 4. Financial periods + long financial_values + field_sources
+                columns_map = validated_meta.get('columns') or {}
+                expected_field_rows = 0
                 for row in rows:
                     company_id = row['company_id']
                     yr = row['year']
                     yuan = row['yuan_amounts']
+                    present_fields = row.get('present_fields') or list(STANDARD_FIELDS)
+                    expected_field_rows += len(present_fields)
+
                     con.execute(
-                        '''INSERT INTO financials(
+                        '''INSERT INTO financial_periods(
                             snapshot_id, company_id, year, report_date,
-                            display_name, industry_name, industry_standard, industry_version,
-                            scope, currency, ar, revenue, assets, profit
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                            display_name, industry_name, sub_industry,
+                            industry_standard, industry_version, scope, currency
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
                         [
                             snapshot_id,
                             company_id,
@@ -807,22 +982,50 @@ def import_snapshot(
                             date(yr, 12, 31),
                             row['name'],
                             row['industry'],
+                            row.get('sub_industry'),
                             standard,
                             validated_meta['industry_version'],
                             validated_meta['scope'],
                             'CNY',
-                            str(yuan['ar']) if yuan['ar'] is not None else None,
-                            str(yuan['revenue']) if yuan['revenue'] is not None else None,
-                            str(yuan['assets']) if yuan['assets'] is not None else None,
-                            str(yuan['profit']) if yuan['profit'] is not None else None,
                         ],
                     )
 
                     report = report_index.get((row['code'], yr))
                     src_id = report_source_ids.get((row['code'], yr), base_source_id)
-                    for field in STANDARD_FIELDS:
+                    for field in present_fields:
+                        val = yuan.get(field)
+                        explicit_states = row.get('value_states') or {}
+                        if field in explicit_states:
+                            val_state = explicit_states[field]
+                        elif val is None:
+                            val_state = 'missing'
+                        elif val == 0:
+                            val_state = 'reported_zero'
+                        else:
+                            val_state = 'reported'
+                        con.execute(
+                            '''INSERT INTO financial_values(
+                                snapshot_id, company_id, year, field, amount, value_state
+                            ) VALUES (?, ?, ?, ?, ?, ?)''',
+                            [
+                                snapshot_id,
+                                company_id,
+                                yr,
+                                field,
+                                str(val) if val is not None else None,
+                                val_state,
+                            ],
+                        )
+
+                        f_spec = FIELD_REGISTRY.get(field, {})
+                        stmt = f_spec.get('statement', '')
                         if report is not None:
-                            pages = report.get('balance_pages') if field in ('ar', 'assets') else report.get('income_pages')
+                            if stmt == '资产负债表':
+                                pages = report.get('balance_pages')
+                            elif stmt == '现金流量表':
+                                pages = report.get('cashflow_pages') or report.get('income_pages')
+                            else:
+                                pages = report.get('income_pages')
                             comparative_col = yr < int(report['annual_report'])
                             col_kind = '比较列' if comparative_col else '当期列'
                             version_basis = f"{report['annual_report']}年报{col_kind}"
@@ -844,8 +1047,8 @@ def import_snapshot(
                                 yr,
                                 field,
                                 src_id,
-                                columns_map.get(field),
-                                row['raw_amounts'][field],
+                                columns_map.get(field) or f_spec.get('api_col'),
+                                row['raw_amounts'].get(field),
                                 validated_meta['unit'],
                                 str(unit_multiplier),
                                 pages,
@@ -858,16 +1061,23 @@ def import_snapshot(
                 if _fail_after_staging:
                     raise RuntimeError('模拟暂存后故障')
 
-                # 5. Staging integrity checks before publishing
+                # 5. Staging integrity checks & metrics materialization before publishing
                 fin_count = con.execute(
-                    'SELECT count(*) FROM financials WHERE snapshot_id = ?',
+                    'SELECT count(*) FROM financial_periods WHERE snapshot_id = ?',
                     [snapshot_id],
                 ).fetchone()[0]
                 if fin_count != len(rows):
                     raise ValueError('暂存区财务行数校验失败')
 
+                fv_count = con.execute(
+                    'SELECT count(*) FROM financial_values WHERE snapshot_id = ?',
+                    [snapshot_id],
+                ).fetchone()[0]
+                if fv_count != expected_field_rows:
+                    raise ValueError('暂存区财务字段值数量校验失败')
+
                 orphan_companies = con.execute(
-                    '''SELECT count(*) FROM financials f
+                    '''SELECT count(*) FROM financial_periods f
                        LEFT JOIN companies c ON c.company_id = f.company_id
                        WHERE f.snapshot_id = ? AND c.company_id IS NULL''',
                     [snapshot_id],
@@ -879,8 +1089,10 @@ def import_snapshot(
                     'SELECT count(*) FROM field_sources WHERE snapshot_id = ?',
                     [snapshot_id],
                 ).fetchone()[0]
-                if fs_count != len(rows) * len(STANDARD_FIELDS):
+                if fs_count != expected_field_rows:
                     raise ValueError('暂存区溯源字段数量校验失败')
+
+                _populate_snapshot_metrics(con, snapshot_id)
 
                 orphan_sources = con.execute(
                     '''SELECT count(*) FROM field_sources fs
@@ -1121,7 +1333,7 @@ def get_snapshot_coverage(
     with _connect(db_path, read_only=True) as con:
         info = _authorize_snapshot(con, snapshot_id, session_id=session_id)
         years_rows = con.execute(
-            'SELECT DISTINCT year FROM financials WHERE snapshot_id = ? ORDER BY year',
+            'SELECT DISTINCT year FROM financial_periods WHERE snapshot_id = ? ORDER BY year',
             [snapshot_id],
         ).fetchall()
         years = [int(r[0]) for r in years_rows]
@@ -1129,18 +1341,39 @@ def get_snapshot_coverage(
         adjacent_years = [yr for yr in years if (yr - 1) in year_set and (yr + 1) in year_set]
 
         industries_by_year: dict[int, list[str]] = {}
+        sub_industries_by_year: dict[int, list[str]] = {}
         for yr in years:
             ind_rows = con.execute(
                 '''SELECT DISTINCT industry_name
-                   FROM financials
+                   FROM financial_periods
                    WHERE snapshot_id = ? AND year = ?
                    ORDER BY industry_name''',
                 [snapshot_id, yr],
             ).fetchall()
             industries_by_year[yr] = [r[0] for r in ind_rows]
+            sub_rows = con.execute(
+                '''SELECT DISTINCT sub_industry
+                   FROM financial_periods
+                   WHERE snapshot_id = ? AND year = ? AND sub_industry IS NOT NULL
+                   ORDER BY sub_industry''',
+                [snapshot_id, yr],
+            ).fetchall()
+            if sub_rows:
+                sub_industries_by_year[yr] = [r[0] for r in sub_rows]
+
+        field_set = {
+            r[0]
+            for r in con.execute(
+                '''SELECT DISTINCT field
+                   FROM financial_values
+                   WHERE snapshot_id = ? AND amount IS NOT NULL''',
+                [snapshot_id],
+            ).fetchall()
+        }
+        available_fields = [f for f in ALL_REGISTERED_FIELDS if f in field_set]
 
         company_count = con.execute(
-            'SELECT count(DISTINCT company_id) FROM financials WHERE snapshot_id = ?',
+            'SELECT count(DISTINCT company_id) FROM financial_periods WHERE snapshot_id = ?',
             [snapshot_id],
         ).fetchone()[0]
 
@@ -1151,7 +1384,8 @@ def get_snapshot_coverage(
         'years': years,
         'adjacent_years': adjacent_years,
         'industries_by_year': industries_by_year,
-        'available_fields': list(STANDARD_FIELDS),
+        'sub_industries_by_year': sub_industries_by_year,
+        'available_fields': available_fields,
         'company_count': int(company_count),
         'unit': info['unit'],
         'scope': info['scope'],

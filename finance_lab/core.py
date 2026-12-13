@@ -12,10 +12,37 @@ from pathlib import Path
 
 import duckdb
 
+from .schema import STANDARD_FIELDS, is_registered_field
+
 ROOT = Path(__file__).resolve().parents[1]
 DEMO = ROOT / 'tests/fixtures/demo.csv'
 FIELDS = 'code name industry year ar revenue assets profit'.split()
 EXPECTED_HEADER = ','.join(FIELDS)
+
+
+def _parse_v01_csv_header(fieldnames: list[str] | None) -> list[str]:
+    """Return numeric column names for v1 8-column or v2 multi-field CSVs containing STANDARD_FIELDS."""
+    if not fieldnames:
+        raise ValueError(f'列名或顺序不符合模板，正确列名应为：{EXPECTED_HEADER}')
+    if fieldnames == FIELDS:
+        return list(FIELDS[4:])
+    if fieldnames[:4] != ['code', 'name', 'industry', 'year']:
+        raise ValueError(f'列名或顺序不符合模板，正确列名应为：{EXPECTED_HEADER}')
+
+    idx = 5 if (len(fieldnames) > 4 and fieldnames[4] == 'sub_industry') else 4
+    value_fields = fieldnames[idx:]
+    if not value_fields:
+        raise ValueError(f'列名或顺序不符合模板，正确列名应为：{EXPECTED_HEADER}')
+
+    seen: set[str] = set()
+    for col in value_fields:
+        if not is_registered_field(col) or col in seen:
+            raise ValueError(f'列名或顺序不符合模板，正确列名应为：{EXPECTED_HEADER}')
+        seen.add(col)
+
+    if not set(STANDARD_FIELDS).issubset(seen):
+        raise ValueError(f'列名或顺序不符合模板，正确列名应为：{EXPECTED_HEADER}')
+    return list(value_fields)
 
 
 def decode_csv_bytes(blob: bytes) -> str:
@@ -34,7 +61,9 @@ def detect_industry_inconsistencies(blob: bytes) -> list[dict]:
     """Return companies whose industry label differs across years in the CSV."""
     text = decode_csv_bytes(blob)
     rows = csv.DictReader(io.StringIO(text))
-    if rows.fieldnames != FIELDS:
+    try:
+        _parse_v01_csv_header(rows.fieldnames)
+    except ValueError:
         return []
     by_code: dict[str, dict] = {}
     for row in rows:
@@ -65,8 +94,7 @@ def detect_industry_inconsistencies(blob: bytes) -> list[dict]:
 def panel(blob, year, industry):
     text = decode_csv_bytes(blob)
     rows = csv.DictReader(io.StringIO(text))
-    if rows.fieldnames != FIELDS:
-        raise ValueError(f'列名或顺序不符合模板，正确列名应为：{EXPECTED_HEADER}')
+    value_fields = _parse_v01_csv_header(rows.fieldnames)
     values = []
     for n, row in enumerate(rows, 2):
         if None in row or None in row.values() or not all(row[k].strip() for k in FIELDS[:4]):
@@ -75,8 +103,8 @@ def panel(blob, year, industry):
             yr = int(row['year'].strip())
         except ValueError:
             raise ValueError(f'第 {n} 行 year 列的年份“{row["year"].strip()}”不是有效整数') from None
-        nums = []
-        for field in FIELDS[4:]:
+        parsed_vals: dict[str, str | None] = {}
+        for field in value_fields:
             s = row[field].strip()
             if s:
                 try:
@@ -87,8 +115,14 @@ def panel(blob, year, industry):
                     ) from None
                 if not d.is_finite():
                     raise ValueError(f'第 {n} 行 {field} 列存在非有限值')
-            nums.append(s or None)
-        values.append((*[row[k].strip() for k in FIELDS[:3]], yr, *nums))
+            parsed_vals[field] = s or None
+        values.append(
+            (
+                *[row[k].strip() for k in FIELDS[:3]],
+                yr,
+                *(parsed_vals[f] for f in STANDARD_FIELDS),
+            )
+        )
     if not values:
         raise ValueError('空样本')
     with duckdb.connect(':memory:', config={'enable_external_access': 'false'}) as db:

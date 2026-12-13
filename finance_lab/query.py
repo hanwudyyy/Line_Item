@@ -10,10 +10,11 @@ from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from pathlib import Path
 
-import duckdb
-
 from .core import EXPECTED_HEADER, FIELDS, decode_csv_bytes, run as run_v01
+from .dictionary import canonical_metric_id, get_metric
+from .import_csv import _detect_csv_layout
 from .intent import validate_plan
+from .metrics_engine import evaluate_metric
 from .storage import RULE_VERSION, _authorize_snapshot, _connect, run_from_snapshot
 
 _OPS = {
@@ -68,38 +69,53 @@ def _load_panel_from_snapshot(
 ) -> tuple[str, list[tuple[str, str, dict[int, dict[str, Fraction | None]]]]]:
     with _connect(db_path, read_only=True) as con:
         info = _authorize_snapshot(con, snapshot_id, session_id=session_id)
-        placeholders = ','.join('?' for _ in years_needed)
-        rows = con.execute(
-            f'''SELECT c.code, t.display_name, t.industry_name, f.year, f.ar, f.revenue, f.assets, f.profit
-                FROM financials t
-                JOIN companies c ON c.company_id = t.company_id
-                LEFT JOIN financials f
-                  ON f.snapshot_id = t.snapshot_id
-                 AND f.company_id = t.company_id
-                 AND f.year IN ({placeholders})
-                WHERE t.snapshot_id = ? AND t.year = ?
-                ORDER BY c.code, f.year''',
-            [*years_needed, snapshot_id, year],
+        base_rows = con.execute(
+            '''SELECT c.code, t.company_id, t.display_name, t.industry_name
+               FROM financial_periods t
+               JOIN companies c ON c.company_id = t.company_id
+               WHERE t.snapshot_id = ? AND t.year = ?
+               ORDER BY c.code''',
+            [snapshot_id, year],
         ).fetchall()
 
-    if not any(r[2] == industry for r in rows):
-        return info['dataset_sha256'], []
+        if not any(r[3] == industry for r in base_rows):
+            return info['dataset_sha256'], []
 
-    by_code: dict[str, tuple[str, dict[int, dict[str, Fraction | None]]]] = {}
-    for code, display_name, sector, f_year, ar, rev, assets, profit in rows:
+        placeholders = ','.join('?' for _ in years_needed)
+        period_rows = con.execute(
+            f'''SELECT company_id, year
+                FROM financial_periods
+                WHERE snapshot_id = ? AND year IN ({placeholders})''',
+            [snapshot_id, *years_needed],
+        ).fetchall()
+        value_rows = con.execute(
+            f'''SELECT company_id, year, field, amount
+                FROM financial_values
+                WHERE snapshot_id = ? AND year IN ({placeholders}) AND amount IS NOT NULL''',
+            [snapshot_id, *years_needed],
+        ).fetchall()
+
+    by_comp_periods: dict[str, set[int]] = {}
+    for comp_id, p_year in period_rows:
+        by_comp_periods.setdefault(comp_id, set()).add(int(p_year))
+
+    by_comp_values: dict[str, dict[int, dict[str, Fraction | None]]] = {}
+    for comp_id, v_year, field, amount in value_rows:
+        ymap = by_comp_values.setdefault(comp_id, {})
+        frow = ymap.setdefault(int(v_year), {})
+        frow[field] = Fraction(amount)
+
+    ordered: list[tuple[str, str, dict[int, dict[str, Fraction | None]]]] = []
+    for code, comp_id, display_name, sector in base_rows:
         if sector != industry:
             if pre_excluded is not None and code not in pre_excluded:
                 pre_excluded[code] = f'基准年行业为 {sector}，与所选 {industry} 不符'
             continue
-        _, year_map = by_code.setdefault(code, (display_name, {}))
-        if f_year is not None:
-            year_map[int(f_year)] = {
-                'ar': Fraction(ar) if ar is not None else None,
-                'revenue': Fraction(rev) if rev is not None else None,
-                'assets': Fraction(assets) if assets is not None else None,
-                'profit': Fraction(profit) if profit is not None else None,
-            }
-    ordered = [(code, name, ymap) for code, (name, ymap) in sorted(by_code.items())]
+        ymap: dict[int, dict[str, Fraction | None]] = {}
+        comp_vals = by_comp_values.get(comp_id, {})
+        for yr in sorted(by_comp_periods.get(comp_id, ())):
+            ymap[yr] = dict(comp_vals.get(yr, {}))
+        ordered.append((code, display_name, ymap))
     return info['dataset_sha256'], ordered
 
 
@@ -112,18 +128,29 @@ def _load_panel_from_blob(
     pre_excluded: dict[str, str] | None = None,
 ) -> tuple[str, list[tuple[str, str, dict[int, dict[str, Fraction | None]]]]]:
     rows = csv.DictReader(io.StringIO(decode_csv_bytes(blob)))
-    if rows.fieldnames != FIELDS:
-        raise ValueError(f'列名或顺序不符合模板，正确列名应为：{EXPECTED_HEADER}')
-    values = []
+    _is_v2, _has_sub, value_fields = _detect_csv_layout(rows.fieldnames)
+
+    records_by_code: dict[str, dict[int, tuple[str, str, dict[str, Fraction | None]]]] = {}
+    seen_keys: set[tuple[str, int]] = set()
+    row_count = 0
     for n, row in enumerate(rows, 2):
         if None in row or None in row.values() or not all(row[k].strip() for k in FIELDS[:4]):
             raise ValueError(f'第 {n} 行标识或列数有误')
+        row_count += 1
+        code = row['code'].strip()
+        label = row['name'].strip()
+        sector = row['industry'].strip()
         try:
             yr = int(row['year'].strip())
         except ValueError:
             raise ValueError(f'第 {n} 行 year 列的年份“{row["year"].strip()}”不是有效整数') from None
-        nums = []
-        for field in FIELDS[4:]:
+
+        if (code, yr) in seen_keys:
+            raise ValueError('重复公司年度，请先核对版本')
+        seen_keys.add((code, yr))
+
+        field_vals: dict[str, Fraction | None] = {}
+        for field in value_fields:
             s = row[field].strip()
             if s:
                 try:
@@ -134,48 +161,35 @@ def _load_panel_from_blob(
                     ) from None
                 if not d.is_finite():
                     raise ValueError(f'第 {n} 行 {field} 列存在非有限值')
-            nums.append(s or None)
-        values.append((*[row[k].strip() for k in FIELDS[:3]], yr, *nums))
-    if not values:
+                field_vals[field] = Fraction(s)
+            else:
+                field_vals[field] = None
+        records_by_code.setdefault(code, {})[yr] = (label, sector, field_vals)
+
+    if row_count == 0:
         raise ValueError('空样本')
 
-    with duckdb.connect(':memory:', config={'enable_external_access': 'false'}) as db:
-        db.execute(
-            'CREATE TABLE f(code VARCHAR, label VARCHAR, sector VARCHAR, yr INT, '
-            'ar VARCHAR, rev VARCHAR, assets VARCHAR, profit VARCHAR)'
-        )
-        db.executemany('INSERT INTO f VALUES (?,?,?,?,?,?,?,?)', values)
-        if db.execute('SELECT code, yr FROM f GROUP BY code, yr HAVING count(*)>1').fetchone():
-            raise ValueError('重复公司年度，请先核对版本')
-        placeholders = ','.join('?' for _ in years_needed)
-        selected = db.execute(
-            f'''SELECT t.code, t.label, t.sector, f.yr, f.ar, f.rev, f.assets, f.profit
-                FROM f t
-                LEFT JOIN f ON f.code = t.code AND f.yr IN ({placeholders})
-                WHERE t.yr = ?
-                ORDER BY t.code, f.yr''',
-            [*years_needed, year],
-        ).fetchall()
-
     dataset_sha256 = hashlib.sha256(blob).hexdigest()
-    if not any(r[2] == industry for r in selected):
+    base_candidates = [
+        (code, *yr_map[year])
+        for code, yr_map in sorted(records_by_code.items())
+        if year in yr_map
+    ]
+    if not any(sector == industry for _, _, sector, _ in base_candidates):
         return dataset_sha256, []
 
-    by_code: dict[str, tuple[str, dict[int, dict[str, Fraction | None]]]] = {}
-    for code, label, sector, f_yr, ar, rev, assets, profit in selected:
+    years_set = set(years_needed)
+    ordered: list[tuple[str, str, dict[int, dict[str, Fraction | None]]]] = []
+    for code, label, sector, _ in base_candidates:
         if sector != industry:
             if pre_excluded is not None and code not in pre_excluded:
                 pre_excluded[code] = f'基准年行业为 {sector}，与所选 {industry} 不符'
             continue
-        _, year_map = by_code.setdefault(code, (label, {}))
-        if f_yr is not None:
-            year_map[int(f_yr)] = {
-                'ar': Fraction(ar) if ar is not None else None,
-                'revenue': Fraction(rev) if rev is not None else None,
-                'assets': Fraction(assets) if assets is not None else None,
-                'profit': Fraction(profit) if profit is not None else None,
-            }
-    ordered = [(code, name, ymap) for code, (name, ymap) in sorted(by_code.items())]
+        ymap: dict[int, dict[str, Fraction | None]] = {}
+        for yr, (_, _, vals) in sorted(records_by_code[code].items()):
+            if yr in years_set:
+                ymap[yr] = dict(vals)
+        ordered.append((code, label, ymap))
     return dataset_sha256, ordered
 
 
@@ -184,52 +198,11 @@ def _compute_metric(
     year_map: dict[int, dict[str, Fraction | None]],
     target_year: int,
 ) -> tuple[Fraction | None, str | None]:
-    curr = year_map.get(target_year)
-    prev = year_map.get(target_year - 1)
-
-    if metric_id == 'ar_minus_revenue_growth_pp':
-        if not prev or not curr:
-            return None, '缺相邻年份或必要字段'
-        ar0, rev0 = prev['ar'], prev['revenue']
-        ar1, rev1 = curr['ar'], curr['revenue']
-        if None in (ar0, rev0, ar1, rev1):
-            return None, '缺相邻年份或必要字段'
-        if ar0 <= 0 or rev0 <= 0:
-            return None, '基期应收、营收或资产非正'
-        return 100 * (ar1 / ar0 - rev1 / rev0), None
-
-    if metric_id == 'revenue_growth_pct':
-        if not prev or not curr or prev['revenue'] is None or curr['revenue'] is None:
-            return None, '缺上年或当年营业收入'
-        if prev['revenue'] <= 0:
-            return None, '基期营业收入非正'
-        return 100 * (curr['revenue'] - prev['revenue']) / prev['revenue'], None
-
-    if metric_id == 'ar_growth_pct':
-        if not prev or not curr or prev['ar'] is None or curr['ar'] is None:
-            return None, '缺上年或当年应收账款'
-        if prev['ar'] <= 0:
-            return None, '基期应收账款非正'
-        return 100 * (curr['ar'] - prev['ar']) / prev['ar'], None
-
-    if metric_id == 'roa':
-        if not prev or not curr:
-            return None, '缺相邻年份或必要字段'
-        a0, a1, p1 = prev['assets'], curr['assets'], curr['profit']
-        if None in (a0, a1, p1):
-            return None, '缺相邻年份或必要字段'
-        if a0 <= 0 or a1 <= 0:
-            return None, '基期应收、营收或资产非正'
-        return 200 * p1 / (a0 + a1), None
-
-    if metric_id == 'net_margin':
-        if not curr or curr['revenue'] is None or curr['profit'] is None:
-            return None, '缺当年营收或净利润'
-        if curr['revenue'] <= 0:
-            return None, '当年营业收入非正'
-        return 100 * curr['profit'] / curr['revenue'], None
-
-    raise ValueError(f'暂不支持执行的指标: {metric_id}')
+    canonical = canonical_metric_id(metric_id)
+    try:
+        return evaluate_metric(canonical, year_map, target_year)
+    except KeyError as exc:
+        raise ValueError(f'暂不支持执行的指标: {metric_id}') from exc
 
 
 def _execute_extended_dsl(
@@ -249,10 +222,18 @@ def _execute_extended_dsl(
     g_op = gb['op']
     threshold = Fraction(str(gb['threshold_pp']))
 
-    years_needed = {year - 1, year}
+    def _window_for(metric_id: str, at_year: int) -> set[int]:
+        try:
+            offs = get_metric(canonical_metric_id(metric_id)).get('window_offsets') or [0]
+        except KeyError:
+            offs = [-1, 0]
+        return {at_year + int(off) for off in offs}
+
+    years_needed = {year - 1, year} | _window_for(g_metric, year)
     if task == 'compare':
+        o_metric = plan['outcome']['metric']
         horizon = plan['outcome']['horizon']
-        years_needed.update({year + horizon - 1, year + horizon})
+        years_needed |= _window_for(o_metric, year) | _window_for(o_metric, year + horizon)
 
     excluded: dict[str, str] = {}
     if db_path is not None and snapshot_id is not None:

@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Callable
 from xml.sax.saxutils import escape
 
-from .dictionary import DICT_VERSION, INDICATOR_DICTIONARY, get_metric
+from .dictionary import DICT_VERSION, INDICATOR_DICTIONARY, canonical_metric_id, get_metric
 from .evidence import (
     _recompute_and_validate_bundle,
     get_execution_by_plan_id,
@@ -20,8 +20,9 @@ from .evidence import (
     register_execution,
 )
 from .intent import validate_plan
-from .query import _compute_metric, _load_panel_from_snapshot, execute_confirmed_plan
-from .schema import STANDARD_FIELDS
+from .metrics_engine import evaluate_metric
+from .query import _load_panel_from_snapshot, execute_confirmed_plan
+from .schema import ALL_REGISTERED_FIELDS, STANDARD_FIELDS, is_registered_field
 from .storage import RULE_VERSION, _authorize_snapshot, _connect, get_snapshot_coverage, init_db, run_db_write
 
 ALLOWED_TOOLS = (
@@ -56,16 +57,10 @@ DISALLOWED_PARAM_KEYS = frozenset(
     }
 )
 
-_DESCRIBE_METRICS = (
-    'ar',
-    'revenue',
-    'assets',
-    'profit',
-    'ar_growth_pct',
-    'revenue_growth_pct',
-    'ar_minus_revenue_growth_pp',
-    'roa',
-    'net_margin',
+_DESCRIBE_METRICS = tuple(ALL_REGISTERED_FIELDS) + tuple(
+    mid
+    for mid, spec in INDICATOR_DICTIONARY.items()
+    if spec.get('kind') != 'raw' and spec.get('expr_spec')
 )
 
 _ALLOWED_CHART_TYPES = ('group_rate_bar', 'company_scatter', 'sensitivity_compare')
@@ -637,7 +632,7 @@ def get_tool_schemas() -> dict[str, dict]:
         'query_data': {
             'tool_name': 'query_data',
             'allowed_params': ['year', 'industry', 'codes', 'fields', 'limit'],
-            'fields': list(STANDARD_FIELDS),
+            'fields': list(ALL_REGISTERED_FIELDS),
             'max_limit': MAX_QUERY_PREVIEW_ROWS,
             'canonical_format': {
                 'year': 2023,
@@ -1187,30 +1182,39 @@ class ToolRunner:
 
         cov = get_snapshot_coverage(self.db_path, self.snapshot_id, session_id=self.session_id)
         with _connect(self.db_path, read_only=True) as con:
-            total_rows, miss_ar, miss_rev, miss_assets, miss_profit = con.execute(
-                '''SELECT COUNT(*),
-                          SUM(CASE WHEN ar IS NULL THEN 1 ELSE 0 END),
-                          SUM(CASE WHEN revenue IS NULL THEN 1 ELSE 0 END),
-                          SUM(CASE WHEN assets IS NULL THEN 1 ELSE 0 END),
-                          SUM(CASE WHEN profit IS NULL THEN 1 ELSE 0 END)
-                   FROM financials WHERE snapshot_id = ?''',
+            total_rows = int(
+                con.execute(
+                    'SELECT COUNT(*) FROM financial_periods WHERE snapshot_id = ?',
+                    [self.snapshot_id],
+                ).fetchone()[0]
+                or 0
+            )
+            field_counts = con.execute(
+                '''SELECT field, COUNT(CASE WHEN amount IS NOT NULL THEN 1 ELSE NULL END)
+                   FROM financial_values
+                   WHERE snapshot_id = ?
+                   GROUP BY field''',
                 [self.snapshot_id],
-            ).fetchone()
+            ).fetchall()
 
-        total = int(total_rows or 0)
+        counts_map = {str(f): int(cnt or 0) for f, cnt in field_counts}
+        fields_in_snap = [f for f in ALL_REGISTERED_FIELDS if f in counts_map] or list(STANDARD_FIELDS)
         missing_rates = {
-            field: (float(Fraction(int(cnt or 0), total)) if total else 1.0)
-            for field, cnt in zip(STANDARD_FIELDS, (miss_ar, miss_rev, miss_assets, miss_profit))
+            field: (float(Fraction(max(0, total_rows - counts_map.get(field, 0)), total_rows)) if total_rows else 1.0)
+            for field in fields_in_snap
         }
+        available_fields_set = set(cov.get('available_fields') or ())
         available_metrics = [
             entry['metric_id']
             for entry in INDICATOR_DICTIONARY.values()
-            if entry.get('available_in_v1')
+            if entry.get('kind') != 'raw'
+            and entry.get('expr_spec')
+            and all(dep in available_fields_set for dep in entry.get('depends_on', ()))
         ]
         return {
             'ok': True,
             'coverage': cov,
-            'total_panel_rows': total,
+            'total_panel_rows': total_rows,
             'field_missing_rates': missing_rates,
             'available_metrics': sorted(available_metrics),
         }
@@ -1231,7 +1235,7 @@ class ToolRunner:
         if not isinstance(req_fields, list) or not req_fields:
             raise ValueError('fields 必须为非空字段列表')
         for f in req_fields:
-            if f not in STANDARD_FIELDS:
+            if not is_registered_field(f):
                 raise ValueError(f'不支持或未开放的查询字段: {f}')
 
         clauses = ['f.snapshot_id = ?']
@@ -1258,18 +1262,18 @@ class ToolRunner:
             args.extend([c.strip() for c in codes])
 
         where_sql = ' AND '.join(clauses)
-        field_cols = ', '.join(f'f.{f}' for f in req_fields)
+        field_placeholders = ','.join('?' for _ in req_fields)
         with _connect(self.db_path, read_only=True) as con:
             _authorize_snapshot(con, self.snapshot_id, session_id=self.session_id)
             total_rows = int(
                 con.execute(
-                    f'SELECT COUNT(*) FROM financials f JOIN companies c ON c.company_id = f.company_id WHERE {where_sql}',
+                    f'SELECT COUNT(*) FROM financial_periods f JOIN companies c ON c.company_id = f.company_id WHERE {where_sql}',
                     args,
                 ).fetchone()[0]
             )
             fetched = con.execute(
-                f'''SELECT c.code, f.display_name, f.industry_name, f.year, f.report_date, {field_cols}
-                    FROM financials f
+                f'''SELECT f.company_id, c.code, f.display_name, f.industry_name, f.year, f.report_date
+                    FROM financial_periods f
                     JOIN companies c ON c.company_id = f.company_id
                     WHERE {where_sql}
                     ORDER BY c.code, f.year
@@ -1277,17 +1281,36 @@ class ToolRunner:
                 [*args, limit],
             ).fetchall()
 
+            val_map: dict[tuple[str, int, str], Any] = {}
+            if fetched:
+                comp_ids = sorted({rec[0] for rec in fetched})
+                yrs = sorted({int(rec[4]) for rec in fetched})
+                comp_ph = ','.join('?' for _ in comp_ids)
+                yr_ph = ','.join('?' for _ in yrs)
+                val_rows = con.execute(
+                    f'''SELECT company_id, year, field, amount
+                        FROM financial_values
+                        WHERE snapshot_id = ?
+                          AND company_id IN ({comp_ph})
+                          AND year IN ({yr_ph})
+                          AND field IN ({field_placeholders})''',
+                    [self.snapshot_id, *comp_ids, *yrs, *req_fields],
+                ).fetchall()
+                for cid, vyr, vfield, amt in val_rows:
+                    val_map[(cid, int(vyr), vfield)] = amt
+
         rows = []
-        for rec in fetched:
+        for comp_id, r_code, r_name, r_ind, r_year, r_date in fetched:
+            yr_int = int(r_year)
             row_dict = {
-                'code': rec[0],
-                'name': rec[1],
-                'industry': rec[2],
-                'year': int(rec[3]),
-                'report_date': str(rec[4]),
+                'code': r_code,
+                'name': r_name,
+                'industry': r_ind,
+                'year': yr_int,
+                'report_date': str(r_date),
             }
-            for idx, f in enumerate(req_fields):
-                val = rec[5 + idx]
+            for f in req_fields:
+                val = val_map.get((comp_id, yr_int, f))
                 row_dict[f] = float(Fraction(val)) if val is not None else None
             rows.append(row_dict)
 
@@ -1308,16 +1331,18 @@ class ToolRunner:
 
         year = params.get('year')
         industry = params.get('industry')
-        metric = params.get('metric', 'ar_minus_revenue_growth_pp')
+        raw_metric = params.get('metric', 'ar_minus_revenue_growth_pp')
+        metric = canonical_metric_id(str(raw_metric)) if isinstance(raw_metric, str) else raw_metric
         if type(year) is not int:
             raise ValueError('describe 需要整数 year')
         if not isinstance(industry, str) or not industry.strip():
             raise ValueError('describe 需要有效 industry')
         if metric not in _DESCRIBE_METRICS:
-            raise ValueError(f'describe 暂不支持指标: {metric}')
+            raise ValueError(f'describe 暂不支持指标: {raw_metric}')
 
         exclude_set = {str(c).strip() for c in (params.get('exclude_codes') or []) if str(c).strip()}
-        years_needed = sorted({year - 1, year})
+        offsets = get_metric(metric).get('window_offsets') or [0]
+        years_needed = sorted({year - 1, year, *(year + int(off) for off in offsets)})
         _, selected = _load_panel_from_snapshot(
             self.db_path, self.snapshot_id, year, industry.strip(), years_needed, self.session_id
         )
@@ -1332,14 +1357,14 @@ class ToolRunner:
             if code in exclude_set:
                 excluded[code] = '已按指定条件移除'
                 continue
-            if metric in STANDARD_FIELDS:
+            if is_registered_field(metric):
                 curr = ymap.get(year)
                 val = curr.get(metric) if curr else None
                 if val is None:
                     excluded[code] = f'缺少当年 {metric}'
                     continue
             else:
-                val, err = _compute_metric(metric, ymap, year)
+                val, err = evaluate_metric(metric, ymap, year)
                 if err is not None or val is None:
                     excluded[code] = err or '缺少必要字段'
                     continue
@@ -1658,7 +1683,7 @@ class ToolRunner:
 
         if op == 'field':
             field = node.get('field')
-            if field not in STANDARD_FIELDS:
+            if not is_registered_field(field):
                 raise ValueError(f'未知或未开放基础字段: {field!r}')
             lag = node.get('lag', 0)
             offset = node.get('offset')
@@ -1755,7 +1780,7 @@ class ToolRunner:
             if type(years_cnt) is not int or years_cnt <= 0 or years_cnt > 10:
                 raise ValueError('consecutive_growth.years 必须为 1–10 的整数')
             field = node.get('field', 'revenue')
-            if field not in STANDARD_FIELDS:
+            if not is_registered_field(field):
                 raise ValueError(f'consecutive_growth 不支持字段: {field!r}')
             offsets = {shift - idx for idx in range(years_cnt + 1)}
             return 'bool', offsets, max(offsets)
