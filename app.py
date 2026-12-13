@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 from decimal import InvalidOperation
@@ -7,6 +8,9 @@ import streamlit as st
 
 from finance_lab.core import FIELDS, run
 from finance_lab.import_csv import validate_metadata
+from finance_lab.intent import ModelIntentBackend, interpret_question
+from finance_lab.llm_client import LLMClient, LLMConfig, LLMServiceError
+from finance_lab.query import execute_confirmed_plan
 from finance_lab.samples import SAMPLES, load_sample
 
 st.set_page_config(page_title='财报研究助手 · 复算实验')
@@ -72,10 +76,196 @@ if new['excluded']:
     with st.expander(f"查看排除的 {len(new['excluded'])} 家公司"):
         st.write(new['excluded'])
 with st.expander('核对三年原始数据'):
-    labels = dict(code='代码', name='企业', industry='行业', year='年度',
-                  ar='应收账款', revenue='营业收入', assets='总资产', profit='净利润')
-    st.dataframe(raw.rename(columns=labels), hide_index=True)
+    labels_map = dict(code='代码', name='企业', industry='行业', year='年度',
+                      ar='应收账款', revenue='营业收入', assets='总资产', profit='净利润')
+    st.dataframe(raw.rename(columns=labels_map), hide_index=True)
     for report in metadata['reports'] if sample == 'annual' else []:
         st.write(f"{report['name']} · {report['annual_report']} 年报 · "
                  f"资产负债表第 {report['balance_pages']} 页 · 利润表第 {report['income_pages']} 页")
         st.link_button(f"查看 {report['name']} {report['annual_report']} 年报", report['url'])
+
+# --- A1 / A2 自然语言首问、追问与方案确认区 ---
+st.divider()
+st.subheader('自然语言研究问法与方案确认（A1 / A2）')
+
+all_years = sorted({int(v) for v in raw['year']})
+adjacent_years = [v for v in all_years if (v - 1) in all_years and (v + 1) in all_years]
+industries_by_year = {
+    yr: sorted(set(raw.loc[raw['year'].astype(int).eq(yr), 'industry'].str.strip()) - {''})
+    for yr in all_years
+}
+nl_context = {
+    'sample': sample,
+    'years': all_years,
+    'adjacent_years': adjacent_years,
+    'industries_by_year': industries_by_year,
+    'available_fields': ['ar', 'revenue', 'assets', 'profit'],
+}
+
+dataset_fp = f"{hashlib.sha256(blob).hexdigest()}|{year}|{industry}"
+if st.session_state.get('nl_fingerprint') != dataset_fp:
+    st.session_state['nl_fingerprint'] = dataset_fp
+    st.session_state['nl_candidate'] = None
+    st.session_state['nl_candidate_sig'] = None
+    st.session_state['nl_parent_exec'] = None
+    st.session_state['nl_history'] = []
+
+nl_mode_choice = st.radio(
+    '自然语言解析模式',
+    ['离线规则预填（需确认）', '真实模型（环境变量配置）'],
+    horizontal=True,
+    key='nl_mode_choice',
+)
+nl_question = st.text_input(
+    '输入研究问题或追问（先解析并确认差异后再执行）',
+    placeholder='例如：制造业里，应收账款比营收涨得快的公司，第二年盈利能力更容易下降吗？',
+    key='nl_question',
+)
+
+parent_exec = st.session_state.get('nl_parent_exec')
+parent_result_id = parent_exec['result']['id'] if parent_exec else None
+current_input_sig = (dataset_fp, nl_mode_choice, nl_question.strip(), parent_result_id)
+
+col_parse, col_confirm, col_reset = st.columns(3)
+parse_clicked = col_parse.button('解析问题', key='nl_parse_btn')
+reset_clicked = col_reset.button('重置对话', key='nl_reset_btn')
+
+if reset_clicked:
+    st.session_state['nl_candidate'] = None
+    st.session_state['nl_candidate_sig'] = None
+    st.session_state['nl_parent_exec'] = None
+    st.session_state['nl_history'] = []
+    parent_exec = None
+    parent_result_id = None
+elif parse_clicked:
+    parent_plan = parent_exec['plan'] if parent_exec else None
+    backend = None
+    backend_init_err = None
+    if nl_mode_choice.startswith('真实模型'):
+        try:
+            backend = ModelIntentBackend(LLMClient(LLMConfig.from_env()))
+        except LLMServiceError as exc:
+            backend_init_err = str(exc)
+
+    if backend_init_err is not None:
+        parsed_candidate = {
+            'status': 'backend_error',
+            'mode': 'model',
+            'summary_zh': backend_init_err,
+            'plan': None,
+            'requires_confirmation': False,
+            'validation': {'ok': False, 'status': 'backend_error'},
+        }
+    else:
+        parsed_candidate = interpret_question(
+            nl_question,
+            nl_context,
+            parent_plan=parent_plan,
+            parent_plan_id=parent_result_id,
+            backend=backend,
+        )
+    st.session_state['nl_candidate'] = parsed_candidate
+    st.session_state['nl_candidate_sig'] = current_input_sig
+elif st.session_state.get('nl_candidate') is not None and st.session_state.get('nl_candidate_sig') != current_input_sig:
+    # Any edit to question, mode, dataset, or parent invalidates the stale candidate immediately.
+    st.session_state['nl_candidate'] = None
+    st.session_state['nl_candidate_sig'] = None
+
+candidate = st.session_state.get('nl_candidate')
+can_confirm = bool(
+    isinstance(candidate, dict)
+    and st.session_state.get('nl_candidate_sig') == current_input_sig
+    and candidate.get('status') in ('executable', 'executable_with_defaults')
+    and (candidate.get('validation') or {}).get('ok') is True
+)
+confirm_clicked = col_confirm.button('确认并执行', disabled=not can_confirm, key='nl_confirm_btn')
+
+if confirm_clicked and can_confirm and isinstance(candidate, dict):
+    try:
+        execution = execute_confirmed_plan(
+            candidate,
+            confirmed=True,
+            context=nl_context,
+            blob=blob,
+            parent_execution=parent_exec,
+        )
+        history = list(st.session_state.get('nl_history') or [])
+        history.append(execution)
+        st.session_state['nl_history'] = history
+        st.session_state['nl_parent_exec'] = execution
+        st.session_state['nl_candidate'] = None
+        st.session_state['nl_candidate_sig'] = None
+        candidate = None
+    except ValueError as exc:
+        st.error(f'无法执行方案：{exc}')
+
+if isinstance(candidate, dict):
+    c_status = candidate.get('status')
+    c_mode = '真实模型' if candidate.get('mode') == 'model' else '离线规则预填'
+    if c_status in ('executable', 'executable_with_defaults'):
+        st.info(f"[{c_mode} · 待确认] {candidate['summary_zh']}")
+        expl = candidate.get('explanation') or {}
+        if expl.get('defaults_used'):
+            st.write('默认口径说明：' + '；'.join(expl['defaults_used']))
+        if candidate.get('diff'):
+            st.write('追问条件变化（母样本保持不变：' + ('是' if candidate.get('same_universe') else '否，需重建样本') + '）')
+            st.dataframe(
+                [{'字段': d['field'], '原值': str(d['old']), '新值': str(d['new'])} for d in candidate['diff']],
+                hide_index=True,
+            )
+        st.json(candidate['plan'])
+    elif c_status == 'clarify':
+        clar = candidate.get('clarification') or {}
+        st.warning(f"[{c_mode} · 需澄清] {clar.get('question') or candidate.get('summary_zh')}")
+        if clar.get('options'):
+            st.write('可选方向：' + ' / '.join(clar['options']))
+    elif c_status == 'missing_data':
+        st.warning(f"[{c_mode} · 数据覆盖不足] {candidate.get('summary_zh')}")
+    elif c_status in ('rejected', 'invalid_plan', 'backend_error'):
+        st.error(f"[{c_mode} · 未执行] {candidate.get('summary_zh')}")
+
+nl_history = st.session_state.get('nl_history') or []
+if nl_history:
+    st.markdown('#### 已确认执行的自然语言分析结果')
+    display_runs = nl_history[-2:] if len(nl_history) >= 2 else [nl_history[-1]]
+    cols = st.columns(len(display_runs))
+    for idx, (col, exec_item) in enumerate(zip(cols, display_runs)):
+        res_obj = exec_item['result']
+        run_mode_label = '真实模型' if exec_item.get('mode') == 'model' else '离线规则'
+        with col:
+            gb = exec_item['plan']['group_by']
+            st.write(f"**第 {len(nl_history) - len(display_runs) + idx + 1} 次执行**（{run_mode_label} · {gb['op']} {gb['threshold_pp']}）")
+            if exec_item['plan']['task'] == 'screen':
+                matched_n = res_obj['groups'][0]['n']
+                st.write(f"命中企业数：{matched_n}/{len(res_obj['records'])}")
+            elif exec_item['plan'].get('summary') == 'mean_diff':
+                for label, grp in zip(['观察组', '对照组'], res_obj['groups']):
+                    if grp['n'] and grp.get('mean_change') is not None:
+                        st.write(f"{label}平均变化：{grp['mean_change']:+.2f} 个百分点（{grp['n']} 家）")
+                    else:
+                        st.write(f"{label}：无样本")
+                if exec_item['group_diff_pp'] is not None:
+                    st.write(f"组间均值差：{exec_item['group_diff_pp']:+.2f} 个百分点")
+            else:
+                ev_zh = '上升' if exec_item['plan']['outcome']['event'] == 'increase' else '下降'
+                for label, grp in zip(['观察组', '对照组'], res_obj['groups']):
+                    cnt = grp.get('event_count', grp.get('down', 0))
+                    val_text = f"{cnt}/{grp['n']}（{grp['rate']:.1%}）" if grp['n'] else '无样本'
+                    st.write(f"{label}{ev_zh}：{val_text}")
+                if exec_item['group_diff_pp'] is not None:
+                    st.write(f"组间差：{exec_item['group_diff_pp']:.2f} 个百分点")
+            st.caption(f"自然语言结果编号 {res_obj['id']} · 母样本摘要 {exec_item['universe_digest']}")
+            st.download_button(
+                '下载自然语言计算记录',
+                json.dumps(res_obj, ensure_ascii=False, indent=2),
+                f"nl_{res_obj['id']}.json",
+                key=f"nl_dl_{len(nl_history)}_{idx}_{res_obj['id']}",
+            )
+            if exec_item['plan']['task'] != 'compare' or exec_item['plan'].get('summary') != 'event_rate':
+                st.caption('0.1 离线 replay 适用于标准分组比较；扩展 DSL 完整复算见后续 R1。')
+    latest_exec = nl_history[-1]
+    if latest_exec.get('moved_companies'):
+        moved_names = [m['name'] for m in latest_exec['moved_companies']]
+        st.write('自然语言追问换组企业：' + '、'.join(moved_names))
+    elif len(nl_history) >= 2:
+        st.write('自然语言追问换组企业：无')

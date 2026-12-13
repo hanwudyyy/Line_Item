@@ -6,9 +6,36 @@ import os
 import re
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Callable
 
 import requests
+
+DEFAULT_DOTENV = Path(__file__).resolve().parents[1] / '.env'
+
+
+def _read_dotenv(dotenv_path: Path | str) -> dict[str, str]:
+    """Parse KEY=VALUE pairs from a local .env file without mutating os.environ."""
+    path = Path(dotenv_path)
+    if not path.is_file():
+        return {}
+    values: dict[str, str] = {}
+    for raw_line in path.read_text(encoding='utf-8').splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith('#'):
+            continue
+        if line.startswith('export '):
+            line = line[7:].strip()
+        if '=' not in line:
+            continue
+        key, val = line.split('=', 1)
+        key = key.strip()
+        val = val.strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
+            val = val[1:-1]
+        if key:
+            values[key] = val
+    return values
 
 
 class LLMServiceError(RuntimeError):
@@ -29,12 +56,20 @@ class LLMConfig:
     temperature: float = 0.0
 
     @classmethod
-    def from_env(cls) -> 'LLMConfig':
-        base_url = os.getenv('LLM_BASE_URL', '').strip()
-        api_key = os.getenv('LLM_API_KEY', '').strip()
-        model = os.getenv('LLM_MODEL', '').strip()
-        provider = os.getenv('LLM_PROVIDER', 'openai_compatible').strip() or 'openai_compatible'
-        timeout_raw = os.getenv('LLM_TIMEOUT_SECONDS', '30').strip() or '30'
+    def from_env(cls, dotenv_path: Path | str | None = DEFAULT_DOTENV) -> 'LLMConfig':
+        dotenv_vals = _read_dotenv(dotenv_path) if dotenv_path is not None else {}
+
+        def _get(name: str, default: str = '') -> str:
+            env_val = os.getenv(name, '').strip()
+            if env_val:
+                return env_val
+            return dotenv_vals.get(name, default).strip()
+
+        base_url = _get('LLM_BASE_URL')
+        api_key = _get('LLM_API_KEY')
+        model = _get('LLM_MODEL')
+        provider = _get('LLM_PROVIDER', 'openai_compatible') or 'openai_compatible'
+        timeout_raw = _get('LLM_TIMEOUT_SECONDS', '30') or '30'
 
         missing = [
             name

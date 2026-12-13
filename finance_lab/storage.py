@@ -238,6 +238,18 @@ _DDL_STATEMENTS = (
         PRIMARY KEY (claim_id, result_id, field)
     )
     """,
+    """
+    CREATE TABLE IF NOT EXISTS claim_attempts (
+        attempt_id VARCHAR PRIMARY KEY,
+        claim_id VARCHAR NOT NULL,
+        session_id VARCHAR NOT NULL,
+        result_id VARCHAR,
+        verify_status VARCHAR NOT NULL,
+        error_code VARCHAR,
+        reason VARCHAR,
+        created_at TIMESTAMP NOT NULL
+    )
+    """,
 )
 
 _METRICS_VIEW_SQL = f"""

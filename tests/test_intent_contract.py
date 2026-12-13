@@ -479,3 +479,35 @@ def test_followup_delta_normalization_and_q12_missing_fields_validation():
     assert noop_res['clarification']['kind'] == 'unrecognized_followup'
     assert noop_res['plan'] is None
     assert noop_res['requires_confirmation'] is False
+
+
+def test_q12_rejects_unrelated_missing_fields_and_dotenv_loading(tmp_path, monkeypatch):
+    cases = json.loads(BENCHMARK_PATH.read_text(encoding='utf-8'))
+    q12 = next(c for c in cases if c['id'] == 'Q12')
+
+    # Unrelated unavailable field total_liabilities must be rejected on Q12
+    assert not _match_case(
+        q12,
+        {'status': 'missing_data', 'missing': {'missing_fields': ['notes_receivable', 'total_liabilities']}},
+    )[0]
+
+    # .env fallback loading and process env precedence
+    env_file = tmp_path / '.env'
+    env_file.write_text(
+        'LLM_BASE_URL="https://api.example.com/v1"\n'
+        'export LLM_MODEL=dotenv-model\n'
+        'LLM_API_KEY=dotenv-key\n',
+        encoding='utf-8',
+    )
+    monkeypatch.delenv('LLM_BASE_URL', raising=False)
+    monkeypatch.delenv('LLM_MODEL', raising=False)
+    monkeypatch.delenv('LLM_API_KEY', raising=False)
+
+    cfg_from_file = LLMConfig.from_env(dotenv_path=env_file)
+    assert cfg_from_file.base_url == 'https://api.example.com/v1'
+    assert cfg_from_file.model == 'dotenv-model'
+    assert cfg_from_file.api_key == 'dotenv-key'
+
+    monkeypatch.setenv('LLM_MODEL', 'env-override-model')
+    cfg_override = LLMConfig.from_env(dotenv_path=env_file)
+    assert cfg_override.model == 'env-override-model'

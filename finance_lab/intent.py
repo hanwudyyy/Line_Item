@@ -96,12 +96,27 @@ _SYSTEM_PROMPT_A1B = """你是财报研究助手的 A 端意图理解模块，�
 注意：“百分之十”等价于 10（不是 100）；“把阈值提高到10个百分点”只改门槛，不改变盈利下降方向；禁止静默切换样本或把“%”与“百分点”混为一谈。"""
 
 _AVAILABLE_V1_FIELDS = frozenset({'ar', 'revenue', 'assets', 'profit'})
-_UNAVAILABLE_V1_DEPS = frozenset(
-    dep
-    for entry in INDICATOR_DICTIONARY.values()
-    for dep in entry['depends_on']
-    if dep not in _AVAILABLE_V1_FIELDS
-)
+
+
+def _expected_unavailable_deps_for_question(
+    question: str,
+    expected_fields: list[str],
+    allowed_override: list[str] | None = None,
+) -> set[str]:
+    """Return only the unavailable v1 dependencies tied to metrics mentioned in this question."""
+    if allowed_override is not None:
+        return set(allowed_override) | set(expected_fields)
+    low_q = _normalize_text(question).lower()
+    allowed = set(expected_fields)
+    for entry in INDICATOR_DICTIONARY.values():
+        if entry['available_in_v1']:
+            continue
+        names = [entry['zh_name'], *entry['aliases']]
+        if any(alias.lower() in low_q for alias in names):
+            for dep in entry['depends_on']:
+                if dep not in _AVAILABLE_V1_FIELDS:
+                    allowed.add(dep)
+    return allowed
 
 
 class IntentBackend(Protocol):
@@ -1459,20 +1474,26 @@ def score_intent_case(case: dict, result: dict) -> tuple[bool, list[str], dict[s
         miss = result.get('missing')
         actual_fields = miss.get('missing_fields') if isinstance(miss, dict) else None
         expected_fields = case['expected_missing_fields']
+        allowed_fields = _expected_unavailable_deps_for_question(
+            case.get('question', ''),
+            expected_fields,
+            case.get('allowed_missing_fields'),
+        )
         ok = (
             isinstance(actual_fields, list)
             and all(isinstance(f, str) for f in actual_fields)
             and set(expected_fields) <= set(actual_fields)
-            and set(actual_fields) <= _UNAVAILABLE_V1_DEPS
+            and set(actual_fields) <= allowed_fields
         )
         details['missing.missing_fields'] = {
             'expected': expected_fields,
+            'allowed': sorted(allowed_fields),
             'actual': actual_fields,
             'matched': ok,
         }
         if not ok:
             reasons.append(
-                f"missing.missing_fields mismatch: expected subset {expected_fields!r} within {sorted(_UNAVAILABLE_V1_DEPS)!r}, got {actual_fields!r}"
+                f"missing.missing_fields mismatch: expected subset {expected_fields!r} within {sorted(allowed_fields)!r}, got {actual_fields!r}"
             )
 
     if 'expected_changes' in case:
