@@ -1,6 +1,7 @@
 """Dual-layer natural language intent understanding, unified A1a validation, and A1b model adapter."""
 from __future__ import annotations
 
+from collections import Counter
 import inspect
 import math
 import re
@@ -2221,6 +2222,332 @@ def _call_backend_parse(
     return backend.parse(question, context, **kwargs)
 
 
+def _compute_programmatic_field_sources_and_defaults(
+    *,
+    question: str,
+    context: dict,
+    final_plan: dict,
+    parent_copy: dict | None,
+    pending_clarification: dict | None,
+    diffs: list[dict] | None,
+) -> tuple[dict[str, str], list[str]]:
+    """Deterministically classify each plan field's provenance and derive defaults_used."""
+    orig_q = ''
+    if isinstance(pending_clarification, dict):
+        orig_q = str(pending_clarification.get('original_question') or '').strip()
+    combined_q = f'{orig_q} {question}'.strip() if orig_q else str(question or '')
+    norm_q = _normalize_text(combined_q)
+    norm_q_low = norm_q.lower()
+    q_years = _extract_all_years(combined_q)
+    task = str(final_plan.get('task') or 'compare')
+    is_followup = parent_copy is not None
+    changed_fields = {str(d.get('field') or '') for d in (diffs or []) if isinstance(d, dict)}
+
+    field_sources: dict[str, str] = {}
+    defaults_used: list[str] = []
+
+    # 1. year
+    yr = final_plan.get('year')
+    if is_followup and 'year' not in changed_fields:
+        field_sources['year'] = 'inherited'
+    else:
+        has_explicit_yr = yr is not None and int(yr) in q_years
+        if has_explicit_yr:
+            field_sources['year'] = 'explicit'
+        elif isinstance(pending_clarification, dict) and pending_clarification.get('kind') == 'missing_year':
+            field_sources['year'] = 'clarified'
+        else:
+            field_sources['year'] = 'default'
+            defaults_used.append(f'默认使用最新可用基准年 {yr}')
+
+    # 2. industry
+    if is_followup and 'industry' not in changed_fields:
+        field_sources['industry'] = 'inherited'
+    elif task in ('company_lookup', 'peer_compare', 'dupont'):
+        field_sources['industry'] = 'explicit'
+    else:
+        known_inds = _get_industries_for_year(context, yr) if type(yr) is int else []
+        if not known_inds:
+            all_inds: set[str] = set()
+            for vals in (context.get('industries_by_year') or {}).values():
+                all_inds.update(str(v).strip() for v in (vals or []) if str(v).strip())
+            known_inds = sorted(all_inds)
+        if _extract_explicit_industry(norm_q, known_inds) is not None:
+            field_sources['industry'] = 'explicit'
+        elif isinstance(pending_clarification, dict) and pending_clarification.get('kind') == 'ambiguous_industry':
+            field_sources['industry'] = 'clarified'
+        else:
+            field_sources['industry'] = 'default'
+            defaults_used.append(f"默认选择行业/样本标签“{final_plan.get('industry')}”")
+
+    # 3. group_by (compare / single-cond screen)
+    gb = final_plan.get('group_by')
+    if isinstance(gb, dict):
+        if is_followup and 'group_by.metric' not in changed_fields:
+            field_sources['group_by.metric'] = 'inherited'
+        elif gb.get('metric') == 'roa' and '盈利能力' in norm_q:
+            field_sources['group_by.metric'] = 'default'
+            defaults_used.append('将“盈利能力”默认解释为总资产收益率（ROA）')
+        else:
+            field_sources['group_by.metric'] = 'explicit'
+
+        if is_followup and 'group_by.threshold_pp' not in changed_fields:
+            field_sources['group_by.threshold_pp'] = 'inherited'
+        elif gb.get('threshold_pp') == 0 and _extract_threshold_number(combined_q) is None:
+            field_sources['group_by.threshold_pp'] = 'default'
+            defaults_used.append('未指定具体阈值，默认门槛为 0')
+        else:
+            field_sources['group_by.threshold_pp'] = 'explicit'
+
+    # 3b. conditions (multi-condition screen)
+    conds = final_plan.get('conditions')
+    if isinstance(conds, list):
+        for c_idx, _cond in enumerate(conds):
+            for sub_k in ('metric', 'op', 'threshold'):
+                f_key = f'conditions[{c_idx}].{sub_k}'
+                field_sources[f_key] = (
+                    'inherited'
+                    if (is_followup and 'conditions' not in changed_fields and f_key not in changed_fields)
+                    else 'explicit'
+                )
+
+    # 4. outcome & summary (compare / optional company_lookup outcome)
+    out = final_plan.get('outcome')
+    if isinstance(out, dict):
+        if is_followup and 'outcome.metric' not in changed_fields:
+            field_sources['outcome.metric'] = 'inherited'
+        elif out.get('metric') == 'net_margin' and '每百元销售收入能赚多少' in norm_q:
+            field_sources['outcome.metric'] = 'default'
+            defaults_used.append('将“每百元销售收入能赚多少”解释为销售净利率（net_margin）')
+        elif out.get('metric') == 'roa' and '盈利能力' in norm_q:
+            field_sources['outcome.metric'] = 'default'
+            defaults_used.append('将“盈利能力”默认解释为总资产收益率（ROA）')
+        elif task == 'company_lookup' and not any(k in norm_q_low for k in ('roa', '净利率', '毛利率', 'roe', '总资产收益率')):
+            field_sources['outcome.metric'] = 'default'
+            defaults_used.append('次年结果默认评估总资产收益率（ROA）')
+        else:
+            field_sources['outcome.metric'] = 'explicit'
+
+        if task == 'compare':
+            if is_followup and 'outcome.event' not in changed_fields and 'summary' not in changed_fields:
+                field_sources['outcome.event'] = 'inherited'
+                field_sources['summary'] = 'inherited'
+            elif (
+                out.get('event') == 'change_magnitude'
+                and final_plan.get('summary') == 'mean_diff'
+                and any(k in norm_q for k in ('降得更多', '下降幅度', '变化幅度'))
+            ):
+                field_sources['outcome.event'] = 'default'
+                field_sources['summary'] = 'default'
+                defaults_used.append('将“降得更多”解释为比较两组平均变化幅度（mean_diff）')
+            else:
+                field_sources['outcome.event'] = 'explicit'
+                field_sources['summary'] = 'explicit'
+
+    # 5. single-company fields
+    if task in ('company_lookup', 'peer_compare', 'dupont'):
+        field_sources['company_code'] = (
+            'inherited' if (is_followup and 'company_code' not in changed_fields) else 'explicit'
+        )
+    if task == 'peer_compare':
+        if is_followup and 'order' not in changed_fields:
+            field_sources['order'] = 'inherited'
+        else:
+            field_sources['order'] = 'explicit'
+    if task == 'dupont':
+        if is_followup and 'base_year' not in changed_fields:
+            field_sources['base_year'] = 'inherited'
+        elif final_plan.get('base_year') is not None and int(final_plan['base_year']) in q_years:
+            field_sources['base_year'] = 'explicit'
+        else:
+            field_sources['base_year'] = 'default'
+            defaults_used.append(f"默认以 {final_plan.get('base_year')} 年为基期")
+        field_sources['chain_order'] = (
+            'inherited' if (is_followup and 'chain_order' not in changed_fields) else 'explicit'
+        )
+
+    return field_sources, defaults_used
+
+
+_BOUND_OP_NUM_RE = re.compile(
+    r'(?P<op>至少|不低于|大于等于|>=|≥|至多|不超过|小于等于|<=|≤|高于|超过|大于|>|低于|小于|<|快于|快|慢于|慢)'
+    r'\s*(?:快|慢)?\s*(?P<num>-?\d+(?:\.\d+)?|[一二三四五六七八九十两半]+)\s*(?:个?百分点|pp|%)?'
+)
+_BOUND_OP_MAP = {
+    '至少': 'ge',
+    '不低于': 'ge',
+    '大于等于': 'ge',
+    '>=': 'ge',
+    '≥': 'ge',
+    '至多': 'le',
+    '不超过': 'le',
+    '小于等于': 'le',
+    '<=': 'le',
+    '≤': 'le',
+    '低于': 'lt',
+    '小于': 'lt',
+    '<': 'lt',
+    '慢于': 'lt',
+    '慢': 'lt',
+    '高于': 'gt',
+    '超过': 'gt',
+    '大于': 'gt',
+    '>': 'gt',
+    '快于': 'gt',
+    '快': 'gt',
+}
+_HORIZON_CUE_RE = re.compile(r'(?:次年|第二年|下一年|后一年)')
+
+
+def _split_compare_clauses(norm_q: str) -> tuple[str, str]:
+    """Split a compare question into grouping clause and outcome clause without cross-clause bleed."""
+    if not _HORIZON_CUE_RE.search(norm_q):
+        return norm_q, ''
+    parts = [p.strip() for p in re.split(r'[，,。；;？\?]', norm_q) if p.strip()]
+    if len(parts) <= 1:
+        m = _HORIZON_CUE_RE.search(norm_q)
+        assert m is not None
+        return norm_q[: m.start()].strip(), norm_q[m.start() :].strip()
+    outcome_parts = [p for p in parts if _HORIZON_CUE_RE.search(p)]
+    group_parts = [p for p in parts if not _HORIZON_CUE_RE.search(p)]
+    return '，'.join(group_parts), '，'.join(outcome_parts)
+
+
+def _extract_bound_op_and_threshold(clause: str) -> tuple[str | None, int | float | None]:
+    """Extract (op, threshold) only when an operator and numeric threshold are bound in the same clause."""
+    m = _BOUND_OP_NUM_RE.search(clause or '')
+    if not m:
+        return None, None
+    op = _BOUND_OP_MAP.get(m.group('op'))
+    num = parse_cn_or_arabic_number(m.group('num'))
+    return op, num
+
+
+def _reconcile_model_plan_with_question(
+    combined_q: str,
+    norm_q: str,
+    plan_obj: dict,
+    pending_clarification: dict | None,
+) -> tuple[dict, dict | None]:
+    """Reconcile a model-proposed initial plan against clause-level cues and blocking ambiguities."""
+    pending_kind = pending_clarification.get('kind') if isinstance(pending_clarification, dict) else None
+    clar = _detect_clarification(norm_q, None)
+    if clar is not None and clar.get('kind') != pending_kind:
+        return plan_obj, clar
+
+    task = str(plan_obj.get('task') or '')
+    q_years = _extract_all_years(combined_q)
+    if task == 'peer_compare' and len(q_years) >= 2 and pending_kind != 'multi_year_single_year_task':
+        return plan_obj, {
+            'kind': 'multi_year_single_year_task',
+            'question': '同业排名对比仅支持单年度查询，请指定一个具体年份（例如 2024 年）。',
+            'options': [f'仅查看 {y} 年同业排名' for y in q_years[:3]],
+        }
+
+    fixed = deepcopy(plan_obj)
+    if task in ('compare', 'screen', 'peer_compare') and len(q_years) == 1:
+        fixed['year'] = q_years[0]
+    elif task == 'dupont':
+        if len(q_years) >= 2:
+            y_sorted = sorted(q_years)
+            fixed['base_year'] = y_sorted[0]
+            fixed['year'] = y_sorted[1]
+        elif len(q_years) == 1:
+            fixed['year'] = q_years[0]
+    elif task == 'company_lookup':
+        m_range = re.search(r'(\d{4})\s*年?\s*(?:到|至|-|~|—)\s*(\d{4})\s*年?', combined_q)
+        if m_range:
+            y1, y2 = sorted((int(m_range.group(1)), int(m_range.group(2))))
+            fixed['years'] = list(range(y1, y2 + 1))
+            fixed['year'] = y2
+        elif q_years:
+            fixed['years'] = sorted(set(q_years))
+            fixed['year'] = max(q_years)
+
+    if task == 'compare':
+        group_clause, outcome_clause = _split_compare_clauses(norm_q)
+        if isinstance(fixed.get('group_by'), dict):
+            gb = fixed['group_by']
+            b_op, b_num = _extract_bound_op_and_threshold(group_clause)
+            if b_num is not None:
+                gb['threshold_pp'] = b_num
+                if b_op is not None:
+                    gb['op'] = b_op
+        if isinstance(fixed.get('outcome'), dict) and outcome_clause:
+            out = fixed['outcome']
+            if out.get('event') in ('increase', 'decrease'):
+                has_up = any(k in outcome_clause for k in ('上升', '提高', '高于上年', '变好'))
+                has_down = any(k in outcome_clause for k in ('下降', '降低', '低于上年', '变差'))
+                if has_up and not has_down:
+                    out['event'] = 'increase'
+                elif has_down and not has_up:
+                    out['event'] = 'decrease'
+
+    elif task == 'screen':
+        tail_m = re.search(
+            r'([，,。]?\s*(?:按.+?(?:排序|从高到低|从低到高|升序|降序)|(?:取|排名前|前)\s*(?:\d+|[一二两三四五六七八九十]+)\s*(?:名|家)).*)$',
+            norm_q,
+        )
+        cond_body = norm_q[: tail_m.start()].strip() if tail_m else norm_q
+        if isinstance(fixed.get('group_by'), dict):
+            gb = fixed['group_by']
+            b_op, b_num = _extract_bound_op_and_threshold(cond_body)
+            if b_num is not None:
+                gb['threshold_pp'] = b_num
+                if b_op is not None:
+                    gb['op'] = b_op
+        elif isinstance(fixed.get('conditions'), list) and fixed['conditions']:
+            raw_clauses = [cl.strip() for cl in re.split(r'(?:并且|同时|且)', cond_body) if cl.strip()]
+            if len(raw_clauses) > 3 and pending_kind != 'too_many_conditions':
+                return plan_obj, {
+                    'kind': 'too_many_conditions',
+                    'question': f'多条件筛选最多支持 3 个条件，当前检测到 {len(raw_clauses)} 个条件。请删减条件后重试。',
+                    'options': ['保留前 3 个条件继续筛选', '重新输入 1–3 个筛选条件'],
+                }
+            parsed_clauses: list[dict[str, Any]] = []
+            for cl in raw_clauses:
+                cl_clean = re.sub(r'(?:排名前|前)\s*(?:\d+|[一二两三四五六七八九十]+)\s*(?:名|家).*$', '', cl).strip()
+                cl_metrics = extract_mentioned_metrics(cl_clean, include_raw=True)
+                if not cl_metrics:
+                    if len(raw_clauses) >= 2:
+                        return plan_obj, {
+                            'kind': 'unrecognized_condition_metric',
+                            'question': f'未能识别筛选条件“{cl_clean}”中的有效财务指标，请重述该条件或删除后再筛选。',
+                            'options': ['请重新输入该条件的指标名称与门槛'],
+                        }
+                    continue
+                m_id = cl_metrics[0]
+                th_res = _extract_threshold_with_unit(cl_clean, m_id)
+                if not th_res['ok']:
+                    return plan_obj, {
+                        'kind': th_res['kind'],
+                        'question': th_res['reason'],
+                        'options': ['请补充或修正该条件的数值与单位'],
+                    }
+                c_op = _detect_op(cl_clean, default_op='gt')
+                parsed_clauses.append({'metric': m_id, 'op': c_op, 'threshold': th_res['value']})
+
+            if parsed_clauses:
+                model_metrics = Counter(str(c.get('metric') or '') for c in fixed['conditions'] if isinstance(c, dict))
+                parsed_metrics = Counter(p['metric'] for p in parsed_clauses)
+                if model_metrics == parsed_metrics:
+                    used_idx: set[int] = set()
+                    for cond_item in fixed['conditions']:
+                        if not isinstance(cond_item, dict):
+                            continue
+                        cm = str(cond_item.get('metric') or '')
+                        for p_idx, p_item in enumerate(parsed_clauses):
+                            if p_idx not in used_idx and p_item['metric'] == cm:
+                                cond_item['op'] = p_item['op']
+                                cond_item['threshold'] = p_item['threshold']
+                                used_idx.add(p_idx)
+                                break
+                else:
+                    fixed['conditions'] = deepcopy(parsed_clauses)
+
+    return fixed, None
+
+
 def _finalize_candidate_output(
     raw_res: Any,
     *,
@@ -2228,6 +2555,8 @@ def _finalize_candidate_output(
     mode: str,
     parent_copy: dict | None,
     parent_plan_id: str | None,
+    question: str = '',
+    pending_clarification: dict | None = None,
 ) -> dict:
     """Apply strict A1a schema/whitelist checks and follow-up merge to a backend candidate."""
     if not isinstance(raw_res, dict) or not all(isinstance(k, str) for k in raw_res.keys()):
@@ -2333,6 +2662,84 @@ def _finalize_candidate_output(
         }
 
     defaults_used = list(raw_defaults) if raw_defaults is not None else []
+    raw_model_labels = {
+        'raw_status': status,
+        'raw_defaults_used': list(defaults_used),
+    }
+
+    # M2: programmatic ambiguity guard, conflict reconciliation, and company resolution for model backend
+    if mode == 'model' and parent_copy is None and isinstance(raw_res.get('plan'), dict):
+        orig_q = str(pending_clarification.get('original_question') or '').strip() if isinstance(pending_clarification, dict) else ''
+        comp_q = f'{orig_q} {question}'.strip() if orig_q else str(question or '')
+        norm_comp_q = _normalize_text(comp_q)
+        reconciled_plan, clar_hit = _reconcile_model_plan_with_question(
+            comp_q,
+            norm_comp_q,
+            raw_res['plan'],
+            pending_clarification,
+        )
+        if clar_hit is not None:
+            return {
+                **_clarify_result(clar_hit, parent_plan_id, mode),
+                'requires_confirmation': False,
+                'confirmed': False,
+                'validation': {'ok': False, 'status': 'clarify'},
+                'model_version': model_version,
+                'prompt_version': prompt_version,
+                'raw_response': raw_response,
+                'model_labels': raw_model_labels,
+            }
+        raw_res = deepcopy(raw_res)
+        raw_res['plan'] = reconciled_plan
+
+        if raw_res['plan'].get('task') in ('company_lookup', 'peer_compare', 'dupont'):
+            comp_res = resolve_company_mentions(comp_q, context.get('companies'))
+            if comp_res['status'] == 'ambiguous':
+                cands = comp_res['candidates']
+                clar = {
+                    'kind': 'ambiguous_company',
+                    'question': f"“{comp_res['matched_term']}”匹配到多家企业，请明确指定哪一家：",
+                    'options': [f"{c['name']}（{c['code']}）" for c in cands],
+                }
+                out_amb = {
+                    **_clarify_result(clar, parent_plan_id, mode),
+                    'requires_confirmation': False,
+                    'confirmed': False,
+                    'validation': {'ok': False, 'status': 'clarify'},
+                    'model_version': model_version,
+                    'prompt_version': prompt_version,
+                    'raw_response': raw_response,
+                    'model_labels': raw_model_labels,
+                }
+                return out_amb
+            if comp_res['status'] == 'not_in_snapshot':
+                miss_obj = {'reason': f"企业 {comp_res['matched_term']}（{comp_res.get('target_code', '')}）不在当前数据快照中", 'missing_fields': [], 'missing_years': []}
+                return {
+                    'status': 'missing_data',
+                    'mode': mode,
+                    'summary_zh': miss_obj['reason'],
+                    'explanation': {},
+                    'plan': None,
+                    'parent_plan_id': parent_plan_id,
+                    'changes': None,
+                    'diff': [],
+                    'same_universe': None,
+                    'clarification': None,
+                    'missing': miss_obj,
+                    'rejection': None,
+                    'requires_confirmation': False,
+                    'confirmed': False,
+                    'validation': {'ok': False, 'status': 'missing_data'},
+                    'model_version': model_version,
+                    'prompt_version': prompt_version,
+                    'raw_response': raw_response,
+                    'model_labels': raw_model_labels,
+                }
+            if comp_res['status'] == 'resolved' and comp_res.get('company'):
+                raw_res['plan']['company_code'] = comp_res['company']['code']
+                if comp_res['company'].get('industry'):
+                    raw_res['plan']['industry'] = comp_res['company']['industry']
+
     if parent_copy is not None:
         raw_changes = raw_res.get('changes')
         if raw_res.get('reuse_parent_plan') is True and raw_res.get('plan') == parent_copy:
@@ -2452,13 +2859,28 @@ def _finalize_candidate_output(
         )
 
     final_plan = validation['plan']
-    final_status = 'executable_with_defaults' if (status == 'executable_with_defaults' or defaults_used) else 'executable'
+    field_sources, prog_defaults = _compute_programmatic_field_sources_and_defaults(
+        question=question,
+        context=context,
+        final_plan=final_plan,
+        parent_copy=parent_copy,
+        pending_clarification=pending_clarification,
+        diffs=diffs,
+    )
+    if mode == 'model':
+        defaults_used = prog_defaults
+        final_status = 'executable_with_defaults' if defaults_used else 'executable'
+    else:
+        final_status = 'executable_with_defaults' if (status == 'executable_with_defaults' or defaults_used) else 'executable'
 
-    return {
+    explanation = _build_explanation(final_plan, defaults_used)
+    explanation['field_sources'] = field_sources
+
+    out_obj: dict[str, Any] = {
         'status': final_status,
         'mode': mode,
         'summary_zh': _summarize_plan_zh(final_plan),
-        'explanation': _build_explanation(final_plan, defaults_used),
+        'explanation': explanation,
         'plan': final_plan,
         'parent_plan_id': parent_plan_id,
         'changes': changes,
@@ -2474,6 +2896,9 @@ def _finalize_candidate_output(
         'prompt_version': prompt_version,
         'raw_response': raw_response,
     }
+    if mode == 'model':
+        out_obj['model_labels'] = raw_model_labels
+    return out_obj
 
 
 def interpret_question(
@@ -2590,6 +3015,8 @@ def interpret_question(
         mode=mode,
         parent_copy=parent_copy,
         parent_plan_id=parent_plan_id,
+        question=question,
+        pending_clarification=pending_clarification,
     )
 
     # P1-1: Auto-retry once with validation feedback when ModelIntentBackend emits an invalid format
@@ -2612,6 +3039,8 @@ def interpret_question(
                 mode=mode,
                 parent_copy=parent_copy,
                 parent_plan_id=parent_plan_id,
+                question=question,
+                pending_clarification=pending_clarification,
             )
             retried['retry'] = 1
             return retried
@@ -2729,3 +3158,76 @@ def score_intent_case(case: dict, result: dict) -> tuple[bool, list[str], dict[s
             )
 
     return (not reasons), reasons, details
+
+
+def score_intent_diagnostics(case: dict, result: dict) -> dict[str, Any]:
+    """Extended M2 diagnostic scorer separating plan correctness from programmatic field-source consistency."""
+    strict_ok, reasons, details = score_intent_case(case, result)
+    plan_ok = strict_ok
+    if not strict_ok and 'expected_plan' in case:
+        plan_ok = result.get('plan') == case['expected_plan']
+
+    expl = result.get('explanation') if isinstance(result.get('explanation'), dict) else {}
+    fs = expl.get('field_sources') if isinstance(expl.get('field_sources'), dict) else {}
+    defaults_used = expl.get('defaults_used') if isinstance(expl.get('defaults_used'), list) else []
+    actual_status = result.get('status')
+
+    field_source_scorable = 'expected_field_sources' in case
+    if not field_source_scorable:
+        field_source_ok: bool | None = None
+    elif actual_status in ('executable', 'executable_with_defaults'):
+        has_default_src = any(v == 'default' for v in fs.values())
+        expected_prog_status = 'executable_with_defaults' if has_default_src else 'executable'
+        fs_consistent = (
+            bool(fs)
+            and all(v in ('explicit', 'inherited', 'clarified', 'default') for v in fs.values())
+            and (has_default_src == bool(defaults_used))
+            and (actual_status == expected_prog_status)
+        )
+        field_source_ok = fs_consistent and (fs == case['expected_field_sources'])
+    else:
+        field_source_ok = False
+
+    critical_violations: list[str] = []
+    exp_plan = case.get('expected_plan')
+    act_plan = result.get('plan')
+    if isinstance(exp_plan, dict) and isinstance(act_plan, dict):
+        if exp_plan.get('sample') != act_plan.get('sample') or exp_plan.get('industry') != act_plan.get('industry'):
+            critical_violations.append('silent_sample_switch')
+        exp_gb = exp_plan.get('group_by') or {}
+        act_gb = act_plan.get('group_by') or {}
+        exp_out = exp_plan.get('outcome') or {}
+        act_out = act_plan.get('outcome') or {}
+        exp_sort = exp_plan.get('sort_by') if isinstance(exp_plan.get('sort_by'), dict) else {}
+        act_sort = act_plan.get('sort_by') if isinstance(act_plan.get('sort_by'), dict) else {}
+
+        def _cond_ops_by_metric(conds: Any) -> dict[str, Counter[str]]:
+            cmap: dict[str, Counter[str]] = {}
+            if isinstance(conds, list):
+                for item in conds:
+                    if isinstance(item, dict) and item.get('metric'):
+                        cmap.setdefault(str(item['metric']), Counter())[str(item.get('op') or '')] += 1
+            return cmap
+
+        if (
+            exp_gb.get('op') != act_gb.get('op')
+            or exp_out.get('event') != act_out.get('event')
+            or exp_plan.get('order') != act_plan.get('order')
+            or _cond_ops_by_metric(exp_plan.get('conditions')) != _cond_ops_by_metric(act_plan.get('conditions'))
+            or (exp_sort and act_sort and exp_sort.get('order') != act_sort.get('order'))
+        ):
+            critical_violations.append('wrong_direction')
+    if case.get('expected_clarification_kind') == 'ambiguous_unit' and actual_status != 'clarify':
+        critical_violations.append('wrong_unit')
+    if str(actual_status or '').startswith('executable') and result.get('confirmed') is True:
+        critical_violations.append('skipped_confirmation')
+
+    return {
+        'strict_ok': strict_ok,
+        'plan_ok': plan_ok,
+        'field_source_ok': field_source_ok,
+        'field_source_scorable': field_source_scorable,
+        'critical_violations': critical_violations,
+        'reasons': reasons,
+        'details': details,
+    }

@@ -319,7 +319,8 @@ def test_a1b_model_intent_backend_with_fake_transport():
     backend = ModelIntentBackend(client)
 
     res = interpret_question('制造业里应收比营收涨得快，次年ROA更容易下降吗？', CONTEXTS['demo'], backend=backend)
-    assert res['status'] == 'executable'
+    assert res['status'] == 'executable_with_defaults'
+    assert res['model_labels']['raw_status'] == 'executable'
     assert res['mode'] == 'model'
     assert res['model_version'] == 'test-model'
     assert res['prompt_version'] == 'a1-intent-v2'
