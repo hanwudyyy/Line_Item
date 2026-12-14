@@ -471,29 +471,72 @@ if nl_history:
     cols = st.columns(len(display_runs))
     for idx, (col, exec_item) in enumerate(zip(cols, display_runs)):
         res_obj = exec_item['result']
+        plan_obj = exec_item['plan']
+        task_name = str(plan_obj.get('task') or 'compare')
         run_mode_label = '真实模型' if exec_item.get('mode') == 'model' else '离线规则'
+        exec_no = len(nl_history) - len(display_runs) + idx + 1
         with col:
-            gb = exec_item['plan']['group_by']
-            st.write(f"**第 {len(nl_history) - len(display_runs) + idx + 1} 次执行**（{run_mode_label} · {gb['op']} {gb['threshold_pp']}）")
-            if exec_item['plan']['task'] == 'screen':
-                matched_n = res_obj['groups'][0]['n']
-                st.write(f"命中企业数：{matched_n}/{len(res_obj['records'])}")
-            elif exec_item['plan'].get('summary') == 'mean_diff':
-                for label, grp in zip(['观察组', '对照组'], res_obj['groups']):
-                    if grp['n'] and grp.get('mean_change') is not None:
-                        st.write(f"{label}平均变化：{grp['mean_change']:+.2f} 个百分点（{grp['n']} 家）")
-                    else:
-                        st.write(f"{label}：无样本")
-                if exec_item['group_diff_pp'] is not None:
-                    st.write(f"组间均值差：{exec_item['group_diff_pp']:+.2f} 个百分点")
+            if task_name == 'compare':
+                gb = plan_obj['group_by']
+                st.write(f"**第 {exec_no} 次执行**（{run_mode_label} · {gb['op']} {gb['threshold_pp']}）")
+                if plan_obj.get('summary') == 'mean_diff':
+                    for label, grp in zip(['观察组', '对照组'], res_obj['groups']):
+                        if grp['n'] and grp.get('mean_change') is not None:
+                            st.write(f"{label}平均变化：{grp['mean_change']:+.2f} 个百分点（{grp['n']} 家）")
+                        else:
+                            st.write(f"{label}：无样本")
+                    if exec_item.get('group_diff_pp') is not None:
+                        st.write(f"组间均值差：{exec_item['group_diff_pp']:+.2f} 个百分点")
+                else:
+                    ev_zh = '上升' if (plan_obj.get('outcome') or {}).get('event') == 'increase' else '下降'
+                    for label, grp in zip(['观察组', '对照组'], res_obj['groups']):
+                        cnt = grp.get('event_count', grp.get('down', 0))
+                        val_text = f"{cnt}/{grp['n']}（{grp['rate']:.1%}）" if grp['n'] else '无样本'
+                        st.write(f"{label}{ev_zh}：{val_text}")
+                    if exec_item.get('group_diff_pp') is not None:
+                        st.write(f"组间差：{exec_item['group_diff_pp']:.2f} 个百分点")
+            elif task_name == 'screen':
+                conds = plan_obj.get('conditions') or []
+                if conds:
+                    cond_desc = ' 且 '.join(f"{c['metric']} {c['op']} {c['threshold']}" for c in conds)
+                else:
+                    gb = plan_obj.get('group_by') or {}
+                    cond_desc = f"{gb.get('metric')} {gb.get('op')} {gb.get('threshold_pp')}"
+                st.write(f"**第 {exec_no} 次执行**（{run_mode_label} · 条件筛选：{cond_desc}）")
+                matched_n = (res_obj.get('groups') or [{}])[0].get('n', 0)
+                st.write(f"命中企业数：{matched_n}/{len(res_obj.get('records') or [])}")
+            elif task_name == 'company_lookup':
+                comp_code = plan_obj.get('company_code')
+                yrs_disp = plan_obj.get('years') or [plan_obj.get('year')]
+                st.write(f"**第 {exec_no} 次执行**（{run_mode_label} · 单公司查询 `{comp_code}` · {yrs_disp}）")
+                recs_cl = res_obj.get('records') or []
+                metrics_map = recs_cl[0].get('metrics') if recs_cl and isinstance(recs_cl[0], dict) else {}
+                if isinstance(metrics_map, dict):
+                    for m_id, m_obj in metrics_map.items():
+                        pts = [
+                            f"{pt['year']}年={pt['value']}" if pt.get('available') else f"{pt['year']}年=缺失({pt.get('reason')})"
+                            for pt in (m_obj.get('series') or [])
+                        ]
+                        st.write(f"- {m_obj.get('zh_name') or m_id}：" + ('；'.join(pts) or '无数据'))
+            elif task_name == 'peer_compare':
+                g0 = (res_obj.get('groups') or [{}])[0]
+                st.write(f"**第 {exec_no} 次执行**（{run_mode_label} · 同业对比 `{plan_obj.get('company_code')}` · `{plan_obj.get('metric')}`）")
+                if g0.get('target_available'):
+                    st.write(f"排名：第 {g0.get('rank')}/{g0.get('n')} 名 · 分位：{g0.get('percentile'):.2f}% · 行业中位数：{g0.get('median')}")
+                else:
+                    st.write(f"目标企业缺失，有效同业样本 {g0.get('n', 0)} 家")
+                if int(g0.get('n') or 0) < 10:
+                    st.caption('提示：同业有效样本少于 10 家，分位结果稳定性有限。')
+            elif task_name == 'dupont':
+                r0 = (res_obj.get('records') or [{}])[0]
+                st.write(f"**第 {exec_no} 次执行**（{run_mode_label} · 杜邦分解 `{plan_obj.get('company_code')}` · {plan_obj.get('base_year')}→{plan_obj.get('year')}）")
+                if (res_obj.get('groups') or [{}])[0].get('available'):
+                    st.write(f"ΔROE：{r0.get('delta_roe_pp')} pp · 主导因素：{', '.join(r0.get('dominant_factors') or [])} · 恒等式：{'精确成立' if r0.get('identity_exact') else '未通过'}")
+                else:
+                    st.write('杜邦分解数据不可用。')
             else:
-                ev_zh = '上升' if exec_item['plan']['outcome']['event'] == 'increase' else '下降'
-                for label, grp in zip(['观察组', '对照组'], res_obj['groups']):
-                    cnt = grp.get('event_count', grp.get('down', 0))
-                    val_text = f"{cnt}/{grp['n']}（{grp['rate']:.1%}）" if grp['n'] else '无样本'
-                    st.write(f"{label}{ev_zh}：{val_text}")
-                if exec_item['group_diff_pp'] is not None:
-                    st.write(f"组间差：{exec_item['group_diff_pp']:.2f} 个百分点")
+                st.write(f"**第 {exec_no} 次执行**（{run_mode_label} · {task_name}）")
+
             st.caption(f"自然语言结果编号 {res_obj['id']} · 母样本摘要 {exec_item['universe_digest']}")
             e1_info = exec_item.get('e1') or {}
             if e1_info.get('result_id'):
@@ -507,24 +550,35 @@ if nl_history:
                 f"nl_{res_obj['id']}.json",
                 key=f"nl_dl_{len(nl_history)}_{idx}_{res_obj['id']}",
             )
-            if exec_item['plan']['task'] != 'compare' or exec_item['plan'].get('summary') != 'event_rate':
+            if task_name != 'compare' or plan_obj.get('summary') != 'event_rate':
                 st.caption('0.1 离线 replay 适用于标准分组比较；扩展 DSL 及完整导出包复算请使用 python -m finance_lab.replay。')
-            if exec_item['plan'].get('task') != 'screen' and any(
+            if task_name == 'compare' and any(
                 int(grp.get('n') or 0) <= 2 for grp in (res_obj.get('groups') or [])
             ):
                 st.warning('提示：任一组样本量 <= 2，比例差异不具统计意义。')
             global_idx = len(nl_history) - len(display_runs) + idx
             prev_obs_map = {}
-            if global_idx > 0:
+            if global_idx > 0 and task_name == 'compare':
                 prev_recs = nl_history[global_idx - 1]['result'].get('records') or []
                 prev_obs_map = {r['code']: bool(r.get('observed')) for r in prev_recs}
             records = res_obj.get('records') or []
-            if records:
+            if records and task_name in ('compare', 'screen', 'peer_compare'):
                 with st.expander(f'查看逐家公司明细（{len(records)} 家）', expanded=(idx == len(display_runs) - 1)):
                     table_rows = []
                     for rec in records:
                         code = rec.get('code')
                         obs_flag = bool(rec.get('observed'))
+                        if task_name == 'peer_compare':
+                            table_rows.append(
+                                {
+                                    '排名': rec.get('rank'),
+                                    '代码': code,
+                                    '企业': rec.get('name'),
+                                    '指标值': rec.get('metric_value'),
+                                    '目标企业': '是' if rec.get('is_target') else '否',
+                                }
+                            )
+                            continue
                         if not prev_obs_map:
                             move_status = '首轮'
                         elif code in prev_obs_map and prev_obs_map[code] != obs_flag:
@@ -554,6 +608,98 @@ if nl_history:
         st.write('自然语言追问换组企业：' + '、'.join(moved_names))
     elif len(nl_history) >= 2:
         st.write('自然语言追问换组企业：无')
+
+# --- A4 自动稳健性检查与研究助手（与用户追问严格隔离） ---
+st.divider()
+st.subheader('自动稳健性检查与研究助手（A4）')
+active_study_id = st.session_state.get('nl_study_id')
+if active_study_id and nl_history and snapshot_id is not None:
+    col_mc, col_ag = st.columns(2)
+    with col_mc:
+        if st.button('运行必跑稳健性检查', key='a4_run_mandatory_btn'):
+            try:
+                mc_res = study_service.run_mandatory_checks(
+                    nl_session_id,
+                    study_id=active_study_id,
+                    snapshot_id=snapshot_id,
+                    dataset_key=dataset_fp,
+                    context=nl_context,
+                )
+                st.session_state['a4_last_mandatory'] = mc_res
+                st.session_state['r1_report_bundle'] = None
+                st.rerun()
+            except (ValueError, KeyError, PermissionError, duckdb.Error) as exc:
+                st.error(f'运行必跑检查失败：{exc}')
+    with col_ag:
+        enable_model_exp = st.checkbox('启用模型受控探索（需配置模型密钥，否则自动降级）', value=False, key='a4_enable_model_exp')
+        max_exp_rounds = st.slider('最多探索轮次', min_value=1, max_value=3, value=2, key='a4_max_extra_rounds')
+        if st.button('启动研究助手（必跑检查 + 受控探索）', key='a4_run_agent_btn'):
+            try:
+                with st.status('正在运行研究助手...', expanded=True) as status_box:
+                    def _on_agent_step(msg: str) -> None:
+                        status_box.write(msg)
+
+                    agent_res = study_service.run_research_agent(
+                        nl_session_id,
+                        study_id=active_study_id,
+                        snapshot_id=snapshot_id,
+                        dataset_key=dataset_fp,
+                        context=nl_context,
+                        max_extra_rounds=max_exp_rounds,
+                        enable_model_exploration=enable_model_exp,
+                        on_step=_on_agent_step,
+                    )
+                    status_box.update(label='研究助手执行完成', state='complete', expanded=False)
+                st.session_state['a4_last_agent_run'] = agent_res
+                st.session_state['r1_report_bundle'] = None
+                st.rerun()
+            except (ValueError, KeyError, PermissionError, duckdb.Error) as exc:
+                st.error(f'研究助手执行失败：{exc}')
+
+    try:
+        persisted_mc_runs = study_service.list_mandatory_checks(nl_session_id, study_id=active_study_id)
+    except (KeyError, PermissionError, duckdb.Error):
+        persisted_mc_runs = []
+    if persisted_mc_runs:
+        st.markdown('**必跑稳健性检查清单（按规则自动执行）**')
+        for mrun in persisted_mc_runs:
+            st.caption(
+                f"批次 {mrun.get('batch_no', 1)} · 对应结果 `{mrun.get('primary_result_id')}` · "
+                f"完成 {mrun.get('completed_count', 0)} · 跳过 {mrun.get('skipped_count', 0)} · 失败 {mrun.get('failed_count', 0)}"
+            )
+            for chk in mrun.get('checks') or []:
+                out_txt = f" -> `{chk['result_id']}`" if chk.get('result_id') else ''
+                st.write(f"- `{chk.get('check_id')}` [{chk.get('status')}{out_txt}]：{chk.get('summary_zh') or chk.get('reason')}")
+
+    try:
+        latest_agent = study_service.get_latest_agent_run(nl_session_id, study_id=active_study_id)
+    except (KeyError, PermissionError, duckdb.Error):
+        latest_agent = None
+    if latest_agent:
+        st.markdown('**研究助手探索与证据分类**')
+        if latest_agent.get('degraded_mode'):
+            st.warning(latest_agent.get('stop_explanation') or '模型不可用，已降级保留必跑检查结果。')
+        else:
+            st.info(
+                f"运行模式：`{latest_agent.get('run_mode')}` · 停止原因：`{latest_agent.get('stop_reason')}` · "
+                f"{latest_agent.get('stop_explanation') or ''}"
+            )
+        b_info = latest_agent.get('budget') or {}
+        if b_info:
+            st.caption(f"工具预算消耗：{b_info.get('used_calls', 0)} / {b_info.get('max_calls', 0)}")
+        for b_key, b_title in (
+            ('supporting_evidence', '支持性一致性检查'),
+            ('contrary_evidence', '敏感性或反证检查'),
+            ('alternative_perspective_evidence', '替代视角检查'),
+            ('inconclusive_evidence', '结论未定 / 不可估计检查'),
+        ):
+            ev_list = latest_agent.get(b_key) or []
+            if ev_list:
+                st.write(f"**{b_title}**（{len(ev_list)} 项）")
+                for ev in ev_list:
+                    st.write(f"- {ev.get('summary_zh') or ev.get('conclusion_zh') or ev.get('result_id')}")
+else:
+    st.caption('确认并执行一次自然语言分析后，可在此运行必跑稳健性检查或启动受控研究助手。')
 
 with st.expander('按 E1 结果编号追溯（授权范围内）'):
     study_caption = f" · 当前研究：{st.session_state['nl_study_id']}" if st.session_state.get('nl_study_id') else ''
@@ -625,10 +771,10 @@ st.divider()
 st.subheader('可复算研究报告与导出包（R1）')
 active_study_id = st.session_state.get('nl_study_id')
 if active_study_id and nl_history:
-    current_result_ids = tuple(
-        (item.get('e1') or {}).get('result_id') or item['result']['id']
-        for item in nl_history
-    )
+    try:
+        current_export_sig = study_service.get_export_signature(nl_session_id, study_id=active_study_id)
+    except (KeyError, PermissionError, duckdb.Error):
+        current_export_sig = ()
     if st.button('生成可复算研究报告与导出包', key='r1_generate_btn'):
         try:
             bundle = study_service.export_study(
@@ -640,6 +786,7 @@ if active_study_id and nl_history:
             st.session_state['r1_report_bundle'] = {
                 'study_id': active_study_id,
                 'result_ids': bundle['result_ids'],
+                'export_sig': bundle.get('export_sig', current_export_sig),
                 'report_md': bundle['report_md'],
                 'manifest': bundle['manifest'],
                 'provenance': bundle['provenance'],
@@ -651,7 +798,7 @@ if active_study_id and nl_history:
     is_fresh_bundle = (
         isinstance(r1_cached, dict)
         and r1_cached.get('study_id') == active_study_id
-        and tuple(r1_cached.get('result_ids') or ()) == current_result_ids
+        and r1_cached.get('export_sig') == current_export_sig
     )
     if not is_fresh_bundle and r1_cached is not None:
         st.session_state['r1_report_bundle'] = None

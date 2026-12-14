@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .dictionary import DICT_VERSION
-from .evidence import _canonical_params_view, create_study
+from .evidence import _canonical_params_view, create_study, list_study_executions
 from .llm_client import LLMClient, LLMServiceError
 from .mandatory_checks import (
     MANDATORY_CHECKS_VERSION,
@@ -717,11 +717,36 @@ class ResearchAgent:
 
         # Stage 2: Confirmed primary analysis (is_primary=True)
         loaded_skills.append('statistical_analysis')
-        primary_res = runner.call(
-            'group_compare',
-            {'plan': primary_plan, 'is_primary': True},
-            round_no=1,
-        )
+        existing_exec = None
+        if self.study_id is not None:
+            prior_execs = list_study_executions(self.db_path, study_id, session_id=self.session_id)
+            canon_target = _canonical_params_view(primary_plan)
+            existing_exec = next(
+                (ex for ex in prior_execs if _canonical_params_view(ex.get('plan')) == canon_target),
+                None,
+            )
+            if existing_exec is None:
+                existing_exec = next((ex for ex in prior_execs if ex.get('is_primary')), None)
+
+        if existing_exec is not None:
+            ex_res = existing_exec['result']
+            ex_groups = ex_res.get('groups') or []
+            primary_res = {
+                'ok': True,
+                'plan_id': existing_exec['plan_id'],
+                'result_id': existing_exec['result_id'],
+                'call_id': existing_exec.get('call_id'),
+                'result': ex_res,
+                'group_diff_pp': existing_exec.get('group_diff_pp'),
+                'empty_group': len(ex_groups) >= 2 and any((g.get('n') or 0) == 0 for g in ex_groups[:2]),
+                'empty_groups': [g.get('group') for g in ex_groups[:2] if (g.get('n') or 0) == 0],
+            }
+        else:
+            primary_res = runner.call(
+                'group_compare',
+                {'plan': primary_plan, 'is_primary': True},
+                round_no=1,
+            )
         if not primary_res['ok']:
             failed_checks.append(
                 {

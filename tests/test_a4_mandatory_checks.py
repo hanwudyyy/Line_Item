@@ -355,3 +355,26 @@ def test_a4_recheck_mandatory_tamper_and_provenance_missing(tmp_path: Path) -> N
             _rehash_manifest_bytes(tdir, 'mandatory_checks.json', json.dumps(mc_obj, ensure_ascii=False).encode('utf-8'))
         v = verify_bundle(tdir)
         assert v['ok'] is False, case
+
+
+def test_a4_cross_instance_export_cache_reflects_mandatory_checks(tmp_path: Path) -> None:
+    db = tmp_path / 'a4_cross_instance.duckdb'
+    blob, _, meta = load_sample('c15')
+    sid = import_snapshot(db, blob, meta, sample_key='c15', owner_session='s_ci')['snapshot_id']
+    ctx = get_snapshot_coverage(db, sid, session_id='s_ci')
+
+    svc_a = StudyService(DuckDBStudyStore(db))
+    conf = _confirm_question(svc_a, 's_ci', sid, ctx, '茅台2022到2024年毛利率怎么变的')
+    study_id = conf['study_id']
+    before = svc_a.export_study('s_ci', study_id=study_id)
+    assert '必跑检查清单' not in before['report_md']
+
+    svc_b = StudyService(DuckDBStudyStore(db))
+    svc_b.run_mandatory_checks('s_ci', study_id=study_id, snapshot_id=sid, dataset_key='c15', context=ctx)
+    assert '必跑检查清单' in svc_b.export_study('s_ci', study_id=study_id)['report_md']
+
+    after = svc_a.export_study('s_ci', study_id=study_id)
+    assert '必跑检查清单' in after['report_md']
+    assert after['zip_bytes'] != before['zip_bytes']
+    again = svc_a.export_study('s_ci', study_id=study_id)
+    assert again['zip_bytes'] == after['zip_bytes']

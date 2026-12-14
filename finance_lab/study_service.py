@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Protocol, TypeVar
 
+from .agent import ResearchAgent
 from .core import decode_csv_bytes
 from .dictionary import DICT_VERSION
 from .evidence import (
@@ -21,9 +22,11 @@ from .evidence import (
     list_study_executions,
 )
 from .intent import interpret_question
+from .llm_client import LLMClient, LLMConfig, LLMServiceError
 from .mandatory_checks import (
     MANDATORY_CHECKS_VERSION,
     find_existing_mandatory_run,
+    load_study_mandatory_checks,
     run_task_mandatory_checks,
     save_mandatory_checks_run,
 )
@@ -988,13 +991,19 @@ class DuckDBStudyStore:
         result_ids = tuple(item['result_id'] for item in executions)
         revision = int(state_row[0]) if state_row else len(executions)
 
+        effective_research_session = (
+            research_session
+            if research_session is not None
+            else self.load_latest_agent_run(session_id, study_id=study_id)
+        )
+
         bundle = generate_study_report(
             self.db_path,
             study_id=study_id,
             session_id=session_id,
             raw_csv_blob=raw_csv_blob,
             raw_metadata=raw_metadata,
-            research_session=research_session,
+            research_session=effective_research_session,
         )
         zip_bytes = build_report_bundle_zip(bundle)
         return {
@@ -1010,6 +1019,73 @@ class DuckDBStudyStore:
 
     def get_result_record(self, session_id: str, *, result_id: str) -> dict[str, Any]:
         return get_result_record(self.db_path, result_id, session_id=session_id)
+
+    def save_agent_run(
+        self,
+        session_id: str,
+        *,
+        study_id: str,
+        snapshot_id: str,
+        primary_plan_id: str,
+        primary_result_id: str,
+        payload: dict[str, Any],
+    ) -> dict[str, Any]:
+        init_db(self.db_path)
+        run_id = _new_id('AR')
+        now = _now_ts()
+        stored = deepcopy(payload)
+        stored['run_id'] = run_id
+        stored['created_at'] = now.isoformat()
+
+        def _write() -> dict[str, Any]:
+            with _connect(self.db_path) as con:
+                row = con.execute('SELECT session_id FROM studies WHERE study_id = ?', [study_id]).fetchone()
+                if row is None:
+                    raise KeyError(f'研究记录不存在: {study_id}')
+                if row[0] != session_id:
+                    raise PermissionError(f'跨会话禁止写入研究助手记录: {study_id}')
+                con.execute(
+                    '''INSERT INTO agent_runs(
+                           run_id, study_id, snapshot_id, primary_plan_id, primary_result_id,
+                           run_mode, stop_reason, payload_json, created_at
+                       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                    [
+                        run_id,
+                        study_id,
+                        snapshot_id,
+                        primary_plan_id,
+                        primary_result_id,
+                        str(stored.get('run_mode') or 'mandatory_only'),
+                        str(stored.get('stop_reason') or ''),
+                        json.dumps(stored, ensure_ascii=False, sort_keys=True),
+                        now,
+                    ],
+                )
+            return stored
+
+        return run_db_write(self.db_path, _write)
+
+    def load_latest_agent_run(self, session_id: str, *, study_id: str) -> dict[str, Any] | None:
+        init_db(self.db_path)
+        with _connect(self.db_path, read_only=True) as con:
+            row = con.execute('SELECT session_id FROM studies WHERE study_id = ?', [study_id]).fetchone()
+            if row is None:
+                raise KeyError(f'研究记录不存在: {study_id}')
+            if row[0] != session_id:
+                raise PermissionError(f'跨会话禁止访问研究助手记录: {study_id}')
+            ar_row = con.execute(
+                '''SELECT run_id, payload_json
+                   FROM agent_runs
+                   WHERE study_id = ?
+                   ORDER BY created_at DESC, run_id DESC
+                   LIMIT 1''',
+                [study_id],
+            ).fetchone()
+        if ar_row is None:
+            return None
+        obj = json.loads(ar_row[1])
+        obj['run_id'] = ar_row[0]
+        return obj
 
 
 class StudyService:
@@ -1402,6 +1478,36 @@ class StudyService:
 
         return self.store.run_serialized(_commit)
 
+    def get_export_signature(self, session_id: str, *, study_id: str) -> tuple[Any, ...]:
+        """Return a persisted export freshness signature independent of UI session history."""
+        if hasattr(self.store, 'db_path'):
+            init_db(self.store.db_path)
+            with _connect(self.store.db_path, read_only=True) as con:
+                row = con.execute('SELECT session_id FROM studies WHERE study_id = ?', [study_id]).fetchone()
+                if row is None:
+                    raise KeyError(f'研究记录不存在: {study_id}')
+                if row[0] != session_id:
+                    raise PermissionError(f'跨会话禁止访问研究记录: {study_id}')
+                state_row = con.execute(
+                    'SELECT revision FROM study_state WHERE study_id = ? AND session_id = ?',
+                    [study_id, session_id],
+                ).fetchone()
+            execs = list_study_executions(self.store.db_path, study_id, session_id=session_id)
+            rev = int(state_row[0]) if state_row else len(execs)
+            rids = tuple(item['result_id'] for item in execs)
+            mc_ids = tuple(r.get('run_id') for r in self.list_mandatory_checks(session_id, study_id=study_id))
+            ar_latest = self.get_latest_agent_run(session_id, study_id=study_id)
+            ar_id = ar_latest.get('run_id') if isinstance(ar_latest, dict) else None
+            return (rev, rids, mc_ids, ar_id)
+        with self.store._lock:
+            st_rec = self.store._studies.get(study_id)
+            if st_rec is None:
+                raise KeyError(f'研究记录不存在: {study_id}')
+            if st_rec['session_id'] != session_id:
+                raise PermissionError(f'跨会话禁止访问研究记录: {study_id}')
+            rids = tuple((e.get('e1') or {}).get('result_id') for e in (st_rec.get('executions') or []))
+            return (int(st_rec.get('revision') or 0), rids, (), None)
+
     def export_study(
         self,
         session_id: str,
@@ -1418,7 +1524,15 @@ class StudyService:
             raw_metadata=raw_metadata,
             research_session=research_session,
         )
-        cache_key = (int(bundle['revision']), tuple(bundle['result_ids']))
+        export_sig = self.get_export_signature(session_id, study_id=study_id)
+        bundle['export_sig'] = export_sig
+        files_sha = (bundle.get('manifest') or {}).get('files_sha256') or {}
+        cache_key = (
+            export_sig,
+            (bundle.get('manifest') or {}).get('mandatory_checks_version'),
+            files_sha.get('mandatory_checks.json'),
+            files_sha.get('evidence.json'),
+        )
         with self._export_lock:
             cached = self._exports.get(study_id)
             if cached and cached.get('cache_key') == cache_key:
@@ -1505,3 +1619,203 @@ class StudyService:
             return saved
 
         return self.store.run_serialized(_exec_mandatory)
+
+    def list_mandatory_checks(self, session_id: str, *, study_id: str) -> list[dict[str, Any]]:
+        """Return all persisted mandatory check batches for a study."""
+        return load_study_mandatory_checks(self.store.db_path, study_id, session_id=session_id)
+
+    def get_latest_agent_run(self, session_id: str, *, study_id: str) -> dict[str, Any] | None:
+        """Return the latest persisted ResearchAgent run for a study, if any."""
+        if hasattr(self.store, 'load_latest_agent_run'):
+            return self.store.load_latest_agent_run(session_id, study_id=study_id)
+        return None
+
+    def run_research_agent(
+        self,
+        session_id: str,
+        *,
+        study_id: str,
+        snapshot_id: str,
+        dataset_key: str,
+        context: dict[str, Any] | None = None,
+        max_extra_rounds: int = 2,
+        max_calls: int = 12,
+        enable_model_exploration: bool = False,
+        llm_client: LLMClient | None = None,
+        target_result_id: str | None = None,
+        on_step: Callable[[str], None] | None = None,
+        cancel_event: Any | None = None,
+    ) -> dict[str, Any]:
+        """Run deterministic mandatory checks + optional bounded ResearchAgent exploration for the web UI."""
+        self.store.authorize_snapshot(session_id, snapshot_id=snapshot_id)
+        execs = list_study_executions(self.store.db_path, study_id, session_id=session_id)
+        if not execs:
+            raise ValueError(f'研究 {study_id} 尚无已确认的执行结果，无法启动研究助手')
+
+        if target_result_id is not None:
+            target = next((ex for ex in execs if ex['result_id'] == target_result_id), None)
+            if target is None:
+                raise ValueError(f'研究 {study_id} 中不存在目标结果 {target_result_id}')
+        else:
+            last_rid = self.store.get_study_last_result_id(session_id, study_id=study_id)
+            target = next((ex for ex in execs if last_rid is not None and ex['result_id'] == last_rid), None)
+            if target is None:
+                target = next((ex for ex in execs if ex.get('is_primary')), execs[0])
+
+        if on_step is not None:
+            on_step('正在执行规则必跑稳健性检查...')
+        mandatory_run = self.run_mandatory_checks(
+            session_id,
+            study_id=study_id,
+            snapshot_id=snapshot_id,
+            dataset_key=dataset_key,
+            context=context,
+            max_calls=max(8, int(max_calls)),
+            target_result_id=target['result_id'],
+        )
+
+        def _persist_and_return(payload: dict[str, Any]) -> dict[str, Any]:
+            if hasattr(self.store, 'save_agent_run'):
+                saved = self.store.save_agent_run(
+                    session_id,
+                    study_id=study_id,
+                    snapshot_id=snapshot_id,
+                    primary_plan_id=target['plan_id'],
+                    primary_result_id=target['result_id'],
+                    payload=payload,
+                )
+            else:
+                saved = deepcopy(payload)
+                saved['run_id'] = _new_id('AR')
+            with self._export_lock:
+                self._exports.pop(study_id, None)
+            return saved
+
+        if cancel_event is not None and cancel_event.is_set():
+            return _persist_and_return(
+                {
+                    'study_id': study_id,
+                    'session_id': session_id,
+                    'snapshot_id': snapshot_id,
+                    'primary_plan_id': target['plan_id'],
+                    'primary_result_id': target['result_id'],
+                    'run_mode': 'mandatory_only',
+                    'degraded_mode': False,
+                    'stop_reason': 'cancelled_by_user',
+                    'stop_explanation': '用户已取消模型探索，已保留必跑稳健性检查结果。',
+                    'steps': [],
+                    'supporting_evidence': [],
+                    'contrary_evidence': [],
+                    'alternative_perspective_evidence': [],
+                    'inconclusive_evidence': [],
+                    'failed_checks': [],
+                    'skipped_checks': [],
+                    'mandatory_checks': mandatory_run,
+                    'budget': {'used_calls': 0, 'max_calls': int(max_calls), 'remaining_calls': int(max_calls)},
+                }
+            )
+
+        if not enable_model_exploration:
+            return _persist_and_return(
+                {
+                    'study_id': study_id,
+                    'session_id': session_id,
+                    'snapshot_id': snapshot_id,
+                    'primary_plan_id': target['plan_id'],
+                    'primary_result_id': target['result_id'],
+                    'run_mode': 'mandatory_only',
+                    'degraded_mode': False,
+                    'stop_reason': 'mandatory_checks_completed',
+                    'stop_explanation': '已完成当前结果的必跑稳健性检查（未启用模型探索）。',
+                    'steps': [],
+                    'supporting_evidence': [],
+                    'contrary_evidence': [],
+                    'alternative_perspective_evidence': [],
+                    'inconclusive_evidence': [],
+                    'failed_checks': [],
+                    'skipped_checks': [],
+                    'mandatory_checks': mandatory_run,
+                    'budget': {'used_calls': 0, 'max_calls': int(max_calls), 'remaining_calls': int(max_calls)},
+                }
+            )
+
+        active_client = llm_client
+        if active_client is None:
+            try:
+                active_client = LLMClient(LLMConfig.from_env())
+            except LLMServiceError as exc:
+                return _persist_and_return(
+                    {
+                        'study_id': study_id,
+                        'session_id': session_id,
+                        'snapshot_id': snapshot_id,
+                        'primary_plan_id': target['plan_id'],
+                        'primary_result_id': target['result_id'],
+                        'run_mode': 'degraded_rule',
+                        'degraded_mode': True,
+                        'service_error': {'code': exc.code, 'message': str(exc)},
+                        'stop_reason': 'model_unavailable_degraded',
+                        'stop_explanation': f'未配置可用模型服务（{exc}），已降级保留必跑稳健性检查结果。',
+                        'steps': [],
+                        'supporting_evidence': [],
+                        'contrary_evidence': [],
+                        'alternative_perspective_evidence': [],
+                        'inconclusive_evidence': [],
+                        'failed_checks': [],
+                        'skipped_checks': [],
+                        'mandatory_checks': mandatory_run,
+                        'budget': {'used_calls': 0, 'max_calls': int(max_calls), 'remaining_calls': int(max_calls)},
+                    }
+                )
+
+        if on_step is not None:
+            on_step('正在运行受控模型探索与证据分类...')
+
+        agent = ResearchAgent(
+            self.store.db_path,
+            session_id=session_id,
+            snapshot_id=snapshot_id,
+            study_id=study_id,
+            max_extra_rounds=int(max_extra_rounds),
+            max_calls=int(max_calls),
+            llm_client=active_client,
+            run_task_mandatory=False,
+        )
+        primary_intent = {
+            'status': 'executable',
+            'plan': deepcopy(target['plan']),
+            'mode': target.get('mode') or 'rule',
+            'validation': {'ok': True, 'status': 'valid'},
+        }
+        try:
+            agent_out = agent.run(
+                primary_intent=primary_intent,
+                confirmed=True,
+                question=f"对研究 {study_id}（主结果 {target['result_id']}）执行受控稳健性探索",
+            )
+            agent_out['mandatory_checks'] = mandatory_run
+            return _persist_and_return(agent_out)
+        except LLMServiceError as exc:
+            return _persist_and_return(
+                {
+                    'study_id': study_id,
+                    'session_id': session_id,
+                    'snapshot_id': snapshot_id,
+                    'primary_plan_id': target['plan_id'],
+                    'primary_result_id': target['result_id'],
+                    'run_mode': 'degraded_rule',
+                    'degraded_mode': True,
+                    'service_error': {'code': exc.code, 'message': str(exc)},
+                    'stop_reason': 'model_error_degraded',
+                    'stop_explanation': f'模型服务调用失败（{exc}），已降级保留必跑稳健性检查结果。',
+                    'steps': [],
+                    'supporting_evidence': [],
+                    'contrary_evidence': [],
+                    'alternative_perspective_evidence': [],
+                    'inconclusive_evidence': [],
+                    'failed_checks': [],
+                    'skipped_checks': [],
+                    'mandatory_checks': mandatory_run,
+                    'budget': {'used_calls': 0, 'max_calls': int(max_calls), 'remaining_calls': int(max_calls)},
+                }
+            )

@@ -376,6 +376,19 @@ _DDL_STATEMENTS = (
         created_at TIMESTAMP NOT NULL
     )
     """,
+    """
+    CREATE TABLE IF NOT EXISTS agent_runs (
+        run_id VARCHAR PRIMARY KEY,
+        study_id VARCHAR NOT NULL,
+        snapshot_id VARCHAR NOT NULL,
+        primary_plan_id VARCHAR NOT NULL,
+        primary_result_id VARCHAR NOT NULL,
+        run_mode VARCHAR NOT NULL,
+        stop_reason VARCHAR NOT NULL,
+        payload_json VARCHAR NOT NULL,
+        created_at TIMESTAMP NOT NULL
+    )
+    """,
 )
 
 _FINANCIALS_VIEW_SQL = """
