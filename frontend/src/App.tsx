@@ -77,7 +77,13 @@ export default function App() {
     setSelectedId(userSteps[userSteps.length - 1]?.e1?.result_id || null);
     if (ws.study_id && userSteps.length) {
       setHistory(
-        upsertHistory({ study_id: ws.study_id, sample: ws.sample, title: userSteps[0].summary_zh || '研究', steps: userSteps.length }),
+        upsertHistory({
+          study_id: ws.study_id,
+          sample: ws.sample,
+          title: userSteps[0].summary_zh || '研究',
+          plan: userSteps[0].plan || null,
+          steps: userSteps.length,
+        }),
       );
     }
     setParsed(null);
@@ -223,6 +229,7 @@ export default function App() {
           study_id: resp.study_id,
           sample,
           title: userSteps[0]?.summary_zh || '研究',
+          plan: userSteps[0]?.plan || null,
           steps: userSteps.length,
         }),
       );

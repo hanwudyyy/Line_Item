@@ -46,7 +46,7 @@ function Verdict({ base, checks }: { base?: number | null; checks: MandatoryChec
     return (
       <div className="check-verdict">
         <Callout tone="ok" title="结论方向稳定">
-          原结果中观察组{dir}对照组（{fmtSigned(base)} pp）；{comparable.length} 项换口径的重算方向全部一致。
+          原结果中观察组{dir}对照组（{fmtSigned(base)} 个百分点）；{comparable.length} 项换口径的重算方向全部一致。
         </Callout>
       </div>
     );
@@ -54,8 +54,8 @@ function Verdict({ base, checks }: { base?: number | null; checks: MandatoryChec
   return (
     <div className="check-verdict">
       <Callout tone="warn" title="结论对口径敏感">
-        原结果中观察组{dir}对照组（{fmtSigned(base)} pp），但 {comparable.length} 项重算中有 {flipped.length} 项方向相反（
-        {flipped.map((c) => `${humanize(c.summary_zh?.split('：')[0]) || c.check_id} ${fmtSigned(c.details?.group_diff_pp)} pp`).join('；')}
+        原结果中观察组{dir}对照组（{fmtSigned(base)} 个百分点），但 {comparable.length} 项重算中有 {flipped.length} 项方向相反（
+        {flipped.map((c) => `${humanize(c.summary_zh?.split('：')[0]) || c.check_id} ${fmtSigned(c.details?.group_diff_pp)} 个百分点`).join('；')}
         ）。这说明结论依赖于具体门槛或年份的选择，下结论前要谨慎。
       </Callout>
     </div>

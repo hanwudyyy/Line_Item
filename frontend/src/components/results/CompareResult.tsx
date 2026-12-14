@@ -66,7 +66,7 @@ export function CompareSummary({ ex }: { ex: Execution }) {
             value={isMean ? fmtSigned(g1.mean_change) : fmtPct(g1.rate)}
             sub={isMean ? `${g1.n} 家` : `${count(g1)} / ${g1.n} 家`}
           />
-          <Stat label="组间差" value={isNum(diff) ? `${fmtSigned(diff)} pp` : '不可估计'} sub="观察组 − 对照组" />
+          <Stat label="组间差" value={isNum(diff) ? `${fmtSigned(diff)} 个百分点` : '不可估计'} sub="观察组 − 对照组" />
           <Stat
             label={
               <Term tip="p 值衡量“两组其实没差别、只是碰巧”这种可能有多大。越小说明差异越难用偶然解释。样本不是随机抽样，仅作参考。">

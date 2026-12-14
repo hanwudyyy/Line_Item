@@ -694,6 +694,9 @@ code {
   flex: 1;
   font-size: 11.5px;
 }
+.composer-bar > .btn-primary {
+  margin-left: auto;
+}
 .seg {
   display: inline-flex;
   background: rgba(27, 26, 23, 0.05);
@@ -1718,6 +1721,21 @@ code {
   }
 }
 @media (max-width: 640px) {
+  .composer.docked.compact {
+    padding: 12px 0 10px;
+  }
+  .composer.docked.compact .composer-top,
+  .composer.docked.compact .composer-bar {
+    display: none;
+  }
+  .composer.docked.compact textarea {
+    min-height: 0;
+    height: 44px;
+    padding-top: 11px;
+    padding-bottom: 11px;
+  }
+}
+@media (max-width: 640px) {
   .study-chip,
   .hide-sm {
     display: none;
@@ -1831,9 +1849,13 @@ code {
   gap: 8px;
   flex-wrap: wrap;
 }
+.modal-live:empty {
+  margin-top: -14px;
+}
 .modal-foot-right {
   display: flex;
   align-items: center;
   gap: 8px;
   margin-left: auto;
 }
+.nowrap { white-space: nowrap; }

@@ -342,6 +342,12 @@ def test_llm_connection(
         {'ping': 'ok'},
         prompt_version='f1m-conn-test-v1',
     )
+    parsed = res.get('parsed')
+    if not isinstance(parsed, dict) or parsed.get('ok') is not True:
+        raise LLMServiceError(
+            'unexpected_format',
+            '模型已响应，但测试回答格式不符合预期（应返回 {"ok": true}）',
+        )
     return {
         'ok': True,
         'model': config.model,

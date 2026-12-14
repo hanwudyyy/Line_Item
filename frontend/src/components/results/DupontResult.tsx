@@ -38,12 +38,12 @@ export function DupontSummary({ ex }: { ex: Execution }) {
         <b>{name}</b> 的归母 ROE 从 {r.base_year} 年的 {fmtNum(r.roe_base_pct)}% 变为 {r.target_year} 年的{' '}
         {fmtNum(r.roe_curr_pct)}%，{delta >= 0 ? '上升' : '下降'} <b className="txt-accent">{fmtNum(Math.abs(delta))} 个百分点</b>。
         变化主要来自<b>{dom.map((f) => cat.metricName(f)).join('、')}</b>
-        {dom.length === 1 && <>（{fmtSigned(contrib[dom[0]])} pp），即{FACTOR_PLAIN[dom[0]] || ''}</>}。
+        {dom.length === 1 && <>（{fmtSigned(contrib[dom[0]])} 个百分点），即{FACTOR_PLAIN[dom[0]] || ''}</>}。
       </Headline>
       <div className="stat-row">
         <Stat label={`${r.base_year} 年 ROE`} value={`${fmtNum(r.roe_base_pct)}%`} />
         <Stat label={`${r.target_year} 年 ROE`} value={`${fmtNum(r.roe_curr_pct)}%`} />
-        <Stat label="变化" value={`${fmtSigned(delta)} pp`} tone={delta >= 0 ? 'up' : 'down'} />
+        <Stat label="变化" value={`${fmtSigned(delta)} 个百分点`} tone={delta >= 0 ? 'up' : 'down'} />
         <Stat
           label={<Term tip="连环替代法按顺序逐个替换因子，替换顺序可能影响各因子分到的贡献。系统也算了逆序结果作对照。">顺序敏感性</Term>}
           value={r.order_sensitive ? '有影响' : '无影响'}
@@ -101,7 +101,7 @@ export function DupontDetail({ ex }: { ex: Execution }) {
                 <td className={`num ${Number(r.contributions_pp?.[f]) < 0 ? 'tone-down' : 'tone-up'}`}>
                   {fmtSigned(r.contributions_pp?.[f], 3)} pp
                 </td>
-                <td className="num">{fmtSigned(r.reverse_contributions_pp?.[f], 3)} pp</td>
+                <td className="num">{fmtSigned(r.reverse_contributions_pp?.[f], 3)} 个百分点</td>
               </tr>
             );
           })}
@@ -110,8 +110,8 @@ export function DupontDetail({ ex }: { ex: Execution }) {
             <td className="muted small">净利率 × 周转率 × 权益乘数</td>
             <td className="num">{fmtNum(r.roe_base_pct, 3)}%</td>
             <td className="num">{fmtNum(r.roe_curr_pct, 3)}%</td>
-            <td className="num">{fmtSigned(r.delta_roe_pp, 3)} pp</td>
-            <td className="num">{fmtSigned(r.delta_roe_pp, 3)} pp</td>
+            <td className="num">{fmtSigned(r.delta_roe_pp, 3)} 个百分点</td>
+            <td className="num">{fmtSigned(r.delta_roe_pp, 3)} 个百分点</td>
           </tr>
         </tbody>
       </TableWrap>

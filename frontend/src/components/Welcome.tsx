@@ -20,7 +20,7 @@ export function Welcome({
   const examples = catalog.examples.slice(0, 5);
   return (
     <div className="welcome">
-      <h1 className="welcome-title">想弄清楚哪家公司的什么问题？</h1>
+      <h1 className="welcome-title">你想从财报中了解什么？</h1>
       <p className="welcome-sub">
         {cov.industries.join('、')} · {cov.company_count} 家上市公司 · {cov.years[0]}–{cov.years[cov.years.length - 1]} 年报
       </p>

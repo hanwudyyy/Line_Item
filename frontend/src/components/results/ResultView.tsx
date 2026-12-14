@@ -4,7 +4,7 @@ import { TASK_LABEL } from '../../lib/format';
 import { diffText, planRows } from '../../lib/plan';
 import type { Dict, Execution, TaskId } from '../../types';
 import { Tabs } from '../ui';
-import { Comparison } from './Comparison';
+import { Comparison, ComparisonTrace } from './Comparison';
 import { CompareDetail, CompareSummary } from './CompareResult';
 import { DupontDetail, DupontSummary } from './DupontResult';
 import { LookupDetail, LookupSummary } from './LookupResult';
@@ -125,7 +125,9 @@ export function ResultView({
       {View ? (
         tab === 'summary' ? (
           <>
-            {ex.step_comparison && <Comparison cmp={ex.step_comparison} parentStep={parentStep} />}
+            {ex.step_comparison && (
+              <Comparison cmp={ex.step_comparison} parentStep={parentStep} onShowTrace={() => setTab('trace')} />
+            )}
             <View.Summary ex={ex} />
           </>
         ) : tab === 'detail' ? (
@@ -157,6 +159,7 @@ export function ResultView({
                 );
               })}
             </ul>
+            {ex.step_comparison && <ComparisonTrace cmp={ex.step_comparison} parentStep={parentStep} />}
             <h3 className="sub-title">溯源编号</h3>
             <p className="small muted">
               每个结果都由研究编号、方案编号和结果编号唯一确定，导出的复算包可以按这些编号离线重算并核对。

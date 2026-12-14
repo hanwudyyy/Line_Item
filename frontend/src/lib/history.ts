@@ -4,6 +4,8 @@ export interface HistoryItem {
   study_id: string;
   sample: string;
   title: string;
+  /** First step's plan, used to build a short title when the same dataset is open. */
+  plan?: Record<string, unknown> | null;
   steps: number;
   updated_at: number;
 }

@@ -368,6 +368,8 @@ def create_app(
     agent_controls: dict[tuple[str, str], dict[str, Any]] = {}
     session_llm_configs: dict[str, LLMConfig] = {}
     verified_drafts: dict[str, str] = {}
+    # 每个会话的连接测试序号：只有最新一次测试的结果能决定草稿是否已验证。
+    test_generations: dict[str, int] = {}
 
     def _draft_fingerprint(cfg: LLMConfig) -> str:
         raw = f'{cfg.base_url}|{cfg.model}|{cfg.api_key}'.encode('utf-8')
@@ -499,6 +501,11 @@ def create_app(
     @app.post('/api/v1/model-config/test')
     def test_model_config(req: _ModelConfigTestReq, request: Request, response: Response) -> dict[str, Any]:
         session_id = _get_or_issue_session(request, response)
+        # 新测试开始即作废旧的成功记录；失败时不再复用。已生效的配置保持不变。
+        with state_lock:
+            generation = test_generations.get(session_id, 0) + 1
+            test_generations[session_id] = generation
+            verified_drafts.pop(session_id, None)
         try:
             clean_url = validate_custom_base_url(req.base_url)
             model_name = req.model.strip()
@@ -516,7 +523,9 @@ def create_app(
             transport = llm_transport_factory(cfg) if llm_transport_factory is not None else None
             res = test_llm_connection(cfg, transport=transport)
             with state_lock:
-                verified_drafts[session_id] = _draft_fingerprint(cfg)
+                # 迟到的旧响应不能改写较新测试的状态。
+                if test_generations.get(session_id) == generation:
+                    verified_drafts[session_id] = _draft_fingerprint(cfg)
             return {
                 'ok': True,
                 'code': 'ok',
@@ -542,6 +551,7 @@ def create_app(
             with state_lock:
                 session_llm_configs.pop(session_id, None)
                 verified_drafts.pop(session_id, None)
+                test_generations[session_id] = test_generations.get(session_id, 0) + 1
             return _sanitize_public_payload(_model_config_status(session_id))
 
         try:
@@ -563,10 +573,15 @@ def create_app(
                 already_verified = verified_drafts.get(session_id) == fp
             if not already_verified:
                 transport = llm_transport_factory(cfg) if llm_transport_factory is not None else None
-                test_llm_connection(cfg, transport=transport)
+                try:
+                    test_llm_connection(cfg, transport=transport)
+                except LLMServiceError:
+                    with state_lock:
+                        verified_drafts.pop(session_id, None)
+                    raise
             with state_lock:
                 session_llm_configs[session_id] = cfg
-                verified_drafts[session_id] = fp
+                verified_drafts.pop(session_id, None)
         except LLMServiceError as exc:
             raise HTTPException(status_code=400, detail={'code': exc.code, 'message': str(exc)}) from exc
 

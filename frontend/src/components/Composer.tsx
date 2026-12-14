@@ -1,5 +1,6 @@
-import { forwardRef, type KeyboardEvent } from 'react';
-import { useReadableSummary } from '../lib/catalog';
+import { forwardRef, useRef, useState, type KeyboardEvent } from 'react';
+import { useCatalog, useReadableSummary } from '../lib/catalog';
+import { shortTitle } from '../lib/plan';
 import { clsx } from '../lib/format';
 import type { Execution } from '../types';
 import { Spinner } from './ui';
@@ -21,11 +22,23 @@ interface Props {
   docked?: boolean;
 }
 
+const isNarrow = () => typeof window !== 'undefined' && window.matchMedia('(max-width: 640px)').matches;
+
 export const Composer = forwardRef<HTMLTextAreaElement, Props>(function Composer(
   { value, onChange, onSubmit, mode, onModeChange, modelConfigured, modelName, onOpenModelSettings, parsing, parent, parentStep, intent, onIntentChange, docked },
   ref,
 ) {
   const readable = useReadableSummary();
+  const cat = useCatalog();
+  // 窄屏停靠时，空输入框失焦后收起成一行，把屏幕留给结果（样式只在窄屏生效）。
+  const [compact, setCompact] = useState(true);
+  const sectionRef = useRef<HTMLElement | null>(null);
+  const onBlurWithin = () => {
+    window.setTimeout(() => {
+      const el = sectionRef.current;
+      if (el && !el.contains(document.activeElement)) setCompact(true);
+    }, 200);
+  };
   const submit = () => {
     if (value.trim() && !parsing) onSubmit();
   };
@@ -36,7 +49,13 @@ export const Composer = forwardRef<HTMLTextAreaElement, Props>(function Composer
     }
   };
   return (
-    <section className={clsx('composer', docked && 'docked')} aria-label="提问">
+    <section
+      ref={sectionRef}
+      className={clsx('composer', docked && 'docked', docked && compact && !value.trim() && !parsing && 'compact')}
+      aria-label="提问"
+      onFocus={() => setCompact(false)}
+      onBlur={onBlurWithin}
+    >
       <div className="composer-top">
         {parent && (
           <div className="seg" role="radiogroup" aria-label="提问方式">
@@ -64,7 +83,7 @@ export const Composer = forwardRef<HTMLTextAreaElement, Props>(function Composer
           <span className="composer-hint">
             {intent === 'followup' ? (
               <>
-                针对：<span title={readable(parent.summary_zh)}>{readable(parent.summary_zh)}</span>
+                针对：<span title={readable(parent.summary_zh)}>{shortTitle(parent.plan, cat) || readable(parent.summary_zh)}</span>
               </>
             ) : (
               '新问题会开启新的研究，当前研究保存在左侧历史中'
@@ -80,9 +99,14 @@ export const Composer = forwardRef<HTMLTextAreaElement, Props>(function Composer
           id="question"
           ref={ref}
           rows={2}
+          onClick={() => setCompact(false)}
           value={value}
           placeholder={
-            parent && intent === 'followup'
+            docked && compact && isNarrow()
+              ? parent && intent === 'followup'
+                ? `追问第 ${parentStep} 步…`
+                : '提一个新问题…'
+              : parent && intent === 'followup'
               ? '只说要改的地方，例如：换成2023年、把阈值改成10个百分点'
               : '例如：2024年贵州茅台的毛利率在同业中处于什么分位？'
           }

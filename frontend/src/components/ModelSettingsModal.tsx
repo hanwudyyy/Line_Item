@@ -37,6 +37,21 @@ export function ModelSettingsModal({
   const [formError, setFormError] = useState<string | null>(null);
 
   const openerRef = useRef<HTMLElement | null>(null);
+  const testSeq = useRef(0);
+  const busyRef = useRef(false);
+  busyRef.current = testing || saving;
+  // 保存或测试进行中不允许关闭，避免用户以为已取消而实际已切换。
+  const requestClose = () => {
+    if (busyRef.current) return;
+    onClose();
+  };
+  // 草稿任何改动都会作废进行中的测试结果。
+  const invalidateTest = () => {
+    testSeq.current += 1;
+    setTesting(false);
+    setTestResult(null);
+    setFormError(null);
+  };
   const firstInputRef = useRef<HTMLSelectElement | HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -62,7 +77,7 @@ export function ModelSettingsModal({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !busyRef.current) onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -84,8 +99,7 @@ export function ModelSettingsModal({
   const onProviderChange = (nextId: string) => {
     setProvider(nextId);
     setApiKey('');
-    setTestResult(null);
-    setFormError(null);
+    invalidateTest();
     const p = presets.find((x) => x.id === nextId);
     if (p) setBaseUrl(p.base_url);
   };
@@ -93,28 +107,32 @@ export function ModelSettingsModal({
   const onBaseUrlChange = (nextUrl: string) => {
     setBaseUrl(nextUrl);
     setApiKey('');
-    setTestResult(null);
-    setFormError(null);
+    invalidateTest();
     const matched = presets.find((p) => normalizeBaseUrl(p.base_url) === normalizeBaseUrl(nextUrl));
     setProvider(matched ? matched.id : 'custom');
   };
 
   const runTest = async () => {
+    const seq = ++testSeq.current;
     setFormError(null);
     setTestResult(null);
     setTesting(true);
     try {
       const res = await api.testModelConfig({ base_url: baseUrl, model: modelName, api_key: apiKey });
-      setTestResult(res);
+      if (seq === testSeq.current) setTestResult(res);
     } catch (e) {
-      setFormError(e instanceof Error ? e.message : '连接测试失败');
+      if (seq === testSeq.current) setFormError(e instanceof Error ? e.message : '连接测试失败');
     } finally {
-      setTesting(false);
+      if (seq === testSeq.current) setTesting(false);
     }
   };
 
   const save = async () => {
     setFormError(null);
+    if (source === 'custom' && !modelName.trim()) {
+      setFormError('请填写模型名称');
+      return;
+    }
     if (source === 'custom' && !sameSavedUrl && !apiKey.trim()) {
       setFormError('首次使用或更换地址时，请填写 API Key');
       return;
@@ -134,7 +152,7 @@ export function ModelSettingsModal({
   const busy = testing || saving;
 
   return (
-    <div className="drawer-backdrop modal-backdrop" onClick={onClose}>
+    <div className="drawer-backdrop modal-backdrop" onClick={requestClose}>
       <section
         className="modal"
         role="dialog"
@@ -147,7 +165,7 @@ export function ModelSettingsModal({
             <h2 id="model-modal-title">模型设置</h2>
             <p className="muted small">{activeDesc}</p>
           </div>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭">
+          <button type="button" className="icon-btn" onClick={requestClose} aria-label="关闭" disabled={busy}>
             ×
           </button>
         </header>
@@ -161,9 +179,10 @@ export function ModelSettingsModal({
                 role="radio"
                 aria-checked={source === 'env'}
                 className={`seg-btn${source === 'env' ? ' on' : ''}`}
+                disabled={busy}
                 onClick={() => {
                   setSource('env');
-                  setFormError(null);
+                  invalidateTest();
                 }}
               >
                 使用环境变量
@@ -173,9 +192,10 @@ export function ModelSettingsModal({
                 role="radio"
                 aria-checked={source === 'custom'}
                 className={`seg-btn${source === 'custom' ? ' on' : ''}`}
+                disabled={busy}
                 onClick={() => {
                   setSource('custom');
-                  setFormError(null);
+                  invalidateTest();
                 }}
               >
                 本次会话自定义
@@ -242,8 +262,7 @@ export function ModelSettingsModal({
                   value={modelName}
                   onChange={(e) => {
                     setModelName(e.target.value);
-                    setTestResult(null);
-                    setFormError(null);
+                    invalidateTest();
                   }}
                   placeholder="填写服务商提供的模型名称"
                   disabled={busy}
@@ -262,10 +281,9 @@ export function ModelSettingsModal({
                     value={apiKey}
                     onChange={(e) => {
                       setApiKey(e.target.value);
-                      setTestResult(null);
-                      setFormError(null);
+                      invalidateTest();
                     }}
-                    placeholder={sameSavedUrl ? '已配置（留空则沿用当前密钥）' : '输入服务商 API Key（仅存当前会话内存）'}
+                    placeholder={sameSavedUrl ? '已配置（留空则沿用当前密钥）' : '输入服务商提供的 API Key'}
                     autoComplete="off"
                     disabled={busy}
                   />
@@ -278,28 +296,27 @@ export function ModelSettingsModal({
                     {showKey ? '隐藏' : '显示'}
                   </button>
                 </div>
-                <span className="muted small">密钥仅保存在当前浏览器会话的服务端内存中，不写入浏览器存储或导出包。</span>
+                <span className="muted small">密钥只保存在服务端当前会话的内存里，不写入浏览器存储、研究档案或导出包。“测试连接”会发送一条最小请求，可能产生少量费用。</span>
               </div>
             </>
           )}
 
-          {testResult && (
-            <Callout tone={testResult.ok ? 'ok' : 'error'}>
-              {testResult.message}
-            </Callout>
-          )}
-          {formError && <Callout tone="error">{formError}</Callout>}
+          <div className="modal-live" aria-live="polite">
+            {testResult && (
+              <Callout tone={testResult.ok ? 'ok' : 'error'}>
+                {testResult.ok ? testResult.message : `连接失败：${testResult.message}`}
+              </Callout>
+            )}
+            {formError && <Callout tone="error">{formError}</Callout>}
+          </div>
         </div>
 
         <footer className="modal-foot">
           <div className="modal-foot-left">
             {source === 'custom' && (
-              <>
-                <button type="button" className="btn btn-secondary btn-sm" onClick={runTest} disabled={busy}>
-                  {testing ? <Spinner label="测试中…" /> : '测试连接'}
-                </button>
-                <span className="muted small">将发送最小测试请求，可能产生少量费用</span>
-              </>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={runTest} disabled={busy}>
+                {testing ? <Spinner label="测试中…" /> : '测试连接'}
+              </button>
             )}
           </div>
           <div className="modal-foot-right">
