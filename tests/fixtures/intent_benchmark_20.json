@@ -106,7 +106,10 @@
       "industry": "制造业",
       "group_by": {"metric": "ar_minus_revenue_growth_pp", "op": "gt", "threshold_pp": 0},
       "outcome": {"metric": "roa", "horizon": 1, "event": "change_magnitude"},
-      "summary": "mean_diff"
+      "summary": "mean_diff",
+      "permutation_seed": 42,
+      "n_permutations": 2000,
+      "perm_algorithm": "perm_mean_diff_v1"
     }
   },
   {

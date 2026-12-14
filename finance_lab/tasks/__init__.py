@@ -13,6 +13,8 @@ from .base import (
 )
 from .company_lookup import CompanyLookupTask
 from .compare import CompareTask
+from .dupont import DupontTask
+from .peer_compare import PeerCompareTask
 from .registry import (
     LEGACY_DEFAULT_TASK_VERSIONS,
     allowed_task_ids,
@@ -36,6 +38,8 @@ __all__ = [
     'TaskPlugin',
     'CompanyLookupTask',
     'CompareTask',
+    'DupontTask',
+    'PeerCompareTask',
     'ScreenTask',
     'fraction_str',
     'metric_window_years',

@@ -1635,7 +1635,7 @@ def get_field_provenance(
                    fs.field, fs.raw_item, fs.raw_value, fs.raw_unit,
                    CAST(fs.unit_multiplier AS VARCHAR), fs.pages,
                    fs.comparative_col, fs.version_basis, fs.verify_status,
-                   s.source_type, s.location
+                   s.source_type, s.location, fv.value_state
             FROM field_sources fs
             JOIN companies c ON c.company_id = fs.company_id
             JOIN financials f
@@ -1643,6 +1643,11 @@ def get_field_provenance(
              AND f.company_id = fs.company_id
              AND f.year = fs.year
             JOIN sources s ON s.source_id = fs.source_id
+            LEFT JOIN financial_values fv
+              ON fv.snapshot_id = fs.snapshot_id
+             AND fv.company_id = fs.company_id
+             AND fv.year = fs.year
+             AND fv.field = fs.field
             WHERE fs.snapshot_id = ? AND c.code = ?
         '''
         params: list = [snapshot_id, code]
@@ -1679,7 +1684,7 @@ def get_field_provenance(
         (
             company_id, r_code, display_name, r_year, f_report_date,
             r_field, raw_item, raw_value, raw_unit, unit_mult,
-            pages, comp_col, ver_basis, _raw_status, source_type, location,
+            pages, comp_col, ver_basis, _raw_status, source_type, location, val_state,
         ) = row
 
         agg = _aggregate_field_verifications(
@@ -1689,6 +1694,9 @@ def get_field_provenance(
             raw_value=raw_value,
             raw_unit=raw_unit,
         )
+        zh_status = agg['verify_status_zh']
+        if agg['verify_status'] == 'declared' and raw_value is None and val_state in ('api_missing', 'missing'):
+            zh_status = '接口缺失，未核对原文'
 
         results.append(
             {
@@ -1705,7 +1713,7 @@ def get_field_provenance(
                 'comparative_col': comp_col,
                 'version_basis': ver_basis,
                 'verify_status': agg['verify_status'],
-                'verify_status_zh': agg['verify_status_zh'],
+                'verify_status_zh': zh_status,
                 'has_conflict': agg['has_conflict'],
                 'verification_ids': agg['all_ids'],
                 'matched_verification_ids': agg['matched_ids'],

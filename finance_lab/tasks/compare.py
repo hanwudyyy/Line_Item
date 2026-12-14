@@ -9,6 +9,12 @@ from fractions import Fraction
 from typing import Any, Callable
 
 from ..dictionary import INDICATOR_DICTIONARY, canonical_metric_id, check_metric_availability
+from ..stats_engine import (
+    NON_RANDOM_SAMPLE_DISCLAIMER,
+    PERM_ALGORITHM_VERSION,
+    fisher_exact_two_sided,
+    permutation_mean_diff_test,
+)
 from .base import (
     ALLOWED_EVENTS,
     ALLOWED_SUMMARIES,
@@ -25,6 +31,10 @@ class CompareTask(TaskPlugin):
     task_id = 'compare'
     task_version = '0.1'
     tool_name = 'group_compare'
+    allowed_plan_keys = TaskPlugin.allowed_plan_keys | frozenset(
+        {'permutation_seed', 'n_permutations', 'perm_algorithm'}
+    )
+    allowed_change_keys = allowed_plan_keys
 
     def input_contract(self) -> dict:
         return {
@@ -71,6 +81,18 @@ class CompareTask(TaskPlugin):
         if not isinstance(summary, str) or summary not in ALLOWED_SUMMARIES:
             return {'ok': False, 'status': 'invalid_plan', 'error': f'不支持的汇总方式: {summary!r}'}
 
+        perm_keys_present = [k for k in ('permutation_seed', 'n_permutations', 'perm_algorithm') if plan.get(k) is not None]
+        if summary == 'event_rate' and perm_keys_present:
+            return {'ok': False, 'status': 'invalid_plan', 'error': f'event_rate 模式不支持置换检验参数: {perm_keys_present}'}
+        if plan.get('permutation_seed') is not None and type(plan['permutation_seed']) is not int:
+            return {'ok': False, 'status': 'invalid_plan', 'error': f"permutation_seed 必须为整数: {plan['permutation_seed']!r}"}
+        if plan.get('n_permutations') is not None:
+            np_val = plan['n_permutations']
+            if type(np_val) is not int or not (500 <= np_val <= 10000):
+                return {'ok': False, 'status': 'invalid_plan', 'error': f'n_permutations 必须为 500–10000 的整数: {np_val!r}'}
+        if plan.get('perm_algorithm') is not None and plan['perm_algorithm'] != PERM_ALGORITHM_VERSION:
+            return {'ok': False, 'status': 'invalid_plan', 'error': f"不支持的置换算法版本: {plan['perm_algorithm']!r}"}
+
         year = int(plan['year'])
         o_check = check_metric_availability(o_metric, available_fields, available_years, year, horizon=o_horizon)
         if not o_check['ok']:
@@ -81,6 +103,18 @@ class CompareTask(TaskPlugin):
                 'alternatives': o_check['alternatives'],
             }
         return None
+
+    def canonical_params_view(self, params: dict) -> dict:
+        view = super().canonical_params_view(params)
+        extra = dict(view.get('_extra') or {})
+        for pk in ('permutation_seed', 'n_permutations', 'perm_algorithm'):
+            if pk in extra:
+                view[pk] = extra.pop(pk)
+        if extra:
+            view['_extra'] = extra
+        else:
+            view.pop('_extra', None)
+        return view
 
     def required_years(self, plan: dict) -> set[int]:
         year = int(plan['year'])
@@ -157,6 +191,7 @@ class CompareTask(TaskPlugin):
                 'outcome_pct': float(now_val),
                 'next_outcome_pct': float(later_val),
                 'change_pct': float(delta),
+                'change_pct_fraction': fraction_str(delta),
                 'down': later_val < now_val,
                 'event': event,
                 'event_hit': event_hit,
@@ -195,6 +230,33 @@ class CompareTask(TaskPlugin):
                 entry['mean_change'] = mean_chg
             groups.append(entry)
 
+        obs_recs_sorted = sorted((r for r in records if r['observed'] is True), key=lambda r: str(r['code']))
+        ctrl_recs_sorted = sorted((r for r in records if r['observed'] is False), key=lambda r: str(r['code']))
+        if summary_kind == 'mean_diff':
+            seed = int(plan.get('permutation_seed')) if plan.get('permutation_seed') is not None else 42
+            n_perm = int(plan.get('n_permutations')) if plan.get('n_permutations') is not None else 2000
+            perm_res = permutation_mean_diff_test(
+                [exact_changes[r['code']] for r in obs_recs_sorted],
+                [exact_changes[r['code']] for r in ctrl_recs_sorted],
+                seed=seed,
+                n_permutations=n_perm,
+            )
+            stat_test: dict[str, Any] = {
+                'method': 'permutation_mean_diff',
+                'perm_algorithm': perm_res['algorithm_version'],
+                **perm_res,
+            }
+        else:
+            obs_k = groups[0]['event_count']
+            obs_n = groups[0]['n']
+            ctrl_k = groups[1]['event_count']
+            ctrl_n = groups[1]['n']
+            fisher_res = fisher_exact_two_sided(obs_k, obs_n - obs_k, ctrl_k, ctrl_n - ctrl_k)
+            stat_test = {
+                'method': 'fisher_exact',
+                **fisher_res,
+            }
+
         result = {
             'version': rule_version,
             'dataset': dataset_sha256,
@@ -202,6 +264,7 @@ class CompareTask(TaskPlugin):
             'records': records,
             'excluded': excluded,
             'groups': groups,
+            'stat_test': stat_test,
         }
         result['id'] = hashlib.sha256(json.dumps(result, sort_keys=True).encode()).hexdigest()[:16]
         return result
@@ -261,13 +324,57 @@ class CompareTask(TaskPlugin):
         exact_diff_pp: Fraction | None = None
         if summary_kind == 'mean_diff':
             if obs_n and all(r.get('change_pct') is not None for r in obs_recs):
-                obs_mean = sum((Fraction(str(r['change_pct'])) for r in obs_recs), Fraction(0)) / obs_n
+                obs_mean = sum(
+                    (
+                        Fraction(str(r['change_pct_fraction']))
+                        if r.get('change_pct_fraction') is not None
+                        else Fraction(str(r['change_pct']))
+                        for r in obs_recs
+                    ),
+                    Fraction(0),
+                ) / obs_n
             if ctrl_n and all(r.get('change_pct') is not None for r in ctrl_recs):
-                ctrl_mean = sum((Fraction(str(r['change_pct'])) for r in ctrl_recs), Fraction(0)) / ctrl_n
+                ctrl_mean = sum(
+                    (
+                        Fraction(str(r['change_pct_fraction']))
+                        if r.get('change_pct_fraction') is not None
+                        else Fraction(str(r['change_pct']))
+                        for r in ctrl_recs
+                    ),
+                    Fraction(0),
+                ) / ctrl_n
             if obs_mean is not None and ctrl_mean is not None:
                 exact_diff_pp = obs_mean - ctrl_mean
-        elif obs_rate is not None and ctrl_rate is not None:
-            exact_diff_pp = 100 * (obs_rate - ctrl_rate)
+            obs_sorted = sorted(obs_recs, key=lambda r: str(r.get('code') or ''))
+            ctrl_sorted = sorted(ctrl_recs, key=lambda r: str(r.get('code') or ''))
+            if all((r.get('change_pct_fraction') is not None or r.get('change_pct') is not None) for r in obs_sorted + ctrl_sorted):
+                obs_vals = [
+                    Fraction(str(r['change_pct_fraction']))
+                    if r.get('change_pct_fraction') is not None
+                    else Fraction(str(r['change_pct']))
+                    for r in obs_sorted
+                ]
+                ctrl_vals = [
+                    Fraction(str(r['change_pct_fraction']))
+                    if r.get('change_pct_fraction') is not None
+                    else Fraction(str(r['change_pct']))
+                    for r in ctrl_sorted
+                ]
+                seed = int(canon_plan.get('permutation_seed')) if canon_plan.get('permutation_seed') is not None else 42
+                n_perm = int(canon_plan.get('n_permutations')) if canon_plan.get('n_permutations') is not None else 2000
+                perm_res = permutation_mean_diff_test(obs_vals, ctrl_vals, seed=seed, n_permutations=n_perm)
+                stat_test: dict[str, Any] = {
+                    'method': 'permutation_mean_diff',
+                    'perm_algorithm': perm_res['algorithm_version'],
+                    **perm_res,
+                }
+            else:
+                stat_test = None
+        else:
+            if obs_rate is not None and ctrl_rate is not None:
+                exact_diff_pp = 100 * (obs_rate - ctrl_rate)
+            fisher_res = fisher_exact_two_sided(obs_cnt, obs_n - obs_cnt, ctrl_cnt, ctrl_n - ctrl_cnt)
+            stat_test = {'method': 'fisher_exact', **fisher_res}
 
         return {
             'task': 'compare',
@@ -277,6 +384,7 @@ class CompareTask(TaskPlugin):
             'control': {'n': ctrl_n, 'count': ctrl_cnt, 'rate': ctrl_rate, 'mean_change': ctrl_mean, 'records': ctrl_recs},
             'exact_diff_pp': exact_diff_pp,
             'diff_pp': float(exact_diff_pp) if exact_diff_pp is not None else None,
+            'stat_test': stat_test,
         }
 
     def validate_result_bundle(
@@ -344,6 +452,7 @@ class CompareTask(TaskPlugin):
             'control': stats['control'],
             'exact_diff_pp': exact_diff_pp,
             'diff_pp': recomputed_diff_pp,
+            'stat_test': stats.get('stat_test'),
         }
 
     def compare_member_record(
@@ -433,55 +542,169 @@ class CompareTask(TaskPlugin):
                 if seg.get('rate_fraction') != exp_rf:
                     add_mismatch('rate', exp_rf, seg.get('rate_fraction'), f'exact_groups[{idx}].rate_fraction 与重算不一致')
 
+        exp_st = expected_res.get('stat_test')
+        act_st = saved_res.get('stat_test')
+        if exp_st is not None or act_st is not None:
+            if not isinstance(act_st, dict):
+                add_mismatch('stat_test', exp_st, act_st, '结果缺少 stat_test 统计检验对象或格式非法')
+                return
+            if exp_st is None:
+                exp_st = exp_stats.get('stat_test')
+            if isinstance(exp_st, dict):
+                for sk in ('method', 'suppressed', 'suppressed_code', 'p_suppressed_reason', 'p_value_fraction', 'disclaimer'):
+                    if act_st.get(sk) != exp_st.get(sk):
+                        add_mismatch(f'stat_test.{sk}', exp_st.get(sk), act_st.get(sk), f'stat_test.{sk} 与重算不一致')
+                ep, ap = exp_st.get('p_value'), act_st.get('p_value')
+                if (ep is None) != (ap is None) or (
+                    ep is not None and (type(ap) not in (int, float) or not math.isfinite(float(ap)) or abs(float(ep) - float(ap)) > 1e-9)
+                ):
+                    add_mismatch('stat_test.p_value', ep, ap, 'stat_test.p_value 数值与重算不一致')
+                if exp_st.get('method') == 'fisher_exact':
+                    if act_st.get('p_obs_fraction') != exp_st.get('p_obs_fraction'):
+                        add_mismatch('stat_test.p_obs_fraction', exp_st.get('p_obs_fraction'), act_st.get('p_obs_fraction'), 'stat_test.p_obs_fraction 与重算不一致')
+                    exp_tbl, act_tbl = exp_st.get('table') or {}, act_st.get('table')
+                    if not isinstance(act_tbl, dict):
+                        add_mismatch('stat_test.table', exp_tbl, act_tbl, 'stat_test.table 缺失或格式非法')
+                    else:
+                        for tk in ('a', 'b', 'c', 'd', 'n1', 'n2', 'n', 'k'):
+                            ev, av = exp_tbl.get(tk), act_tbl.get(tk)
+                            if type(av) is not int or av != ev:
+                                add_mismatch(f'stat_test.table.{tk}', ev, av, f'stat_test.table.{tk} 与重算不一致')
+                elif exp_st.get('method') == 'permutation_mean_diff':
+                    for pk in ('perm_algorithm', 'algorithm_version', 'permutation_seed', 'n_permutations', 'extreme_count', 'obs_diff_fraction', 'is_monte_carlo_estimate'):
+                        if act_st.get(pk) != exp_st.get(pk):
+                            add_mismatch(f'stat_test.{pk}', exp_st.get(pk), act_st.get(pk), f'stat_test.{pk} 与重算不一致')
+                    for ik in ('n1', 'n2', 'n'):
+                        ev, av = exp_st.get(ik), act_st.get(ik)
+                        if type(av) is not int or av != ev:
+                            add_mismatch(f'stat_test.{ik}', ev, av, f'stat_test.{ik} 与重算不一致')
+                    e_od, a_od = exp_st.get('obs_diff'), act_st.get('obs_diff')
+                    if (e_od is None) != (a_od is None) or (
+                        e_od is not None and (type(a_od) not in (int, float) or not math.isfinite(float(a_od)) or abs(float(e_od) - float(a_od)) > 1e-9)
+                    ):
+                        add_mismatch('stat_test.obs_diff', e_od, a_od, 'stat_test.obs_diff 数值与重算不一致')
+
     def build_auto_claims(self, study_id: str, primary: dict, make_scoped_claim_id) -> list[dict]:
         p_recomp = primary['recomp']
         p_plan = p_recomp['canon_plan']
-        if p_plan.get('summary') != 'event_rate':
-            return []
         claims: list[dict] = []
         idx = 1
-        obs_rate = p_recomp['observed']['rate']
-        ctrl_rate = p_recomp['control']['rate']
-        event = p_recomp['plan_event']
-        rate_field_suffix = 'up_rate' if event == 'increase' else 'down_rate'
-        if obs_rate is not None and ctrl_rate is not None:
-            if obs_rate > ctrl_rate:
-                direction = 'higher'
-            elif obs_rate < ctrl_rate:
-                direction = 'lower'
-            else:
-                direction = 'equal'
-            claims.append(
-                {
-                    'claim_id': make_scoped_claim_id(study_id, f'K{idx:02d}'),
-                    'kind': 'group_comparison',
-                    'result_id': primary['result_id'],
-                    'left': f'observed.{rate_field_suffix}',
-                    'right': f'control.{rate_field_suffix}',
-                    'direction': direction,
-                    'unit': 'percentage_point',
-                    '_auto_generated': True,
-                }
-            )
-            idx += 1
-
-        c_key = 'up' if event == 'increase' else 'down'
-        for gname in ('observed', 'control'):
-            if p_recomp[gname]['n'] > 0:
+        if p_plan.get('summary') == 'event_rate':
+            obs_rate = p_recomp['observed']['rate']
+            ctrl_rate = p_recomp['control']['rate']
+            event = p_recomp['plan_event']
+            rate_field_suffix = 'up_rate' if event == 'increase' else 'down_rate'
+            if obs_rate is not None and ctrl_rate is not None:
+                if obs_rate > ctrl_rate:
+                    direction = 'higher'
+                elif obs_rate < ctrl_rate:
+                    direction = 'lower'
+                else:
+                    direction = 'equal'
                 claims.append(
                     {
                         'claim_id': make_scoped_claim_id(study_id, f'K{idx:02d}'),
-                        'kind': 'group_rate',
+                        'kind': 'group_comparison',
                         'result_id': primary['result_id'],
-                        'group': gname,
-                        'event': event,
-                        c_key: int(p_recomp[gname]['count']),
-                        'n': int(p_recomp[gname]['n']),
+                        'left': f'observed.{rate_field_suffix}',
+                        'right': f'control.{rate_field_suffix}',
+                        'direction': direction,
+                        'unit': 'percentage_point',
                         '_auto_generated': True,
                     }
                 )
                 idx += 1
+
+            c_key = 'up' if event == 'increase' else 'down'
+            for gname in ('observed', 'control'):
+                if p_recomp[gname]['n'] > 0:
+                    claims.append(
+                        {
+                            'claim_id': make_scoped_claim_id(study_id, f'K{idx:02d}'),
+                            'kind': 'group_rate',
+                            'result_id': primary['result_id'],
+                            'group': gname,
+                            'event': event,
+                            c_key: int(p_recomp[gname]['count']),
+                            'n': int(p_recomp[gname]['n']),
+                            '_auto_generated': True,
+                        }
+                    )
+                    idx += 1
+
+        st = primary['summary'].get('stat_test') or p_recomp.get('stat_test')
+        if isinstance(st, dict) and st.get('method') in ('fisher_exact', 'permutation_mean_diff'):
+            st_claim: dict[str, Any] = {
+                'claim_id': make_scoped_claim_id(study_id, f'K{idx:02d}'),
+                'kind': 'task_claim',
+                'subtype': st['method'],
+                'result_id': primary['result_id'],
+                'suppressed': bool(st.get('suppressed')),
+                'suppressed_code': st.get('suppressed_code'),
+                'p_suppressed_reason': st.get('p_suppressed_reason'),
+                'p_value_fraction': st.get('p_value_fraction'),
+                'disclaimer': st.get('disclaimer'),
+                '_auto_generated': True,
+            }
+            if st['method'] == 'permutation_mean_diff':
+                st_claim.update(
+                    {
+                        'perm_algorithm': st.get('perm_algorithm') or st.get('algorithm_version'),
+                        'permutation_seed': st.get('permutation_seed'),
+                        'n_permutations': st.get('n_permutations'),
+                        'extreme_count': st.get('extreme_count'),
+                        'obs_diff_fraction': st.get('obs_diff_fraction'),
+                    }
+                )
+            claims.append(st_claim)
         return claims
+
+    def verify_task_claim(self, claim: dict, *, stats: dict, result: dict) -> dict[str, Any]:
+        subtype = claim.get('subtype')
+        if subtype not in ('fisher_exact', 'permutation_mean_diff'):
+            return {
+                'ok': False,
+                'error_code': 'unsupported_claim_subtype',
+                'failed_fields': ['subtype'],
+                'reason': f'不支持的 compare 统计检验声明子类型: {subtype}',
+            }
+        st = stats.get('stat_test') or result.get('stat_test')
+        if not isinstance(st, dict) or st.get('method') != subtype:
+            return {
+                'ok': False,
+                'error_code': 'stat_test_missing',
+                'failed_fields': ['stat_test'],
+                'reason': f'统计检验重算结果缺失或方法不匹配: {subtype}',
+            }
+        for k in ('suppressed', 'suppressed_code', 'p_suppressed_reason', 'p_value_fraction', 'disclaimer'):
+            if claim.get(k) != st.get(k):
+                return {
+                    'ok': False,
+                    'error_code': 'stat_test_claim_mismatch',
+                    'failed_fields': [k],
+                    'reason': f'统计检验声明 {k} 核验失败: 声明={claim.get(k)!r}, 实际={st.get(k)!r}',
+                }
+        if subtype == 'permutation_mean_diff':
+            for pk in ('perm_algorithm', 'permutation_seed', 'n_permutations', 'extreme_count', 'obs_diff_fraction'):
+                if claim.get(pk) != st.get(pk):
+                    return {
+                        'ok': False,
+                        'error_code': 'stat_test_claim_mismatch',
+                        'failed_fields': [pk],
+                        'reason': f'置换检验声明 {pk} 核验失败: 声明={claim.get(pk)!r}, 实际={st.get(pk)!r}',
+                    }
+        rendered = (
+            f"{subtype}: p_suppressed_reason={st.get('p_suppressed_reason')}"
+            if st.get('suppressed')
+            else f"{subtype}: p={st.get('p_value'):.6f} ({st.get('p_value_fraction')})"
+        )
+        return {
+            'ok': True,
+            'failed_fields': [],
+            'reason': None,
+            'rendered_text': rendered,
+            'recomputed': deepcopy(st),
+        }
 
     def build_exact_groups(self, recomp: dict, summary_groups: list[dict]) -> list[dict]:
         summary_kind = recomp['canon_plan'].get('summary') or 'event_rate'
@@ -582,4 +805,22 @@ class CompareTask(TaskPlugin):
                 )
             else:
                 lines.append('- **组间差**：因存在空组，停止组间差值计算（不可估计）')
+        st = summary.get('stat_test') or recomp.get('stat_test')
+        if isinstance(st, dict):
+            if st.get('method') == 'fisher_exact':
+                if st.get('suppressed'):
+                    lines.append(f"- **Fisher 双侧精确检验**：不展示 p 值（原因：`{st.get('p_suppressed_reason')}`）")
+                else:
+                    lines.append(
+                        f"- **Fisher 双侧精确检验**：`p = {st['p_value']:.6f}`（精确分数 `{st['p_value_fraction']}`）"
+                    )
+            elif st.get('method') == 'permutation_mean_diff':
+                if st.get('suppressed'):
+                    lines.append(f"- **均值差置换检验（`{st.get('perm_algorithm')}`）**：不展示 p 值（原因：`{st.get('p_suppressed_reason')}`）")
+                else:
+                    lines.append(
+                        f"- **均值差置换检验（`{st.get('perm_algorithm')}`，种子 `{st['permutation_seed']}`，{st['n_permutations']} 次）**："
+                        f"极端次数 `E={st['extreme_count']}`，蒙特卡洛估计 `p = {st['p_value']:.6f}`（精确分数 `{st['p_value_fraction']}`）"
+                    )
+            lines.append(f"- **统计检验边界说明**：{st.get('disclaimer') or NON_RANDOM_SAMPLE_DISCLAIMER}")
         return lines

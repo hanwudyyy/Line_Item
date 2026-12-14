@@ -239,6 +239,8 @@ def _register_execution_in_con(
         'excluded': result.get('excluded'),
         'group_diff_pp': execution.get('group_diff_pp'),
     }
+    if result.get('stat_test') is not None:
+        summary_payload['stat_test'] = result['stat_test']
 
     plan_id = _new_id('PL')
     call_id = _new_id('CL')
@@ -561,6 +563,8 @@ def _recompute_and_validate_bundle(bundle: dict) -> dict:
         ctrl_n, ctrl_count, ctrl_rate, ctrl_records = ctrl_info['n'], ctrl_info['count'], ctrl_info['rate'], ctrl_info['records']
         exact_diff_pp = task_v['exact_diff_pp']
         recomputed_diff_pp = task_v['diff_pp']
+        stat_test = task_v.get('stat_test')
+        task_record = task_v.get('record')
     else:
         if resolved_ver is not None:
             failed.append('task_version' if has_task(task_id) else 'task')
@@ -573,6 +577,8 @@ def _recompute_and_validate_bundle(bundle: dict) -> dict:
         ctrl_n, ctrl_count, ctrl_rate = len(ctrl_records), 0, None
         exact_diff_pp = None
         recomputed_diff_pp = None
+        stat_test = None
+        task_record = None
 
     stored_diff = summary.get('group_diff_pp')
     if recomputed_diff_pp is None:
@@ -595,6 +601,8 @@ def _recompute_and_validate_bundle(bundle: dict) -> dict:
         'control': {'n': ctrl_n, 'count': ctrl_count, 'rate': ctrl_rate, 'records': ctrl_records},
         'exact_diff_pp': exact_diff_pp,
         'diff_pp': recomputed_diff_pp,
+        'stat_test': stat_test,
+        'record': task_record,
     }
 
 

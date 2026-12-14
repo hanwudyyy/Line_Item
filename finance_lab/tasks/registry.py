@@ -4,6 +4,8 @@ from __future__ import annotations
 from .base import TaskPlugin
 from .company_lookup import CompanyLookupTask
 from .compare import CompareTask
+from .dupont import DupontTask
+from .peer_compare import PeerCompareTask
 from .screen import ScreenTask
 
 _TASK_REGISTRY: dict[str, TaskPlugin] = {}
@@ -106,3 +108,5 @@ def get_task_tool_names() -> tuple[str, ...]:
 register_task(CompareTask())
 register_task(ScreenTask())
 register_task(CompanyLookupTask())
+register_task(PeerCompareTask())
+register_task(DupontTask())

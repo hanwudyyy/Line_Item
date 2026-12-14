@@ -5,6 +5,7 @@ import inspect
 import math
 import re
 from copy import deepcopy
+from fractions import Fraction
 from typing import Any, Protocol
 
 from .company_resolver import extract_mentioned_metrics, resolve_company_mentions
@@ -34,12 +35,21 @@ _ALLOWED_CANDIDATE_KEYS = {
     'status', 'mode', 'summary_zh', 'explanation', 'plan', 'parent_plan_id',
     'changes', 'diff', 'same_universe', 'clarification', 'missing', 'rejection',
     'defaults_used', 'model_version', 'prompt_version', 'raw_response',
+    'reuse_parent_plan',
 }
-_ALLOWED_PLAN_KEYS = {'task', 'sample', 'year', 'industry', 'group_by', 'outcome', 'summary', 'company_code', 'metrics', 'years'}
+_ALLOWED_PLAN_KEYS = {
+    'task', 'sample', 'year', 'base_year', 'industry', 'group_by', 'outcome', 'summary',
+    'company_code', 'metrics', 'years', 'metric', 'order', 'sub_industry',
+    'conditions', 'sort_by', 'top_n', 'chain_order',
+    'permutation_seed', 'n_permutations', 'perm_algorithm',
+}
 _ALLOWED_GROUP_BY_KEYS = {'metric', 'op', 'threshold_pp'}
 _ALLOWED_OUTCOME_KEYS = {'metric', 'horizon', 'event'}
 
-_UNIVERSE_FIELDS = ('sample', 'year', 'industry', 'task', 'outcome.metric', 'outcome.horizon', 'company_code', 'years')
+_UNIVERSE_FIELDS = (
+    'sample', 'year', 'industry', 'task', 'outcome.metric', 'outcome.horizon',
+    'company_code', 'years', 'sub_industry',
+)
 
 _CN_DIGITS = {
     '零': 0,
@@ -208,6 +218,187 @@ def _extract_threshold_number(question: str) -> float | int | None:
 def _extract_year(question: str) -> int | None:
     match = re.search(r'(?<!\d)((?:19|20)\d{2})(?!\d)\s*年?', question)
     return int(match.group(1)) if match else None
+
+
+def _extract_all_years(question: str) -> list[int]:
+    years: list[int] = []
+    for m in re.finditer(r'(?<!\d)((?:19|20)\d{2})(?!\d)\s*年?', question):
+        y = int(m.group(1))
+        if y not in years:
+            years.append(y)
+    return years
+
+
+def _extract_permutation_params(norm_text: str) -> dict[str, Any]:
+    """Extract optional permutation_seed and n_permutations from user text."""
+    out: dict[str, Any] = {'ok': True, 'n_permutations': None, 'permutation_seed': None}
+    m_n = re.search(
+        r'(?:用|做|运行|执行)?\s*(\d+|[一二两三四五六七八九十百千万]+)\s*次\s*置换|置换\s*(?:次数)?\s*(?:设为|改为|为|=|:)?\s*(\d+)',
+        norm_text,
+    )
+    if m_n:
+        raw_n = m_n.group(1) or m_n.group(2)
+        val_n = parse_cn_or_arabic_number(raw_n) if raw_n else None
+        if val_n is None or type(val_n) is not int or not (500 <= val_n <= 10000):
+            return {
+                'ok': False,
+                'reason': f'置换次数必须为 500–10000 的整数（当前识别为 {raw_n!r}），请重新指定。',
+            }
+        out['n_permutations'] = val_n
+
+    m_s = re.search(r'(?:随机)?种子\s*(?:设为|改为|为|=|:)?\s*(-?\d+)|seed\s*(?:=|:)?\s*(-?\d+)', norm_text, flags=re.IGNORECASE)
+    if m_s:
+        raw_s = m_s.group(1) or m_s.group(2)
+        out['permutation_seed'] = int(raw_s)
+    return out
+
+
+def _extract_rank_order(norm_text: str, *, strict_only: bool = False) -> tuple[str | None, bool]:
+    if strict_only:
+        asc_cues = ('升序', '从低到高', '由低到高', '从小到大', '由小到大', '正序')
+        desc_cues = ('降序', '从高到低', '由高到低', '从大到小', '由大到小')
+    else:
+        asc_cues = ('升序', '从低到高', '由低到高', '从小到大', '由小到大', '正序', '最低', '最少', '最小', '倒数')
+        desc_cues = ('降序', '从高到低', '由高到低', '从大到小', '由大到小', '最高', '最多', '最大')
+    has_asc = any(tok in norm_text for tok in asc_cues)
+    has_desc = any(tok in norm_text for tok in desc_cues)
+    if has_asc and has_desc:
+        return None, True
+    if has_asc:
+        return 'asc', False
+    if has_desc:
+        return 'desc', False
+    return None, False
+
+
+_FOREIGN_CCY_CORE = r'(?:美元|港币|港元|欧元|日元|英镑|USD\b|HKD\b|EUR\b|JPY\b|GBP\b)'
+_FOREIGN_CCY_RE = rf'(?:[亿万千]?\s*{_FOREIGN_CCY_CORE})'
+_RMB_CCY_RE = r'(?:[亿万千]\s*(?:人民币|RMB\b|CNY\b)|亿元|万元|千元|人民币|RMB\b|CNY\b|亿|万|千|元)'
+_UNIT_TOKEN_RE = rf'(?:{_FOREIGN_CCY_RE}|{_RMB_CCY_RE}|个百分点|百分点|pp\b|%|天|日|次|倍)'
+_SORT_TAIL_RE = r'([，,。]?\s*(?:按.+?(?:排序|从高到低|从低到高|升序|降序)|(?:取|排名前|前)\s*(?:\d+|[一二两三四五六七八九十]+)\s*(?:名|家)).*)$'
+
+
+def _extract_threshold_with_unit(clause: str, metric_id: str) -> dict[str, Any]:
+    """Extract threshold number and convert compatible units to the metric's canonical unit."""
+    cleaned = re.sub(r'(?<!\d)(?:19|20)\d{2}(?!\d)\s*年?', ' ', clause)
+    cleaned = re.sub(r'第\s*[一二三四五六七八九十\d]+\s*年', ' ', cleaned)
+
+    raw_val: int | float | None = None
+    raw_unit: str | None = None
+
+    m_pct_zh = re.search(
+        r'百分之\s*(-?\d+(?:\.\d+)?|[负\-]?[零〇一二两三四五六七八九十百]+)',
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    if m_pct_zh:
+        raw_val = parse_cn_or_arabic_number(m_pct_zh.group(1))
+        if raw_val is not None:
+            raw_unit = '%'
+
+    if raw_val is None:
+        m_num_unit = re.search(
+            rf'(-?\d+(?:\.\d+)?|[负\-]?[零〇一二两三四五六七八九十百]+)\s*({_UNIT_TOKEN_RE})',
+            cleaned,
+            flags=re.IGNORECASE,
+        )
+        if m_num_unit:
+            raw_val = parse_cn_or_arabic_number(m_num_unit.group(1))
+            if raw_val is not None:
+                raw_unit = m_num_unit.group(2)
+
+    if raw_val is None:
+        raw_val = _extract_threshold_number(clause)
+
+    if raw_val is None:
+        m_name = get_metric(canonical_metric_id(metric_id))['zh_name']
+        return {
+            'ok': False,
+            'kind': 'missing_condition_threshold',
+            'reason': f'筛选条件“{clause}”缺少可识别的数值门槛（指标：{m_name}），请补充具体数值。',
+        }
+
+    m_info = get_metric(canonical_metric_id(metric_id))
+    m_unit = m_info['unit']
+    m_name = m_info['zh_name']
+    u_low = re.sub(r'\s+', '', (raw_unit or '').lower())
+
+    if m_unit == '元':
+        if u_low in ('', '元', '人民币', 'rmb', 'cny'):
+            val_frac = Fraction(str(raw_val))
+        elif u_low in ('亿元', '亿', '亿人民币', '亿rmb', '亿cny'):
+            val_frac = Fraction(str(raw_val)) * 10**8
+        elif u_low in ('万元', '万', '万人民币', '万rmb', '万cny'):
+            val_frac = Fraction(str(raw_val)) * 10**4
+        elif u_low in ('千元', '千', '千人民币', '千rmb', '千cny'):
+            val_frac = Fraction(str(raw_val)) * 10**3
+        else:
+            return {
+                'ok': False,
+                'kind': 'unit_mismatch',
+                'reason': f'“{m_name}”的计量单位为元（支持元/万元/亿元换算），暂不支持“{raw_unit}”。请改用人民币金额单位。',
+            }
+        val: int | float = int(val_frac) if val_frac.denominator == 1 else float(val_frac)
+        return {'ok': True, 'value': val, 'raw_value': raw_val, 'raw_unit': raw_unit or '元'}
+
+    if m_unit == '%':
+        if u_low in ('', '%'):
+            return {'ok': True, 'value': raw_val, 'raw_value': raw_val, 'raw_unit': raw_unit or '%'}
+        return {
+            'ok': False,
+            'kind': 'unit_mismatch',
+            'reason': f'“{m_name}”的计量单位为百分比（%），与“{raw_unit}”不匹配，请确认门槛单位。',
+        }
+
+    if m_unit == 'percentage_point':
+        if u_low in ('', '个百分点', '百分点', 'pp'):
+            return {'ok': True, 'value': raw_val, 'raw_value': raw_val, 'raw_unit': raw_unit or '个百分点'}
+        return {
+            'ok': False,
+            'kind': 'unit_mismatch',
+            'reason': f'“{m_name}”的计量单位为百分点，与“{raw_unit}”不匹配，请改用百分点。',
+        }
+
+    if m_unit == '天':
+        if u_low in ('', '天', '日'):
+            return {'ok': True, 'value': raw_val, 'raw_value': raw_val, 'raw_unit': raw_unit or '天'}
+        return {
+            'ok': False,
+            'kind': 'unit_mismatch',
+            'reason': f'“{m_name}”的计量单位为天，与“{raw_unit}”不匹配，请改用天数。',
+        }
+
+    if m_unit in ('次', 'ratio'):
+        if u_low in ('', '次', '倍'):
+            return {'ok': True, 'value': raw_val, 'raw_value': raw_val, 'raw_unit': raw_unit or m_unit}
+        return {
+            'ok': False,
+            'kind': 'unit_mismatch',
+            'reason': f'“{m_name}”的计量单位与“{raw_unit}”不匹配，请确认单位。',
+        }
+
+    return {'ok': True, 'value': raw_val, 'raw_value': raw_val, 'raw_unit': raw_unit or m_unit}
+
+
+def _format_threshold_zh(val: int | float, unit: str) -> str:
+    if unit == '元':
+        fval = Fraction(str(val))
+        if abs(fval) >= 10**8:
+            yi = fval / 10**8
+            yi_str = str(int(yi)) if yi.denominator == 1 else f'{float(yi):g}'
+            return f'{yi_str} 亿元（{val:,.0f} 元）' if float(val).is_integer() else f'{yi_str} 亿元（{val:,.2f} 元）'
+        if abs(fval) >= 10**4:
+            wan = fval / 10**4
+            wan_str = str(int(wan)) if wan.denominator == 1 else f'{float(wan):g}'
+            return f'{wan_str} 万元（{val:,.0f} 元）' if float(val).is_integer() else f'{wan_str} 万元（{val:,.2f} 元）'
+        return f'{val:,.0f} 元' if float(val).is_integer() else f'{val:,.2f} 元'
+    if unit == 'percentage_point':
+        return f'{val} 个百分点'
+    if unit == '%':
+        return f'{val}%'
+    if unit in ('ratio', 'bool'):
+        return f'{val}'
+    return f'{val} {unit}'
 
 
 def _detect_op(question: str, default_op: str = 'gt') -> str:
@@ -408,7 +599,20 @@ def validate_plan(plan: dict, context: dict) -> dict:
     if task_err is not None:
         return task_err
 
-    return {'ok': True, 'status': 'valid', 'plan': deepcopy(plan)}
+    norm_plan = deepcopy(plan)
+    if task == 'dupont':
+        norm_plan.setdefault('base_year', int(norm_plan['year']) - 1)
+        if norm_plan.get('chain_order') is None:
+            norm_plan['chain_order'] = ['net_profit_margin_parent', 'asset_turnover', 'equity_multiplier']
+    elif task == 'compare' and norm_plan.get('summary') == 'mean_diff':
+        if norm_plan.get('permutation_seed') is None:
+            norm_plan['permutation_seed'] = 42
+        if norm_plan.get('n_permutations') is None:
+            norm_plan['n_permutations'] = 2000
+        if norm_plan.get('perm_algorithm') is None:
+            norm_plan['perm_algorithm'] = 'perm_mean_diff_v1'
+
+    return {'ok': True, 'status': 'valid', 'plan': norm_plan}
 
 
 def _authorize_parent_plan(parent_plan: dict, context: dict) -> dict | None:
@@ -508,6 +712,21 @@ def _detect_clarification(norm_text: str, parent_plan: dict | None = None) -> di
             'options': ['偿债压力（如资产负债率，需补充负债数据）', '经营波动（如营收或净利润波动幅度）'],
         }
 
+    if parent_plan is None:
+        sig_cues = ('显著', 'p值', 'p-value', 'fisher', '置换检验', '统计检验')
+        if any(tok in norm_text.lower() for tok in sig_cues):
+            has_any_metric = bool(extract_mentioned_metrics(norm_text, include_raw=True))
+            has_cmp_topic = any(
+                tok in norm_text.lower()
+                for tok in ('应收', '营收', '收入', '盈利', 'roa', '净利率', '毛利率', '增速')
+            )
+            if not has_any_metric and not has_cmp_topic:
+                return {
+                    'kind': 'missing_parent_for_significance',
+                    'question': '当前会话尚未有已确认的分组比较方案，无法直接判断差异是否显著。请先说明要比较的分组条件与结果指标。',
+                    'options': ['先比较应收增速高于营收增速组的次年 ROA 变化'],
+                }
+
     has_percent = ('%' in norm_text or '百分之' in norm_text) and (
         '百分点' not in norm_text and 'pp' not in norm_text.lower()
     )
@@ -567,6 +786,24 @@ def _identify_grouping_metric(norm_text: str, task: str) -> str:
 
 
 def _build_explanation(plan: dict, defaults_used: list[str]) -> dict:
+    if plan.get('task') == 'dupont':
+        return {
+            'formulas': {
+                'dupont_roe': get_metric('dupont_roe')['formula'],
+                'net_profit_margin_parent': '100 * parent_profit / revenue',
+                'asset_turnover': 'revenue / avg(assets)',
+                'equity_multiplier': 'avg(assets) / avg(parent_equity)',
+            },
+            'defaults_used': defaults_used,
+            'editable_fields': ['company_code', 'base_year', 'year', 'chain_order'],
+        }
+    if plan.get('task') == 'peer_compare':
+        cm = canonical_metric_id(str(plan['metric']))
+        return {
+            'formulas': {cm: get_metric(cm)['formula']},
+            'defaults_used': defaults_used,
+            'editable_fields': ['company_code', 'metric', 'year', 'order'],
+        }
     if plan.get('task') == 'company_lookup':
         formulas: dict[str, str] = {}
         for m in plan.get('metrics') or []:
@@ -579,6 +816,20 @@ def _build_explanation(plan: dict, defaults_used: list[str]) -> dict:
             'formulas': formulas,
             'defaults_used': defaults_used,
             'editable_fields': ['company_code', 'metrics', 'years', 'year'],
+        }
+    if plan.get('task') == 'screen' and plan.get('conditions'):
+        formulas = {}
+        for c in plan['conditions']:
+            cm = canonical_metric_id(str(c['metric']))
+            formulas[cm] = get_metric(cm)['formula']
+        sb = plan.get('sort_by')
+        if isinstance(sb, dict) and sb.get('metric'):
+            sm = canonical_metric_id(str(sb['metric']))
+            formulas[sm] = get_metric(sm)['formula']
+        return {
+            'formulas': formulas,
+            'defaults_used': defaults_used,
+            'editable_fields': ['conditions', 'sort_by', 'top_n', 'year', 'industry'],
         }
     g_info = get_metric(plan['group_by']['metric'])
     editable = ['group_by.op', 'group_by.threshold_pp', 'year', 'industry']
@@ -596,6 +847,17 @@ def _build_explanation(plan: dict, defaults_used: list[str]) -> dict:
 
 
 def _summarize_plan_zh(plan: dict) -> str:
+    if plan.get('task') == 'dupont':
+        ty = int(plan['year'])
+        by = int(plan['base_year']) if plan.get('base_year') is not None else (ty - 1)
+        co = plan.get('chain_order')
+        ord_zh = '逆序' if (isinstance(co, list) and co and co[0] == 'equity_multiplier') else '默认正序（净利率→周转率→权益乘数）'
+        return f"对企业 `{plan['company_code']}`（{plan['industry']}）进行 {by}→{ty} 年 ROE 杜邦三因子连环替代拆解（{ord_zh}）。"
+    if plan.get('task') == 'peer_compare':
+        cm = canonical_metric_id(str(plan['metric']))
+        m_name = get_metric(cm)['zh_name']
+        ord_zh = '升序' if plan.get('order') == 'asc' else '降序'
+        return f"在 {plan['year']} 年{plan['industry']}同业中，按{m_name}{ord_zh}计算企业 `{plan['company_code']}` 的行业排名、分位数与中位数对比。"
     if plan.get('task') == 'company_lookup':
         yrs = plan.get('years') or [plan['year']]
         yr_txt = f"{yrs[0]} 年" if len(yrs) == 1 else f"{yrs[0]}–{yrs[-1]} 年"
@@ -607,6 +869,28 @@ def _summarize_plan_zh(plan: dict) -> str:
             ev_zh = {'decrease': '下降', 'increase': '上升', 'change_magnitude': '变化幅度'}[plan['outcome']['event']]
             base += f"并检查 {nxt} 年{om_name}是否{ev_zh}。"
         return base
+    if plan['task'] == 'screen' and plan.get('conditions'):
+        op_map_zh = {'gt': '大于', 'ge': '至少', 'lt': '小于', 'le': '至多'}
+        cond_txts = []
+        for c in plan['conditions']:
+            cm = canonical_metric_id(str(c['metric']))
+            m_info = get_metric(cm)
+            th = c.get('threshold') if 'threshold' in c else c.get('threshold_pp')
+            cond_txts.append(f"{m_info['zh_name']}{op_map_zh.get(c['op'], c['op'])} {_format_threshold_zh(th, m_info['unit'])}")
+        ind_str = str(plan['industry']).strip()
+        ind_phrase = ind_str if ind_str.endswith('样本') else f'{ind_str}样本'
+        out = f"在 {plan['year']} 年{ind_phrase}中，多条件筛选（{' 且 '.join(cond_txts)}）。"
+        sb = plan.get('sort_by')
+        if isinstance(sb, dict) and sb.get('metric'):
+            sm_name = get_metric(canonical_metric_id(str(sb['metric'])))['zh_name']
+            s_ord_zh = '升序' if sb.get('order') == 'asc' else '降序'
+            if plan.get('top_n') is not None:
+                out += f"按{sm_name}{s_ord_zh}排序取前 {plan['top_n']} 名。"
+            else:
+                out += f"按{sm_name}{s_ord_zh}排序。"
+        elif plan.get('top_n') is not None:
+            out += f"取前 {plan['top_n']} 名。"
+        return out
     op_zh = {'gt': '大于', 'ge': '至少', 'lt': '小于', 'le': '至多'}[plan['group_by']['op']]
     g_info = get_metric(plan['group_by']['metric'])
     g_name = g_info['zh_name']
@@ -620,10 +904,15 @@ def _summarize_plan_zh(plan: dict) -> str:
     event_zh = {'decrease': '下降比例', 'increase': '上升比例', 'change_magnitude': '平均变化幅度'}[
         plan['outcome']['event']
     ]
-    return (
+    base_s = (
         f"以 {plan['year']} 年为基准年，在{ind_phrase}中按{g_name}{op_zh} {th}{unit_zh}分组，"
         f"比较两组 {plan['year'] + plan['outcome']['horizon']} 年{o_name}的{event_zh}。"
     )
+    if plan.get('summary') == 'mean_diff':
+        n_perm = plan.get('n_permutations', 2000)
+        seed = plan.get('permutation_seed', 42)
+        base_s += f"（置换检验：{n_perm} 次，随机种子 {seed}）"
+    return base_s
 
 
 def _clarify_result(clarification: dict, parent_plan_id: str | None, mode: str) -> dict:
@@ -665,6 +954,67 @@ def _combine_clarification_question(
             return f'{rewritten} {ans}'.strip()
         if '相对百分比' in ans:
             return f'{orig_q} {ans}'.strip()
+        if extract_mentioned_metrics(ans, include_raw=True) and _extract_threshold_number(ans) is not None:
+            return ans
+    if kind == 'unsupported_or_screen':
+        if '且' in ans or '同时' in ans:
+            return re.sub(r'(?:或者|或)', '且', orig_q)
+        if '第一个' in ans:
+            tail_m = re.search(_SORT_TAIL_RE, orig_q)
+            tail = tail_m.group(1) if tail_m else ''
+            body = orig_q[:tail_m.start()].strip() if tail_m else orig_q
+            first_cl = re.split(r'(?:或者|或)', body)[0].strip()
+            if not any(tok in first_cl for tok in ('筛选', '找出', '列出', '有哪些')):
+                first_cl = f'筛选 {first_cl}'
+            if not first_cl.endswith('公司'):
+                first_cl = f'{first_cl}的公司'
+            return f'{first_cl}{tail}'
+    if kind == 'multi_year_single_year_task':
+        chosen_y = _extract_year(ans)
+        if chosen_y is not None:
+            if extract_mentioned_metrics(ans, include_raw=True) and (
+                _extract_threshold_number(ans) is not None
+                or any(tok in ans for tok in ('排第几', '第几名', '排名', '分位'))
+            ):
+                return ans
+            tail_m = re.search(_SORT_TAIL_RE, orig_q)
+            tail = tail_m.group(1) if tail_m else ''
+            body = orig_q[:tail_m.start()].strip() if tail_m else orig_q
+            parts = [p.strip() for p in re.split(r'(?:并且|同时|且)', body) if p.strip()]
+            if len(parts) >= 2 and any(_extract_all_years(p) for p in parts):
+                kept = [p for p in parts if (not _extract_all_years(p)) or (chosen_y in _extract_all_years(p))]
+                if kept:
+                    rebuilt = '且'.join(kept) + tail
+                    if (
+                        pending_clarification.get('preserved_task') == 'screen'
+                        or any(tok in orig_q for tok in ('筛选', '找出', '列出'))
+                    ) and not any(tok in rebuilt for tok in ('筛选', '找出', '列出')):
+                        rebuilt = f'筛选 {rebuilt}'
+                    return rebuilt
+            cleaned_q = re.sub(r'(?<!\d)(?:19|20)\d{2}(?!\d)\s*年?(?:[和与及、]\s*)?', '', orig_q).strip()
+            return f'{chosen_y}年 {cleaned_q}'.strip()
+    if kind == 'too_many_conditions':
+        if any(tok in ans for tok in ('前 3 个', '前3个', '前三个')):
+            tail_m = re.search(
+                r'([，,。]?\s*(?:按.+?(?:排序|从高到低|从低到高|升序|降序)|(?:取|排名前|前)\s*(?:\d+|[一二两三四五六七八九十]+)\s*(?:名|家)).*)$',
+                orig_q,
+            )
+            tail = tail_m.group(1) if tail_m else ''
+            body = orig_q[:tail_m.start()] if tail_m else orig_q
+            parts = [p.strip() for p in re.split(r'(?:并且|同时|且)', body) if p.strip()]
+            return '且'.join(parts[:3]) + tail
+        if extract_mentioned_metrics(ans, include_raw=True) and _extract_threshold_number(ans) is not None:
+            return ans
+    if kind in ('unrecognized_condition_metric', 'missing_condition_threshold'):
+        if extract_mentioned_metrics(ans, include_raw=True) and _extract_threshold_number(ans) is not None:
+            return ans
+    if kind == 'conflicting_order':
+        if any(tok in ans for tok in ('升序', '从低到高', '由低到高', '从小到大')):
+            cleaned_q = re.sub(r'(?:降序|从高到低|由高到低|从大到小|由大到小|最高|最多|最大)', '', orig_q)
+            return f'{cleaned_q} 升序'.strip()
+        if any(tok in ans for tok in ('降序', '从高到低', '由高到低', '从大到小')):
+            cleaned_q = re.sub(r'(?:升序|从低到高|由低到高|从小到大|由小到大|正序|最低|最少|最小|倒数)', '', orig_q)
+            return f'{cleaned_q} 降序'.strip()
     return f'{orig_q} {ans}'.strip()
 
 
@@ -718,6 +1068,10 @@ class RuleIntentBackend:
         target_year = explicit_year if explicit_year is not None else (parent_plan['year'] if parent_plan else default_year)
 
         if parent_plan is not None:
+            if parent_plan.get('task') == 'dupont':
+                return self._parse_dupont_followup(norm_text, context, parent_plan, parent_plan_id)
+            if parent_plan.get('task') == 'peer_compare':
+                return self._parse_peer_compare_followup(norm_text, context, parent_plan, parent_plan_id)
             if parent_plan.get('task') == 'company_lookup':
                 return self._parse_company_lookup_followup(norm_text, context, parent_plan, parent_plan_id)
             missing_metric = _detect_missing_metric_request(norm_text, context, target_year)
@@ -759,7 +1113,23 @@ class RuleIntentBackend:
                 'rejection': None,
             }
 
-        return self._parse_initial(norm_text, context, target_year, explicit_year)
+        preserved_task = (
+            pending_clarification.get('preserved_task')
+            if isinstance(pending_clarification, dict)
+            else None
+        )
+        prefer_conditions_screen = isinstance(pending_clarification, dict) and pending_clarification.get('kind') in (
+            'unsupported_or_screen',
+            'multi_year_single_year_task',
+        )
+        return self._parse_initial(
+            norm_text,
+            context,
+            target_year,
+            explicit_year,
+            prefer_conditions_screen=prefer_conditions_screen,
+            preserved_task=preserved_task,
+        )
 
     def _extract_lookup_years_and_outcome(
         self,
@@ -895,6 +1265,142 @@ class RuleIntentBackend:
             comp = comp_res['company']
 
         ctx_years = [int(y) for y in (context.get('years') or [default_year])]
+        latest_ctx_year = max(ctx_years) if ctx_years else default_year
+        low_text = norm_text.lower()
+        has_dupont_term = any(
+            tok in low_text for tok in ('杜邦', 'dupont', '三因子', 'roe分解', 'roe拆解', '连环替代')
+        )
+        has_roe_mention = ('roe' in low_text) or ('净资产收益率' in norm_text)
+        has_driver_cue = any(
+            tok in norm_text
+            for tok in ('哪个因素', '什么因素', '哪些因素', '主要原因', '什么原因', '因素造成', '因素导致', '因素驱动', '拆解', '分解', '贡献')
+        )
+        d_years_preview = _extract_all_years(norm_text)
+        is_dupont_cue = has_dupont_term or (
+            has_roe_mention
+            and has_driver_cue
+            and (len(d_years_preview) >= 2 or '从' in norm_text or '变化' in norm_text)
+        )
+        if is_dupont_cue:
+            d_years = _extract_all_years(norm_text)
+            if len(d_years) > 2:
+                return _clarify_result(
+                    {
+                        'kind': 'multi_year_dupont',
+                        'question': f'杜邦三因子连环替代分解需要指定起止两个年度，检测到 {len(d_years)} 个年份，请明确基准年与目标年。',
+                        'options': [f'{d_years[-2]}→{d_years[-1]} 年', f'{d_years[0]}→{d_years[-1]} 年'],
+                    },
+                    None,
+                    self.mode,
+                )
+            d_defaults: list[str] = []
+            if len(d_years) == 2:
+                d_base_year, d_target_year = min(d_years), max(d_years)
+            elif len(d_years) == 1:
+                d_target_year = d_years[0]
+                d_base_year = d_target_year - 1
+                d_defaults.append(f'默认以 {d_base_year} 年为比较基准年（{d_base_year}→{d_target_year}）')
+            else:
+                d_target_year = latest_ctx_year
+                d_base_year = d_target_year - 1
+                d_defaults.append(f'默认比较最新相邻年度 {d_base_year}→{d_target_year}')
+            year_industries = _get_industries_for_year(context, d_target_year)
+            industry = comp.get('industry') or (year_industries[0] if year_industries else '制造业')
+            if any(tok in norm_text for tok in ('白酒', '茅台', '汾酒')) and 'annual' in (context.get('allowed_samples') or ()):
+                sample = 'annual'
+            plan_dp: dict[str, Any] = {
+                'task': 'dupont',
+                'sample': sample,
+                'base_year': d_base_year,
+                'year': d_target_year,
+                'industry': industry,
+                'company_code': comp['code'],
+                'chain_order': (
+                    ['equity_multiplier', 'asset_turnover', 'net_profit_margin_parent']
+                    if '逆序' in norm_text
+                    else ['net_profit_margin_parent', 'asset_turnover', 'equity_multiplier']
+                ),
+            }
+            return {
+                'status': 'executable_with_defaults' if d_defaults else 'executable',
+                'mode': self.mode,
+                'defaults_used': d_defaults,
+                'plan': plan_dp,
+                'parent_plan_id': None,
+                'changes': None,
+                'diff': [],
+                'same_universe': None,
+                'clarification': None,
+                'missing': None,
+                'rejection': None,
+            }
+
+        is_peer_cue = any(
+            tok in norm_text
+            for tok in ('排第几', '第几名', '排名', '分位', '行业中位数', '中位数高', '中位数低', '同业', '行业里排', '业内排')
+        )
+        if is_peer_cue:
+            peer_years = _extract_all_years(norm_text)
+            if len(peer_years) >= 2:
+                yr_str = '、'.join(f'{y} 年' for y in peer_years)
+                return _clarify_result(
+                    {
+                        'kind': 'multi_year_single_year_task',
+                        'preserved_task': 'peer_compare',
+                        'question': f'同业排名对比目前仅支持单个年度，检测到多个年份（{yr_str}），请确认要分析哪一年。',
+                        'options': [f'仅分析 {y} 年' for y in peer_years],
+                    },
+                    None,
+                    self.mode,
+                )
+            peer_year = peer_years[0] if peer_years else None
+            p_defaults: list[str] = []
+            if peer_year is None:
+                peer_year = latest_ctx_year
+                p_defaults.append(f'默认使用快照最新完整年度 {peer_year}')
+            p_metrics = extract_mentioned_metrics(norm_text, include_raw=True)
+            p_metric = p_metrics[0] if p_metrics else 'roa'
+            if not p_metrics:
+                p_defaults.append('未指明具体指标，默认按总资产收益率（ROA）同业对比')
+            ord_val, ord_conflict = _extract_rank_order(norm_text, strict_only=False)
+            if ord_conflict:
+                return _clarify_result(
+                    {
+                        'kind': 'conflicting_order',
+                        'question': '同时检测到升序与降序指令，请确认按升序（从低到高）还是降序（从高到低）排名。',
+                        'options': ['按升序（从低到高）排名', '按降序（从高到低）排名'],
+                    },
+                    None,
+                    self.mode,
+                )
+            p_order = ord_val or 'desc'
+            year_industries = _get_industries_for_year(context, peer_year)
+            industry = comp.get('industry') or (year_industries[0] if year_industries else '制造业')
+            if any(tok in norm_text for tok in ('白酒', '茅台', '汾酒')) and 'annual' in (context.get('allowed_samples') or ()):
+                sample = 'annual'
+            plan_pc: dict[str, Any] = {
+                'task': 'peer_compare',
+                'sample': sample,
+                'year': peer_year,
+                'industry': industry,
+                'company_code': comp['code'],
+                'metric': p_metric,
+                'order': p_order,
+            }
+            return {
+                'status': 'executable_with_defaults' if p_defaults else 'executable',
+                'mode': self.mode,
+                'defaults_used': p_defaults,
+                'plan': plan_pc,
+                'parent_plan_id': None,
+                'changes': None,
+                'diff': [],
+                'same_universe': None,
+                'clarification': None,
+                'missing': None,
+                'rejection': None,
+            }
+
         main_q, eval_years, base_year, outcome, defaults_used = self._extract_lookup_years_and_outcome(
             norm_text, ctx_years, default_year=default_year
         )
@@ -1095,7 +1601,41 @@ class RuleIntentBackend:
             if gb_changes:
                 changes['group_by'] = gb_changes
 
+        if parent_plan.get('task') == 'compare' and (changes.get('summary') == 'mean_diff' or (parent_plan.get('summary') == 'mean_diff' and 'summary' not in changes)):
+            perm_parsed = _extract_permutation_params(norm_text)
+            if not perm_parsed['ok']:
+                return _clarify_result(
+                    {
+                        'kind': 'invalid_permutation_params',
+                        'question': perm_parsed['reason'],
+                        'options': ['使用默认 2000 次置换与种子 42'],
+                    },
+                    parent_plan_id,
+                    self.mode,
+                )
+            if perm_parsed['n_permutations'] is not None and perm_parsed['n_permutations'] != parent_plan.get('n_permutations'):
+                changes['n_permutations'] = perm_parsed['n_permutations']
+            if perm_parsed['permutation_seed'] is not None and perm_parsed['permutation_seed'] != parent_plan.get('permutation_seed'):
+                changes['permutation_seed'] = perm_parsed['permutation_seed']
+
         if not changes:
+            if parent_plan.get('task') == 'compare' and any(
+                tok in norm_text.lower() for tok in ('显著', 'p值', 'p-value', 'fisher', '置换检验', '统计检验')
+            ):
+                return {
+                    'status': 'executable',
+                    'mode': self.mode,
+                    'defaults_used': [],
+                    'plan': deepcopy(parent_plan),
+                    'parent_plan_id': parent_plan_id,
+                    'changes': None,
+                    'reuse_parent_plan': True,
+                    'diff': [],
+                    'same_universe': True,
+                    'clarification': None,
+                    'missing': None,
+                    'rejection': None,
+                }
             return _clarify_result(
                 {
                     'kind': 'unrecognized_followup',
@@ -1122,12 +1662,167 @@ class RuleIntentBackend:
             'rejection': None,
         }
 
+    def _parse_dupont_followup(
+        self,
+        norm_text: str,
+        context: dict,
+        parent_plan: dict,
+        parent_plan_id: str | None,
+    ) -> dict:
+        changes: dict[str, Any] = {}
+        companies = context.get('companies')
+        comp_res = resolve_company_mentions(norm_text, companies)
+        if comp_res['status'] == 'ambiguous':
+            opts = [f"{c['name']}（{c['code']}）" for c in comp_res['candidates']]
+            return _clarify_result(
+                {
+                    'kind': 'ambiguous_company',
+                    'question': f'名称“{comp_res["matched_term"]}”对应多家企业，请确认要切换的具体公司：',
+                    'options': opts,
+                },
+                parent_plan_id,
+                self.mode,
+            )
+        if comp_res['status'] == 'resolved' and comp_res['company']['code'] != parent_plan.get('company_code'):
+            changes['company_code'] = comp_res['company']['code']
+            if comp_res['company'].get('industry') and comp_res['company']['industry'] != parent_plan.get('industry'):
+                changes['industry'] = comp_res['company']['industry']
+
+        yrs = _extract_all_years(norm_text)
+        if len(yrs) == 2:
+            by, ty = min(yrs), max(yrs)
+            if by != parent_plan.get('base_year'):
+                changes['base_year'] = by
+            if ty != parent_plan.get('year'):
+                changes['year'] = ty
+        elif len(yrs) == 1:
+            ty = yrs[0]
+            if ty != parent_plan.get('year'):
+                changes['year'] = ty
+                changes['base_year'] = ty - 1
+
+        if '逆序' in norm_text:
+            changes['chain_order'] = ['equity_multiplier', 'asset_turnover', 'net_profit_margin_parent']
+        elif '正序' in norm_text or '默认顺序' in norm_text:
+            changes['chain_order'] = ['net_profit_margin_parent', 'asset_turnover', 'equity_multiplier']
+
+        if not changes:
+            return _clarify_result(
+                {
+                    'kind': 'unrecognized_followup',
+                    'question': '未识别出杜邦分解追问需要修改的条件（企业、起止年份或替代顺序）。',
+                    'options': ['切换企业', '更换年份', '切换正序/逆序'],
+                },
+                parent_plan_id,
+                self.mode,
+            )
+        merged, diffs, same_universe = apply_plan_changes(parent_plan, changes)
+        return {
+            'status': 'executable',
+            'mode': self.mode,
+            'defaults_used': [],
+            'plan': merged,
+            'parent_plan_id': parent_plan_id,
+            'changes': changes,
+            'diff': diffs,
+            'same_universe': same_universe,
+            'clarification': None,
+            'missing': None,
+            'rejection': None,
+        }
+
+    def _parse_peer_compare_followup(
+        self,
+        norm_text: str,
+        context: dict,
+        parent_plan: dict,
+        parent_plan_id: str | None,
+    ) -> dict:
+        changes: dict[str, Any] = {}
+        companies = context.get('companies')
+        comp_res = resolve_company_mentions(norm_text, companies)
+        if comp_res['status'] == 'ambiguous':
+            opts = [f"{c['name']}（{c['code']}）" for c in comp_res['candidates']]
+            return _clarify_result(
+                {
+                    'kind': 'ambiguous_company',
+                    'question': f'名称“{comp_res["matched_term"]}”对应多家企业，请确认要切换的具体公司：',
+                    'options': opts,
+                },
+                parent_plan_id,
+                self.mode,
+            )
+        if comp_res['status'] == 'resolved' and comp_res['company']['code'] != parent_plan.get('company_code'):
+            changes['company_code'] = comp_res['company']['code']
+            if comp_res['company'].get('industry') and comp_res['company']['industry'] != parent_plan.get('industry'):
+                changes['industry'] = comp_res['company']['industry']
+
+        yrs = _extract_all_years(norm_text)
+        if len(yrs) >= 2:
+            yr_str = '、'.join(f'{y} 年' for y in yrs)
+            return _clarify_result(
+                {
+                    'kind': 'multi_year_single_year_task',
+                    'question': f'同业排名对比目前仅支持单个年度，检测到多个年份（{yr_str}），请确认要切换到哪一年。',
+                    'options': [f'仅分析 {y} 年' for y in yrs],
+                },
+                parent_plan_id,
+                self.mode,
+            )
+        yr = yrs[0] if yrs else None
+        if yr is not None and yr != parent_plan.get('year'):
+            changes['year'] = yr
+        ms = extract_mentioned_metrics(norm_text, include_raw=True)
+        if ms and ms[0] != parent_plan.get('metric'):
+            changes['metric'] = ms[0]
+        ord_val, ord_conflict = _extract_rank_order(norm_text, strict_only=False)
+        if ord_conflict:
+            return _clarify_result(
+                {
+                    'kind': 'conflicting_order',
+                    'question': '同时检测到升序与降序指令，请确认按升序（从低到高）还是降序（从高到低）排名。',
+                    'options': ['按升序（从低到高）排名', '按降序（从高到低）排名'],
+                },
+                parent_plan_id,
+                self.mode,
+            )
+        if ord_val is not None and ord_val != parent_plan.get('order', 'desc'):
+            changes['order'] = ord_val
+
+        if not changes:
+            return _clarify_result(
+                {
+                    'kind': 'unrecognized_followup',
+                    'question': '未识别出同业对比追问需要修改的条件（企业、指标、年份或排序方向）。',
+                    'options': ['切换企业', '更换指标', '切换年份或排序方向'],
+                },
+                parent_plan_id,
+                self.mode,
+            )
+        merged, diffs, same_universe = apply_plan_changes(parent_plan, changes)
+        return {
+            'status': 'executable',
+            'mode': self.mode,
+            'defaults_used': [],
+            'plan': merged,
+            'parent_plan_id': parent_plan_id,
+            'changes': changes,
+            'diff': diffs,
+            'same_universe': same_universe,
+            'clarification': None,
+            'missing': None,
+            'rejection': None,
+        }
+
     def _parse_initial(
         self,
         norm_text: str,
         context: dict,
         target_year: int,
         explicit_year: int | None,
+        *,
+        prefer_conditions_screen: bool = False,
+        preserved_task: str | None = None,
     ) -> dict:
         defaults_used: list[str] = []
 
@@ -1162,8 +1857,177 @@ class RuleIntentBackend:
         is_compare_cue = any(
             tok in norm_text for tok in ('更容易', '对比', '比较', '两组', '观察组', '对照组', '降得更多', '第二年', '次年', '是否更')
         )
-        is_screen_cue = any(tok in norm_text for tok in ('筛选', '找出', '列出', '有哪些', '哪几家', '只看'))
-        task = 'screen' if (is_screen_cue and not is_compare_cue) else 'compare'
+        is_screen_cue = any(tok in norm_text for tok in ('筛选', '找出', '列出', '有哪些', '哪几家', '只看', '排名前', '前'))
+        has_cmp_op = bool(
+            re.search(r'(?:高于|大于|超过|低于|小于|不低于|不高于|不少于|不超过|至少|至多|>=|<=|≥|≤|>|<)', norm_text)
+        )
+        if not is_compare_cue and re.search(r'(?:或者|或)', norm_text):
+            or_parts = [p.strip() for p in re.split(r'(?:或者|或)', norm_text) if p.strip()]
+            or_metrics = extract_mentioned_metrics(norm_text, include_raw=True)
+            if len(or_metrics) >= 2 or (
+                has_cmp_op
+                and sum(
+                    1
+                    for p in or_parts
+                    if re.search(r'(?:高于|大于|超过|低于|小于|不低于|不高于|不少于|不超过|至少|至多|>=|<=|≥|≤|>|<)', p)
+                    or extract_mentioned_metrics(p, include_raw=True)
+                )
+                >= 2
+            ):
+                return _clarify_result(
+                    {
+                        'kind': 'unsupported_or_screen',
+                        'preserved_task': 'screen',
+                        'question': '多条件筛选目前仅支持“且”（同时满足所有条件），暂不支持“或”条件。请确认是否改为“且”。',
+                        'options': ['改为“且”（同时满足全部条件）', '只按第一个条件筛选'],
+                    },
+                    None,
+                    self.mode,
+                )
+
+        has_and_multi_cue = bool(re.search(r'(?:并且|同时|且)', norm_text)) and has_cmp_op
+        if preserved_task == 'screen':
+            task = 'screen'
+        else:
+            task = 'screen' if ((is_screen_cue or has_and_multi_cue) and not is_compare_cue) else 'compare'
+
+        if task == 'screen':
+            screen_years = _extract_all_years(norm_text)
+            if len(screen_years) >= 2:
+                yr_str = '、'.join(f'{y} 年' for y in screen_years)
+                return _clarify_result(
+                    {
+                        'kind': 'multi_year_single_year_task',
+                        'preserved_task': 'screen',
+                        'question': f'条件筛选目前仅支持单个年度，检测到多个年份（{yr_str}），请确认要基于哪一年筛选。',
+                        'options': [f'仅筛选 {y} 年' for y in screen_years],
+                    },
+                    None,
+                    self.mode,
+                )
+
+            top_m = re.search(r'(?:排名前|前)\s*(\d+|[一二两三四五六七八九十]+)\s*(?:名|家)', norm_text)
+            top_n_val = None
+            if top_m:
+                pn = parse_cn_or_arabic_number(top_m.group(1))
+                if pn is not None and int(pn) >= 1:
+                    top_n_val = int(pn)
+
+            tail_m = re.search(
+                r'([，,。]?\s*(?:按.+?(?:排序|从高到低|从低到高|升序|降序)|(?:取|排名前|前)\s*(?:\d+|[一二两三四五六七八九十]+)\s*(?:名|家)).*)$',
+                norm_text,
+            )
+            cond_body = norm_text[:tail_m.start()].strip() if tail_m else norm_text
+            sort_tail = tail_m.group(1).strip() if tail_m else ''
+
+            raw_clauses = [cl.strip() for cl in re.split(r'(?:并且|同时|且)', cond_body) if cl.strip()]
+            raw_clauses = [
+                cl
+                for cl in raw_clauses
+                if not re.fullmatch(
+                    r'(?:按.+?(?:排序|从高到低|从低到高|升序|降序)|(?:取|排名前|前)\s*(?:\d+|[一二两三四五六七八九十]+)\s*(?:名|家))',
+                    cl,
+                )
+            ]
+            _legacy_gb_metrics = {'ar_minus_revenue_growth_pp', 'revenue_growth_pct', 'ar_growth_pct', 'net_margin', 'roa'}
+            single_cond_metrics = extract_mentioned_metrics(raw_clauses[0], include_raw=True) if len(raw_clauses) == 1 else []
+            single_uses_conditions = len(raw_clauses) == 1 and (
+                prefer_conditions_screen
+                or (bool(single_cond_metrics) and single_cond_metrics[0] not in _legacy_gb_metrics)
+            )
+            has_multi = len(raw_clauses) >= 2 or top_n_val is not None or single_uses_conditions
+            if has_multi:
+                if len(raw_clauses) > 3:
+                    return _clarify_result(
+                        {
+                            'kind': 'too_many_conditions',
+                            'question': f'多条件筛选最多支持 3 个条件，当前检测到 {len(raw_clauses)} 个条件。请删减条件后重试，或确认仅保留前 3 个条件。',
+                            'options': ['保留前 3 个条件继续筛选', '重新输入 1–3 个筛选条件'],
+                        },
+                        None,
+                        self.mode,
+                    )
+                parsed_conds: list[dict[str, Any]] = []
+                for cl in raw_clauses:
+                    cl_clean = re.sub(r'(?:排名前|前)\s*(?:\d+|[一二两三四五六七八九十]+)\s*(?:名|家).*$', '', cl).strip()
+                    cl_metrics = extract_mentioned_metrics(cl_clean, include_raw=True)
+                    if not cl_metrics:
+                        return _clarify_result(
+                            {
+                                'kind': 'unrecognized_condition_metric',
+                                'question': f'未能识别筛选条件“{cl_clean}”中的有效财务指标，请重述该条件或删除后再筛选。',
+                                'options': ['请重新输入该条件的指标名称与门槛'],
+                            },
+                            None,
+                            self.mode,
+                        )
+                    th_res = _extract_threshold_with_unit(cl_clean, cl_metrics[0])
+                    if not th_res['ok']:
+                        return _clarify_result(
+                            {
+                                'kind': th_res['kind'],
+                                'question': th_res['reason'],
+                                'options': ['请补充或修正该条件的数值与单位'],
+                            },
+                            None,
+                            self.mode,
+                        )
+                    c_op = _detect_op(cl_clean, default_op='gt')
+                    parsed_conds.append({'metric': cl_metrics[0], 'op': c_op, 'threshold': th_res['value']})
+
+                if len(parsed_conds) >= 2 or (len(parsed_conds) == 1 and (top_n_val is not None or single_uses_conditions)):
+                    screen_year = target_year
+                    s_defaults = list(defaults_used)
+                    if explicit_year is None and context.get('years'):
+                        latest_y = max(int(y) for y in context['years'])
+                        if latest_y != target_year:
+                            screen_year = latest_y
+                            s_defaults = [d for d in s_defaults if '默认使用最近完整相邻基准年' not in d]
+                            s_defaults.append(f'默认使用快照最新完整年度 {screen_year}')
+                            year_industries = _get_industries_for_year(context, screen_year)
+                            if year_industries and industry not in year_industries:
+                                industry = year_industries[0]
+                    sort_m = parsed_conds[0]['metric']
+                    sort_match = re.search(r'按\s*([^\s，,。]+?)\s*(?:从高到低|从低到高|升序|降序|排序)', norm_text)
+                    if sort_match:
+                        sm_list = extract_mentioned_metrics(sort_match.group(1), include_raw=True)
+                        if sm_list:
+                            sort_m = sm_list[0]
+                    ord_val, ord_conflict = _extract_rank_order(sort_tail or norm_text, strict_only=True)
+                    if ord_conflict:
+                        return _clarify_result(
+                            {
+                                'kind': 'conflicting_order',
+                                'question': '同时检测到升序与降序指令，请确认按升序（从低到高）还是降序（从高到低）排序。',
+                                'options': ['按升序（从低到高）排序', '按降序（从高到低）排序'],
+                            },
+                            None,
+                            self.mode,
+                        )
+                    sort_ord = ord_val or 'desc'
+                    multi_plan: dict[str, Any] = {
+                        'task': 'screen',
+                        'sample': sample,
+                        'year': screen_year,
+                        'industry': industry,
+                        'conditions': parsed_conds,
+                        'sort_by': {'metric': sort_m, 'order': sort_ord},
+                    }
+                    if top_n_val is not None:
+                        multi_plan['top_n'] = top_n_val
+                    return {
+                        'status': 'executable_with_defaults' if s_defaults else 'executable',
+                        'mode': self.mode,
+                        'defaults_used': s_defaults,
+                        'plan': multi_plan,
+                        'parent_plan_id': None,
+                        'changes': None,
+                        'diff': [],
+                        'same_universe': None,
+                        'clarification': None,
+                        'missing': None,
+                        'rejection': None,
+                    }
 
         g_metric = _identify_grouping_metric(norm_text, task)
         g_unit = get_metric(g_metric)['unit']
@@ -1241,6 +2105,25 @@ class RuleIntentBackend:
                 },
                 'summary': summary,
             }
+            if summary == 'mean_diff':
+                perm_parsed = _extract_permutation_params(norm_text)
+                if not perm_parsed['ok']:
+                    return _clarify_result(
+                        {
+                            'kind': 'invalid_permutation_params',
+                            'question': perm_parsed['reason'],
+                            'options': ['使用默认 2000 次置换与种子 42'],
+                        },
+                        None,
+                        self.mode,
+                    )
+                plan['permutation_seed'] = (
+                    perm_parsed['permutation_seed'] if perm_parsed['permutation_seed'] is not None else 42
+                )
+                plan['n_permutations'] = (
+                    perm_parsed['n_permutations'] if perm_parsed['n_permutations'] is not None else 2000
+                )
+                plan['perm_algorithm'] = 'perm_mean_diff_v1'
 
         status = 'executable_with_defaults' if defaults_used else 'executable'
         return {
@@ -1452,7 +2335,12 @@ def _finalize_candidate_output(
     defaults_used = list(raw_defaults) if raw_defaults is not None else []
     if parent_copy is not None:
         raw_changes = raw_res.get('changes')
-        if raw_changes is not None:
+        if raw_res.get('reuse_parent_plan') is True and raw_res.get('plan') == parent_copy:
+            candidate_plan = deepcopy(parent_copy)
+            diffs = []
+            changes = {}
+            same_universe = True
+        elif raw_changes is not None:
             err = _validate_changes_schema(raw_changes, parent_plan=parent_copy)
             if err is not None:
                 return _invalid_candidate_response(
