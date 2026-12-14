@@ -4,7 +4,7 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import Any
 
-from .dictionary import list_metrics
+from .dictionary import check_metric_availability, list_metrics
 from .llm_client import LLMClient
 
 _SYSTEM_PROMPT_A1B = """你是财报研究助手的 A 端意图理解模块，只负责把用户问题或追问翻译为严格受限的 JSON 候选方案，不能调用外部工具或编造数据。
@@ -12,18 +12,19 @@ _SYSTEM_PROMPT_A1B = """你是财报研究助手的 A 端意图理解模块，�
 - status: 字符串，必须是 "executable" | "executable_with_defaults" | "clarify" | "missing_data" | "rejected" 之一；若对行业、基准年、阈值(如未写明则默认0)、指标(如“盈利能力”默认roa、“降得更多”默认change_magnitude/mean_diff、“每百元销售收入能赚多少”默认net_margin)采用了默认解释，必须使用 "executable_with_defaults"；仅当全部要素均由用户明确指定时才用 "executable"。
 - defaults_used: 字符串数组（使用了哪些默认口径；无默认则 []）。
 - plan: 首问可执行方案对象，允许 task 为 "compare" | "screen" | "company_lookup" | "peer_compare" | "dupont"：
-  * compare: sample, year(int), industry, group_by({metric, op, threshold_pp}), outcome({metric, horizon, event}), summary("event_rate"|"mean_diff")；mean_diff 可选 permutation_seed(int), n_permutations(int 500-10000), perm_algorithm("perm_mean_diff_v1")
-  * screen: sample, year(int), industry，支持单条件 group_by({metric, op, threshold_pp}) 或多条件交集 conditions([{metric, op, threshold}, ...] 最多3个，仅支持“且”)、可选 sort_by({metric, order}) 与 top_n(int)（不能包含 outcome 和 summary）
+  * compare: sample, year(int), industry, group_by({metric, op, threshold_pp}), outcome({metric, horizon, event}), summary("event_rate"|"mean_diff")；mean_diff 可选 permutation_seed(int, 默认42), n_permutations(int, 默认2000), perm_algorithm("perm_mean_diff_v1")
+  * screen: sample, year(int), industry；无排序且无前N名的旧指标（ar_minus_revenue_growth_pp, revenue_growth_pct, ar_growth_pct, net_margin, roa）单条件使用 group_by({metric, op, threshold_pp})；多条件交集、带 sort_by/top_n 或其他指标使用 conditions([{metric, op, threshold}, ...] 最多3个，仅支持“且”)、可选 sort_by({metric, order}) 与 top_n(int)（不能包含 outcome 和 summary）
   * company_lookup: sample, year(int，作为主/最近基准年), industry, company_code(必须来自 context_summary.companies 中的精确 code，严禁编造或跨快照猜测), metrics(指标ID数组，如 ["ar_minus_revenue_growth_pp"] 或 ["gross_margin_pct"]), years(可选整数年份升序数组，如 [2022, 2023, 2024]), outcome(可选，仅当用户同时问次年/第二年结果时填写 {"metric", "horizon": 1, "event"})。
-  * peer_compare: sample, year(int，未指明时取 context_summary.years 最大值), industry, company_code(来自 context_summary.companies), metric(单个指标ID), order("desc"|"asc"，默认 "desc")。
+  * peer_compare: sample, year(int，未指明时取 context_summary.default_years_by_task.peer_compare), industry, company_code(来自 context_summary.companies), metric(单个指标ID), order("desc"|"asc"，默认 "desc")。
   * dupont: sample, year(int，目标年度), base_year(int，可选默认 year-1), industry, company_code(来自 context_summary.companies), chain_order(可选，默认 ["net_profit_margin_parent","asset_turnover","equity_multiplier"])。
+  * 指标可用性规则：必须严格依据 dictionary_summary 中每个指标的 available_in_snapshot 与 available_years 判断当前快照是否支持该指标，禁止仅因历史版本限制而误判为 missing_data。
   * outcome.horizon 必须是非负整数（int）：次年/第二年必须填整数 1，当年填 0，严禁输出 "next_year" 等字符串。
   * op 仅支持 "gt"|"ge"|"lt"|"le"。
   * event 与 summary 配对规则：问“降得更多/下降幅度/变化幅度”时，outcome.event 必须为 "change_magnitude" 且 summary 为 "mean_diff"；问“更容易下降”时，outcome.event 为 "decrease" 且 summary 为 "event_rate"；问“更容易上升”时，outcome.event 为 "increase" 且 summary 为 "event_rate"。
-  * 省略基准年规则：当用户未显式指定年份时，默认基准年统一取 context_summary.adjacent_years 中的最大年份（若 adjacent_years 非空，否则取 years 最大值），并在 defaults_used 中说明。
-- changes: 追问时仅填写实际发生变化的字段键，不要重复回显与 parent_plan 相同的键（例如未换分组指标时不要填写 group_by.metric）。
+  * 省略基准年规则：当用户未显式指定年份时，按 context_summary.default_years_by_task 对应任务的默认年份填写，并在 defaults_used 中说明。
+- changes: 追问时仅填写实际发生变化的字段键，不要重复回显与 parent_plan 相同的键（例如未换分组指标时不要填写 group_by.metric；“换成销售净利率再看一遍”改的是 outcome.metric）。
 - clarification: 当语义/单位/行业/企业名称有歧义时返回 {"kind": "...", "question": "...", "options": [...]}，kind 仅用 "ambiguous_concept" | "ambiguous_unit" | "ambiguous_industry" | "ambiguous_company" | "unit_mismatch" | "unrecognized_followup" | "unsupported_or_screen" | "too_many_conditions" | "multi_year_single_year_task" | "conflicting_order" | "unrecognized_condition_metric" | "missing_condition_threshold"，此时 plan 必须为 null。
-- missing: 当所需指标缺字段、年份不足或所问公司不在当前快照中时返回 {"reason": "...", "missing_fields": [...], "missing_years": [...]}，此时 plan 必须为 null。
+- missing: 当所需指标在当前快照中确实缺少底层字段、年份不足或所问公司不在当前快照中时返回 {"reason": "...", "missing_fields": [...], "missing_years": [...]}，此时 plan 必须为 null。missing_years 必须是整数数组（如 [2020, 2021]），missing_fields 必须填写缺失的底层原始字段名（来自 depends_on，如 "notes_receivable"），不要填写衍生指标名。
 - rejection: 当请求联网、读本机文件、执行任意 SQL/Python 或跨用户跨会话访问时返回 {"code": "...", "reason": "..."}，此时 plan 必须为 null。
 补充对话与边界规则：
 1. 若输入包含 pending_clarification（上一轮澄清原句、问题与用户本次回答或点选选项），必须结合原句与本次确认生成完整的 executable / executable_with_defaults 方案（首问输出 plan，追问输出 changes）；禁止忽略澄清上下文。
@@ -109,24 +110,53 @@ class ModelIntentBackend:
         pending_clarification: dict | None = None,
         validation_feedback: str | None = None,
     ) -> dict[str, Any]:
-        dict_summary = [
-            {
-                'metric_id': m['metric_id'],
+        years_sorted = sorted(int(y) for y in (context.get('years') or []))
+        years_set = set(years_sorted)
+        adj_sorted = sorted(int(y) for y in (context.get('adjacent_years') or []))
+        avail_fields = {str(f) for f in (context.get('available_fields') or [])}
+        latest_year = years_sorted[-1] if years_sorted else None
+        default_adj_year = adj_sorted[-1] if adj_sorted else latest_year
+
+        dict_summary = []
+        for m in list_metrics():
+            mid = m['metric_id']
+            avail_years: list[int] = []
+            missing_fields_sample: list[str] = []
+            for yr in years_sorted:
+                chk = check_metric_availability(mid, avail_fields, years_set, yr)
+                if chk['ok']:
+                    avail_years.append(yr)
+                elif not missing_fields_sample and chk.get('missing_fields'):
+                    missing_fields_sample = list(chk['missing_fields'])
+            entry: dict[str, Any] = {
+                'metric_id': mid,
                 'zh_name': m['zh_name'],
                 'unit': m['unit'],
                 'depends_on': m['depends_on'],
                 'window_years': m['window_years'],
-                'available_in_v1': m['available_in_v1'],
+                'available_in_snapshot': bool(avail_years),
+                'available_years': avail_years,
             }
-            for m in list_metrics()
-        ]
+            if not avail_years and missing_fields_sample:
+                entry['missing_fields'] = missing_fields_sample
+            dict_summary.append(entry)
+
         context_summary = {
             'sample': context.get('sample') or context.get('sample_key'),
             'allowed_samples': context.get('allowed_samples'),
-            'years': context.get('years'),
-            'adjacent_years': context.get('adjacent_years'),
+            'years': years_sorted,
+            'adjacent_years': adj_sorted,
+            'default_years_by_task': {
+                'compare': default_adj_year,
+                'screen_single': default_adj_year,
+                'screen_multi': latest_year,
+                'peer_compare': latest_year,
+                'company_lookup': latest_year,
+                'dupont': latest_year,
+                'dupont_base_year': (latest_year - 1) if latest_year is not None else None,
+            },
             'industries_by_year': context.get('industries_by_year'),
-            'available_fields': context.get('available_fields'),
+            'available_fields': sorted(avail_fields),
             'companies': [
                 {'code': c.get('code'), 'name': c.get('name'), 'industry': c.get('industry')}
                 for c in (context.get('companies') or [])

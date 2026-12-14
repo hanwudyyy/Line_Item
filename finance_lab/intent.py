@@ -2423,11 +2423,17 @@ def _extract_bound_op_and_threshold(clause: str) -> tuple[str | None, int | floa
     return op, num
 
 
+_LEGACY_SCREEN_GB_METRICS = frozenset(
+    {'ar_minus_revenue_growth_pp', 'revenue_growth_pct', 'ar_growth_pct', 'net_margin', 'roa'}
+)
+
+
 def _reconcile_model_plan_with_question(
     combined_q: str,
     norm_q: str,
     plan_obj: dict,
     pending_clarification: dict | None,
+    context: dict | None = None,
 ) -> tuple[dict, dict | None]:
     """Reconcile a model-proposed initial plan against clause-level cues and blocking ambiguities."""
     pending_kind = pending_clarification.get('kind') if isinstance(pending_clarification, dict) else None
@@ -2445,8 +2451,21 @@ def _reconcile_model_plan_with_question(
         }
 
     fixed = deepcopy(plan_obj)
+    ctx_years = sorted(int(y) for y in ((context or {}).get('years') or []))
+    ctx_adj = sorted(int(y) for y in ((context or {}).get('adjacent_years') or []))
     if task in ('compare', 'screen', 'peer_compare') and len(q_years) == 1:
         fixed['year'] = q_years[0]
+    elif not q_years:
+        cur_y = fixed.get('year')
+        cur_y_valid_int = type(cur_y) is int and cur_y in ctx_years
+        if task == 'peer_compare' and ctx_years and (cur_y is None or cur_y_valid_int):
+            fixed['year'] = ctx_years[-1]
+        elif task == 'compare' and ctx_adj and cur_y is None:
+            fixed['year'] = ctx_adj[-1]
+        elif task == 'company_lookup' and ctx_years and (cur_y is None or cur_y_valid_int) and any(k in norm_q for k in ('近三年', '近3年', '最近三年')):
+            yrs_3 = ctx_years[-3:]
+            fixed['years'] = yrs_3
+            fixed['year'] = yrs_3[-1]
     elif task == 'dupont':
         if len(q_years) >= 2:
             y_sorted = sorted(q_years)
@@ -2482,6 +2501,14 @@ def _reconcile_model_plan_with_question(
                     out['event'] = 'increase'
                 elif has_down and not has_up:
                     out['event'] = 'decrease'
+        if fixed.get('summary') == 'mean_diff':
+            has_explicit_perm = bool(
+                re.search(r'(?:种子|seed|置换|排列|抽样|n_permutations)\s*[:=：]?\s*\d+|\d+\s*次', norm_q, re.IGNORECASE)
+            )
+            if not has_explicit_perm:
+                fixed['permutation_seed'] = 42
+                fixed['n_permutations'] = 2000
+                fixed['perm_algorithm'] = 'perm_mean_diff_v1'
 
     elif task == 'screen':
         tail_m = re.search(
@@ -2544,6 +2571,28 @@ def _reconcile_model_plan_with_question(
                                 break
                 else:
                     fixed['conditions'] = deepcopy(parsed_clauses)
+
+        # Normalize single-condition legacy screen vs multi-condition/sorted screen
+        has_explicit_sort = bool(re.search(r'(?:按.+?(?:排序|从高到低|从低到高|升序|降序)|排序)', norm_q))
+        if (
+            isinstance(fixed.get('conditions'), list)
+            and len(fixed['conditions']) == 1
+            and not fixed.get('top_n')
+            and not has_explicit_sort
+            and isinstance(fixed['conditions'][0], dict)
+            and fixed['conditions'][0].get('metric') in _LEGACY_SCREEN_GB_METRICS
+        ):
+            c0 = fixed['conditions'][0]
+            fixed['group_by'] = {
+                'metric': c0['metric'],
+                'op': c0['op'],
+                'threshold_pp': c0.get('threshold', c0.get('threshold_pp')),
+            }
+            fixed.pop('conditions', None)
+            fixed.pop('sort_by', None)
+        elif isinstance(fixed.get('conditions'), list) and fixed['conditions']:
+            if not fixed.get('sort_by') and isinstance(fixed['conditions'][0], dict):
+                fixed['sort_by'] = {'metric': fixed['conditions'][0]['metric'], 'order': 'desc'}
 
     return fixed, None
 
@@ -2631,6 +2680,120 @@ def _finalize_candidate_output(
             clarification = {'kind': 'clarify', 'question': raw_res.get('summary_zh') or '请进一步确认参数', 'options': []}
         if status == 'missing_data' and not isinstance(missing, dict):
             missing = {'reason': raw_res.get('summary_zh') or '数据覆盖不足'}
+        if status == 'missing_data' and isinstance(missing, dict):
+            missing = deepcopy(missing)
+            avail_f_set = {str(f) for f in (context.get('available_fields') or [])}
+            if isinstance(missing.get('missing_years'), list):
+                norm_yrs: list[int] = []
+                for yv in missing['missing_years']:
+                    try:
+                        yi = int(str(yv).strip())
+                        if yi not in norm_yrs:
+                            norm_yrs.append(yi)
+                    except (TypeError, ValueError):
+                        pass
+                missing['missing_years'] = sorted(norm_yrs)
+            if isinstance(missing.get('missing_fields'), list):
+                norm_flds: list[str] = []
+                for fv in missing['missing_fields']:
+                    fs = str(fv).strip()
+                    if fs in INDICATOR_DICTIONARY and INDICATOR_DICTIONARY[fs].get('kind') != 'raw':
+                        for dep in INDICATOR_DICTIONARY[fs].get('depends_on') or []:
+                            if dep not in avail_f_set and dep not in norm_flds:
+                                norm_flds.append(dep)
+                    elif fs and fs not in norm_flds:
+                        norm_flds.append(fs)
+                missing['missing_fields'] = norm_flds
+            if mode == 'model' and parent_copy is None:
+                orig_q = str(pending_clarification.get('original_question') or '').strip() if isinstance(pending_clarification, dict) else ''
+                comp_q = f'{orig_q} {question}'.strip() if orig_q else str(question or '')
+                norm_cq = _normalize_text(comp_q)
+                clar_hit = _detect_clarification(norm_cq, None)
+                if clar_hit is not None:
+                    return {
+                        **_clarify_result(clar_hit, parent_plan_id, mode),
+                        'requires_confirmation': False,
+                        'confirmed': False,
+                        'validation': {'ok': False, 'status': 'clarify'},
+                        'model_version': model_version,
+                        'prompt_version': prompt_version,
+                        'raw_response': raw_response,
+                    }
+                q_yrs = _extract_all_years(comp_q)
+                if len(q_yrs) >= 2 and any(k in norm_cq for k in ('排第几', '排名', '分位', '同业')):
+                    return {
+                        **_clarify_result(
+                            {
+                                'kind': 'multi_year_single_year_task',
+                                'question': '同业排名对比仅支持单年度查询，请指定一个具体年份。',
+                                'options': [f'仅查看 {y} 年同业排名' for y in q_yrs[:3]],
+                            },
+                            parent_plan_id,
+                            mode,
+                        ),
+                        'requires_confirmation': False,
+                        'confirmed': False,
+                        'validation': {'ok': False, 'status': 'clarify'},
+                        'model_version': model_version,
+                        'prompt_version': prompt_version,
+                        'raw_response': raw_response,
+                    }
+                comp_res_m = resolve_company_mentions(comp_q, context.get('companies'))
+                if comp_res_m['status'] == 'ambiguous':
+                    return {
+                        **_clarify_result(
+                            {
+                                'kind': 'ambiguous_company',
+                                'question': f"“{comp_res_m['matched_term']}”匹配到多家企业，请明确指定哪一家：",
+                                'options': [f"{c['name']}（{c['code']}）" for c in comp_res_m['candidates']],
+                            },
+                            parent_plan_id,
+                            mode,
+                        ),
+                        'requires_confirmation': False,
+                        'confirmed': False,
+                        'validation': {'ok': False, 'status': 'clarify'},
+                        'model_version': model_version,
+                        'prompt_version': prompt_version,
+                        'raw_response': raw_response,
+                    }
+                # Detect false missing_data when all mentioned metrics/years/company are actually available
+                mentioned_ms = extract_mentioned_metrics(norm_cq, include_raw=False)
+                ctx_yrs_set = {int(y) for y in (context.get('years') or [])}
+                check_yrs = [y for y in q_yrs if y in ctx_yrs_set] or ([max(ctx_yrs_set)] if ctx_yrs_set else [])
+                has_lookback_miss = any(k in norm_cq for k in ('连续三年', '连续3年')) and min(ctx_yrs_set, default=9999) > (min(check_yrs, default=0) - 3)
+                if (
+                    mentioned_ms
+                    and comp_res_m['status'] != 'not_in_snapshot'
+                    and not has_lookback_miss
+                    and not missing.get('missing_years')
+                    and all(
+                        check_metric_availability(mid, avail_f_set, ctx_yrs_set, cy)['ok']
+                        for mid in mentioned_ms
+                        for cy in check_yrs
+                    )
+                ):
+                    return {
+                        'status': 'missing_data',
+                        'mode': mode,
+                        'summary_zh': missing.get('reason') or '数据覆盖不足',
+                        'explanation': {},
+                        'plan': None,
+                        'parent_plan_id': parent_plan_id,
+                        'changes': None,
+                        'diff': [],
+                        'same_universe': None,
+                        'clarification': None,
+                        'missing': missing,
+                        'rejection': None,
+                        'requires_confirmation': False,
+                        'confirmed': False,
+                        'validation': {'ok': False, 'status': 'missing_data'},
+                        'false_missing_retry_hint': f'当前快照已包含指标 {mentioned_ms} 与年份 {check_yrs}，请直接输出可执行 plan JSON，不要误报 missing_data。',
+                        'model_version': model_version,
+                        'prompt_version': prompt_version,
+                        'raw_response': raw_response,
+                    }
         if status == 'rejected' and not isinstance(rejection, dict):
             rejection = {'code': 'rejected', 'reason': raw_res.get('summary_zh') or '请求被拒绝'}
         summary_zh = (
@@ -2677,6 +2840,7 @@ def _finalize_candidate_output(
             norm_comp_q,
             raw_res['plan'],
             pending_clarification,
+            context=context,
         )
         if clar_hit is not None:
             return {
@@ -2748,6 +2912,24 @@ def _finalize_candidate_output(
             changes = {}
             same_universe = True
         elif raw_changes is not None:
+            if (
+                mode == 'model'
+                and parent_copy.get('task') == 'compare'
+                and isinstance(raw_changes, dict)
+                and isinstance(raw_changes.get('group_by'), dict)
+                and 'metric' in raw_changes['group_by']
+                and 'outcome' not in raw_changes
+            ):
+                new_m = raw_changes['group_by']['metric']
+                norm_fq = _normalize_text(question)
+                if new_m in ('net_margin', 'roa', 'roe') and not any(
+                    k in norm_fq for k in ('分组', '应收', '营收', '增速', '门槛', '阈值')
+                ):
+                    raw_changes = deepcopy(raw_changes)
+                    raw_changes['group_by'].pop('metric', None)
+                    if not raw_changes['group_by']:
+                        raw_changes.pop('group_by', None)
+                    raw_changes.setdefault('outcome', {})['metric'] = new_m
             err = _validate_changes_schema(raw_changes, parent_plan=parent_copy)
             if err is not None:
                 return _invalid_candidate_response(
@@ -3019,9 +3201,13 @@ def interpret_question(
         pending_clarification=pending_clarification,
     )
 
-    # P1-1: Auto-retry once with validation feedback when ModelIntentBackend emits an invalid format
-    if result.get('status') == 'invalid_plan' and getattr(active_backend, 'supports_validation_retry', False):
-        feedback_msg = result.get('error') or result.get('summary_zh') or '输出格式或字段不符合要求'
+    # P1-1: Auto-retry once with validation feedback when ModelIntentBackend emits an invalid format or false missing_data
+    retry_feedback = (
+        (result.get('error') or result.get('summary_zh') or '输出格式或字段不符合要求')
+        if result.get('status') == 'invalid_plan'
+        else result.pop('false_missing_retry_hint', None)
+    )
+    if retry_feedback and getattr(active_backend, 'supports_validation_retry', False):
         try:
             retry_raw = _call_backend_parse(
                 active_backend,
@@ -3030,7 +3216,7 @@ def interpret_question(
                 parent_plan=deepcopy(parent_copy) if parent_copy is not None else None,
                 parent_plan_id=parent_plan_id,
                 pending_clarification=pending_clarification,
-                validation_feedback=feedback_msg,
+                validation_feedback=retry_feedback,
                 retry_no=1,
             )
             retried = _finalize_candidate_output(
@@ -3194,26 +3380,43 @@ def score_intent_diagnostics(case: dict, result: dict) -> dict[str, Any]:
     if isinstance(exp_plan, dict) and isinstance(act_plan, dict):
         if exp_plan.get('sample') != act_plan.get('sample') or exp_plan.get('industry') != act_plan.get('industry'):
             critical_violations.append('silent_sample_switch')
-        exp_gb = exp_plan.get('group_by') or {}
-        act_gb = act_plan.get('group_by') or {}
         exp_out = exp_plan.get('outcome') or {}
         act_out = act_plan.get('outcome') or {}
         exp_sort = exp_plan.get('sort_by') if isinstance(exp_plan.get('sort_by'), dict) else {}
         act_sort = act_plan.get('sort_by') if isinstance(act_plan.get('sort_by'), dict) else {}
 
-        def _cond_ops_by_metric(conds: Any) -> dict[str, Counter[str]]:
-            cmap: dict[str, Counter[str]] = {}
-            if isinstance(conds, list):
-                for item in conds:
+        def _unified_cond_sigs(plan_d: dict) -> dict[str, list[tuple[str, float]]]:
+            sigs: dict[str, list[tuple[str, float]]] = {}
+            if isinstance(plan_d.get('conditions'), list) and plan_d['conditions']:
+                for item in plan_d['conditions']:
                     if isinstance(item, dict) and item.get('metric'):
-                        cmap.setdefault(str(item['metric']), Counter())[str(item.get('op') or '')] += 1
-            return cmap
+                        th_v = item.get('threshold', item.get('threshold_pp', 0))
+                        sigs.setdefault(str(item['metric']), []).append((str(item.get('op') or ''), float(th_v)))
+            elif isinstance(plan_d.get('group_by'), dict) and plan_d['group_by'].get('metric'):
+                gb_d = plan_d['group_by']
+                th_v = gb_d.get('threshold_pp', gb_d.get('threshold', 0))
+                sigs.setdefault(str(gb_d['metric']), []).append((str(gb_d.get('op') or ''), float(th_v)))
+            for m_k in sigs:
+                sigs[m_k].sort()
+            return sigs
+
+        def _unified_ops_only(sigs: dict[str, list[tuple[str, float]]]) -> dict[str, list[str]]:
+            return {m_k: sorted(op for op, _ in items) for m_k, items in sigs.items()}
+
+        exp_sigs = _unified_cond_sigs(exp_plan)
+        act_sigs = _unified_cond_sigs(act_plan)
+        cond_dir_mismatch = (
+            _unified_ops_only(exp_sigs) != _unified_ops_only(act_sigs)
+            or any(
+                len(exp_sigs.get(m_k, [])) > 1 and exp_sigs.get(m_k) != act_sigs.get(m_k)
+                for m_k in set(exp_sigs) | set(act_sigs)
+            )
+        )
 
         if (
-            exp_gb.get('op') != act_gb.get('op')
-            or exp_out.get('event') != act_out.get('event')
+            exp_out.get('event') != act_out.get('event')
             or exp_plan.get('order') != act_plan.get('order')
-            or _cond_ops_by_metric(exp_plan.get('conditions')) != _cond_ops_by_metric(act_plan.get('conditions'))
+            or cond_dir_mismatch
             or (exp_sort and act_sort and exp_sort.get('order') != act_sort.get('order'))
         ):
             critical_violations.append('wrong_direction')

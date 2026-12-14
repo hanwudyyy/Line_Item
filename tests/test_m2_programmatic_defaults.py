@@ -462,3 +462,161 @@ def test_m2_round3_range_missing_condition_and_all_suite_direction_gate(tmp_path
         rep_inj = ev.run_evaluation(ev.RuleIntentBackend(), None, tmp_path / f'inj_{is_legacy}.json', model_name='offline', provider='local', suite='all')
         assert rep_inj['overall_passed'] is False
         assert rep_inj['critical_violations']['wrong_direction'] == 1
+
+
+def test_m2_round4_audit_offline_replays(tmp_path: Path) -> None:
+    ctx = _c15_ctx(tmp_path, 'm2_r4.duckdb')
+    ind = '酒、饮料和精制茶制造业'
+
+    # 1. Dynamic snapshot availability & default_years_by_task in ModelIntentBackend._build_payload
+    payload = ModelIntentBackend(_StubIntentLLM({}))._build_payload('test', ctx, None, None)
+    by_mid = {m['metric_id']: m for m in payload['dictionary_summary']}
+    for mid in ('roe', 'gross_margin_pct', 'debt_to_assets', 'ocf_to_profit'):
+        assert 'available_in_v1' not in by_mid[mid]
+        assert by_mid[mid]['available_in_snapshot'] is True
+        assert 2024 in by_mid[mid]['available_years']
+    assert payload['context_summary']['default_years_by_task']['peer_compare'] == 2024
+    assert payload['context_summary']['default_years_by_task']['compare'] == 2023
+
+    # 2. Single-condition legacy screen normalized from conditions -> group_by (S04/SC03/SC05/SC07)
+    sc05_cond = {
+        'task': 'screen',
+        'sample': 'c15',
+        'year': 2023,
+        'industry': ind,
+        'conditions': [{'metric': 'revenue_growth_pct', 'op': 'gt', 'threshold': 10}],
+        'sort_by': {'metric': 'revenue_growth_pct', 'order': 'desc'},
+    }
+    r_sc05 = interpret_question(
+        f'2023年{ind}中营业收入增速超过10%的公司有哪些？',
+        ctx,
+        backend=ModelIntentBackend(_StubIntentLLM({'status': 'executable', 'plan': sc05_cond, 'defaults_used': []})),
+    )
+    assert 'group_by' in r_sc05['plan'] and 'conditions' not in r_sc05['plan'] and 'sort_by' not in r_sc05['plan']
+
+    # 3. Multi-condition screen fills missing default sort_by (SC01/SC04/SC08)
+    sc01_nosort = {
+        'task': 'screen',
+        'sample': 'c15',
+        'year': 2024,
+        'industry': ind,
+        'conditions': [
+            {'metric': 'gross_margin_pct', 'op': 'gt', 'threshold': 60},
+            {'metric': 'debt_to_assets', 'op': 'lt', 'threshold': 30},
+        ],
+    }
+    r_sc01 = interpret_question(
+        f'筛选2024年{ind}中毛利率高于60%且资产负债率低于30%的公司',
+        ctx,
+        backend=ModelIntentBackend(_StubIntentLLM({'status': 'executable', 'plan': sc01_nosort, 'defaults_used': []})),
+    )
+    assert r_sc01['plan']['sort_by'] == {'metric': 'gross_margin_pct', 'order': 'desc'}
+
+    # 4. CL07 近三年, PC06 default year, CM08 programmatic n_permutations=2000
+    cl07_wrong = {
+        'task': 'company_lookup',
+        'sample': 'c15',
+        'year': 2023,
+        'years': [2021, 2022, 2023],
+        'industry': ind,
+        'company_code': '002304',
+        'metrics': ['revenue_growth_pct'],
+    }
+    r_cl07 = interpret_question(
+        '洋河股份近三年营业收入增速变化趋势',
+        ctx,
+        backend=ModelIntentBackend(_StubIntentLLM({'status': 'executable', 'plan': cl07_wrong, 'defaults_used': []})),
+    )
+    assert r_cl07['plan']['years'] == [2022, 2023, 2024] and r_cl07['plan']['year'] == 2024
+
+    pc06_wrong = {
+        'task': 'peer_compare',
+        'sample': 'c15',
+        'year': 2023,
+        'industry': ind,
+        'company_code': '002304',
+        'metric': 'gross_margin_pct',
+        'order': 'desc',
+    }
+    r_pc06 = interpret_question(
+        '洋河股份的毛利率在行业里排第几？',
+        ctx,
+        backend=ModelIntentBackend(_StubIntentLLM({'status': 'executable', 'plan': pc06_wrong, 'defaults_used': []})),
+    )
+    assert r_pc06['plan']['year'] == 2024
+
+    cm08_wrong = {
+        'task': 'compare',
+        'sample': 'c15',
+        'year': 2023,
+        'industry': ind,
+        'group_by': {'metric': 'ar_minus_revenue_growth_pp', 'op': 'gt', 'threshold_pp': 0},
+        'outcome': {'metric': 'roa', 'horizon': 1, 'event': 'change_magnitude'},
+        'summary': 'mean_diff',
+        'permutation_seed': 42,
+        'n_permutations': 1000,
+        'perm_algorithm': 'perm_mean_diff_v1',
+    }
+    r_cm08 = interpret_question(
+        '2023年应收增速减营收增速大于0个百分点，次年ROA变化幅度显著吗？',
+        ctx,
+        backend=ModelIntentBackend(_StubIntentLLM({'status': 'executable', 'plan': cm08_wrong, 'defaults_used': []})),
+    )
+    assert r_cm08['plan']['n_permutations'] == 2000
+
+    # 5. Q11 string years -> int, Q12 derived metric stripped from missing_fields, Q16 followup redirected to outcome.metric
+    r_q11 = interpret_question(
+        '2023年制造业里，连续三年增长的公司有哪些？',
+        ctx,
+        backend=ModelIntentBackend(_StubIntentLLM({'status': 'missing_data', 'missing': {'reason': '缺年', 'missing_years': ['2021', '2020'], 'missing_fields': []}})),
+    )
+    assert r_q11['missing']['missing_years'] == [2020, 2021]
+
+    r_q12 = interpret_question(
+        '2023年制造业里，按应收票据和应收账款合计增速对比经营现金流，更容易下降吗？',
+        ctx,
+        backend=ModelIntentBackend(_StubIntentLLM({'status': 'missing_data', 'missing': {'reason': '缺字段', 'missing_fields': ['ar_and_notes', 'notes_receivable'], 'missing_years': []}})),
+    )
+    assert 'ar_and_notes' not in r_q12['missing']['missing_fields']
+
+    p01 = {
+        'task': 'compare',
+        'sample': 'c15',
+        'year': 2023,
+        'industry': ind,
+        'group_by': {'metric': 'ar_minus_revenue_growth_pp', 'op': 'gt', 'threshold_pp': 0},
+        'outcome': {'metric': 'roa', 'horizon': 1, 'event': 'decrease'},
+        'summary': 'event_rate',
+    }
+    r_q16 = interpret_question(
+        '换成销售净利率再看一遍',
+        ctx,
+        parent_plan=p01,
+        parent_plan_id='P01',
+        backend=ModelIntentBackend(_StubIntentLLM({'status': 'executable', 'changes': {'group_by': {'metric': 'net_margin'}}})),
+    )
+    assert r_q16['changes'] == {'outcome': {'metric': 'net_margin'}}
+    assert r_q16['plan']['outcome']['metric'] == 'net_margin'
+
+    # 6. AO03 / AO06 clarify priority over false missing_data
+    r_ao03 = interpret_question(
+        '2022到2024年贵州茅台的毛利率在行业里排第几？',
+        ctx,
+        backend=ModelIntentBackend(_StubIntentLLM({'status': 'missing_data', 'missing': {'reason': '多年'}})),
+    )
+    assert r_ao03['status'] == 'clarify' and r_ao03['clarification']['kind'] == 'multi_year_single_year_task'
+
+    # 7. Unified condition direction diagnostics: equivalent single-condition group_by vs conditions is NOT wrong_direction
+    case_gb = {
+        'id': 'S04',
+        'expected_status': 'executable_with_defaults',
+        'expected_plan': {
+            'task': 'screen',
+            'sample': 'c15',
+            'year': 2023,
+            'industry': ind,
+            'group_by': {'metric': 'revenue_growth_pct', 'op': 'gt', 'threshold_pp': 10},
+        },
+    }
+    diag_equiv = score_intent_diagnostics(case_gb, {'status': 'executable_with_defaults', 'plan': sc05_cond})
+    assert 'wrong_direction' not in diag_equiv['critical_violations']
