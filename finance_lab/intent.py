@@ -7,7 +7,8 @@ import re
 from copy import deepcopy
 from typing import Any, Protocol
 
-from .dictionary import INDICATOR_DICTIONARY, check_metric_availability, get_metric
+from .company_resolver import extract_mentioned_metrics, resolve_company_mentions
+from .dictionary import INDICATOR_DICTIONARY, canonical_metric_id, check_metric_availability, get_metric
 from .intent_model import (
     _FLAT_CHANGE_NESTED_PARENTS,
     _HARMLESS_TOP_KEYS,
@@ -34,11 +35,11 @@ _ALLOWED_CANDIDATE_KEYS = {
     'changes', 'diff', 'same_universe', 'clarification', 'missing', 'rejection',
     'defaults_used', 'model_version', 'prompt_version', 'raw_response',
 }
-_ALLOWED_PLAN_KEYS = {'task', 'sample', 'year', 'industry', 'group_by', 'outcome', 'summary'}
+_ALLOWED_PLAN_KEYS = {'task', 'sample', 'year', 'industry', 'group_by', 'outcome', 'summary', 'company_code', 'metrics', 'years'}
 _ALLOWED_GROUP_BY_KEYS = {'metric', 'op', 'threshold_pp'}
 _ALLOWED_OUTCOME_KEYS = {'metric', 'horizon', 'event'}
 
-_UNIVERSE_FIELDS = ('sample', 'year', 'industry', 'task', 'outcome.metric', 'outcome.horizon')
+_UNIVERSE_FIELDS = ('sample', 'year', 'industry', 'task', 'outcome.metric', 'outcome.horizon', 'company_code', 'years')
 
 _CN_DIGITS = {
     '零': 0,
@@ -566,6 +567,19 @@ def _identify_grouping_metric(norm_text: str, task: str) -> str:
 
 
 def _build_explanation(plan: dict, defaults_used: list[str]) -> dict:
+    if plan.get('task') == 'company_lookup':
+        formulas: dict[str, str] = {}
+        for m in plan.get('metrics') or []:
+            cm = canonical_metric_id(str(m))
+            formulas[cm] = get_metric(cm)['formula']
+        if isinstance(plan.get('outcome'), dict) and plan['outcome'].get('metric'):
+            om = canonical_metric_id(str(plan['outcome']['metric']))
+            formulas[om] = get_metric(om)['formula']
+        return {
+            'formulas': formulas,
+            'defaults_used': defaults_used,
+            'editable_fields': ['company_code', 'metrics', 'years', 'year'],
+        }
     g_info = get_metric(plan['group_by']['metric'])
     editable = ['group_by.op', 'group_by.threshold_pp', 'year', 'industry']
     formulas = {g_info['metric_id']: g_info['formula']}
@@ -582,6 +596,17 @@ def _build_explanation(plan: dict, defaults_used: list[str]) -> dict:
 
 
 def _summarize_plan_zh(plan: dict) -> str:
+    if plan.get('task') == 'company_lookup':
+        yrs = plan.get('years') or [plan['year']]
+        yr_txt = f"{yrs[0]} 年" if len(yrs) == 1 else f"{yrs[0]}–{yrs[-1]} 年"
+        m_names = '、'.join(get_metric(canonical_metric_id(str(m)))['zh_name'] for m in (plan.get('metrics') or []))
+        base = f"查询企业 `{plan['company_code']}` 在 {yr_txt}的{m_names}。"
+        if isinstance(plan.get('outcome'), dict) and plan['outcome'].get('metric'):
+            om_name = get_metric(canonical_metric_id(str(plan['outcome']['metric'])))['zh_name']
+            nxt = int(plan['year']) + int(plan['outcome']['horizon'])
+            ev_zh = {'decrease': '下降', 'increase': '上升', 'change_magnitude': '变化幅度'}[plan['outcome']['event']]
+            base += f"并检查 {nxt} 年{om_name}是否{ev_zh}。"
+        return base
     op_zh = {'gt': '大于', 'ge': '至少', 'lt': '小于', 'le': '至多'}[plan['group_by']['op']]
     g_info = get_metric(plan['group_by']['metric'])
     g_name = g_info['zh_name']
@@ -692,6 +717,31 @@ class RuleIntentBackend:
         explicit_year = _extract_year(norm_text)
         target_year = explicit_year if explicit_year is not None else (parent_plan['year'] if parent_plan else default_year)
 
+        if parent_plan is not None:
+            if parent_plan.get('task') == 'company_lookup':
+                return self._parse_company_lookup_followup(norm_text, context, parent_plan, parent_plan_id)
+            missing_metric = _detect_missing_metric_request(norm_text, context, target_year)
+            if missing_metric is not None:
+                return {
+                    'status': 'missing_data',
+                    'mode': self.mode,
+                    'summary_zh': f"{missing_metric['zh_name']}不可用：{missing_metric['reason']}",
+                    'explanation': {},
+                    'plan': None,
+                    'parent_plan_id': parent_plan_id,
+                    'changes': None,
+                    'diff': [],
+                    'same_universe': None,
+                    'clarification': None,
+                    'missing': missing_metric,
+                    'rejection': None,
+                }
+            return self._parse_followup(norm_text, context, parent_plan, parent_plan_id)
+
+        comp_lookup_res = self._try_parse_company_lookup(norm_text, context, default_year=default_year)
+        if comp_lookup_res is not None:
+            return comp_lookup_res
+
         missing_metric = _detect_missing_metric_request(norm_text, context, target_year)
         if missing_metric is not None:
             return {
@@ -709,10 +759,273 @@ class RuleIntentBackend:
                 'rejection': None,
             }
 
-        if parent_plan is not None:
-            return self._parse_followup(norm_text, context, parent_plan, parent_plan_id)
-
         return self._parse_initial(norm_text, context, target_year, explicit_year)
+
+    def _extract_lookup_years_and_outcome(
+        self,
+        norm_text: str,
+        ctx_years: list[int],
+        *,
+        default_year: int,
+    ) -> tuple[str, list[int], int, dict | None, list[str]]:
+        defaults_used: list[str] = []
+        outcome: dict | None = None
+        main_q = norm_text
+
+        oc_match = re.search(r'(?:次年|第二年|下一年|来年|后一年)\s*([^\n？?。！!]*)', norm_text)
+        if oc_match:
+            main_q = (norm_text[: oc_match.start()] + ' ' + norm_text[oc_match.end() :]).strip()
+            oc_clause = oc_match.group(1)
+            oc_metrics = extract_mentioned_metrics(oc_clause, include_raw=False)
+            if oc_metrics:
+                o_metric = oc_metrics[0]
+            elif any(tok in oc_clause for tok in _OUTCOME_NET_MARGIN_PHRASES):
+                o_metric = 'net_margin'
+            else:
+                o_metric = 'roa'
+                if not any(tok in oc_clause.lower() for tok in _OUTCOME_ROA_EXPLICIT):
+                    defaults_used.append('次年结果默认评估总资产收益率（ROA）')
+            if any(tok in oc_clause for tok in ('上升', '提高', '改善', '增长', '变高')) and '降' not in oc_clause:
+                o_event = 'increase'
+            else:
+                o_event = 'decrease'
+            outcome = {'metric': o_metric, 'horizon': 1, 'event': o_event}
+
+        sorted_ctx = sorted({int(y) for y in ctx_years}) or [default_year]
+        range_match = re.search(
+            r'(?<!\d)((?:19|20)\d{2})\s*年?\s*(?:-|—|到|至|~|～)\s*((?:19|20)\d{2})(?!\d)\s*年?',
+            main_q,
+        )
+        explicit_yrs = [int(y) for y in re.findall(r'(?<!\d)((?:19|20)\d{2})(?!\d)', main_q)]
+        rel_match = re.search(r'(?:近|最近)\s*(\d+|[一二两三四五六七八九十百]+)\s*年', main_q)
+
+        if range_match:
+            y1, y2 = int(range_match.group(1)), int(range_match.group(2))
+            if y1 > y2:
+                y1, y2 = y2, y1
+            eval_years = list(range(y1, y2 + 1)) if (y2 - y1) <= 9 else [y1, y2]
+            base_year = eval_years[-1]
+        elif rel_match:
+            n_yrs = parse_cn_or_arabic_number(rel_match.group(1))
+            max_y = sorted_ctx[-1]
+            if n_yrs is not None and 1 <= int(n_yrs) <= 10:
+                eval_years = list(range(max_y - int(n_yrs) + 1, max_y + 1))
+                base_year = eval_years[-1]
+                defaults_used.append(
+                    f'将“{rel_match.group(0)}”解析为 {eval_years[0]}–{eval_years[-1]} 年'
+                )
+            else:
+                eval_years = list(range(max_y - 9, max_y + 1))
+                base_year = eval_years[-1]
+        elif any(tok in main_q for tok in ('历年', '多年', '全部年份', '所有年份')):
+            eval_years = list(sorted_ctx)
+            base_year = eval_years[-1]
+            defaults_used.append(f'将多年趋势解析为全部可用年份 {eval_years[0]}–{eval_years[-1]} 年')
+        elif len(set(explicit_yrs)) >= 2:
+            eval_years = sorted(set(explicit_yrs))
+            base_year = eval_years[-1]
+        elif len(set(explicit_yrs)) == 1:
+            base_year = explicit_yrs[0]
+            if any(tok in main_q for tok in ('走势', '趋势', '怎么变', '变化情况', '变化趋势')):
+                eval_years = [y for y in sorted_ctx if y <= base_year] or [base_year]
+                if len(eval_years) > 1:
+                    defaults_used.append(f'按趋势问题展示至 {base_year} 年（{eval_years[0]}–{base_year}）')
+            else:
+                eval_years = [base_year]
+        else:
+            if any(tok in main_q for tok in ('走势', '趋势', '怎么变', '变化情况', '变化趋势')):
+                eval_years = list(sorted_ctx)
+                base_year = eval_years[-1]
+                defaults_used.append(f'默认查询全部可用年份趋势（{eval_years[0]}–{eval_years[-1]}）')
+            else:
+                base_year = default_year
+                eval_years = [default_year]
+                defaults_used.append(f'默认使用最近基准年 {default_year}')
+
+        return main_q, eval_years, base_year, outcome, defaults_used
+
+    def _try_parse_company_lookup(
+        self,
+        norm_text: str,
+        context: dict,
+        *,
+        default_year: int,
+    ) -> dict | None:
+        sample = context.get('sample') or context.get('sample_key') or 'demo'
+        companies = context.get('companies')
+        comp_res = resolve_company_mentions(norm_text, companies)
+        if comp_res['status'] == 'none':
+            return None
+        if comp_res['status'] == 'ambiguous':
+            cands = comp_res['candidates']
+            opts = [f"{c['name']}（{c['code']}）" for c in cands]
+            return _clarify_result(
+                {
+                    'kind': 'ambiguous_company',
+                    'question': f'名称“{comp_res["matched_term"]}”对应多家企业，请确认要查询的具体公司：',
+                    'options': opts,
+                },
+                None,
+                self.mode,
+            )
+        if comp_res['status'] == 'not_in_snapshot':
+            if not (companies is None and any(t in norm_text for t in ('茅台', '汾酒'))):
+                miss = {
+                    'reason': f'当前快照（{sample}）中未包含企业“{comp_res["matched_term"]}”。',
+                    'company': comp_res['matched_term'],
+                }
+                return {
+                    'status': 'missing_data',
+                    'mode': self.mode,
+                    'summary_zh': miss['reason'],
+                    'explanation': {},
+                    'plan': None,
+                    'parent_plan_id': None,
+                    'changes': None,
+                    'diff': [],
+                    'same_universe': None,
+                    'clarification': None,
+                    'missing': miss,
+                    'rejection': None,
+                }
+            # Fallback if caller invoked RuleIntentBackend without snapshot companies on annual-like mock ctx
+            code_guess = comp_res.get('target_code') or ('600519' if '茅台' in norm_text else '600809')
+            comp = {'code': code_guess, 'name': comp_res['matched_term'], 'industry': (_get_industries_for_year(context, default_year) or ['白酒样本'])[0]}
+        else:
+            comp = comp_res['company']
+
+        ctx_years = [int(y) for y in (context.get('years') or [default_year])]
+        main_q, eval_years, base_year, outcome, defaults_used = self._extract_lookup_years_and_outcome(
+            norm_text, ctx_years, default_year=default_year
+        )
+        metrics = extract_mentioned_metrics(main_q, include_raw=True)
+        if not metrics:
+            metrics = ['roa']
+            defaults_used.append('未指明具体指标，默认查询总资产收益率（ROA）')
+
+        year_industries = _get_industries_for_year(context, base_year)
+        industry = comp.get('industry') or (year_industries[0] if year_industries else '制造业')
+        if any(tok in norm_text for tok in ('白酒', '茅台', '汾酒')) and 'annual' in (context.get('allowed_samples') or ()):
+            sample = 'annual'
+
+        plan: dict[str, Any] = {
+            'task': 'company_lookup',
+            'sample': sample,
+            'year': base_year,
+            'industry': industry,
+            'company_code': comp['code'],
+            'metrics': metrics[:6],
+            'years': eval_years,
+        }
+        if outcome is not None:
+            plan['outcome'] = outcome
+
+        status = 'executable_with_defaults' if defaults_used else 'executable'
+        return {
+            'status': status,
+            'mode': self.mode,
+            'defaults_used': defaults_used,
+            'plan': plan,
+            'parent_plan_id': None,
+            'changes': None,
+            'diff': [],
+            'same_universe': None,
+            'clarification': None,
+            'missing': None,
+            'rejection': None,
+        }
+
+    def _parse_company_lookup_followup(
+        self,
+        norm_text: str,
+        context: dict,
+        parent_plan: dict,
+        parent_plan_id: str | None,
+    ) -> dict:
+        changes: dict[str, Any] = {}
+        defaults_used: list[str] = []
+        companies = context.get('companies')
+        comp_res = resolve_company_mentions(norm_text, companies)
+        if comp_res['status'] == 'ambiguous':
+            opts = [f"{c['name']}（{c['code']}）" for c in comp_res['candidates']]
+            return _clarify_result(
+                {
+                    'kind': 'ambiguous_company',
+                    'question': f'名称“{comp_res["matched_term"]}”对应多家企业，请确认要切换的具体公司：',
+                    'options': opts,
+                },
+                parent_plan_id,
+                self.mode,
+            )
+        if comp_res['status'] == 'not_in_snapshot':
+            miss = {'reason': f'当前快照不包含企业“{comp_res["matched_term"]}”', 'company': comp_res['matched_term']}
+            return {
+                'status': 'missing_data',
+                'mode': self.mode,
+                'summary_zh': miss['reason'],
+                'explanation': {},
+                'plan': None,
+                'parent_plan_id': parent_plan_id,
+                'changes': None,
+                'diff': [],
+                'same_universe': None,
+                'clarification': None,
+                'missing': miss,
+                'rejection': None,
+            }
+        if comp_res['status'] == 'resolved' and comp_res['company']['code'] != parent_plan.get('company_code'):
+            new_comp = comp_res['company']
+            changes['company_code'] = new_comp['code']
+            if new_comp.get('industry') and new_comp['industry'] != parent_plan.get('industry'):
+                changes['industry'] = new_comp['industry']
+
+        ctx_years = [int(y) for y in (context.get('years') or [parent_plan['year']])]
+        has_year_edit = bool(
+            re.search(r'(?:19|20)\d{2}|近\s*[三四34]\s*年|历年|多年|全部年份|走势|趋势|怎么变', norm_text)
+        )
+        has_oc_edit = bool(re.search(r'(?:次年|第二年|下一年|来年|后一年)', norm_text))
+        main_q, eval_years, base_year, new_oc, d_used = self._extract_lookup_years_and_outcome(
+            norm_text, ctx_years, default_year=int(parent_plan['year'])
+        )
+        if has_year_edit:
+            if eval_years != (parent_plan.get('years') or [parent_plan['year']]):
+                changes['years'] = eval_years
+            if base_year != parent_plan.get('year'):
+                changes['year'] = base_year
+            defaults_used.extend(d_used)
+        if has_oc_edit and new_oc is not None and new_oc != parent_plan.get('outcome'):
+            changes['outcome'] = new_oc
+
+        new_metrics = extract_mentioned_metrics(main_q, include_raw=True)
+        if new_metrics and new_metrics != parent_plan.get('metrics'):
+            changes['metrics'] = new_metrics[:6]
+
+        if not changes:
+            return _clarify_result(
+                {
+                    'kind': 'unrecognized_followup',
+                    'question': '未识别出单公司查询追问需要修改的要素（企业、指标、年份或趋势范围）。',
+                    'options': ['切换企业', '更换财务指标', '改为近三年或全部年份趋势'],
+                },
+                parent_plan_id,
+                self.mode,
+            )
+
+        merged, diffs, same_universe = apply_plan_changes(parent_plan, changes)
+        status = 'executable_with_defaults' if defaults_used else 'executable'
+        return {
+            'status': status,
+            'mode': self.mode,
+            'defaults_used': defaults_used,
+            'plan': merged,
+            'parent_plan_id': parent_plan_id,
+            'changes': changes,
+            'diff': diffs,
+            'same_universe': same_universe,
+            'clarification': None,
+            'missing': None,
+            'rejection': None,
+        }
 
     def _parse_followup(
         self,

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from .base import TaskPlugin
+from .company_lookup import CompanyLookupTask
 from .compare import CompareTask
 from .screen import ScreenTask
 
@@ -104,3 +105,4 @@ def get_task_tool_names() -> tuple[str, ...]:
 # Register built-in tasks (new tasks add one line here)
 register_task(CompareTask())
 register_task(ScreenTask())
+register_task(CompanyLookupTask())

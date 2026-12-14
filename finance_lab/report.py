@@ -33,8 +33,15 @@ from .tools import build_chart_table_and_svg, classify_comparison_evidence, comp
 BUNDLE_VERSION = '0.2'
 REPORT_FORMAT_VERSION = 'r1-v1'
 
-_PUBLIC_LICENSE_SCOPES = frozenset({'public', 'shareable'})
+_PUBLIC_LICENSE_SCOPES = frozenset({'public', 'shareable', 'public_research'})
 _RESTRICTED_LICENSE_SCOPES = frozenset({'local', 'restricted', 'private'})
+
+_VERIFY_STATUS_ZH = {
+    'verified': '已核对原文',
+    'auto_verified': '自动校验通过',
+    'mismatch': '有冲突',
+    'declared': '自报未核验',
+}
 
 _METRIC_LABELS_ZH = {
     'ar_minus_revenue_growth_pp': '应收减营收增速差',
@@ -1307,8 +1314,13 @@ def _render_report_markdown(
     p_recomp = primary_exec['recomp']
     p_plan = p_recomp['canon_plan']
     lines.append('## 2. 主分析实测结果（程序回填）')
+    p_task = p_plan.get('task') or 'compare'
+    p_tver = p_recomp.get('task_version')
     lines.append(f"- **主方案编号**：`{primary_exec['plan_id']}` · **主结果编号**：`{primary_exec['result_id']}`")
-    lines.append(f"- **筛选条件**：基准年 `{p_plan.get('year')}` · 行业 `{p_plan.get('industry')}` · 分组指标 `{(p_plan.get('group_by') or {}).get('metric')}` `{((p_plan.get('group_by') or {}).get('op'))}` `{((p_plan.get('group_by') or {}).get('threshold_pp'))}`")
+    if p_plan.get('group_by'):
+        lines.append(f"- **筛选条件**：基准年 `{p_plan.get('year')}` · 行业 `{p_plan.get('industry')}` · 分组指标 `{(p_plan.get('group_by') or {}).get('metric')}` `{((p_plan.get('group_by') or {}).get('op'))}` `{((p_plan.get('group_by') or {}).get('threshold_pp'))}`")
+    else:
+        lines.append(f"- **查询范围**：基准年 `{p_plan.get('year')}` · 行业 `{p_plan.get('industry')}` · {_format_plan_condition_zh(p_plan, primary_exec.get('exclude_codes'), task_version=p_tver)}")
     recs = p_sum.get('records') or []
     excluded = p_sum.get('excluded') or {}
     lines.append(f'- **样本资格**：合格 `{len(recs)}` 家，排除 `{len(excluded)}` 家。')
@@ -1316,8 +1328,6 @@ def _render_report_markdown(
         ex_str = '；'.join(f'`{code}`（{reason}）' for code, reason in sorted(excluded.items()))
         lines.append(f'- **排除明细**：{ex_str}')
 
-    p_task = p_plan.get('task') or 'compare'
-    p_tver = p_recomp.get('task_version')
     p_plugin = get_task(p_task, version=p_tver) if has_task(p_task, version=p_tver) else get_task('compare')
     lines.extend(p_plugin.render_primary_lines(primary_exec, p_sum, p_recomp))
     lines.append('')
@@ -1448,8 +1458,9 @@ def _render_report_markdown(
                     basis = fpr['verification_basis'] or '-'
                     pages = fpr['pages'] or '-'
                     loc = fpr['location'] or '-'
+                    zh_status = fpr.get('verify_status_zh') or _VERIFY_STATUS_ZH.get(fpr['verify_status'], fpr['verify_status'])
                     lines.append(
-                        f"| {fpr['year']} | `{fpr['field']}` | {pages} | `{fpr['verify_status']}` | `{vids}` ({basis}) | {loc} |"
+                        f"| {fpr['year']} | `{fpr['field']}` | {pages} | `{fpr['verify_status']}`（{zh_status}） | `{vids}` ({basis}) | {loc} |"
                     )
         gaps = cdata['missing_verification_gaps']
         if gaps:

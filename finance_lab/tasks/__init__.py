@@ -11,6 +11,7 @@ from .base import (
     metric_window_years,
     validate_group_by_clause,
 )
+from .company_lookup import CompanyLookupTask
 from .compare import CompareTask
 from .registry import (
     LEGACY_DEFAULT_TASK_VERSIONS,
@@ -33,6 +34,7 @@ __all__ = [
     'LEGACY_DEFAULT_TASK_VERSIONS',
     'OPS_MAP',
     'TaskPlugin',
+    'CompanyLookupTask',
     'CompareTask',
     'ScreenTask',
     'fraction_str',

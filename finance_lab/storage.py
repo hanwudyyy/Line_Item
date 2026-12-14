@@ -60,10 +60,15 @@ DEFAULT_DB = ROOT / 'data' / 'processed' / 'finance_lab.duckdb'
 RULE_VERSION = '0.1'
 
 _CROSSCHECK_FIELD_MAP = {
-    'ACCOUNTS_RECE': 'ar',
-    'TOTAL_ASSETS': 'assets',
-    'OPERATE_INCOME': 'revenue',
-    'NETPROFIT': 'profit',
+    **{spec['api_col']: fid for fid, spec in FIELD_REGISTRY.items()},
+    **{fid: fid for fid in FIELD_REGISTRY},
+}
+
+VERIFY_STATUS_LABELS_ZH = {
+    'verified': '已核对原文',
+    'auto_verified': '自动校验通过',
+    'mismatch': '有冲突',
+    'declared': '自报未核验',
 }
 
 _FINANCIAL_PERIODS_DDL = """
@@ -1121,7 +1126,66 @@ def import_snapshot(
             'stats': stats,
         }
 
-    return _run_write_with_lock(db_path, _do_import)
+    res = _run_write_with_lock(db_path, _do_import)
+    _apply_bound_official_ledgers(
+        db_path,
+        res['snapshot_id'],
+        sample_key=sample_key,
+        dataset_sha256=res['dataset_sha256'],
+        owner_session=owner_session,
+    )
+    return res
+
+
+def _apply_bound_official_ledgers(
+    db_path: Path | str,
+    snapshot_id: str,
+    *,
+    sample_key: str | None,
+    dataset_sha256: str,
+    owner_session: str | None,
+) -> None:
+    """Automatically apply hash-bound verification ledgers only for trusted official c15 imports."""
+    if sample_key != 'c15':
+        return
+    official_dir = ROOT / 'samples' / 'c15_2021_2024'
+    official_csv = official_dir / 'panel.csv'
+    official_meta_path = official_dir / 'panel.json'
+    if not official_csv.exists() or not official_meta_path.exists():
+        return
+    if hashlib.sha256(official_csv.read_bytes()).hexdigest() != dataset_sha256:
+        return
+
+    official_meta = json.loads(official_meta_path.read_text(encoding='utf-8'))
+    if official_meta.get('dataset_sha256') and official_meta['dataset_sha256'] != dataset_sha256:
+        return
+
+    docs_root = (ROOT / 'docs').resolve()
+    for entry in official_meta.get('verification_ledgers') or []:
+        rel_path = str(entry.get('path') or '').strip()
+        basis = str(entry.get('basis') or rel_path).strip()
+        if not rel_path or not basis:
+            continue
+        ledger_path = (ROOT / rel_path).resolve()
+        if not ledger_path.is_relative_to(docs_root) or not ledger_path.exists():
+            continue
+        payload = json.loads(ledger_path.read_text(encoding='utf-8'))
+        if payload.get('dataset_sha256') != dataset_sha256:
+            continue
+        with _connect(db_path, read_only=True) as con:
+            already = con.execute(
+                'SELECT 1 FROM field_verifications WHERE snapshot_id = ? AND basis = ? LIMIT 1',
+                [snapshot_id, basis],
+            ).fetchone()
+        if already is not None:
+            continue
+        apply_crosscheck_verification(
+            db_path,
+            snapshot_id,
+            payload,
+            basis=basis,
+            session_id=owner_session,
+        )
 
 
 def _aggregate_field_verifications(
@@ -1133,17 +1197,24 @@ def _aggregate_field_verifications(
     raw_unit: str,
 ) -> dict:
     """Order-independent verification aggregation: any unresolved conflict yields mismatch."""
-    matched_ids: list[str] = []
-    matched_bases: list[str] = []
+    manual_ids: list[str] = []
+    manual_bases: list[str] = []
+    auto_ids: list[str] = []
+    auto_bases: list[str] = []
     mismatched_ids: list[str] = []
     mismatched_bases: list[str] = []
 
+    expected_raw = raw_value if raw_value is not None else '__MISSING__'
     for fv_id, fv_rep_date, fv_matched, fv_sha, fv_raw_val, fv_unit, fv_basis in fv_rows:
         if fv_sha != dataset_sha256 or fv_rep_date != report_date:
             continue
-        if fv_matched is True and fv_raw_val == raw_value and fv_unit == raw_unit:
-            matched_ids.append(fv_id)
-            matched_bases.append(fv_basis)
+        if fv_matched is True and fv_raw_val == expected_raw and fv_unit == raw_unit:
+            if str(fv_basis).startswith('auto_check:'):
+                auto_ids.append(fv_id)
+                auto_bases.append(fv_basis)
+            else:
+                manual_ids.append(fv_id)
+                manual_bases.append(fv_basis)
         elif fv_matched is False:
             mismatched_ids.append(fv_id)
             mismatched_bases.append(fv_basis)
@@ -1151,17 +1222,24 @@ def _aggregate_field_verifications(
     has_conflict = bool(mismatched_ids)
     if has_conflict:
         verify_status = 'mismatch'
-    elif matched_ids:
+    elif manual_ids:
         verify_status = 'verified'
+    elif auto_ids:
+        verify_status = 'auto_verified'
     else:
         verify_status = 'declared'
 
+    matched_ids = manual_ids + auto_ids
+    matched_bases = manual_bases + auto_bases
     return {
         'verify_status': verify_status,
+        'verify_status_zh': VERIFY_STATUS_LABELS_ZH[verify_status],
         'has_conflict': has_conflict,
         'all_ids': matched_ids + mismatched_ids,
         'matched_ids': matched_ids,
         'matched_bases': matched_bases,
+        'manual_ids': manual_ids,
+        'auto_ids': auto_ids,
         'mismatched_ids': mismatched_ids,
         'mismatched_bases': mismatched_bases,
     }
@@ -1213,49 +1291,72 @@ def apply_crosscheck_verification(
 
                     code = str(item.get('code', '')).strip()
                     row = con.execute(
-                        f'''SELECT fs.company_id, fs.year, f.report_date, fs.raw_value, fs.raw_unit, f.{std_field}
-                            FROM field_sources fs
-                            JOIN companies c ON c.company_id = fs.company_id
-                            JOIN financials f
-                              ON f.snapshot_id = fs.snapshot_id
-                             AND f.company_id = fs.company_id
-                             AND f.year = fs.year
-                            WHERE fs.snapshot_id = ?
-                              AND c.code = ?
-                              AND f.report_date = ?
-                              AND fs.field = ?''',
+                        '''SELECT fs.company_id, fs.year, fp.report_date, fs.raw_value, fs.raw_unit,
+                                  CAST(fv.amount AS VARCHAR), fv.value_state
+                           FROM field_sources fs
+                           JOIN companies c ON c.company_id = fs.company_id
+                           JOIN financial_periods fp
+                             ON fp.snapshot_id = fs.snapshot_id
+                            AND fp.company_id = fs.company_id
+                            AND fp.year = fs.year
+                           JOIN financial_values fv
+                             ON fv.snapshot_id = fs.snapshot_id
+                            AND fv.company_id = fs.company_id
+                            AND fv.year = fs.year
+                            AND fv.field = fs.field
+                           WHERE fs.snapshot_id = ?
+                             AND c.code = ?
+                             AND fp.report_date = ?
+                             AND fs.field = ?''',
                         [snapshot_id, code, parsed_date, std_field],
                     ).fetchone()
                     if row is None:
                         # Period mismatch (e.g., 2022-06-30 vs 2022-12-31) must never verify or pollute existing rows.
                         same_year = con.execute(
-                            '''SELECT 1 FROM financials f
-                               JOIN companies c ON c.company_id = f.company_id
-                               WHERE f.snapshot_id = ? AND c.code = ? AND f.year = ?''',
+                            '''SELECT 1 FROM financial_periods fp
+                               JOIN companies c ON c.company_id = fp.company_id
+                               WHERE fp.snapshot_id = ? AND c.code = ? AND fp.year = ?''',
                             [snapshot_id, code, parsed_date.year],
                         ).fetchone()
                         if same_year is not None:
                             period_mismatched += 1
                         continue
 
-                    company_id, year, f_report_date, raw_value, raw_unit, amount_val = row
+                    company_id, year, f_report_date, raw_value, raw_unit, amount_val, val_state = row
                     if raw_value is None or amount_val is None:
-                        continue
-
-                    checked += 1
-                    try:
-                        raw_dec = Decimal(str(raw_value))
-                        rep_dec = Decimal(str(item.get('report_value')))
-                        api_dec = Decimal(str(item.get('api_value')))
-                        values_match = (rep_dec == raw_dec) and (api_dec == raw_dec)
-                    except (InvalidOperation, TypeError):
-                        values_match = False
-
-                    matched = bool(item.get('match')) and (unit == raw_unit) and values_match
-                    if matched:
-                        matched_count += 1
+                        if (
+                            item.get('value_state') in ('not_separately_reported', 'not_disclosed', 'api_missing')
+                            and item.get('report_value') is None
+                            and item.get('api_value') is None
+                            and 'match' in item
+                        ):
+                            checked += 1
+                            matched = bool(item.get('match')) and (unit == raw_unit)
+                            if matched:
+                                matched_count += 1
+                            else:
+                                mismatch_count += 1
+                            verified_raw_str = '__MISSING__'
+                            verified_amt_str = '0.00'
+                        else:
+                            continue
                     else:
-                        mismatch_count += 1
+                        checked += 1
+                        try:
+                            raw_dec = Decimal(str(raw_value))
+                            rep_dec = Decimal(str(item.get('report_value')))
+                            api_dec = Decimal(str(item.get('api_value')))
+                            values_match = (rep_dec == raw_dec) and (api_dec == raw_dec)
+                        except (InvalidOperation, TypeError):
+                            values_match = False
+
+                        matched = bool(item.get('match')) and (unit == raw_unit) and values_match
+                        if matched:
+                            matched_count += 1
+                        else:
+                            mismatch_count += 1
+                        verified_raw_str = str(raw_value)
+                        verified_amt_str = str(amount_val)
 
                     verification_id = _short_hash(f'{snapshot_id}|{company_id}|{year}|{std_field}|{basis}')
                     con.execute(
@@ -1276,8 +1377,8 @@ def apply_crosscheck_verification(
                             year,
                             parsed_date,
                             std_field,
-                            str(raw_value),
-                            str(amount_val),
+                            verified_raw_str,
+                            verified_amt_str,
                             raw_unit,
                             str(item.get('notice_date') or ''),
                             basis,
@@ -1377,6 +1478,33 @@ def get_snapshot_coverage(
             [snapshot_id],
         ).fetchone()[0]
 
+        comp_period_rows = con.execute(
+            '''SELECT c.code, fp.year, fp.display_name, fp.industry_name, fp.sub_industry
+               FROM financial_periods fp
+               JOIN companies c ON c.company_id = fp.company_id
+               WHERE fp.snapshot_id = ?
+               ORDER BY c.code, fp.year''',
+            [snapshot_id],
+        ).fetchall()
+        comp_map: dict[str, dict] = {}
+        for r_code, r_yr, r_name, r_ind, r_sub in comp_period_rows:
+            entry = comp_map.setdefault(
+                str(r_code),
+                {
+                    'code': str(r_code),
+                    'name': r_name,
+                    'industry': r_ind,
+                    'sub_industry': r_sub,
+                    'years': [],
+                },
+            )
+            entry['name'] = r_name
+            entry['industry'] = r_ind
+            if r_sub is not None:
+                entry['sub_industry'] = r_sub
+            entry['years'].append(int(r_yr))
+        companies_list = sorted(comp_map.values(), key=lambda c: c['code'])
+
     return {
         'snapshot_id': info['snapshot_id'],
         'sample': info['sample_key'] or info['snapshot_id'],
@@ -1387,6 +1515,7 @@ def get_snapshot_coverage(
         'sub_industries_by_year': sub_industries_by_year,
         'available_fields': available_fields,
         'company_count': int(company_count),
+        'companies': companies_list,
         'unit': info['unit'],
         'scope': info['scope'],
         'industry_standard': info['industry_standard'],
@@ -1576,6 +1705,7 @@ def get_field_provenance(
                 'comparative_col': comp_col,
                 'version_basis': ver_basis,
                 'verify_status': agg['verify_status'],
+                'verify_status_zh': agg['verify_status_zh'],
                 'has_conflict': agg['has_conflict'],
                 'verification_ids': agg['all_ids'],
                 'matched_verification_ids': agg['matched_ids'],
