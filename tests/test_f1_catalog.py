@@ -272,6 +272,16 @@ def test_p1a_compound_screen_followups_preserve_all_constraints(tmp_path: Path) 
         {'metric': 'debt_to_assets', 'op': 'lt', 'threshold': 30},
     ]
 
+    # Round 2 P1-A: year + threshold + top_n + OR screening clarification
+    p6 = client.post('/api/v1/parse', json={'sample': 'c15', 'question': '换成2023年，毛利率低于50%，只看前3名', 'mode': 'rule', 'study_id': sid}).json()['candidate']
+    assert p6['status'].startswith('executable')
+    assert p6['plan']['year'] == 2023 and p6['plan']['top_n'] == 3
+    assert p6['plan']['conditions'] == [{'metric': 'gross_margin_pct', 'op': 'lt', 'threshold': 50}]
+
+    for or_q in ('毛利率高于70%或资产负债率低于30%', '再加上资产负债率低于30%或净利率高于10%'):
+        p_or = client.post('/api/v1/parse', json={'sample': 'c15', 'question': or_q, 'mode': 'rule', 'study_id': sid}).json()['candidate']
+        assert p_or['status'] == 'clarify' and not p_or.get('plan'), or_q
+
 
 def test_p1b_replay_detects_step_comparison_tampering_even_with_rehashed_manifest(tmp_path: Path) -> None:
     import hashlib
@@ -318,6 +328,23 @@ def test_p1b_replay_detects_step_comparison_tampering_even_with_rehashed_manifes
         z = _tamper(tag, fn)
         res = verify_bundle(z)
         assert res['ok'] is False, (tag, res)
+
+    # Round 2 P1-B: deleting both evidence.step_comparisons AND manifest.step_comparisons_version while keeping report.md must fail
+    out_zip = tmp_path / 'tamper_both_removed.zip'
+    with zipfile.ZipFile(orig_zip, 'r') as zin:
+        files = {name: zin.read(name) for name in zin.namelist()}
+    ev = json.loads(files['evidence.json'].decode('utf-8'))
+    ev.pop('step_comparisons', None)
+    ev_bytes = json.dumps(ev, ensure_ascii=False, sort_keys=True, indent=2).encode('utf-8')
+    files['evidence.json'] = ev_bytes
+    man = json.loads(files['manifest.json'].decode('utf-8'))
+    man.pop('step_comparisons_version', None)
+    man['files_sha256']['evidence.json'] = hashlib.sha256(ev_bytes).hexdigest()
+    files['manifest.json'] = json.dumps(man, ensure_ascii=False, sort_keys=True, indent=2).encode('utf-8')
+    with zipfile.ZipFile(out_zip, 'w', compression=zipfile.ZIP_DEFLATED) as zout:
+        for name, blob in files.items():
+            zout.writestr(name, blob)
+    assert verify_bundle(out_zip)['ok'] is False
 
 
 def test_p1c_summary_mode_switch_does_not_claim_reversal_and_replays(tmp_path: Path) -> None:

@@ -12,6 +12,7 @@ interface Props {
   onModeChange: (m: 'rule' | 'model') => void;
   modelConfigured: boolean;
   modelName?: string | null;
+  onOpenModelSettings?: () => void;
   parsing: boolean;
   parent: Execution | null;
   parentStep: number;
@@ -21,7 +22,7 @@ interface Props {
 }
 
 export const Composer = forwardRef<HTMLTextAreaElement, Props>(function Composer(
-  { value, onChange, onSubmit, mode, onModeChange, modelConfigured, modelName, parsing, parent, parentStep, intent, onIntentChange, docked },
+  { value, onChange, onSubmit, mode, onModeChange, modelConfigured, modelName, onOpenModelSettings, parsing, parent, parentStep, intent, onIntentChange, docked },
   ref,
 ) {
   const readable = useReadableSummary();
@@ -105,9 +106,14 @@ export const Composer = forwardRef<HTMLTextAreaElement, Props>(function Composer
               role="radio"
               aria-checked={mode === 'model'}
               className={clsx('seg-btn', mode === 'model' && 'on')}
-              onClick={() => onModeChange('model')}
-              disabled={!modelConfigured}
-              title={modelConfigured ? `由 ${modelName} 理解问题（5–30 秒），程序仍会校验方案` : '服务端未配置模型'}
+              onClick={() => {
+                if (!modelConfigured && onOpenModelSettings) {
+                  onOpenModelSettings();
+                  return;
+                }
+                onModeChange('model');
+              }}
+              title={modelConfigured ? `由 ${modelName} 理解问题（5–30 秒），程序仍会校验方案` : '点击配置模型'}
             >
               模型解析
             </button>

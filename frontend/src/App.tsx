@@ -3,6 +3,7 @@ import { ApiError, api } from './api';
 import { Composer } from './components/Composer';
 import { ExportPanel } from './components/ExportPanel';
 import { HelpDrawer } from './components/HelpDrawer';
+import { ModelSettingsModal } from './components/ModelSettingsModal';
 import { PlanReview } from './components/PlanReview';
 import { RobustnessPanel } from './components/RobustnessPanel';
 import { ResultView, followUps } from './components/results/ResultView';
@@ -11,7 +12,7 @@ import { Welcome } from './components/Welcome';
 import { Callout, Spinner } from './components/ui';
 import { CatalogProvider } from './lib/catalog';
 import { type HistoryItem, loadHistory, removeHistory, upsertHistory } from './lib/history';
-import type { AgentRun, Catalog, Execution, ExportResponse, MandatoryBatch, ParseResponse, SampleInfo, Workspace } from './types';
+import type { AgentRun, Catalog, Execution, ExportResponse, MandatoryBatch, ModelConfigStatus, ParseResponse, SampleInfo, Workspace } from './types';
 
 const errMsg = (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback);
 
@@ -52,6 +53,8 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [modelOpen, setModelOpen] = useState(false);
+  const [modelConfig, setModelConfig] = useState<ModelConfigStatus | null>(null);
 
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const pollRef = useRef<number | null>(null);
@@ -85,7 +88,7 @@ export default function App() {
 
   const loadSample = useCallback(
     async (next: string, study?: string | null) => {
-      const [cat, ws] = await Promise.all([
+      const [cat, ws, mcfg] = await Promise.all([
         api.catalog(next),
         api.workspace(next, study).catch(async (e) => {
           if (study && e instanceof ApiError && (e.status === 403 || e.status === 404)) {
@@ -95,9 +98,11 @@ export default function App() {
           }
           throw e;
         }),
+        api.modelConfig().catch(() => null),
       ]);
       setSample(next);
       setCatalog(cat);
+      if (mcfg) setModelConfig(mcfg);
       applyWorkspace(ws);
     },
     [applyWorkspace],
@@ -354,6 +359,9 @@ export default function App() {
     ? followUps(selected, catalog.coverage.years, catalog.coverage.adjacent_years, catalog.companies, sample)
     : [];
 
+  const activeModelConfigured = Boolean(modelConfig ? modelConfig.configured : catalog?.model.configured);
+  const activeModelName = modelConfig ? modelConfig.model : catalog?.model.model;
+
   const composerEl = (docked: boolean) => (
     <Composer
                   ref={composerRef}
@@ -365,8 +373,9 @@ export default function App() {
                   onSubmit={() => parse()}
                   mode={mode}
                   onModeChange={setMode}
-                  modelConfigured={Boolean(catalog?.model.configured)}
-                  modelName={catalog?.model.model}
+                  modelConfigured={activeModelConfigured}
+                  modelName={activeModelName}
+                  onOpenModelSettings={() => setModelOpen(true)}
                   parsing={parsing}
                   parent={parent}
                   parentStep={steps.length}
@@ -419,6 +428,9 @@ export default function App() {
                 研究 {studyId.replace('ST_', '')}
               </span>
             )}
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setModelOpen(true)}>
+              模型设置
+            </button>
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => setHelpOpen(true)}>
               帮助
             </button>
@@ -504,7 +516,8 @@ export default function App() {
                       target={selected}
                       batches={batches}
                       agentRun={agentRun}
-                      modelConfigured={Boolean(catalog?.model.configured)}
+                      modelConfigured={activeModelConfigured}
+                      onOpenModelSettings={() => setModelOpen(true)}
                       runningChecks={runningChecks}
                       runningAgent={runningAgent}
                       agentStatus={agentStatus}
@@ -525,7 +538,19 @@ export default function App() {
             )}
           </main>
         </div>
-        <HelpDrawer open={helpOpen} onClose={() => setHelpOpen(false)} />
+        <HelpDrawer open={helpOpen} onClose={() => setHelpOpen(false)} modelConfig={modelConfig} />
+        <ModelSettingsModal
+          open={modelOpen}
+          config={modelConfig}
+          onClose={() => setModelOpen(false)}
+          onSaved={(next) => {
+            setModelConfig(next);
+            setCatalog((prev) =>
+              prev ? { ...prev, model: { configured: next.configured, model: next.model, source: next.source } } : prev,
+            );
+            if (!next.configured && mode === 'model') setMode('rule');
+          }}
+        />
       </div>
     </CatalogProvider>
   );

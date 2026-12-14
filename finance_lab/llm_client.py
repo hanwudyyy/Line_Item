@@ -1,14 +1,17 @@
 """Shared LLM client with explicit configuration, timeouts, and call logging."""
 from __future__ import annotations
 
+import ipaddress
 import json
 import math
 import os
 import re
+import socket
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
+from urllib.parse import urlsplit
 
 import requests
 
@@ -98,6 +101,95 @@ class LLMConfig:
         )
 
 
+def normalize_llm_base_url(raw_url: str) -> str:
+    """Normalize an OpenAI-compatible base URL by stripping trailing slashes and /chat/completions."""
+    cleaned = str(raw_url or '').strip()
+    while cleaned.endswith('/'):
+        cleaned = cleaned[:-1]
+    while cleaned.lower().endswith('/chat/completions'):
+        cleaned = cleaned[: -len('/chat/completions')]
+        while cleaned.endswith('/'):
+            cleaned = cleaned[:-1]
+    return cleaned
+
+
+def validate_custom_base_url(
+    raw_url: str,
+    *,
+    allow_local_hosts: set[str] | None = None,
+) -> str:
+    """Validate and normalize a custom LLM base URL, blocking credentials, queries, and non-public targets."""
+    normalized = normalize_llm_base_url(raw_url)
+    if not normalized:
+        raise LLMServiceError('invalid_url', '请输入模型服务 API 基础地址')
+    parts = urlsplit(normalized)
+    scheme = (parts.scheme or '').lower()
+    host = (parts.hostname or '').strip().lower()
+    if not scheme or not host:
+        raise LLMServiceError('invalid_url', 'API 基础地址格式不完整，需包含协议与域名')
+    if parts.username or parts.password:
+        raise LLMServiceError('invalid_url', 'API 基础地址不得包含账号或密码')
+    if parts.query or parts.fragment:
+        raise LLMServiceError('invalid_url', 'API 基础地址不得包含查询参数或锚点')
+
+    if allow_local_hosts is None:
+        raw_allow = os.getenv('FINANCE_LAB_ALLOW_LOCAL_LLM_HOSTS', '')
+        allow_hosts = {h.strip().lower() for h in raw_allow.split(',') if h.strip()}
+    else:
+        allow_hosts = {h.strip().lower() for h in allow_local_hosts if h.strip()}
+
+    is_allowed_local = host in allow_hosts
+    if not is_allowed_local:
+        if scheme != 'https':
+            raise LLMServiceError('invalid_url', '自定义远程模型服务必须使用 HTTPS 协议')
+        try:
+            addr_infos = socket.getaddrinfo(host, parts.port or 443, type=socket.SOCK_STREAM)
+        except OSError as exc:
+            raise LLMServiceError('invalid_url', f'无法解析自定义模型服务域名：{host}') from exc
+        if not addr_infos:
+            raise LLMServiceError('invalid_url', f'无法解析自定义模型服务域名：{host}')
+        _FAKE_IP_NET = ipaddress.ip_network('198.18.0.0/15')
+        try:
+            ipaddress.ip_address(host)
+            host_is_ip_literal = True
+        except ValueError:
+            host_is_ip_literal = False
+
+        for info in addr_infos:
+            ip_str = str(info[4][0]).split('%')[0]
+            try:
+                ip_obj = ipaddress.ip_address(ip_str)
+            except ValueError as exc:
+                raise LLMServiceError('invalid_url', f'域名解析到无效地址：{ip_str}') from exc
+            if not host_is_ip_literal and ip_obj.version == 4 and ip_obj in _FAKE_IP_NET:
+                # Allow macOS TUN/Fake-IP proxy resolutions (198.18.0.0/15) for public domain names.
+                continue
+            if (
+                ip_obj.is_private
+                or ip_obj.is_loopback
+                or ip_obj.is_link_local
+                or ip_obj.is_multicast
+                or ip_obj.is_reserved
+                or ip_obj.is_unspecified
+            ):
+                raise LLMServiceError('invalid_url', '出于安全限制，禁止将自定义模型地址指向本机、内网或保留 IP')
+    elif scheme not in ('http', 'https'):
+        raise LLMServiceError('invalid_url', 'API 基础地址仅支持 HTTP/HTTPS 协议')
+
+    return normalized
+
+
+def mask_base_url(base_url: str) -> str:
+    """Return a clean scheme://host:port/path preview without credentials or query strings."""
+    norm = normalize_llm_base_url(base_url)
+    if not norm:
+        return ''
+    parts = urlsplit(norm)
+    if not parts.scheme or not parts.netloc:
+        return norm
+    return f'{parts.scheme.lower()}://{parts.netloc}{parts.path}'
+
+
 def _strip_json_fence(text: str) -> str:
     stripped = text.strip()
     fence = re.match(r'^```(?:json)?\s*(.*?)\s*```$', stripped, flags=re.DOTALL | re.IGNORECASE)
@@ -129,7 +221,7 @@ class LLMClient:
         resp = None
         for attempt in range(2):
             try:
-                resp = requests.post(url, headers=headers, json=payload, timeout=timeout_s)
+                resp = requests.post(url, headers=headers, json=payload, timeout=timeout_s, allow_redirects=False)
                 break
             except (requests.Timeout, requests.ConnectionError) as exc:
                 last_exc = exc
@@ -152,6 +244,14 @@ class LLMClient:
                 ) from exc
 
         assert resp is not None
+        if 300 <= resp.status_code < 400:
+            raise LLMServiceError('redirect_blocked', f'模型服务返回重定向（HTTP {resp.status_code}），为保护密钥安全已拒绝跟随')
+        if resp.status_code in (401, 403):
+            raise LLMServiceError('auth_error', f'认证失败（HTTP {resp.status_code}），请检查 API Key 是否正确或有效')
+        if resp.status_code in (400, 404, 422):
+            raise LLMServiceError('bad_endpoint_or_model', f'接口地址或模型名称无效（HTTP {resp.status_code}）')
+        if resp.status_code == 429:
+            raise LLMServiceError('rate_limited', '模型服务触发限流（HTTP 429），请稍后再试')
         if resp.status_code >= 400:
             raise LLMServiceError('http_error', f'模型服务返回异常状态码 {resp.status_code}')
         try:
@@ -228,3 +328,23 @@ class LLMClient:
             'parsed': parsed,
             'meta': dict(self.call_logs[-1]),
         }
+
+
+def test_llm_connection(
+    config: LLMConfig,
+    *,
+    transport: Callable[[str, dict[str, str], dict[str, Any], float], dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Run a minimal fixed JSON completion test against the configured model endpoint."""
+    client = LLMClient(config, transport=transport)
+    res = client.complete_json(
+        '你是连接测试助手，只输出合法 JSON 对象：{"ok": true}',
+        {'ping': 'ok'},
+        prompt_version='f1m-conn-test-v1',
+    )
+    return {
+        'ok': True,
+        'model': config.model,
+        'final_url': f"{config.base_url.rstrip('/')}/chat/completions",
+        'latency_ms': res['meta']['latency_ms'],
+    }

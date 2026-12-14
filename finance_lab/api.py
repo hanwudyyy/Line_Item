@@ -20,10 +20,18 @@ from pydantic import BaseModel, Field
 
 from .core import decode_csv_bytes
 from .dictionary import list_metrics
-from .intent import _summarize_plan_zh
+from .intent import ModelIntentBackend, _summarize_plan_zh
 from .step_compare import compare_steps
 from .tasks import get_task
-from .llm_client import LLMConfig, LLMServiceError
+from .llm_client import (
+    LLMClient,
+    LLMConfig,
+    LLMServiceError,
+    mask_base_url,
+    normalize_llm_base_url,
+    test_llm_connection,
+    validate_custom_base_url,
+)
 from .samples import load_sample
 from .schema import STANDARD_FIELDS
 from .storage import DEFAULT_DB, get_snapshot_coverage, import_snapshot
@@ -120,6 +128,16 @@ _BOUNDARIES: list[str] = [
     '金融类企业（银行、保险、券商）的报表结构不同，不在支持范围内',
 ]
 
+_MODEL_PRESETS: list[dict[str, str]] = [
+    {'id': 'deepseek', 'label': 'DeepSeek', 'base_url': 'https://api.deepseek.com', 'docs_url': 'https://api-docs.deepseek.com/'},
+    {'id': 'openai', 'label': 'OpenAI', 'base_url': 'https://api.openai.com/v1', 'docs_url': 'https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create'},
+    {'id': 'gemini', 'label': 'Gemini (OpenAI 兼容)', 'base_url': 'https://generativelanguage.googleapis.com/v1beta/openai', 'docs_url': ''},
+    {'id': 'openrouter', 'label': 'OpenRouter', 'base_url': 'https://openrouter.ai/api/v1', 'docs_url': ''},
+    {'id': 'kimi', 'label': 'Kimi (Moonshot)', 'base_url': 'https://api.moonshot.cn/v1', 'docs_url': ''},
+    {'id': 'minimax', 'label': 'MiniMax', 'base_url': 'https://api.minimax.chat/v1', 'docs_url': ''},
+    {'id': 'anthropic', 'label': 'Anthropic (OpenAI 兼容)', 'base_url': 'https://api.anthropic.com/v1', 'docs_url': ''},
+]
+
 
 def _model_status() -> dict[str, Any]:
     try:
@@ -201,12 +219,12 @@ def _annotate_executions(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def _sanitize_public_payload(obj: Any) -> Any:
-    """Strip internal-only fields (raw_response, session_id) before returning HTTP JSON."""
+    """Strip internal-only fields (raw_response, session_id, api_key) before returning HTTP JSON."""
     if isinstance(obj, dict):
         return {
             k: _sanitize_public_payload(v)
             for k, v in obj.items()
-            if k not in ('raw_response', 'session_id')
+            if k not in ('raw_response', 'session_id', 'api_key')
         }
     if isinstance(obj, list):
         return [_sanitize_public_payload(item) for item in obj]
@@ -299,10 +317,24 @@ class _ExportReq(BaseModel):
     study_id: str
 
 
+class _ModelConfigTestReq(BaseModel):
+    base_url: str
+    model: str
+    api_key: str = ''
+
+
+class _ModelConfigSaveReq(BaseModel):
+    source: str = Field(pattern='^(env|custom)$')
+    base_url: str = ''
+    model: str = ''
+    api_key: str = ''
+
+
 def create_app(
     db_path: Path | str | None = None,
     *,
     llm_client_factory: Callable[[], Any] | None = None,
+    llm_transport_factory: Callable[[LLMConfig], Any] | None = None,
     preload_samples: bool = False,
 ) -> FastAPI:
     """Create a FastAPI application wrapping StudyService v1."""
@@ -334,6 +366,49 @@ def create_app(
 
     state_lock = threading.RLock()
     agent_controls: dict[tuple[str, str], dict[str, Any]] = {}
+    session_llm_configs: dict[str, LLMConfig] = {}
+    verified_drafts: dict[str, str] = {}
+
+    def _draft_fingerprint(cfg: LLMConfig) -> str:
+        raw = f'{cfg.base_url}|{cfg.model}|{cfg.api_key}'.encode('utf-8')
+        return hashlib.sha256(raw).hexdigest()
+
+    def _env_llm_config() -> LLMConfig | None:
+        try:
+            return LLMConfig.from_env()
+        except LLMServiceError:
+            return None
+
+    def _resolve_session_llm(session_id: str) -> tuple[str, LLMConfig | None]:
+        with state_lock:
+            custom = session_llm_configs.get(session_id)
+        if custom is not None:
+            return 'custom', custom
+        env_cfg = _env_llm_config()
+        return 'env', env_cfg
+
+    def _make_llm_client(cfg: LLMConfig) -> LLMClient:
+        transport = llm_transport_factory(cfg) if llm_transport_factory is not None else None
+        return LLMClient(cfg, transport=transport)
+
+    def _model_config_status(session_id: str) -> dict[str, Any]:
+        env_cfg = _env_llm_config()
+        with state_lock:
+            custom_cfg = session_llm_configs.get(session_id)
+        active_source = 'custom' if custom_cfg is not None else 'env'
+        active_cfg = custom_cfg if custom_cfg is not None else env_cfg
+        return {
+            'source': active_source,
+            'configured': active_cfg is not None,
+            'model': active_cfg.model if active_cfg is not None else None,
+            'base_url': mask_base_url(active_cfg.base_url) if active_cfg is not None else None,
+            'env_configured': env_cfg is not None,
+            'env_model': env_cfg.model if env_cfg is not None else None,
+            'custom_configured': custom_cfg is not None,
+            'custom_model': custom_cfg.model if custom_cfg is not None else None,
+            'custom_base_url': mask_base_url(custom_cfg.base_url) if custom_cfg is not None else None,
+            'presets': deepcopy(_MODEL_PRESETS),
+        }
 
     def _service() -> StudyService:
         return StudyService(DuckDBStudyStore(_resolve_db_path()))
@@ -409,8 +484,93 @@ def create_app(
             'tasks': tasks,
             'examples': deepcopy(_EXAMPLES.get(sample, [])),
             'boundaries': list(_BOUNDARIES),
-            'model': _model_status(),
+            'model': {
+                'configured': _model_config_status(session_id)['configured'],
+                'model': _model_config_status(session_id)['model'],
+                'source': _model_config_status(session_id)['source'],
+            },
         }
+
+    @app.get('/api/v1/model-config')
+    def get_model_config(request: Request, response: Response) -> dict[str, Any]:
+        session_id = _get_or_issue_session(request, response)
+        return _sanitize_public_payload(_model_config_status(session_id))
+
+    @app.post('/api/v1/model-config/test')
+    def test_model_config(req: _ModelConfigTestReq, request: Request, response: Response) -> dict[str, Any]:
+        session_id = _get_or_issue_session(request, response)
+        try:
+            clean_url = validate_custom_base_url(req.base_url)
+            model_name = req.model.strip()
+            if not model_name:
+                raise LLMServiceError('invalid_model', '请填写模型名称')
+            raw_key = req.api_key.strip()
+            if not raw_key:
+                with state_lock:
+                    existing = session_llm_configs.get(session_id)
+                if existing is not None and normalize_llm_base_url(existing.base_url) == clean_url:
+                    raw_key = existing.api_key
+            if not raw_key:
+                raise LLMServiceError('missing_api_key', '请填写 API Key')
+            cfg = LLMConfig(provider='custom', base_url=clean_url, api_key=raw_key, model=model_name)
+            transport = llm_transport_factory(cfg) if llm_transport_factory is not None else None
+            res = test_llm_connection(cfg, transport=transport)
+            with state_lock:
+                verified_drafts[session_id] = _draft_fingerprint(cfg)
+            return {
+                'ok': True,
+                'code': 'ok',
+                'message': f'连接成功（{res["model"]}，耗时 {res["latency_ms"]} ms）',
+                'latency_ms': res['latency_ms'],
+                'final_url': res['final_url'],
+                'model': res['model'],
+            }
+        except LLMServiceError as exc:
+            return {
+                'ok': False,
+                'code': exc.code,
+                'message': str(exc),
+                'latency_ms': None,
+                'final_url': f'{normalize_llm_base_url(req.base_url)}/chat/completions' if req.base_url.strip() else '',
+                'model': req.model.strip() or None,
+            }
+
+    @app.put('/api/v1/model-config')
+    def save_model_config(req: _ModelConfigSaveReq, request: Request, response: Response) -> dict[str, Any]:
+        session_id = _get_or_issue_session(request, response)
+        if req.source == 'env':
+            with state_lock:
+                session_llm_configs.pop(session_id, None)
+                verified_drafts.pop(session_id, None)
+            return _sanitize_public_payload(_model_config_status(session_id))
+
+        try:
+            clean_url = validate_custom_base_url(req.base_url)
+            model_name = req.model.strip()
+            if not model_name:
+                raise LLMServiceError('invalid_model', '请填写模型名称')
+            raw_key = req.api_key.strip()
+            if not raw_key:
+                with state_lock:
+                    existing = session_llm_configs.get(session_id)
+                if existing is not None and normalize_llm_base_url(existing.base_url) == clean_url:
+                    raw_key = existing.api_key
+            if not raw_key:
+                raise LLMServiceError('missing_api_key', '请填写 API Key')
+            cfg = LLMConfig(provider='custom', base_url=clean_url, api_key=raw_key, model=model_name)
+            fp = _draft_fingerprint(cfg)
+            with state_lock:
+                already_verified = verified_drafts.get(session_id) == fp
+            if not already_verified:
+                transport = llm_transport_factory(cfg) if llm_transport_factory is not None else None
+                test_llm_connection(cfg, transport=transport)
+            with state_lock:
+                session_llm_configs[session_id] = cfg
+                verified_drafts[session_id] = fp
+        except LLMServiceError as exc:
+            raise HTTPException(status_code=400, detail={'code': exc.code, 'message': str(exc)}) from exc
+
+        return _sanitize_public_payload(_model_config_status(session_id))
 
     @app.get('/api/v1/workspace')
     def get_workspace(
@@ -467,6 +627,13 @@ def create_app(
         try:
             snap_id, dataset_key, ctx, _, _ = _build_sample_context(_resolve_db_path(), sample=req.sample, session_id=session_id)
             svc = _service()
+            backend = None
+            if req.mode == 'model':
+                src, cfg = _resolve_session_llm(session_id)
+                if cfg is not None:
+                    backend = ModelIntentBackend(_make_llm_client(cfg))
+                elif src == 'custom':
+                    raise LLMServiceError('missing_config', '当前会话未配置有效的自定义模型')
             parsed = svc.parse_question(
                 session_id,
                 snapshot_id=snap_id,
@@ -474,6 +641,7 @@ def create_app(
                 context=ctx,
                 question=req.question,
                 mode=req.mode,
+                backend=backend,
                 study_id=req.study_id,
             )
         except Exception as exc:
@@ -538,7 +706,15 @@ def create_app(
         try:
             snap_id, dataset_key, ctx, _, _ = _build_sample_context(_resolve_db_path(), sample=req.sample, session_id=session_id)
             svc = _service()
-            injected_client = llm_client_factory() if (req.enable_model_exploration and llm_client_factory is not None) else None
+            injected_client = None
+            if req.enable_model_exploration:
+                src, cfg = _resolve_session_llm(session_id)
+                if src == 'custom' and cfg is not None:
+                    injected_client = _make_llm_client(cfg)
+                elif llm_client_factory is not None:
+                    injected_client = llm_client_factory()
+                elif cfg is not None:
+                    injected_client = _make_llm_client(cfg)
             agent_run = svc.run_research_agent(
                 session_id,
                 study_id=req.study_id,

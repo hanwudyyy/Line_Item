@@ -178,3 +178,128 @@ def test_f1_five_tasks_end_to_end_export_and_replay(tmp_path: Path) -> None:
         zp.write_bytes(z_resp.content)
         v = verify_bundle(zp)
         assert v['ok'] is True, (q, v.get('semantic_mismatches'))
+
+
+def test_f1m_model_config_url_validation_and_session_isolation(tmp_path: Path, monkeypatch) -> None:
+    import json
+    from unittest.mock import patch
+    from finance_lab.llm_client import LLMServiceError, normalize_llm_base_url, validate_custom_base_url
+
+    # 1. URL normalization & SSRF/scheme validation
+    assert normalize_llm_base_url('https://api.deepseek.com/v1/chat/completions/') == 'https://api.deepseek.com/v1'
+    for bad_url in (
+        'http://api.deepseek.com',
+        'https://user:pass@api.deepseek.com',
+        'https://api.deepseek.com?foo=bar',
+        'https://127.0.0.1/v1',
+        'https://192.168.1.10/v1',
+        'https://localhost/v1',
+    ):
+        try:
+            validate_custom_base_url(bad_url)
+            raise AssertionError(f'expected rejection for {bad_url}')
+        except LLMServiceError:
+            pass
+
+    # 2. Two-session isolation with empty env & mocked public DNS/transport
+    for env_k in ('LLM_BASE_URL', 'LLM_API_KEY', 'LLM_MODEL'):
+        monkeypatch.delenv(env_k, raising=False)
+    monkeypatch.setattr('finance_lab.llm_client._read_dotenv', lambda *_args, **_kwargs: {})
+
+    seen_calls: list[tuple[str, str, str]] = []
+
+    def _transport_factory(cfg):
+        def _transport(url, headers, payload, timeout_s):
+            seen_calls.append((url, headers.get('Authorization', ''), str(payload.get('model'))))
+            msgs = json.dumps(payload.get('messages') or [], ensure_ascii=False)
+            if '连接测试助手' in msgs:
+                return {'choices': [{'message': {'content': '{"ok": true}'}}]}
+            if '受控财报研究助手' in msgs:
+                return {'choices': [{'message': {'content': json.dumps({'action': 'stop', 'skill_id': 'research_writing', 'reason': '自定义模型完成探索'})}}]}
+            return {
+                'choices': [
+                    {
+                        'message': {
+                            'content': json.dumps(
+                                {
+                                    'status': 'executable',
+                                    'plan': {
+                                        'task': 'peer_compare',
+                                        'sample': 'c15',
+                                        'year': 2024,
+                                        'industry': '酒、饮料和精制茶制造业',
+                                        'company_code': '600519',
+                                        'metric': 'gross_margin_pct',
+                                        'order': 'desc',
+                                    },
+                                    'defaults_used': [],
+                                },
+                                ensure_ascii=False,
+                            )
+                        }
+                    }
+                ]
+            }
+
+        return _transport
+
+    app = create_app(tmp_path / 'f1m.duckdb', llm_transport_factory=_transport_factory)
+    client_a = TestClient(app)
+    client_b = TestClient(app)
+
+    # Empty env -> unconfigured initially
+    st_a0 = client_a.get('/api/v1/model-config').json()
+    assert st_a0['configured'] is False and st_a0['source'] == 'env'
+    assert client_b.get('/api/v1/model-config').json()['configured'] is False
+
+    secret_key = 'sk-f1m-secret-test-999'
+    with patch('finance_lab.llm_client.socket.getaddrinfo', return_value=[(2, 1, 6, '', ('93.184.216.34', 443))]):
+        t_res = client_a.post(
+            '/api/v1/model-config/test',
+            json={'base_url': 'https://api.openai.com/v1/chat/completions/', 'model': 'gpt-test-a', 'api_key': secret_key},
+        ).json()
+        assert t_res['ok'] is True and t_res['final_url'] == 'https://api.openai.com/v1/chat/completions'
+        # Test does not mutate active config
+        assert client_a.get('/api/v1/model-config').json()['configured'] is False
+
+        s_res = client_a.put(
+            '/api/v1/model-config',
+            json={'source': 'custom', 'base_url': 'https://api.openai.com/v1', 'model': 'gpt-test-a', 'api_key': secret_key},
+        )
+        assert s_res.status_code == 200
+        st_a1 = s_res.json()
+        assert st_a1['configured'] is True and st_a1['source'] == 'custom' and st_a1['model'] == 'gpt-test-a'
+        assert secret_key not in s_res.text
+
+    # Session B remains unaffected
+    st_b1 = client_b.get('/api/v1/model-config').json()
+    assert st_b1['configured'] is False
+    assert client_b.get('/api/v1/catalog', params={'sample': 'c15'}).json()['model']['configured'] is False
+
+    # Session A parse(mode='model') and agent/run both use Session A's custom model, and export ZIP has no secret_key
+    p_a = client_a.post('/api/v1/parse', json={'sample': 'c15', 'question': '2024年贵州茅台毛利率排第几', 'mode': 'model'}).json()
+    assert p_a['candidate']['status'].startswith('executable')
+    conf_a = client_a.post(
+        '/api/v1/confirm',
+        json={
+            'sample': 'c15',
+            'study_id': p_a['study_id'],
+            'candidate_digest': p_a['candidate_digest'],
+            'operation_id': p_a['operation_id'],
+            'expected_revision': p_a['expected_revision'],
+        },
+    ).json()
+    ag_a = client_a.post(
+        '/api/v1/agent/run',
+        json={'sample': 'c15', 'study_id': conf_a['study_id'], 'enable_model_exploration': True, 'max_extra_rounds': 1},
+    ).json()
+    assert ag_a['agent_run']['run_mode'] == 'model'
+    assert any(m == 'gpt-test-a' for _, _, m in seen_calls)
+
+    exp_a = client_a.post('/api/v1/export', json={'sample': 'c15', 'study_id': conf_a['study_id']}).json()
+    zip_bytes = client_a.get(exp_a['download_zip_url']).content
+    assert secret_key.encode('utf-8') not in zip_bytes
+
+    # Switch back to env removes custom override
+    st_a2 = client_a.put('/api/v1/model-config', json={'source': 'env'}).json()
+    assert st_a2['source'] == 'env' and st_a2['configured'] is False

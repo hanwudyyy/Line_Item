@@ -1,10 +1,21 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useCatalog } from '../lib/catalog';
+import type { ModelConfigStatus } from '../types';
 import { Badge, Tabs } from './ui';
 
 type HelpTab = 'guide' | 'metrics' | 'data';
 
-export function HelpDrawer({ open, onClose, initialTab = 'guide' }: { open: boolean; onClose: () => void; initialTab?: HelpTab }) {
+export function HelpDrawer({
+  open,
+  onClose,
+  initialTab = 'guide',
+  modelConfig,
+}: {
+  open: boolean;
+  onClose: () => void;
+  initialTab?: HelpTab;
+  modelConfig?: ModelConfigStatus | null;
+}) {
   const cat = useCatalog();
   const [tab, setTab] = useState<HelpTab>(initialTab);
   const [q, setQ] = useState('');
@@ -76,8 +87,9 @@ export function HelpDrawer({ open, onClose, initialTab = 'guide' }: { open: bool
               </ol>
               <h3>规则解析和模型解析</h3>
               <p>
-                规则解析离线运行、速度快，适合常见问法；模型解析能理解更自由的表达，需要服务端配置模型（当前：
-                {c?.model.configured ? c.model.model : '未配置'}）。两种方式产生的方案都要经过同一套程序校验，并由你确认。
+                规则解析离线运行、速度快，适合常见问法；模型解析能理解更自由的表达，需要配置模型（当前：
+                {(modelConfig?.configured ? `${modelConfig.source === 'custom' ? '会话自定义' : '环境变量'} · ${modelConfig.model}` : c?.model.configured ? c.model.model : '未配置')}
+                ）。两种方式产生的方案都要经过同一套程序校验，并由你确认。
               </p>
               <h3>读结果时注意</h3>
               <ul>

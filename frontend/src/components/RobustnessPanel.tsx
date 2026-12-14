@@ -71,6 +71,7 @@ interface Props {
   batches: MandatoryBatch[];
   agentRun: AgentRun | null;
   modelConfigured: boolean;
+  onOpenModelSettings?: () => void;
   runningChecks: boolean;
   runningAgent: boolean;
   agentStatus: string;
@@ -84,6 +85,7 @@ export function RobustnessPanel({
   batches,
   agentRun,
   modelConfigured,
+  onOpenModelSettings,
   runningChecks,
   runningAgent,
   agentStatus,
@@ -139,10 +141,21 @@ export function RobustnessPanel({
             <input
               type="checkbox"
               checked={useModel && modelConfigured}
-              disabled={!modelConfigured || busy}
-              onChange={(e) => setUseModel(e.target.checked)}
+              disabled={busy}
+              onChange={(e) => {
+                if (!modelConfigured && onOpenModelSettings) {
+                  onOpenModelSettings();
+                  return;
+                }
+                setUseModel(e.target.checked);
+              }}
             />
-            让模型提出探索方向{!modelConfigured && '（服务端未配置模型）'}
+            让模型提出探索方向
+            {!modelConfigured && (
+              <button type="button" className="link-btn" onClick={onOpenModelSettings}>
+                （去配置模型）
+              </button>
+            )}
           </label>
           <label className="check-inline">
             最多探索

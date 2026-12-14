@@ -363,6 +363,7 @@ def _verify_claims_against_recomputed(
     plans_by_id: dict[str, dict] | None = None,
     results_list: list[dict] | None = None,
     manifest: dict | None = None,
+    report_md: str = '',
 ) -> list[dict]:
     mismatches: list[dict] = []
     for entry in verified_claims:
@@ -793,6 +794,7 @@ def _verify_evidence_against_recomputed(
     plans_by_id: dict[str, dict] | None = None,
     results_list: list[dict] | None = None,
     manifest: dict | None = None,
+    report_md: str = '',
 ) -> list[dict]:
     """Verify structured exploratory comparison evidence in evidence.json by full recomputation."""
     mismatches: list[dict] = []
@@ -983,7 +985,8 @@ def _verify_evidence_against_recomputed(
         )
 
     has_sc_version = bool((manifest or {}).get('step_comparisons_version'))
-    if has_sc_version or 'step_comparisons' in evidence_data:
+    report_has_sc = bool(report_md and '追问步骤对比' in report_md)
+    if has_sc_version or 'step_comparisons' in evidence_data or report_has_sc:
         expected_step_comparisons: list[dict] = []
         if plans_by_id is not None and results_list is not None:
             rid_by_pid: dict[str, str] = {}
@@ -1965,6 +1968,7 @@ def verify_bundle(bundle_path: Path | str, *, csv_path: Path | str | None = None
 
         # Verify evidence.json against recomputed exploratory comparisons
         if evidence_data is not None:
+            report_md_text = reader.read_bytes('report.md').decode('utf-8', errors='replace') if reader.exists('report.md') else ''
             semantic_mismatches.extend(
                 _verify_evidence_against_recomputed(
                     evidence_data,
@@ -1978,6 +1982,7 @@ def verify_bundle(bundle_path: Path | str, *, csv_path: Path | str | None = None
                     plans_by_id=plans_by_id,
                     results_list=results_data.get('results') or [],
                     manifest=manifest,
+                    report_md=report_md_text,
                 )
             )
 

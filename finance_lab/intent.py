@@ -1910,6 +1910,25 @@ class RuleIntentBackend:
         parent_plan: dict,
         parent_plan_id: str | None,
     ) -> dict:
+        if re.search(r'(?:或者|或)', norm_text):
+            or_parts = [p.strip() for p in re.split(r'(?:或者|或)', norm_text) if p.strip()]
+            or_metrics = extract_mentioned_metrics(norm_text, include_raw=True)
+            cmp_re = re.compile(r'(?:高于|大于|超过|低于|小于|不低于|不高于|不少于|不超过|至少|至多|>=|<=|≥|≤|>|<)')
+            if len(or_metrics) >= 2 or (
+                len(or_parts) >= 2
+                and sum(1 for p in or_parts if cmp_re.search(p) or extract_mentioned_metrics(p, include_raw=True)) >= 2
+            ):
+                return _clarify_result(
+                    {
+                        'kind': 'unsupported_or_screen',
+                        'preserved_task': 'screen',
+                        'question': '多条件筛选目前仅支持“且”（同时满足所有条件），暂不支持“或”条件。请确认需要哪一个条件，或改为“且”。',
+                        'options': ['改为“且”（同时满足全部条件）', *[p for p in or_parts[:2]]],
+                    },
+                    parent_plan_id,
+                    self.mode,
+                )
+
         updated = deepcopy(parent_plan)
         changed = False
 
@@ -1947,7 +1966,7 @@ class RuleIntentBackend:
         if explicit_industry:
             rem = rem.replace(explicit_industry, ' ')
         if top_m:
-            rem = rem[: top_m.start()] + ' ' + rem[top_m.end() :]
+            rem = re.sub(r'(?:只看|仅看|取|排名前|前)\s*(?:\d+|[一二两三四五六七八九十]+)\s*(?:名|家)', ' ', rem)
         rem = re.sub(r'[，,。]?\s*按.+?(?:排序|从高到低|从低到高|升序|降序)', ' ', rem)
         rem = re.sub(r'(?:按)?(?:升序|降序|从高到低|从低到高)(?:排序)?', ' ', rem).strip(' ，,。')
 

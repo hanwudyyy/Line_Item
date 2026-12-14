@@ -4,6 +4,8 @@ import type {
   ConfirmResponse,
   ExportResponse,
   MandatoryBatch,
+  ModelConfigStatus,
+  ModelTestResponse,
   ParseResponse,
   SampleInfo,
   Workspace,
@@ -88,4 +90,12 @@ export const api = {
     request<{ running: boolean; step_message: string }>(`/api/v1/agent/status?study_id=${encodeURIComponent(studyId)}`),
 
   exportStudy: (p: { sample: string; study_id: string }) => post<ExportResponse>('/api/v1/export', p),
+
+  modelConfig: () => request<ModelConfigStatus>('/api/v1/model-config'),
+
+  testModelConfig: (p: { base_url: string; model: string; api_key: string }) =>
+    post<ModelTestResponse>('/api/v1/model-config/test', p),
+
+  saveModelConfig: (p: { source: 'env' | 'custom'; base_url: string; model: string; api_key: string }) =>
+    request<ModelConfigStatus>('/api/v1/model-config', { method: 'PUT', body: JSON.stringify(p) }),
 };

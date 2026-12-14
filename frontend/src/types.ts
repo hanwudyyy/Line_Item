@@ -55,7 +55,36 @@ export interface Catalog {
   tasks: TaskInfo[];
   examples: Array<{ task: TaskId; question: string }>;
   boundaries: string[];
-  model: { configured: boolean; model: string | null };
+  model: { configured: boolean; model: string | null; source?: 'env' | 'custom' };
+}
+
+export interface ModelPreset {
+  id: string;
+  label: string;
+  base_url: string;
+  docs_url?: string;
+}
+
+export interface ModelConfigStatus {
+  source: 'env' | 'custom';
+  configured: boolean;
+  model: string | null;
+  base_url: string | null;
+  env_configured: boolean;
+  env_model: string | null;
+  custom_configured: boolean;
+  custom_model: string | null;
+  custom_base_url: string | null;
+  presets: ModelPreset[];
+}
+
+export interface ModelTestResponse {
+  ok: boolean;
+  code: string;
+  message: string;
+  latency_ms: number | null;
+  final_url: string;
+  model: string | null;
 }
 
 export type TaskId = 'compare' | 'peer_compare' | 'screen' | 'dupont' | 'company_lookup';
