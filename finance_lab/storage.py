@@ -361,6 +361,21 @@ _DDL_STATEMENTS = (
         UNIQUE (study_id, operation_id)
     )
     """,
+    """
+    CREATE TABLE IF NOT EXISTS mandatory_checks_runs (
+        run_id VARCHAR PRIMARY KEY,
+        study_id VARCHAR NOT NULL,
+        snapshot_id VARCHAR NOT NULL,
+        primary_plan_id VARCHAR NOT NULL,
+        primary_result_id VARCHAR NOT NULL,
+        task_id VARCHAR NOT NULL,
+        checks_version VARCHAR NOT NULL,
+        options_json VARCHAR NOT NULL,
+        batch_no INTEGER NOT NULL,
+        payload_json VARCHAR NOT NULL,
+        created_at TIMESTAMP NOT NULL
+    )
+    """,
 )
 
 _FINANCIALS_VIEW_SQL = """

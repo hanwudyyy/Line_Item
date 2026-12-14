@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import csv
 import hashlib
 import io
@@ -14,6 +15,11 @@ from typing import Any
 
 from .core import verify as verify_v01
 from .evidence import _canonical_params_view, _check_wording
+from .mandatory_checks import (
+    VALID_CHECK_STATUSES,
+    build_expected_mandatory_specs,
+    summarize_company_provenance,
+)
 from .samples import SAMPLES, load_sample
 from .tasks import LEGACY_DEFAULT_TASK_VERSIONS, get_task, has_task, list_task_versions
 from .tools import build_chart_table_and_svg, classify_comparison_evidence, compare_recomputed_bundles
@@ -1040,6 +1046,307 @@ def _verify_bundle_inventory_completeness(
     return mismatches
 
 
+def _verify_mandatory_checks_archive(
+    *,
+    reader: _BundleReader,
+    manifest: dict,
+    study_id: str,
+    snapshot_id: str,
+    plans_by_id: dict[str, dict],
+    plan_id_by_rid: dict[str, str],
+    recomputed_by_rid: dict[str, dict],
+    provenance_data: dict | None,
+) -> list[dict]:
+    """Verify persisted mandatory_checks.json against recomputed primary & child results."""
+    has_file = reader.exists('mandatory_checks.json')
+    man_ver = manifest.get('mandatory_checks_version')
+    if not has_file and man_ver is None:
+        return []
+
+    mismatches: list[dict] = []
+
+    def _add(field: str, expected: Any, actual: Any, message: str, *, rid: str | None = None, pid: str | None = None) -> None:
+        mismatches.append(
+            {
+                'snapshot_id': snapshot_id,
+                'plan_id': pid,
+                'call_id': None,
+                'tool_name': 'mandatory_checks',
+                'result_id': rid,
+                'claim_id': None,
+                'file': 'mandatory_checks.json',
+                'field': field,
+                'expected': expected,
+                'actual': actual,
+                'message': message,
+            }
+        )
+
+    if not has_file:
+        _add('mandatory_checks.json', 'present', 'missing', 'manifest 声明了必跑检查版本但缺少 mandatory_checks.json')
+        return mismatches
+
+    try:
+        mc_data = reader.read_json('mandatory_checks.json')
+    except Exception as exc:
+        _add('json', 'valid json object', str(exc), f'mandatory_checks.json 解析失败: {exc}')
+        return mismatches
+
+    if not isinstance(mc_data, dict):
+        _add('type', 'object', type(mc_data).__name__, 'mandatory_checks.json 顶层必须为对象')
+        return mismatches
+
+    if mc_data.get('checks_version') != 'a4-mandatory-v1':
+        _add('checks_version', 'a4-mandatory-v1', mc_data.get('checks_version'), 'mandatory_checks.json 版本不受支持')
+    if man_ver is not None and mc_data.get('checks_version') != man_ver:
+        _add('checks_version', man_ver, mc_data.get('checks_version'), 'mandatory_checks.json 版本与 manifest 不一致')
+    if mc_data.get('study_id') != study_id:
+        _add('study_id', study_id, mc_data.get('study_id'), 'mandatory_checks.json study_id 不一致')
+    if mc_data.get('snapshot_id') != snapshot_id:
+        _add('snapshot_id', snapshot_id, mc_data.get('snapshot_id'), 'mandatory_checks.json snapshot_id 不一致')
+
+    runs = mc_data.get('runs')
+    if not isinstance(runs, list) or not runs:
+        _add('runs', 'non-empty list', runs, 'mandatory_checks.json 缺少 runs 列表')
+        return mismatches
+
+    for r_idx, run in enumerate(runs):
+        if not isinstance(run, dict):
+            _add(f'runs[{r_idx}]', 'object', type(run).__name__, 'mandatory_checks run 必须为对象')
+            continue
+        p_rid = str(run.get('primary_result_id') or '')
+        p_pid = str(run.get('primary_plan_id') or '')
+        task_id = str(run.get('task_id') or '')
+        if p_rid not in recomputed_by_rid:
+            _add(f'runs[{r_idx}].primary_result_id', 'known result_id', p_rid, f'必跑检查引用的主结果 {p_rid} 不在重算结果中', rid=p_rid, pid=p_pid)
+            continue
+        if p_pid not in plans_by_id:
+            _add(f'runs[{r_idx}].primary_plan_id', 'known plan_id', p_pid, f'必跑检查引用的主方案 {p_pid} 不在 plans.json 中', rid=p_rid, pid=p_pid)
+            continue
+
+        exp_primary = recomputed_by_rid[p_rid]
+        p_plan_rec = plans_by_id[p_pid]
+        p_plan = p_plan_rec.get('params') or {}
+        p_task_ver = p_plan_rec.get('task_version') or (p_plan_rec.get('assumptions') or {}).get('task_version')
+        if str(p_plan.get('task') or '') != task_id:
+            _add(f'runs[{r_idx}].task_id', p_plan.get('task'), task_id, '必跑检查 task_id 与主方案不一致', rid=p_rid, pid=p_pid)
+
+        checks = run.get('checks')
+        if not isinstance(checks, list):
+            _add(f'runs[{r_idx}].checks', 'list', checks, '必跑检查缺少 checks 列表', rid=p_rid, pid=p_pid)
+            continue
+
+        # Validate each check item structure and status enum
+        for c_idx, chk in enumerate(checks):
+            if not isinstance(chk, dict):
+                _add(f'runs[{r_idx}].checks[{c_idx}]', 'object', type(chk).__name__, '必跑检查条目必须为对象', rid=p_rid, pid=p_pid)
+                continue
+            c_status = chk.get('status')
+            if c_status not in VALID_CHECK_STATUSES:
+                _add(
+                    f'runs[{r_idx}].checks[{c_idx}].status',
+                    sorted(VALID_CHECK_STATUSES),
+                    c_status,
+                    f'必跑检查状态 {c_status!r} 非法',
+                    rid=p_rid,
+                    pid=p_pid,
+                )
+
+        cnt_sum = 0
+        for cnt_k, st_v in (('completed_count', 'completed'), ('skipped_count', 'skipped'), ('failed_count', 'failed')):
+            actual_cnt = sum(1 for c in checks if isinstance(c, dict) and c.get('status') == st_v)
+            val = run.get(cnt_k)
+            if val != actual_cnt:
+                _add(f'runs[{r_idx}].{cnt_k}', actual_cnt, val, f'必跑检查 {cnt_k} 与明细状态计数不一致', rid=p_rid, pid=p_pid)
+            if isinstance(val, int):
+                cnt_sum += val
+        if cnt_sum != len(checks):
+            _add(f'runs[{r_idx}].counts_sum', len(checks), cnt_sum, '必跑检查分类计数之和与 checks 条数不一致', rid=p_rid, pid=p_pid)
+
+        expected_specs_list = build_expected_mandatory_specs(p_plan, exp_primary)
+        expected_specs = {sp['check_id']: sp for sp in expected_specs_list}
+        actual_cids = [str(c.get('check_id') or '') for c in checks if isinstance(c, dict)]
+        if expected_specs and Counter(actual_cids) != Counter(expected_specs.keys()):
+            _add(
+                f'runs[{r_idx}].checks',
+                sorted(expected_specs.keys()),
+                actual_cids,
+                f'任务 {task_id} 必跑检查清单不完整、存在重复或包含未知项',
+                rid=p_rid,
+                pid=p_pid,
+            )
+
+        for c_idx, chk in enumerate(checks):
+            if not isinstance(chk, dict):
+                continue
+            cid = str(chk.get('check_id') or '')
+            spec = expected_specs.get(cid)
+            c_status = chk.get('status')
+            c_pid = chk.get('plan_id')
+            c_rid = chk.get('result_id')
+            c_det = chk.get('details') if isinstance(chk.get('details'), dict) else {}
+            if chk.get('ref_result_id') != p_rid:
+                _add(f'runs[{r_idx}].checks[{c_idx}].ref_result_id', p_rid, chk.get('ref_result_id'), f'{cid} ref_result_id 与主结果不一致', rid=p_rid, pid=p_pid)
+
+            if spec is not None and chk.get('check_type') != spec['check_type']:
+                _add(f'runs[{r_idx}].checks[{c_idx}].check_type', spec['check_type'], chk.get('check_type'), f'{cid} check_type 与预期不一致', rid=p_rid, pid=p_pid)
+
+            # Verify deterministic skip rules & budget-exhausted reasons
+            if spec is not None:
+                det_skip = spec.get('deterministic_skip')
+                if det_skip is not None:
+                    exp_rcode, exp_reason = det_skip
+                    if c_status != 'skipped':
+                        _add(f'runs[{r_idx}].checks[{c_idx}].status', 'skipped', c_status, f'{cid} 应为跳过状态（{exp_rcode}）', rid=p_rid, pid=p_pid)
+                    if str(chk.get('reason') or '') != exp_reason:
+                        _add(f'runs[{r_idx}].checks[{c_idx}].reason', exp_reason, chk.get('reason'), f'{cid} 跳过原因与确定性规则不一致', rid=p_rid, pid=p_pid)
+                    if 'reason_code' in chk and chk.get('reason_code') != exp_rcode:
+                        _add(f'runs[{r_idx}].checks[{c_idx}].reason_code', exp_rcode, chk.get('reason_code'), f'{cid} reason_code 与预期不一致', rid=p_rid, pid=p_pid)
+                elif c_status == 'skipped':
+                    exp_budget_reason = spec.get('budget_skip_reason') or ''
+                    if not exp_budget_reason or str(chk.get('reason') or '') != exp_budget_reason:
+                        _add(
+                            f'runs[{r_idx}].checks[{c_idx}].reason',
+                            exp_budget_reason or 'not skipped',
+                            chk.get('reason'),
+                            f'{cid} 跳过原因与预期不一致',
+                            rid=p_rid,
+                            pid=p_pid,
+                        )
+                    if 'reason_code' in chk and chk.get('reason_code') != 'budget_exhausted':
+                        _add(f'runs[{r_idx}].checks[{c_idx}].reason_code', 'budget_exhausted', chk.get('reason_code'), f'{cid} 预算跳过 reason_code 应为 budget_exhausted', rid=p_rid, pid=p_pid)
+            elif c_status == 'skipped' and not str(chk.get('reason') or '').strip():
+                _add(f'runs[{r_idx}].checks[{c_idx}].reason', 'non-empty reason', chk.get('reason'), f'跳过的必跑检查 {cid} 缺少跳过原因', rid=p_rid, pid=p_pid)
+
+            if c_status == 'completed':
+                if not c_rid or str(c_rid) not in recomputed_by_rid:
+                    _add(f'runs[{r_idx}].checks[{c_idx}].result_id', 'existing result_id', c_rid, f'已完成的必跑检查 {cid} 缺少有效输出 result_id', rid=p_rid, pid=p_pid)
+                    continue
+                exp_child = recomputed_by_rid[str(c_rid)]
+                if spec is not None:
+                    if spec.get('same_as_primary'):
+                        if c_pid != p_pid or str(c_rid) != p_rid:
+                            _add(
+                                f'runs[{r_idx}].checks[{c_idx}].result_id',
+                                {'plan_id': p_pid, 'result_id': p_rid},
+                                {'plan_id': c_pid, 'result_id': c_rid},
+                                f'{cid} 应直接绑定主方案与主结果',
+                                rid=p_rid,
+                                pid=p_pid,
+                            )
+                    else:
+                        c_pid_str = str(c_pid or '')
+                        if c_pid_str not in plans_by_id:
+                            _add(f'runs[{r_idx}].checks[{c_idx}].plan_id', 'known plan_id', c_pid, f'{cid} plan_id 不在 plans.json 中', rid=str(c_rid), pid=p_pid)
+                        else:
+                            if plan_id_by_rid.get(str(c_rid)) != c_pid_str:
+                                _add(f'runs[{r_idx}].checks[{c_idx}].plan_id', plan_id_by_rid.get(str(c_rid)), c_pid_str, f'{cid} plan_id 与结果 {c_rid} 所属方案不一致', rid=str(c_rid), pid=c_pid_str)
+                            child_plan_rec = plans_by_id[c_pid_str]
+                            if child_plan_rec.get('parent_plan_id') != p_pid:
+                                _add(f'runs[{r_idx}].checks[{c_idx}].parent_plan_id', p_pid, child_plan_rec.get('parent_plan_id'), f'{cid} 子方案 parent_plan_id 与主方案不一致', rid=str(c_rid), pid=c_pid_str)
+                            c_tver = child_plan_rec.get('task_version') or p_task_ver
+                            exp_alt_view = _canonical_params_view(spec.get('expected_alt_plan'), task_version=str(c_tver) if c_tver else None)
+                            act_alt_view = _canonical_params_view(child_plan_rec.get('params'), task_version=str(c_tver) if c_tver else None)
+                            if act_alt_view != exp_alt_view:
+                                _add(f'runs[{r_idx}].checks[{c_idx}].plan_params', exp_alt_view, act_alt_view, f'{cid} 子方案参数与预期扰动方案不一致', rid=str(c_rid), pid=c_pid_str)
+                            act_excl = sorted(str(x) for x in ((child_plan_rec.get('assumptions') or {}).get('exclude_codes') or []))
+                            exp_excl = sorted(str(x) for x in (spec.get('expected_exclude_codes') or []))
+                            if act_excl != exp_excl:
+                                _add(f'runs[{r_idx}].checks[{c_idx}].exclude_codes', exp_excl, act_excl, f'{cid} exclude_codes 与预期不一致', rid=str(c_rid), pid=c_pid_str)
+            else:
+                exp_child = None
+
+            if cid == 'company_lookup_completeness' and c_status == 'completed':
+                recs = exp_primary.get('records') or []
+                metrics_obj = recs[0].get('metrics') if recs and isinstance(recs[0], dict) else None
+                if isinstance(metrics_obj, dict):
+                    tot = sum(len(m.get('series') or []) for m in metrics_obj.values() if isinstance(m, dict))
+                    avail = sum(1 for m in metrics_obj.values() if isinstance(m, dict) for pt in (m.get('series') or []) if isinstance(pt, dict) and pt.get('available'))
+                    miss = tot - avail
+                    for k_cell, v_cell in (('total_cells', tot), ('available_cells', avail), ('missing_cells', miss)):
+                        if c_det.get(k_cell) != v_cell:
+                            _add(f'runs[{r_idx}].checks[{c_idx}].details.{k_cell}', v_cell, c_det.get(k_cell), f'单公司完整性 {k_cell} 与重算不一致', rid=p_rid, pid=p_pid)
+
+            elif cid == 'company_lookup_provenance_audit' and c_status == 'completed':
+                comp_code = str(p_plan.get('company_code') or ((exp_primary.get('groups') or [{}])[0]).get('company_code') or '').strip()
+                companies_prov = provenance_data.get('companies') if isinstance(provenance_data, dict) else None
+                comp_prov_entry = companies_prov.get(comp_code) if isinstance(companies_prov, dict) else None
+                field_prov_rows = comp_prov_entry.get('field_provenance') if isinstance(comp_prov_entry, dict) else None
+                if not isinstance(field_prov_rows, list):
+                    _add(
+                        f'runs[{r_idx}].checks[{c_idx}].details.sources',
+                        'provenance.json field_provenance list',
+                        None,
+                        f'缺少 provenance.json 中 {comp_code} 的字段出处证据，无法核验来源清单',
+                        rid=p_rid,
+                        pid=p_pid,
+                    )
+                else:
+                    exp_prov = summarize_company_provenance(p_plan, exp_primary, field_prov_rows)
+                    for pk in ('sources', 'total_provenance_rows', 'verify_status_counts', 'api_missing_count', 'requested_field_sources', 'company_coverage'):
+                        if c_det.get(pk) != exp_prov.get(pk):
+                            _add(
+                                f'runs[{r_idx}].checks[{c_idx}].details.{pk}',
+                                exp_prov.get(pk),
+                                c_det.get(pk),
+                                f'单公司来源核验 {pk} 与包内 provenance.json 不一致',
+                                rid=p_rid,
+                                pid=p_pid,
+                            )
+
+            elif cid == 'peer_compare_trim_extremes':
+                p_recs = exp_primary.get('records') or []
+                p_g0 = (exp_primary.get('groups') or [{}])[0]
+                if len(p_recs) >= 3 and p_g0.get('target_available') and c_status == 'completed' and exp_child is not None:
+                    cg0 = (exp_child.get('groups') or [{}])[0]
+                    for dk, ek in (('trimmed_n', 'n'), ('trimmed_rank', 'rank'), ('trimmed_percentile_fraction', 'percentile_fraction')):
+                        if c_det.get(dk) != cg0.get(ek):
+                            _add(f'runs[{r_idx}].checks[{c_idx}].details.{dk}', cg0.get(ek), c_det.get(dk), f'去极值检查 {dk} 与重算不一致', rid=str(c_rid), pid=p_pid)
+
+            elif cid.startswith('screen_cond_') and c_status == 'completed' and exp_child is not None:
+                if spec is not None:
+                    for sk in ('condition_index', 'metric', 'op', 'direction', 'new_threshold'):
+                        if c_det.get(sk) != spec.get(sk):
+                            _add(f'runs[{r_idx}].checks[{c_idx}].details.{sk}', spec.get(sk), c_det.get(sk), f'{cid} {sk} 与预期不一致', rid=str(c_rid), pid=p_pid)
+                base_set = {str(r['code']) for r in (exp_primary.get('records') or []) if r.get('observed')}
+                new_set = {str(r['code']) for r in (exp_child.get('records') or []) if r.get('observed')}
+                if sorted(c_det.get('added_codes') or []) != sorted(new_set - base_set):
+                    _add(f'runs[{r_idx}].checks[{c_idx}].details.added_codes', sorted(new_set - base_set), c_det.get('added_codes'), f'{cid} added_codes 与重算不一致', rid=str(c_rid), pid=p_pid)
+                if sorted(c_det.get('removed_codes') or []) != sorted(base_set - new_set):
+                    _add(f'runs[{r_idx}].checks[{c_idx}].details.removed_codes', sorted(base_set - new_set), c_det.get('removed_codes'), f'{cid} removed_codes 与重算不一致', rid=str(c_rid), pid=p_pid)
+
+            elif cid == 'dupont_identity_check' and c_status == 'completed':
+                rec0 = (exp_primary.get('records') or [{}])[0]
+                if c_det.get('identity_exact') != bool(rec0.get('identity_exact')):
+                    _add(f'runs[{r_idx}].checks[{c_idx}].details.identity_exact', bool(rec0.get('identity_exact')), c_det.get('identity_exact'), '杜邦恒等式检查结果与重算不一致', rid=p_rid, pid=p_pid)
+
+            elif cid == 'dupont_reverse_order_sensitivity' and c_status == 'completed' and exp_child is not None:
+                if spec is not None:
+                    for sk in ('forward_order', 'reverse_order'):
+                        if c_det.get(sk) != spec.get(sk):
+                            _add(f'runs[{r_idx}].checks[{c_idx}].details.{sk}', spec.get(sk), c_det.get(sk), f'{cid} {sk} 与预期不一致', rid=str(c_rid), pid=p_pid)
+                fwd_r = (exp_primary.get('records') or [{}])[0]
+                rev_r = (exp_child.get('records') or [{}])[0]
+                exp_sens = set(fwd_r.get('dominant_factors') or []) != set(rev_r.get('dominant_factors') or [])
+                if c_det.get('order_sensitive') != exp_sens:
+                    _add(f'runs[{r_idx}].checks[{c_idx}].details.order_sensitive', exp_sens, c_det.get('order_sensitive'), '杜邦逆序敏感性结论与重算不一致', rid=str(c_rid), pid=p_pid)
+
+            elif cid.startswith('compare_threshold_ge_') and c_status == 'completed' and exp_child is not None:
+                if spec is not None and c_det.get('threshold_pp') != spec.get('threshold_pp'):
+                    _add(f'runs[{r_idx}].checks[{c_idx}].details.threshold_pp', spec.get('threshold_pp'), c_det.get('threshold_pp'), f'{cid} threshold_pp 与预期不一致', rid=str(c_rid), pid=p_pid)
+                cg = exp_child.get('groups') or []
+                exp_emp = len(cg) < 2 or any((g.get('n') or 0) == 0 for g in cg[:2])
+                if c_det.get('empty_group') != exp_emp:
+                    _add(f'runs[{r_idx}].checks[{c_idx}].details.empty_group', exp_emp, c_det.get('empty_group'), f'{cid} empty_group 与重算不一致', rid=str(c_rid), pid=p_pid)
+                if not exp_emp and len(cg) >= 2 and cg[0].get('rate_fraction') is not None and cg[1].get('rate_fraction') is not None:
+                    exp_diff_pp = float((Fraction(str(cg[0]['rate_fraction'])) - Fraction(str(cg[1]['rate_fraction']))) * 100)
+                    act_diff_pp = c_det.get('group_diff_pp')
+                    if act_diff_pp is None or abs(float(act_diff_pp) - exp_diff_pp) > 0.011:
+                        _add(f'runs[{r_idx}].checks[{c_idx}].details.group_diff_pp', round(exp_diff_pp, 2), act_diff_pp, f'{cid} group_diff_pp 与重算不一致', rid=str(c_rid), pid=p_pid)
+
+    return mismatches
+
+
 def verify_bundle(bundle_path: Path | str, *, csv_path: Path | str | None = None) -> dict:
     """Offline recompute and verify an entire R1 bundle (directory or .zip), pinpointing any tampering."""
     with _BundleReader(Path(bundle_path)) as reader:
@@ -1625,6 +1932,19 @@ def verify_bundle(bundle_path: Path | str, *, csv_path: Path | str | None = None
                         'message': 'manifest.sensitivity_summary 与按成员重算的重叠敏感性汇总不一致',
                     }
                 )
+
+        semantic_mismatches.extend(
+            _verify_mandatory_checks_archive(
+                reader=reader,
+                manifest=manifest,
+                study_id=study_id,
+                snapshot_id=snapshot_id,
+                plans_by_id=plans_by_id,
+                plan_id_by_rid=plan_id_by_rid,
+                recomputed_by_rid=recomputed_by_rid,
+                provenance_data=provenance_data,
+            )
+        )
 
         # Verify manifest file SHA-256 inventory (catches report.md / calls.jsonl / any file tampering)
         for rel_path, expected_sha in sorted((manifest.get('files_sha256') or {}).items()):

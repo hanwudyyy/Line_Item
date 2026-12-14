@@ -9,6 +9,12 @@ from typing import Any, Callable
 from .dictionary import DICT_VERSION
 from .evidence import _canonical_params_view, create_study
 from .llm_client import LLMClient, LLMServiceError
+from .mandatory_checks import (
+    MANDATORY_CHECKS_VERSION,
+    find_existing_mandatory_run,
+    run_task_mandatory_checks,
+    save_mandatory_checks_run,
+)
 from .skills import SKILLS_VERSION, select_skills_for_stage, skills_manifest
 from .storage import _authorize_snapshot, _connect, init_db
 from .tools import (
@@ -319,6 +325,7 @@ class ResearchAgent:
         chart_dir: Path | str | None = None,
         fault_injector: Callable[[str, dict, int], None] | None = None,
         mandatory_thresholds: list[int | float] | tuple[int | float, ...] | None = None,
+        run_task_mandatory: bool = False,
     ) -> None:
         if not session_id or not isinstance(session_id, str):
             raise ValueError('必须提供有效的 session_id')
@@ -341,6 +348,7 @@ class ResearchAgent:
         self.chart_dir = Path(chart_dir) if chart_dir is not None else None
         self.fault_injector = fault_injector
         self.mandatory_thresholds = tuple(mandatory_thresholds) if mandatory_thresholds else ()
+        self.run_task_mandatory = bool(run_task_mandatory)
         self.cancelled = False
         self.cancel_reason: str | None = None
 
@@ -605,6 +613,7 @@ class ResearchAgent:
         valid_proposals = 0
         executed_checks = 0
         completed_comparisons = 0
+        mandatory_checks_out: dict[str, Any] | None = None
 
         def _finish(runner_obj: ToolRunner | None) -> dict:
             used_now = _count_study_calls(self.db_path, study_id)
@@ -647,6 +656,7 @@ class ResearchAgent:
                 'stop_explanation': stop_explanation,
                 'degraded_mode': degraded_mode,
                 'service_error': service_error,
+                'mandatory_checks': mandatory_checks_out,
                 'run_metrics': {
                     'model_requests': model_requests,
                     'valid_proposals': valid_proposals,
@@ -801,6 +811,59 @@ class ResearchAgent:
             )
             loaded_skills.append('research_writing')
             return _finish(runner)
+
+        if self.run_task_mandatory and not self.cancelled:
+            loaded_skills.append('robustness_critique')
+            mc_options = {'max_calls': int(self.max_calls), 'agent_mandatory': True}
+            existing_mc = find_existing_mandatory_run(
+                self.db_path,
+                study_id=study_id,
+                primary_result_id=primary_result_id,
+                checks_version=MANDATORY_CHECKS_VERSION,
+                options=mc_options,
+            )
+            if existing_mc is not None:
+                mandatory_checks_out = existing_mc
+            else:
+                raw_mc = run_task_mandatory_checks(
+                    self.db_path,
+                    session_id=self.session_id,
+                    snapshot_id=self.snapshot_id,
+                    study_id=study_id,
+                    primary_plan_id=primary_plan_id,
+                    primary_result_id=primary_result_id,
+                    primary_plan=primary_plan,
+                    primary_result=primary_res['result'],
+                    runner=runner,
+                    start_round_no=len(steps) + 2,
+                    max_calls_remaining=lambda: self._remaining_study_calls(study_id),
+                )
+                mandatory_checks_out = save_mandatory_checks_run(
+                    self.db_path,
+                    study_id=study_id,
+                    snapshot_id=self.snapshot_id,
+                    primary_plan_id=primary_plan_id,
+                    primary_result_id=primary_result_id,
+                    task_id=str(raw_mc['task_id']),
+                    checks_version=MANDATORY_CHECKS_VERSION,
+                    options=mc_options,
+                    payload=raw_mc,
+                )
+            executed_checks += int(mandatory_checks_out.get('completed_count') or 0)
+            for mc in mandatory_checks_out.get('checks') or []:
+                if mc['status'] == 'skipped':
+                    skipped_checks.append(
+                        {'check': mc['check_id'], 'ref_result_id': mc['ref_result_id'], 'reason': mc['reason']}
+                    )
+                elif mc['status'] == 'failed':
+                    failed_checks.append(
+                        {
+                            'failure_kind': 'mandatory_check_error',
+                            'check': mc['check_id'],
+                            'reason': mc['reason'],
+                            'error': mc['reason'],
+                        }
+                    )
 
         # Optional deterministic mandatory threshold sensitivity checks (P2-5) before LLM exploration
         if self.mandatory_thresholds and primary_plan.get('task') == 'compare':

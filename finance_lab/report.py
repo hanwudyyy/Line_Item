@@ -24,6 +24,7 @@ from .evidence import (
     register_claim,
     verify_claim,
 )
+from .mandatory_checks import MANDATORY_CHECKS_VERSION, load_study_mandatory_checks
 from .samples import SAMPLES, load_sample
 from .skills import SKILLS_VERSION
 from .storage import RULE_VERSION, _authorize_snapshot, _connect, get_field_provenance, init_db
@@ -710,6 +711,8 @@ def generate_study_report(
 
         snapshot_id = study_row[3]
         snapshot_info = _authorize_snapshot(con, snapshot_id, session_id=session_id)
+    mandatory_runs = load_study_mandatory_checks(db_path, study_id, session_id=session_id)
+    with _connect(db_path, read_only=True) as con:
 
         plan_rows = con.execute(
             '''SELECT plan_id, parent_plan_id, params_json, changes_json,
@@ -1113,6 +1116,7 @@ def generate_study_report(
         quarantined_evidence_notes=quarantined_evidence_notes,
         provenance_companies=provenance_companies,
         sensitivity_meta=sensitivity_meta,
+        mandatory_runs=mandatory_runs,
         research_session=research_session,
         narrative=narrative,
         charts_manifest=charts_manifest,
@@ -1144,6 +1148,15 @@ def generate_study_report(
         'evidence.json': _canonical_json(verified_evidence).encode('utf-8'),
         'provenance.json': _canonical_json(provenance_payload).encode('utf-8'),
     }
+    if mandatory_runs:
+        files_bytes['mandatory_checks.json'] = _canonical_json(
+            {
+                'checks_version': MANDATORY_CHECKS_VERSION,
+                'study_id': study_id,
+                'snapshot_id': snapshot_id,
+                'runs': mandatory_runs,
+            }
+        ).encode('utf-8')
     files_bytes.update(chart_file_bytes)
 
     # Environment lock files if present in repository root
@@ -1221,6 +1234,8 @@ def generate_study_report(
         'sensitivity_summary': sensitivity_meta,
         'files_sha256': files_sha256,
     }
+    if mandatory_runs:
+        manifest['mandatory_checks_version'] = MANDATORY_CHECKS_VERSION
     manifest_text = _canonical_json(manifest)
     files_bytes['manifest.json'] = manifest_text.encode('utf-8')
 
@@ -1287,6 +1302,7 @@ def _render_report_markdown(
     quarantined_evidence_notes: list[tuple[str, str]],
     provenance_companies: dict[str, dict],
     sensitivity_meta: dict[str, Any],
+    mandatory_runs: list[dict] | None = None,
     research_session: dict | None,
     narrative: str | None,
     charts_manifest: list[dict],
@@ -1351,9 +1367,9 @@ def _render_report_markdown(
     # Exploratory & sensitivity findings
     lines.append('## 4. 探索性补充检查与敏感性汇总')
     extra_execs = [ex for ex in executions if ex['plan_id'] != primary_exec['plan_id']]
-    if not extra_execs:
+    if not extra_execs and not mandatory_runs:
         lines.append('- 本次研究仅执行了主分析，未运行额外补充检查。')
-    else:
+    elif extra_execs:
         lines.append('| 轮次 | 方案 / 结果编号 | 条件与口径 | 观察组 | 对照组 | 差值/单位 | 样本变动 |')
         lines.append('|---:|---|---|---|---|---:|---|')
         p_recs = {r['code']: r for r in p_sum.get('records') or []}
@@ -1379,6 +1395,21 @@ def _render_report_markdown(
             lines.append(
                 f"| {ex['round_no']} | `{ex['plan_id']}` / `{ex['result_id']}` | {cond} | {obs_s} | {ctrl_s} | {diff_s} | {'；'.join(change_parts) or '无'} |"
             )
+
+    if mandatory_runs:
+        lines.append('')
+        lines.append(f'### 必跑检查清单（版本 `{MANDATORY_CHECKS_VERSION}`）')
+        status_zh_map = {'completed': '已完成', 'skipped': '已跳过', 'failed': '失败'}
+        for mrun in mandatory_runs:
+            lines.append(
+                f"- **批次 {mrun.get('batch_no', 1)}**（主结果 `{mrun.get('primary_result_id')}` · 完成 `{mrun.get('completed_count')}` · 跳过 `{mrun.get('skipped_count')}` · 失败 `{mrun.get('failed_count')}`）"
+            )
+            for chk in mrun.get('checks') or []:
+                st_zh = status_zh_map.get(str(chk.get('status')), str(chk.get('status')))
+                res_ref = f" · 输出 `{chk['result_id']}`" if chk.get('result_id') else ''
+                lines.append(
+                    f"  - `{chk.get('check_id')}` [{st_zh} · 引用 `{chk.get('ref_result_id')}`{res_ref}]：{chk.get('summary_zh') or chk.get('reason')}"
+                )
 
     ev_items = verified_evidence.get('items') or []
     if isinstance(research_session, dict) or ev_items:

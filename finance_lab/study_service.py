@@ -21,11 +21,18 @@ from .evidence import (
     list_study_executions,
 )
 from .intent import interpret_question
+from .mandatory_checks import (
+    MANDATORY_CHECKS_VERSION,
+    find_existing_mandatory_run,
+    run_task_mandatory_checks,
+    save_mandatory_checks_run,
+)
 from .query import execute_confirmed_plan
 from .report import build_report_bundle_zip, generate_study_report
 from .schema import normalize_stock_code
 from .storage import _authorize_snapshot, _connect, init_db, run_db_write
 from .tasks import get_task, has_task
+from .tools import ToolRunner
 
 _T = TypeVar('_T')
 
@@ -317,6 +324,15 @@ class InMemoryStudyStore:
                 'pending_candidate': None,
                 'pending_clarification': None,
             }
+
+    def get_study_last_result_id(self, session_id: str, *, study_id: str) -> str | None:
+        with self._lock:
+            st_rec = self._studies.get(study_id)
+            if st_rec is None:
+                raise KeyError(f'研究记录不存在: {study_id}')
+            if st_rec['session_id'] != session_id:
+                raise PermissionError(f'跨会话禁止访问研究记录: {study_id}')
+            return st_rec.get('last_result_id')
 
     def save_draft(
         self,
@@ -743,6 +759,23 @@ class DuckDBStudyStore:
             'pending_clarification': pending_clar,
         }
 
+    def get_study_last_result_id(self, session_id: str, *, study_id: str) -> str | None:
+        init_db(self.db_path)
+        with _connect(self.db_path, read_only=True) as con:
+            row = con.execute(
+                'SELECT session_id FROM studies WHERE study_id = ?',
+                [study_id],
+            ).fetchone()
+            if row is None:
+                raise KeyError(f'研究记录不存在: {study_id}')
+            if row[0] != session_id:
+                raise PermissionError(f'跨会话禁止访问研究记录: {study_id}')
+            state_row = con.execute(
+                'SELECT last_result_id FROM study_state WHERE study_id = ? AND session_id = ?',
+                [study_id, session_id],
+            ).fetchone()
+        return str(state_row[0]) if state_row and state_row[0] is not None else None
+
     def save_draft(
         self,
         session_id: str,
@@ -995,17 +1028,34 @@ class StudyService:
                 out[idx]['moved_companies'] = _compute_moved_companies(out[idx - 1], out[idx])
         return out
 
+    @staticmethod
+    def _select_parent_execution(
+        executions: list[dict[str, Any]],
+        last_result_id: str | None,
+    ) -> dict[str, Any] | None:
+        if not executions:
+            return None
+        if last_result_id:
+            matched = next(
+                (ex for ex in executions if (ex.get('e1') or {}).get('result_id') == last_result_id),
+                None,
+            )
+            if matched is not None:
+                return matched
+        return executions[-1]
+
     @classmethod
     def _hydrate_workspace(cls, raw_ws: dict[str, Any]) -> dict[str, Any]:
         executions = cls._hydrate_executions(list(raw_ws.get('executions') or []))
+        last_rid = raw_ws.get('last_result_id')
         return {
             'study_id': raw_ws.get('study_id'),
             'snapshot_id': raw_ws.get('snapshot_id'),
             'dataset_key': raw_ws.get('dataset_key'),
             'revision': int(raw_ws.get('revision') or 0),
-            'last_result_id': raw_ws.get('last_result_id'),
+            'last_result_id': last_rid,
             'executions': executions,
-            'parent_execution': executions[-1] if executions else None,
+            'parent_execution': cls._select_parent_execution(executions, last_rid),
             'pending_candidate': raw_ws.get('pending_candidate'),
             'pending_clarification': raw_ws.get('pending_clarification'),
         }
@@ -1026,6 +1076,7 @@ class StudyService:
         executions = self._hydrate_executions(
             self.store.list_study_executions(session_id, study_id=existing_sid)
         )
+        op_rid = ((existing_op.get('execution') or {}).get('e1') or {}).get('result_id')
         return {
             'status': 'already_executed',
             'idempotent_replay': True,
@@ -1034,7 +1085,7 @@ class StudyService:
             'operation_id': existing_op['operation_id'],
             'execution': deepcopy(existing_op['execution']),
             'executions': executions,
-            'parent_execution': executions[-1] if executions else deepcopy(existing_op['execution']),
+            'parent_execution': self._select_parent_execution(executions, op_rid) or deepcopy(existing_op['execution']),
         }
 
     @staticmethod
@@ -1337,6 +1388,7 @@ class StudyService:
             executions_after = self._hydrate_executions(
                 self.store.list_study_executions(session_id, study_id=active_sid)
             )
+            committed_rid = ((committed['execution'] or {}).get('e1') or {}).get('result_id')
             return {
                 'status': 'executed',
                 'idempotent_replay': False,
@@ -1345,7 +1397,7 @@ class StudyService:
                 'operation_id': operation_id,
                 'execution': committed['execution'],
                 'executions': executions_after,
-                'parent_execution': executions_after[-1] if executions_after else committed['execution'],
+                'parent_execution': self._select_parent_execution(executions_after, committed_rid) or committed['execution'],
             }
 
         return self.store.run_serialized(_commit)
@@ -1376,3 +1428,80 @@ class StudyService:
 
     def trace_result(self, session_id: str, *, result_id: str) -> dict[str, Any]:
         return self.store.get_result_record(session_id, result_id=result_id)
+
+    def run_mandatory_checks(
+        self,
+        session_id: str,
+        *,
+        study_id: str,
+        snapshot_id: str,
+        dataset_key: str,
+        context: dict[str, Any] | None = None,
+        max_calls: int = 16,
+        force_rerun: bool = False,
+        target_result_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Run deterministic per-task mandatory checks for an already-confirmed study."""
+        self.store.authorize_snapshot(session_id, snapshot_id=snapshot_id)
+        execs = list_study_executions(self.store.db_path, study_id, session_id=session_id)
+        if not execs:
+            raise ValueError(f'研究 {study_id} 尚无已确认的执行结果，无法运行必跑检查')
+        if target_result_id is not None:
+            target = next((ex for ex in execs if ex['result_id'] == target_result_id), None)
+            if target is None:
+                raise ValueError(f'研究 {study_id} 中不存在目标结果 {target_result_id}')
+        else:
+            last_rid = self.store.get_study_last_result_id(session_id, study_id=study_id)
+            target = next((ex for ex in execs if last_rid is not None and ex['result_id'] == last_rid), None)
+            if target is None:
+                target = next((ex for ex in execs if ex.get('is_primary')), execs[0])
+        options = {'max_calls': int(max_calls)}
+
+        if not force_rerun:
+            existing = find_existing_mandatory_run(
+                self.store.db_path,
+                study_id=study_id,
+                primary_result_id=target['result_id'],
+                checks_version=MANDATORY_CHECKS_VERSION,
+                options=options,
+            )
+            if existing is not None:
+                return existing
+
+        def _exec_mandatory() -> dict[str, Any]:
+            runner = ToolRunner(
+                self.store.db_path,
+                study_id=study_id,
+                session_id=session_id,
+                snapshot_id=snapshot_id,
+                max_calls=int(max_calls),
+            )
+            res = run_task_mandatory_checks(
+                self.store.db_path,
+                session_id=session_id,
+                snapshot_id=snapshot_id,
+                study_id=study_id,
+                primary_plan_id=target['plan_id'],
+                primary_result_id=target['result_id'],
+                primary_plan=target['plan'],
+                primary_result=target['result'],
+                runner=runner,
+                start_round_no=len(execs) + 1,
+                max_calls_remaining=lambda: max(0, int(max_calls) - runner.used_calls),
+            )
+            saved = save_mandatory_checks_run(
+                self.store.db_path,
+                study_id=study_id,
+                snapshot_id=snapshot_id,
+                primary_plan_id=target['plan_id'],
+                primary_result_id=target['result_id'],
+                task_id=str(res['task_id']),
+                checks_version=MANDATORY_CHECKS_VERSION,
+                options=options,
+                payload=res,
+            )
+            with self._export_lock:
+                self._exports.pop(study_id, None)
+            return saved
+
+        return self.store.run_serialized(_exec_mandatory)
