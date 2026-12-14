@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Callable
 import uuid
 
+from .dictionary import canonical_metric_id, get_metric
 from .storage import _authorize_snapshot, _connect, get_field_provenance, init_db, run_db_write
 from .tasks.base import metric_window_years
 from .tools import ToolRunner
@@ -736,6 +737,11 @@ def _run_screen_mandatory(
             new_set = set(new_matched)
             added = sorted(new_set - base_set)
             removed = sorted(base_set - new_set)
+            _op_sym = {'gt': '>', 'ge': '≥', 'lt': '<', 'le': '≤'}.get(op, op)
+            try:
+                _m_zh = get_metric(canonical_metric_id(metric))['zh_name']
+            except KeyError:
+                _m_zh = metric
             checks.append(
                 _check_entry(
                     check_id=cid,
@@ -746,9 +752,9 @@ def _run_screen_mandatory(
                     plan_id=res['plan_id'],
                     result_id=res['result_id'],
                     reason_code='condition_perturbed',
-                    reason=f'仅将条件 {idx + 1}（{metric}）由 {raw_th} {dir_zh} 10% 至 {new_val}',
+                    reason=f'仅将条件 {idx + 1}（{_m_zh}）由 {raw_th} {dir_zh} 10% 至 {new_val}',
                     summary_zh=(
-                        f'条件 {idx + 1}（{metric} {op} {raw_th} → {new_val}，{dir_zh}10%）：'
+                        f'条件 {idx + 1}（{_m_zh} {_op_sym} {raw_th} → {new_val}，{dir_zh}10%）：'
                         f'命中 {len(base_matched)} → {len(new_matched)} 家（新增 {len(added)} 家，移出 {len(removed)} 家）'
                     ),
                     details={
@@ -820,7 +826,7 @@ def _run_dupont_mandatory(
             result_id=primary_result_id,
             reason_code='identity_verified' if exact_ok else 'identity_mismatch',
             reason='精确有理数核验三因子连环替代加和恒等式',
-            summary_zh=f'杜邦三因子恒等式校验{"通过" if exact_ok else "失败"}（加和={contrib_sum}，ΔROE={delta_roe}）。',
+            summary_zh=f'杜邦三因子恒等式校验{"通过" if exact_ok else "失败"}（加和={float(contrib_sum):.2f} 个百分点，ΔROE={float(delta_roe):.2f} 个百分点）。',
             details={
                 'identity_exact': exact_ok,
                 'contributions_sum_fraction': f'{contrib_sum.numerator}/{contrib_sum.denominator}',
@@ -875,6 +881,13 @@ def _run_dupont_mandatory(
     fwd_dom = list(rec0.get('dominant_factors') or [])
     rev_dom = list(rev_rec0.get('dominant_factors') or [])
     sensitive = set(fwd_dom) != set(rev_dom)
+    _factor_zh = {
+        'net_profit_margin_parent': '归母净利率',
+        'asset_turnover': '总资产周转率',
+        'equity_multiplier': '权益乘数',
+    }
+    fwd_dom_zh = '、'.join(_factor_zh.get(f, f) for f in fwd_dom) or '无'
+    rev_dom_zh = '、'.join(_factor_zh.get(f, f) for f in rev_dom) or '无'
     checks.append(
         _check_entry(
             check_id='dupont_reverse_order_sensitivity',
@@ -887,7 +900,7 @@ def _run_dupont_mandatory(
             reason_code='reverse_order_compared',
             reason=f'对比正序 {fwd_order} 与逆序 {rev_plan["chain_order"]} 各因子贡献差异',
             summary_zh=(
-                f'逆序替代敏感性：{"替代顺序敏感" if sensitive else "顺序稳健"}（正序主导 {fwd_dom}，逆序主导 {rev_dom}）'
+                f'逆序替代敏感性：{"替代顺序敏感" if sensitive else "顺序稳健"}（正序主导：{fwd_dom_zh}；逆序主导：{rev_dom_zh}）'
             ),
             details={
                 'forward_order': fwd_order,
@@ -998,6 +1011,8 @@ def _run_company_lookup_mandatory(
     prov_rows = get_field_provenance(db_path, snapshot_id, code=company_code, session_id=session_id)
     prov_summary = summarize_company_provenance(primary_plan, primary_result, prov_rows)
     status_counts = prov_summary['verify_status_counts']
+    _status_zh = {'auto_verified': '程序核验', 'verified': '人工核验', 'declared': '接口申报', 'missing': '缺失'}
+    status_zh_str = '、'.join(f'{_status_zh.get(k, k)} {v} 条' for k, v in status_counts.items()) or '无'
     api_missing_count = prov_summary['api_missing_count']
     c2 = _check_entry(
         check_id='company_lookup_provenance_audit',
@@ -1011,7 +1026,7 @@ def _run_company_lookup_mandatory(
         reason='核对目标企业本次查询指标对应底层字段及全公司覆盖来源状态',
         summary_zh=(
             f"来源核验状态：涉及 {len(prov_summary['requested_field_sources'])} 个底层字段年度组合（全公司共 {len(prov_rows)} 条），"
-            f'状态分布 {status_counts}'
+            f'状态分布：{status_zh_str}'
             + (f'（其中接口缺失 {api_missing_count} 条）' if api_missing_count else '')
         ),
         details=prov_summary,

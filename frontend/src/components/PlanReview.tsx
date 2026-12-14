@@ -1,0 +1,235 @@
+import { useCatalog, useReadableSummary } from '../lib/catalog';
+import { SOURCE_LABEL, STATUS_META, TASK_LABEL } from '../lib/format';
+import { diffText, formulaList, planRows } from '../lib/plan';
+import type { ParseResponse, TaskId } from '../types';
+import { Badge, Callout, Disclosure, Spinner } from './ui';
+
+interface Props {
+  parsed: ParseResponse | null;
+  question: string;
+  stale: string | null;
+  confirming: boolean;
+  onConfirm: () => void;
+  onDiscard: () => void;
+  onAnswer: (text: string) => void;
+  onEdit: () => void;
+  onAskAsNew?: () => void;
+}
+
+export function PlanReview({ parsed, question, stale, confirming, onConfirm, onDiscard, onAnswer, onEdit, onAskAsNew }: Props) {
+  const cat = useCatalog();
+  const readable = useReadableSummary();
+
+  if (stale && !parsed) {
+    return (
+      <section className="card plan-card">
+        <Callout
+          tone="warn"
+          title="这个方案已经过期"
+          action={
+            <button type="button" className="btn btn-secondary btn-sm" onClick={onEdit}>
+              重新解析
+            </button>
+          }
+        >
+          {stale}
+        </Callout>
+      </section>
+    );
+  }
+  if (!parsed) return null;
+
+  const cand = parsed.candidate;
+  const meta = STATUS_META[cand.status] || { text: cand.status, tone: 'red' as const };
+  const executable =
+    (cand.status === 'executable' || cand.status === 'executable_with_defaults') &&
+    cand.validation?.ok === true &&
+    Boolean(parsed.candidate_digest && parsed.operation_id);
+  const task = cand.plan?.task as TaskId | undefined;
+  const rows = planRows(cand.plan, cat, cand.explanation?.field_sources);
+  const defaults = cand.explanation?.defaults_used || [];
+  const formulas = formulaList(cand.explanation?.formulas, cat);
+  const diffs = (cand.diff || []).map((d) => diffText(d, cat));
+
+  return (
+    <section className="card plan-card" aria-labelledby="plan-title" id="plan">
+      <header className="card-head">
+        <div>
+          <div className="eyebrow">核对方案 · 确认后才计算</div>
+          <h2 className="card-title" id="plan-title">
+            {executable
+              ? '我是这样理解你的问题的'
+              : cand.status === 'clarify'
+                ? '有一处说法需要你确认'
+                : '这个问题暂时不能直接计算'}
+          </h2>
+          <p className="card-desc question-echo">“{question}”</p>
+        </div>
+        <div className="card-aside">
+          {task && <Badge tone="ink">{TASK_LABEL[task] || task}</Badge>}
+          <Badge tone={meta.tone}>{meta.text}</Badge>
+        </div>
+      </header>
+
+      {executable && (
+        <>
+          <p className="plan-summary">{readable(cand.summary_zh)}</p>
+
+          {diffs.length > 0 && (
+            <div className="diff-box">
+              <div className="diff-title">相对上一步，这次只改了：</div>
+              {diffs.map((d) => (
+                <div key={d.field} className="diff-row">
+                  <span className="diff-field">{d.field}</span>
+                  <span className="diff-old">{d.from}</span>
+                  <span aria-hidden>→</span>
+                  <span className="diff-new">{d.to}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <dl className="plan-grid">
+            {rows.map((r) => {
+              const s = r.source ? SOURCE_LABEL[r.source] : undefined;
+              return (
+                <div key={r.label} className={`plan-row ${r.source === 'default' ? 'is-default' : ''}`}>
+                  <dt>{r.label}</dt>
+                  <dd>
+                    <span>{r.value}</span>
+                    {s && <span className={`src src-${s.tone}`}>{s.text}</span>}
+                  </dd>
+                </div>
+              );
+            })}
+          </dl>
+
+          {defaults.length > 0 && (
+            <Callout tone="warn" title="以下设置是系统替你补上的，请确认是否符合你的本意">
+              <ul className="plain-list">
+                {defaults.map((d) => (
+                  <li key={d}>{d}</li>
+                ))}
+              </ul>
+              <span className="muted">不符合的话，在问题里写明（例如“门槛 10 个百分点”“2022 年”）再解析一次即可。</span>
+            </Callout>
+          )}
+
+          {formulas.length > 0 && (
+            <Disclosure summary={`用到的指标怎么算（${formulas.length} 个）`}>
+              <ul className="formula-list">
+                {formulas.map((f) => (
+                  <li key={f.id}>
+                    <b>{f.name}</b>
+                    <span>= {cat.prettyFormula(f.formula)}</span>
+                  </li>
+                ))}
+              </ul>
+            </Disclosure>
+          )}
+
+          <div className="plan-actions">
+            <button type="button" className="btn btn-primary btn-lg" onClick={onConfirm} disabled={confirming}>
+              {confirming ? <Spinner label="正在计算…" /> : '确认方案，开始计算'}
+            </button>
+            <button type="button" className="btn btn-ghost" onClick={onEdit} disabled={confirming}>
+              修改问题
+            </button>
+            <span className="muted small">确认前不会执行任何计算；方案由程序校验，不会让模型直接算数。</span>
+          </div>
+        </>
+      )}
+
+      {cand.status === 'clarify' && (
+        <div className="clarify">
+          <Callout tone="warn" title={cand.clarification?.question || cand.summary_zh} />
+          {(cand.clarification?.options?.length || 0) > 0 && (
+            <div className="option-list">
+              <div className="muted small">选一个最接近你意思的说法，系统会据此重新解析：</div>
+              {cand.clarification?.options?.map((opt) => (
+                <button key={opt} type="button" className="option-btn" onClick={() => onAnswer(opt)}>
+                  {opt}
+                  <span aria-hidden>→</span>
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="plan-actions">
+            <button type="button" className="btn btn-ghost" onClick={onEdit}>
+              换个说法重新提问
+            </button>
+          </div>
+        </div>
+      )}
+
+      {cand.status === 'missing_data' && (
+        <Callout
+          tone="error"
+          title="当前数据集缺少计算所需的数据"
+          action={
+            <button type="button" className="btn btn-secondary btn-sm" onClick={onEdit}>
+              修改问题
+            </button>
+          }
+        >
+          <p>{cand.missing?.reason || cand.summary_zh}</p>
+          {(cand.missing?.missing_years?.length || 0) > 0 && (cand.missing?.available_years?.length || 0) > 0 && (
+            <p>当前数据集可用年份：{cand.missing?.available_years?.join('、')}</p>
+          )}
+          {(cand.missing?.missing_fields?.length || 0) > 0 && (
+            <p>缺少字段：{cand.missing?.missing_fields?.map((f) => cat.catalog?.fields?.[f] || f).join('、')}</p>
+          )}
+          <p className="muted small">系统不会把缺失数据当成 0 来算。可以换一个年份或指标，或切换到字段更全的数据集。</p>
+        </Callout>
+      )}
+
+      {cand.status === 'rejected' && (
+        <Callout tone="error" title="这个请求超出了本工具的能力范围">
+          <p>{cand.rejection?.reason || cand.summary_zh}</p>
+          <ul className="plain-list muted">
+            {(cat.catalog?.boundaries || []).map((b) => (
+              <li key={b}>{b}</li>
+            ))}
+          </ul>
+        </Callout>
+      )}
+
+      {!executable && !['clarify', 'missing_data', 'rejected'].includes(cand.status) && (
+        <Callout
+          tone="error"
+          title={cand.status === 'backend_error' ? '解析服务出错' : '方案没有通过校验'}
+          action={
+            <button type="button" className="btn btn-secondary btn-sm" onClick={onEdit}>
+              修改问题
+            </button>
+          }
+        >
+          {cand.validation?.error || cand.error || cand.summary_zh || '请调整问法后重试。'}
+          {cand.mode === 'model' && <p className="muted small">可以切换到“规则解析”再试一次。</p>}
+        </Callout>
+      )}
+
+      {!executable && onAskAsNew && (
+        <Callout
+          tone="info"
+          title="这是一个新问题吗？"
+          action={
+            <button type="button" className="btn btn-primary btn-sm" onClick={onAskAsNew}>
+              作为新问题重新解析
+            </button>
+          }
+        >
+          刚才是按“修改上一步”来理解的。如果你想做另一类分析（比如从分组比较换成同业排名），请作为新问题提问。
+        </Callout>
+      )}
+
+      {!executable && (
+        <div className="plan-actions end">
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onDiscard}>
+            关闭
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}

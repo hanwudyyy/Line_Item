@@ -25,6 +25,7 @@ from .evidence import (
     verify_claim,
 )
 from .mandatory_checks import MANDATORY_CHECKS_VERSION, load_study_mandatory_checks
+from .step_compare import COMPARE_VERSION, compare_steps
 from .samples import SAMPLES, load_sample
 from .skills import SKILLS_VERSION
 from .storage import RULE_VERSION, _authorize_snapshot, _connect, get_field_provenance, init_db
@@ -492,16 +493,38 @@ def _build_verified_evidence(
             }
         )
 
-    return (
-        {
-            'study_id': study_id,
-            'snapshot_id': snapshot_id,
-            'base_result_id': primary_exec['result_id'],
-            'base_plan_id': primary_exec['plan_id'],
-            'items': verified_items,
-        },
-        quarantined_notes,
-    )
+    step_comparisons: list[dict[str, Any]] = []
+    executions_by_pid = {ex['plan_id']: ex for ex in executions}
+    for ex in executions:
+        if ex.get('mode') == 'tool' or not ex.get('parent_plan_id'):
+            continue
+        parent_ex = executions_by_pid.get(ex['parent_plan_id'])
+        if parent_ex is None or parent_ex.get('mode') == 'tool':
+            continue
+        sc = compare_steps(
+            {'plan': parent_ex['plan'], 'result': parent_ex['summary'], 'e1': {'result_id': parent_ex['result_id']}},
+            {
+                'plan': ex['plan'],
+                'result': ex['summary'],
+                'diff': ex.get('diff') or [],
+                'snapshot_id': snapshot_id,
+                'e1': {'result_id': ex['result_id']},
+            },
+        )
+        if sc is not None:
+            step_comparisons.append(sc)
+
+    out_evidence: dict[str, Any] = {
+        'study_id': study_id,
+        'snapshot_id': snapshot_id,
+        'base_result_id': primary_exec['result_id'],
+        'base_plan_id': primary_exec['plan_id'],
+        'items': verified_items,
+    }
+    if step_comparisons:
+        out_evidence['step_comparisons'] = step_comparisons
+
+    return out_evidence, quarantined_notes
 
 
 def _format_plan_condition_zh(
@@ -1236,6 +1259,7 @@ def generate_study_report(
     }
     if mandatory_runs:
         manifest['mandatory_checks_version'] = MANDATORY_CHECKS_VERSION
+    manifest['step_comparisons_version'] = COMPARE_VERSION
     manifest_text = _canonical_json(manifest)
     files_bytes['manifest.json'] = manifest_text.encode('utf-8')
 
@@ -1361,6 +1385,13 @@ def _render_report_markdown(
         for rc in rejected_claims:
             lines.append(
                 f"- `{rc['claim_id']}` [状态：`rejected` · 错误码：`{rc['error_code']}` · 失败字段：`{', '.join(rc['failed_fields'])}`]：{rc['reason']}"
+            )
+    step_cmps = verified_evidence.get('step_comparisons') or []
+    if step_cmps:
+        lines.append('### 追问步骤对比（按精确分数复核）')
+        for sc in step_cmps:
+            lines.append(
+                f"- 对比 `{sc.get('base_result_id')}`（{sc.get('base_label')}）与 `{sc.get('target_result_id')}`（{sc.get('target_label')}）：{sc.get('summary_zh')}"
             )
     lines.append('')
 

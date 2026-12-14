@@ -21,6 +21,7 @@ from .mandatory_checks import (
     summarize_company_provenance,
 )
 from .samples import SAMPLES, load_sample
+from .step_compare import compare_steps
 from .tasks import LEGACY_DEFAULT_TASK_VERSIONS, get_task, has_task, list_task_versions
 from .tools import build_chart_table_and_svg, classify_comparison_evidence, compare_recomputed_bundles
 
@@ -359,6 +360,9 @@ def _verify_claims_against_recomputed(
     call_id_by_rid: dict[str, str],
     tool_by_rid: dict[str, str],
     task_version_by_rid: dict[str, str] | None = None,
+    plans_by_id: dict[str, dict] | None = None,
+    results_list: list[dict] | None = None,
+    manifest: dict | None = None,
 ) -> list[dict]:
     mismatches: list[dict] = []
     for entry in verified_claims:
@@ -786,6 +790,9 @@ def _verify_evidence_against_recomputed(
     call_id_by_rid: dict[str, str],
     tool_by_rid: dict[str, str],
     task_version_by_rid: dict[str, str] | None = None,
+    plans_by_id: dict[str, dict] | None = None,
+    results_list: list[dict] | None = None,
+    manifest: dict | None = None,
 ) -> list[dict]:
     """Verify structured exploratory comparison evidence in evidence.json by full recomputation."""
     mismatches: list[dict] = []
@@ -974,6 +981,69 @@ def _verify_evidence_against_recomputed(
             sorted(seen_rids),
             f"evidence.json 缺少补充结果记录: {', '.join(missing_rids)}",
         )
+
+    has_sc_version = bool((manifest or {}).get('step_comparisons_version'))
+    if has_sc_version or 'step_comparisons' in evidence_data:
+        expected_step_comparisons: list[dict] = []
+        if plans_by_id is not None and results_list is not None:
+            rid_by_pid: dict[str, str] = {}
+            for res_entry in results_list:
+                if isinstance(res_entry, dict) and res_entry.get('plan_id') and res_entry.get('result_id'):
+                    rid_by_pid.setdefault(str(res_entry['plan_id']), str(res_entry['result_id']))
+            for res_entry in results_list:
+                if not isinstance(res_entry, dict):
+                    continue
+                t_rid = str(res_entry.get('result_id') or '')
+                t_pid = str(res_entry.get('plan_id') or '')
+                t_plan_rec = plans_by_id.get(t_pid)
+                if not isinstance(t_plan_rec, dict):
+                    continue
+                if (t_plan_rec.get('assumptions') or {}).get('mode') == 'tool':
+                    continue
+                b_pid = t_plan_rec.get('parent_plan_id')
+                if not b_pid:
+                    continue
+                b_plan_rec = plans_by_id.get(str(b_pid))
+                b_rid = rid_by_pid.get(str(b_pid))
+                if not isinstance(b_plan_rec, dict) or not b_rid:
+                    continue
+                if (b_plan_rec.get('assumptions') or {}).get('mode') == 'tool':
+                    continue
+                if b_rid not in recomputed_by_rid or t_rid not in recomputed_by_rid:
+                    continue
+                exp_sc = compare_steps(
+                    {'plan': b_plan_rec.get('params') or {}, 'result': recomputed_by_rid[b_rid], 'e1': {'result_id': b_rid}},
+                    {
+                        'plan': t_plan_rec.get('params') or {},
+                        'result': recomputed_by_rid[t_rid],
+                        'diff': t_plan_rec.get('changes') or [],
+                        'snapshot_id': snapshot_id,
+                        'e1': {'result_id': t_rid},
+                    },
+                )
+                if exp_sc is not None:
+                    expected_step_comparisons.append(exp_sc)
+
+        if expected_step_comparisons and 'step_comparisons' not in evidence_data:
+            _add(
+                base_rid,
+                'step_comparisons',
+                expected_step_comparisons,
+                None,
+                'evidence.json 缺少 step_comparisons',
+            )
+        elif 'step_comparisons' in evidence_data:
+            step_cmps = evidence_data.get('step_comparisons')
+            if not isinstance(step_cmps, list):
+                _add(base_rid, 'step_comparisons', 'list', type(step_cmps).__name__, 'evidence.json step_comparisons 必须为列表')
+            elif step_cmps != expected_step_comparisons:
+                _add(
+                    base_rid,
+                    'step_comparisons',
+                    expected_step_comparisons,
+                    step_cmps,
+                    'evidence.json step_comparisons 与按父子方案及重算结果独立生成的预期集合不一致',
+                )
 
     return mismatches
 
@@ -1905,6 +1975,9 @@ def verify_bundle(bundle_path: Path | str, *, csv_path: Path | str | None = None
                     call_id_by_rid=call_id_by_rid,
                     tool_by_rid=tool_by_rid,
                     task_version_by_rid=task_version_by_rid,
+                    plans_by_id=plans_by_id,
+                    results_list=results_data.get('results') or [],
+                    manifest=manifest,
                 )
             )
 

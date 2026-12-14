@@ -326,6 +326,7 @@ class ResearchAgent:
         fault_injector: Callable[[str, dict, int], None] | None = None,
         mandatory_thresholds: list[int | float] | tuple[int | float, ...] | None = None,
         run_task_mandatory: bool = False,
+        budget_from_baseline: bool = False,
     ) -> None:
         if not session_id or not isinstance(session_id, str):
             raise ValueError('必须提供有效的 session_id')
@@ -349,6 +350,8 @@ class ResearchAgent:
         self.fault_injector = fault_injector
         self.mandatory_thresholds = tuple(mandatory_thresholds) if mandatory_thresholds else ()
         self.run_task_mandatory = bool(run_task_mandatory)
+        self.budget_from_baseline = bool(budget_from_baseline)
+        self._budget_baseline = 0
         self.cancelled = False
         self.cancel_reason: str | None = None
 
@@ -372,8 +375,12 @@ class ResearchAgent:
         self.cancelled = True
         self.cancel_reason = str(reason or '用户中止')
 
+    def _used_study_calls(self, study_id: str) -> int:
+        used = _count_study_calls(self.db_path, study_id)
+        return max(0, used - self._budget_baseline) if self.budget_from_baseline else used
+
     def _remaining_study_calls(self, study_id: str) -> int:
-        return max(0, self.max_calls - _count_study_calls(self.db_path, study_id))
+        return max(0, self.max_calls - self._used_study_calls(study_id))
 
     def _choose_tightened_threshold(
         self,
@@ -616,7 +623,7 @@ class ResearchAgent:
         mandatory_checks_out: dict[str, Any] | None = None
 
         def _finish(runner_obj: ToolRunner | None) -> dict:
-            used_now = _count_study_calls(self.db_path, study_id)
+            used_now = self._used_study_calls(study_id)
             open_questions: list[str] = []
             has_sensitivity_flag = any(e.get('sensitivity_flag') for e in supporting)
             if any(e.get('diff_emerged') for e in contrary):
@@ -675,17 +682,22 @@ class ResearchAgent:
             }
 
         prior_calls = _count_study_calls(self.db_path, study_id)
-        if prior_calls >= self.max_calls:
-            stop_reason = 'budget_exhausted'
-            stop_explanation = f'研究 {study_id} 累计工具预算已耗尽（{prior_calls}/{self.max_calls}）。'
-            return _finish(None)
+        if self.budget_from_baseline:
+            self._budget_baseline = prior_calls
+            runner_budget = self.max_calls
+        else:
+            if prior_calls >= self.max_calls:
+                stop_reason = 'budget_exhausted'
+                stop_explanation = f'研究 {study_id} 累计工具预算已耗尽（{prior_calls}/{self.max_calls}）。'
+                return _finish(None)
+            runner_budget = self.max_calls - prior_calls
 
         runner = ToolRunner(
             self.db_path,
             study_id=study_id,
             session_id=self.session_id,
             snapshot_id=self.snapshot_id,
-            max_calls=self.max_calls - prior_calls,
+            max_calls=runner_budget,
             timeout_sec=self.timeout_sec,
             max_retries=self.max_retries,
             chart_dir=self.chart_dir,

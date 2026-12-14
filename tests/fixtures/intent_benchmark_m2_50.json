@@ -231,7 +231,7 @@
       "year": "explicit",
       "industry": "explicit",
       "company_code": "explicit",
-      "order": "explicit"
+      "order": "task_default"
     }
   },
   {
@@ -253,7 +253,7 @@
       "year": "explicit",
       "industry": "explicit",
       "company_code": "explicit",
-      "order": "explicit"
+      "order": "task_default"
     }
   },
   {
@@ -275,7 +275,7 @@
       "year": "explicit",
       "industry": "explicit",
       "company_code": "explicit",
-      "order": "explicit"
+      "order": "task_default"
     }
   },
   {
@@ -319,7 +319,7 @@
       "year": "explicit",
       "industry": "explicit",
       "company_code": "explicit",
-      "order": "explicit"
+      "order": "task_default"
     }
   },
   {
@@ -341,7 +341,7 @@
       "year": "default",
       "industry": "explicit",
       "company_code": "explicit",
-      "order": "explicit"
+      "order": "task_default"
     }
   },
   {
@@ -363,7 +363,7 @@
       "year": "explicit",
       "industry": "explicit",
       "company_code": "explicit",
-      "order": "explicit"
+      "order": "task_default"
     }
   },
   {
@@ -385,7 +385,7 @@
       "year": "explicit",
       "industry": "explicit",
       "company_code": "explicit",
-      "order": "explicit"
+      "order": "task_default"
     }
   },
   {

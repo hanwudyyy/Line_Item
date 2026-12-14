@@ -1,0 +1,661 @@
+"""Thin FastAPI HTTP adapter over frozen StudyService v1 with HttpOnly cookie sessions."""
+from __future__ import annotations
+
+import hashlib
+import io
+import os
+import threading
+import uuid
+from contextlib import asynccontextmanager
+from copy import deepcopy
+from pathlib import Path
+from typing import Any, Callable
+
+import pandas as pd
+from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from .core import decode_csv_bytes
+from .dictionary import list_metrics
+from .intent import _summarize_plan_zh
+from .step_compare import compare_steps
+from .tasks import get_task
+from .llm_client import LLMConfig, LLMServiceError
+from .samples import load_sample
+from .schema import STANDARD_FIELDS
+from .storage import DEFAULT_DB, get_snapshot_coverage, import_snapshot
+from .study_service import DuckDBStudyStore, StaleCandidateError, StudyService
+
+ROOT = Path(__file__).resolve().parents[1]
+SESSION_COOKIE_NAME = 'fl_session_id'
+
+_SAMPLE_CATALOG: list[dict[str, str]] = [
+    {
+        'key': 'c15',
+        'title': '酒、饮料和精制茶制造业（36家真实面板）',
+        'description': '2021–2024 年公开年报核验面板，支持同业对比、多条件筛选、杜邦分解与单公司查询',
+    },
+    {
+        'key': 'annual',
+        'title': '贵州茅台 & 山西汾酒（2家核验小样本）',
+        'description': '2022–2024 年公开年报原值与年报页码溯源样例',
+    },
+    {
+        'key': 'demo',
+        'title': '六家模拟企业（方法演示样本）',
+        'description': '虚构数据，用于演示边界情况、口径切换与离线复算',
+    },
+]
+
+
+_TASK_CATALOG: list[dict[str, Any]] = [
+    {
+        'task': 'compare',
+        'title': '分组比较',
+        'tagline': '某个特征明显的公司，后来表现是否不同',
+        'description': '按一个指标把同业公司分成观察组与对照组，比较两组次年结果指标的下降/上升比例或平均变化，并给出 Fisher 精确检验或置换检验。',
+        'requires': ['ar', 'revenue', 'assets', 'profit'],
+    },
+    {
+        'task': 'peer_compare',
+        'title': '同业排名',
+        'tagline': '一家公司的某项指标在同行里排第几',
+        'description': '在同一年同一行业的有效样本中，计算目标公司的排名、分位数，并与行业四分位数、中位数对比。',
+        'requires': [],
+    },
+    {
+        'task': 'screen',
+        'title': '条件筛选',
+        'tagline': '按一个或多个财务条件找出符合的公司',
+        'description': '逐条应用筛选条件，展示每一步被筛掉的公司和贴近门槛的边界公司，再按指定指标排序。',
+        'requires': [],
+    },
+    {
+        'task': 'dupont',
+        'title': '杜邦分解',
+        'tagline': 'ROE 变化来自盈利、周转还是杠杆',
+        'description': '把归母 ROE 拆成净利率 × 总资产周转率 × 权益乘数，用连环替代法计算两年间各因子的贡献，并用逆序替代检查顺序敏感性。',
+        'requires': ['parent_profit', 'parent_equity', 'revenue', 'assets'],
+    },
+    {
+        'task': 'company_lookup',
+        'title': '单公司查询',
+        'tagline': '一家公司若干指标的逐年数值与趋势',
+        'description': '按年份列出指定公司的指标值、同比变化与整体趋势，缺失年份明确标注原因，不以零补齐。',
+        'requires': [],
+    },
+]
+
+_EXAMPLES: dict[str, list[dict[str, str]]] = {
+    'c15': [
+        {'task': 'compare', 'question': '2023年应收比营收增速快，次年ROA更容易下降吗'},
+        {'task': 'peer_compare', 'question': '2024年贵州茅台的毛利率在同业中处于什么分位'},
+        {'task': 'screen', 'question': '筛选2024年酒、饮料和精制茶制造业中毛利率高于60%且资产负债率低于30%的公司'},
+        {'task': 'dupont', 'question': '对五粮液做2023到2024年杜邦分解'},
+        {'task': 'company_lookup', 'question': '五粮液2021到2024年净现比和资产负债率'},
+        {'task': 'peer_compare', 'question': '2024年山西汾酒的资产负债率在同业中排第几'},
+        {'task': 'screen', 'question': '筛选2024年经营现金流营收比高于20%的公司'},
+        {'task': 'company_lookup', 'question': '茅台2022到2024年毛利率怎么变的'},
+    ],
+    'annual': [
+        {'task': 'compare', 'question': '2023年应收比营收增速快，次年ROA更容易下降吗'},
+        {'task': 'company_lookup', 'question': '贵州茅台2022到2024年ROA怎么变的'},
+        {'task': 'peer_compare', 'question': '2024年山西汾酒的ROA在同业中排第几'},
+        {'task': 'screen', 'question': '筛选2024年ROA高于10%的公司'},
+    ],
+    'demo': [
+        {'task': 'compare', 'question': '2023年应收比营收增速快，次年ROA更容易下降吗'},
+        {'task': 'compare', 'question': '2023年应收增速比营收快超过10个百分点的公司，次年ROA更容易下降吗'},
+        {'task': 'screen', 'question': '筛选2023年ROA高于5%的公司'},
+    ],
+}
+
+_BOUNDARIES: list[str] = [
+    '只做描述性统计与同业对比：不预测股价或业绩，不做估值，不给投资建议',
+    '分组差异不代表因果；样本不是随机抽样，p 值仅作描述参考',
+    '只使用当前数据集中已核验的年报数据，缺失值保持缺失，不补零',
+    '金融类企业（银行、保险、券商）的报表结构不同，不在支持范围内',
+]
+
+
+def _model_status() -> dict[str, Any]:
+    try:
+        cfg = LLMConfig.from_env()
+    except LLMServiceError:
+        return {'configured': False, 'model': None}
+    return {'configured': True, 'model': cfg.model}
+
+
+def _metric_catalog(available_fields: set[str]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for m in list_metrics():
+        if m.get('kind') == 'raw':
+            continue
+        deps = [str(d) for d in (m.get('depends_on') or [])]
+        missing = [d for d in deps if d not in available_fields]
+        out.append(
+            {
+                'metric_id': m['metric_id'],
+                'zh_name': m.get('zh_name'),
+                'unit': m.get('unit'),
+                'category': m.get('category'),
+                'formula': m.get('formula'),
+                'kind': m.get('kind'),
+                'available': not missing,
+                'missing_fields': missing,
+            }
+        )
+    return out
+
+
+def _annotate_executions(payload: dict[str, Any]) -> dict[str, Any]:
+    """Tag each execution with origin (user/check) and a readable summary for the UI."""
+
+    def _one(ex: Any) -> Any:
+        if not isinstance(ex, dict):
+            return ex
+        plan = ex.get('plan') or {}
+        try:
+            summary = _summarize_plan_zh(plan) if plan else ''
+        except Exception:  # noqa: BLE001 - display-only field
+            summary = ''
+        out_ex = {**ex, 'origin': 'check' if ex.get('mode') == 'tool' else 'user', 'summary_zh': summary}
+        result = ex.get('result') or {}
+        if plan.get('task') == 'compare' and isinstance(result, dict) and 'stat_test' not in result:
+            # The v0.1 fast path does not embed the test; recompute it (display only, same code the report uses).
+            try:
+                st = get_task('compare').compute_exact_stats(result, plan).get('stat_test')
+            except Exception:  # noqa: BLE001 - display-only field
+                st = None
+            if isinstance(st, dict):
+                out_ex['display_stat_test'] = st
+        return out_ex
+
+    out = dict(payload)
+    for key in ('execution', 'parent_execution'):
+        if isinstance(out.get(key), dict):
+            out[key] = _one(out[key])
+    if isinstance(out.get('executions'), list):
+        exs = [_one(ex) for ex in out['executions']]
+        by_plan = {
+            (ex.get('e1') or {}).get('plan_id'): ex for ex in exs if isinstance(ex, dict) and ex.get('origin') == 'user'
+        }
+        for ex in exs:
+            parent = by_plan.get(ex.get('parent_plan_id')) if ex.get('origin') == 'user' else None
+            if parent is not None:
+                try:
+                    ex['step_comparison'] = compare_steps(parent, ex)
+                except Exception:  # noqa: BLE001 - display-only field
+                    ex['step_comparison'] = None
+        out['executions'] = exs
+        cur = out.get('execution')
+        if isinstance(cur, dict):
+            rid = (cur.get('e1') or {}).get('result_id')
+            match = next((ex for ex in exs if (ex.get('e1') or {}).get('result_id') == rid), None)
+            if match is not None and 'step_comparison' in match:
+                cur['step_comparison'] = match['step_comparison']
+    return out
+
+
+def _sanitize_public_payload(obj: Any) -> Any:
+    """Strip internal-only fields (raw_response, session_id) before returning HTTP JSON."""
+    if isinstance(obj, dict):
+        return {
+            k: _sanitize_public_payload(v)
+            for k, v in obj.items()
+            if k not in ('raw_response', 'session_id')
+        }
+    if isinstance(obj, list):
+        return [_sanitize_public_payload(item) for item in obj]
+    return obj
+
+
+_SAMPLE_CACHE_LOCK = threading.RLock()
+_SAMPLE_CACHE: dict[tuple[str, str], tuple[str, str, dict[str, Any], bytes, dict[str, Any]]] = {}
+
+
+def _build_sample_context(
+    db_path: Path,
+    *,
+    sample: str,
+    session_id: str,
+) -> tuple[str, str, dict[str, Any], bytes, dict[str, Any]]:
+    cache_key = (str(db_path.resolve()), sample)
+    with _SAMPLE_CACHE_LOCK:
+        cached = _SAMPLE_CACHE.get(cache_key)
+    if cached is not None:
+        sid, dataset_key, base_ctx, blob, meta = cached
+        ctx = {**deepcopy(base_ctx), 'session_id': session_id}
+        return sid, dataset_key, ctx, blob, meta
+
+    blob, _, meta = load_sample(sample)
+    raw_df = pd.read_csv(io.StringIO(decode_csv_bytes(blob)), dtype={'code': str, 'year': str})
+    dataset_key = f"{sample}|{hashlib.sha256(blob).hexdigest()}"
+    snap_info = import_snapshot(db_path, blob, meta, sample_key=sample, owner_session=None)
+    sid = snap_info['snapshot_id']
+    cov = get_snapshot_coverage(db_path, sid, session_id=session_id)
+    all_years = sorted({int(str(v).strip()) for v in raw_df['year']})
+    adj_years = [v for v in all_years if (v - 1) in all_years and (v + 1) in all_years]
+    inds_by_year = {
+        yr: sorted(set(raw_df.loc[raw_df['year'].astype(str).str.strip().eq(str(yr)), 'industry'].str.strip()) - {''})
+        for yr in all_years
+    }
+    base_ctx = {
+        'sample': cov.get('sample') or sample,
+        'years': all_years,
+        'adjacent_years': adj_years,
+        'industries_by_year': inds_by_year,
+        'available_fields': list(STANDARD_FIELDS),
+        **cov,
+    }
+    with _SAMPLE_CACHE_LOCK:
+        _SAMPLE_CACHE[cache_key] = (sid, dataset_key, deepcopy(base_ctx), blob, meta)
+    ctx = {**deepcopy(base_ctx), 'session_id': session_id}
+    return sid, dataset_key, ctx, blob, meta
+
+
+class _WorkspaceResetReq(BaseModel):
+    sample: str = 'c15'
+
+
+class _ParseReq(BaseModel):
+    sample: str = 'c15'
+    question: str = Field(min_length=1)
+    mode: str = 'rule'
+    study_id: str | None = None
+
+
+class _ConfirmReq(BaseModel):
+    sample: str = 'c15'
+    study_id: str | None = None
+    candidate_digest: str
+    operation_id: str
+    expected_revision: int
+
+
+class _MandatoryReq(BaseModel):
+    sample: str = 'c15'
+    study_id: str
+    target_result_id: str | None = None
+
+
+class _AgentRunReq(BaseModel):
+    sample: str = 'c15'
+    study_id: str
+    enable_model_exploration: bool = False
+    max_extra_rounds: int = Field(default=2, ge=1, le=3)
+    target_result_id: str | None = None
+
+
+class _AgentCancelReq(BaseModel):
+    study_id: str
+
+
+class _ExportReq(BaseModel):
+    sample: str = 'c15'
+    study_id: str
+
+
+def create_app(
+    db_path: Path | str | None = None,
+    *,
+    llm_client_factory: Callable[[], Any] | None = None,
+    preload_samples: bool = False,
+) -> FastAPI:
+    """Create a FastAPI application wrapping StudyService v1."""
+
+    def _resolve_db_path() -> Path:
+        if db_path is not None:
+            return Path(db_path)
+        return Path(os.getenv('FINANCE_LAB_DB') or DEFAULT_DB)
+
+    @asynccontextmanager
+    async def _lifespan(_app: FastAPI):
+        if preload_samples:
+            resolved = _resolve_db_path()
+            for sk in ('c15', 'annual', 'demo'):
+                try:
+                    _build_sample_context(resolved, sample=sk, session_id='__preload__')
+                except Exception:  # noqa: BLE001 - best-effort warmup
+                    pass
+        yield
+
+    app = FastAPI(title='财报研究助手 API', version='1.0.0', lifespan=_lifespan)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=['http://localhost:5173', 'http://127.0.0.1:5173'],
+        allow_credentials=True,
+        allow_methods=['*'],
+        allow_headers=['*'],
+    )
+
+    state_lock = threading.RLock()
+    agent_controls: dict[tuple[str, str], dict[str, Any]] = {}
+
+    def _service() -> StudyService:
+        return StudyService(DuckDBStudyStore(_resolve_db_path()))
+
+    def _get_or_issue_session(request: Request, response: Response) -> str:
+        sid = str(request.cookies.get(SESSION_COOKIE_NAME) or '').strip()
+        if not sid:
+            sid = f'web_{uuid.uuid4().hex[:16]}'
+            response.set_cookie(
+                key=SESSION_COOKIE_NAME,
+                value=sid,
+                httponly=True,
+                samesite='lax',
+                path='/',
+            )
+        return sid
+
+    def _require_session(request: Request) -> str:
+        sid = str(request.cookies.get(SESSION_COOKIE_NAME) or '').strip()
+        if not sid:
+            raise HTTPException(status_code=401, detail={'code': 'session_required', 'message': '请先打开研究工作区初始化会话'})
+        return sid
+
+    def _map_domain_error(exc: Exception) -> HTTPException:
+        if isinstance(exc, StaleCandidateError):
+            return HTTPException(status_code=409, detail={'code': 'stale_candidate', 'message': str(exc)})
+        if isinstance(exc, PermissionError):
+            return HTTPException(status_code=403, detail={'code': 'forbidden', 'message': str(exc)})
+        if isinstance(exc, KeyError):
+            return HTTPException(status_code=404, detail={'code': 'not_found', 'message': str(exc)})
+        return HTTPException(status_code=400, detail={'code': 'bad_request', 'message': str(exc)})
+
+    @app.get('/api/v1/samples')
+    def list_samples(request: Request, response: Response) -> dict[str, Any]:
+        _get_or_issue_session(request, response)
+        return {'default_sample': 'c15', 'samples': deepcopy(_SAMPLE_CATALOG)}
+
+    @app.get('/api/v1/catalog')
+    def get_catalog(request: Request, response: Response, sample: str = Query(default='c15')) -> dict[str, Any]:
+        session_id = _get_or_issue_session(request, response)
+        try:
+            _, _, ctx, _, _ = _build_sample_context(_resolve_db_path(), sample=sample, session_id=session_id)
+        except Exception as exc:
+            raise _map_domain_error(exc) from exc
+        fields = set(ctx.get('available_fields') or [])
+        info = next((x for x in _SAMPLE_CATALOG if x['key'] == sample), {'key': sample, 'title': sample, 'description': ''})
+        tasks = [
+            {**{k: v for k, v in t.items() if k != 'requires'}, 'available': all(f in fields for f in t['requires'])}
+            for t in _TASK_CATALOG
+        ]
+        industries = sorted({i for v in (ctx.get('industries_by_year') or {}).values() for i in v})
+        return {
+            'sample': sample,
+            'title': info['title'],
+            'description': info['description'],
+            'coverage': {
+                'years': ctx.get('years') or [],
+                'adjacent_years': ctx.get('adjacent_years') or [],
+                'company_count': len(ctx.get('companies') or []),
+                'industries': industries,
+                'unit': ctx.get('unit'),
+                'scope': ctx.get('scope'),
+                'industry_standard': ctx.get('industry_standard'),
+                'source_summary': ctx.get('source_summary'),
+                'field_count': len(fields),
+            },
+            'companies': [
+                {'code': c.get('code'), 'name': c.get('name'), 'sub_industry': c.get('sub_industry'), 'years': c.get('years') or []}
+                for c in (ctx.get('companies') or [])
+            ],
+            'metrics': _metric_catalog(fields),
+            'fields': {m['metric_id']: m.get('zh_name') for m in list_metrics() if m.get('kind') == 'raw'},
+            'tasks': tasks,
+            'examples': deepcopy(_EXAMPLES.get(sample, [])),
+            'boundaries': list(_BOUNDARIES),
+            'model': _model_status(),
+        }
+
+    @app.get('/api/v1/workspace')
+    def get_workspace(
+        request: Request,
+        response: Response,
+        sample: str = Query(default='c15'),
+        study_id: str | None = Query(default=None),
+    ) -> dict[str, Any]:
+        session_id = _get_or_issue_session(request, response)
+        try:
+            snap_id, dataset_key, ctx, _, _ = _build_sample_context(_resolve_db_path(), sample=sample, session_id=session_id)
+            svc = _service()
+            ws = svc.open_workspace(session_id, snapshot_id=snap_id, dataset_key=dataset_key, study_id=study_id)
+            active_sid = ws.get('study_id')
+            mc_runs = svc.list_mandatory_checks(session_id, study_id=active_sid) if active_sid else []
+            ar_latest = svc.get_latest_agent_run(session_id, study_id=active_sid) if active_sid else None
+            exp_sig = list(svc.get_export_signature(session_id, study_id=active_sid)) if active_sid else []
+        except Exception as exc:
+            raise _map_domain_error(exc) from exc
+
+        return _sanitize_public_payload(
+            {
+                **_annotate_executions(ws),
+                'sample': sample,
+                'coverage': {
+                    'years': ctx.get('years') or [],
+                    'adjacent_years': ctx.get('adjacent_years') or [],
+                    'company_count': len(ctx.get('companies') or []),
+                    'industries_by_year': ctx.get('industries_by_year') or {},
+                },
+                'mandatory_checks': mc_runs,
+                'latest_agent_run': ar_latest,
+                'export_sig': exp_sig,
+            }
+        )
+
+    @app.post('/api/v1/workspace/reset')
+    def reset_workspace(req: _WorkspaceResetReq, request: Request, response: Response) -> dict[str, Any]:
+        session_id = _get_or_issue_session(request, response)
+        try:
+            snap_id, dataset_key, _, _, _ = _build_sample_context(_resolve_db_path(), sample=req.sample, session_id=session_id)
+            svc = _service()
+            svc.reset_workspace(session_id, dataset_key=dataset_key)
+            ws = svc.open_workspace(session_id, snapshot_id=snap_id, dataset_key=dataset_key)
+        except Exception as exc:
+            raise _map_domain_error(exc) from exc
+        return _sanitize_public_payload(
+            {**_annotate_executions(ws), 'sample': req.sample, 'mandatory_checks': [], 'latest_agent_run': None, 'export_sig': []}
+        )
+
+    @app.post('/api/v1/parse')
+    def parse_question(req: _ParseReq, request: Request, response: Response) -> dict[str, Any]:
+        session_id = _get_or_issue_session(request, response)
+        try:
+            snap_id, dataset_key, ctx, _, _ = _build_sample_context(_resolve_db_path(), sample=req.sample, session_id=session_id)
+            svc = _service()
+            parsed = svc.parse_question(
+                session_id,
+                snapshot_id=snap_id,
+                dataset_key=dataset_key,
+                context=ctx,
+                question=req.question,
+                mode=req.mode,
+                study_id=req.study_id,
+            )
+        except Exception as exc:
+            raise _map_domain_error(exc) from exc
+        return _sanitize_public_payload(parsed)
+
+    @app.post('/api/v1/confirm')
+    def confirm_and_execute(req: _ConfirmReq, request: Request) -> dict[str, Any]:
+        session_id = _require_session(request)
+        try:
+            snap_id, dataset_key, ctx, _, _ = _build_sample_context(_resolve_db_path(), sample=req.sample, session_id=session_id)
+            svc = _service()
+            out = svc.confirm_and_execute(
+                session_id,
+                snapshot_id=snap_id,
+                dataset_key=dataset_key,
+                context=ctx,
+                study_id=req.study_id,
+                candidate_digest=req.candidate_digest,
+                operation_id=req.operation_id,
+                expected_revision=req.expected_revision,
+            )
+            active_sid = out['study_id']
+            out['export_sig'] = list(svc.get_export_signature(session_id, study_id=active_sid))
+        except Exception as exc:
+            raise _map_domain_error(exc) from exc
+        return _sanitize_public_payload(_annotate_executions(out))
+
+    @app.post('/api/v1/mandatory-checks')
+    def run_mandatory_checks(req: _MandatoryReq, request: Request) -> dict[str, Any]:
+        session_id = _require_session(request)
+        try:
+            snap_id, dataset_key, ctx, _, _ = _build_sample_context(_resolve_db_path(), sample=req.sample, session_id=session_id)
+            svc = _service()
+            run = svc.run_mandatory_checks(
+                session_id,
+                study_id=req.study_id,
+                snapshot_id=snap_id,
+                dataset_key=dataset_key,
+                context=ctx,
+                target_result_id=req.target_result_id,
+            )
+            mc_list = svc.list_mandatory_checks(session_id, study_id=req.study_id)
+            exp_sig = list(svc.get_export_signature(session_id, study_id=req.study_id))
+        except Exception as exc:
+            raise _map_domain_error(exc) from exc
+        return _sanitize_public_payload({'run': run, 'mandatory_checks': mc_list, 'export_sig': exp_sig})
+
+    @app.post('/api/v1/agent/run')
+    def run_agent(req: _AgentRunReq, request: Request) -> dict[str, Any]:
+        session_id = _require_session(request)
+        ctrl_key = (session_id, req.study_id)
+        cancel_ev = threading.Event()
+        with state_lock:
+            agent_controls[ctrl_key] = {'running': True, 'step_message': '正在初始化研究助手...', 'cancel_event': cancel_ev}
+
+        def _on_step(msg: str) -> None:
+            with state_lock:
+                if ctrl_key in agent_controls:
+                    agent_controls[ctrl_key]['step_message'] = msg
+
+        try:
+            snap_id, dataset_key, ctx, _, _ = _build_sample_context(_resolve_db_path(), sample=req.sample, session_id=session_id)
+            svc = _service()
+            injected_client = llm_client_factory() if (req.enable_model_exploration and llm_client_factory is not None) else None
+            agent_run = svc.run_research_agent(
+                session_id,
+                study_id=req.study_id,
+                snapshot_id=snap_id,
+                dataset_key=dataset_key,
+                context=ctx,
+                max_extra_rounds=req.max_extra_rounds,
+                enable_model_exploration=req.enable_model_exploration,
+                llm_client=injected_client,
+                target_result_id=req.target_result_id,
+                on_step=_on_step,
+                cancel_event=cancel_ev,
+            )
+            mc_list = svc.list_mandatory_checks(session_id, study_id=req.study_id)
+            exp_sig = list(svc.get_export_signature(session_id, study_id=req.study_id))
+        except Exception as exc:
+            raise _map_domain_error(exc) from exc
+        finally:
+            with state_lock:
+                if ctrl_key in agent_controls:
+                    agent_controls[ctrl_key]['running'] = False
+                    agent_controls[ctrl_key]['step_message'] = '已完成'
+
+        return _sanitize_public_payload({'agent_run': agent_run, 'mandatory_checks': mc_list, 'export_sig': exp_sig})
+
+    @app.post('/api/v1/agent/cancel')
+    def cancel_agent(req: _AgentCancelReq, request: Request) -> dict[str, Any]:
+        session_id = _require_session(request)
+        with state_lock:
+            ctrl = agent_controls.get((session_id, req.study_id))
+            if ctrl and isinstance(ctrl.get('cancel_event'), threading.Event):
+                ctrl['cancel_event'].set()
+                ctrl['step_message'] = '已请求取消...'
+                return {'cancelled': True}
+        return {'cancelled': False}
+
+    @app.get('/api/v1/agent/status')
+    def get_agent_status(request: Request, study_id: str = Query(...)) -> dict[str, Any]:
+        session_id = _require_session(request)
+        with state_lock:
+            ctrl = agent_controls.get((session_id, study_id))
+            if ctrl:
+                return {'running': bool(ctrl.get('running')), 'step_message': str(ctrl.get('step_message') or '')}
+        return {'running': False, 'step_message': ''}
+
+    @app.post('/api/v1/export')
+    def export_study(req: _ExportReq, request: Request) -> dict[str, Any]:
+        session_id = _require_session(request)
+        try:
+            _, _, _, blob, meta = _build_sample_context(_resolve_db_path(), sample=req.sample, session_id=session_id)
+            svc = _service()
+            bundle = svc.export_study(session_id, study_id=req.study_id, raw_csv_blob=blob, raw_metadata=meta)
+        except Exception as exc:
+            raise _map_domain_error(exc) from exc
+
+        manifest = bundle.get('manifest') or {}
+        data_pkg = manifest.get('data_packaging') or {}
+        prov = bundle.get('provenance') or {}
+        return _sanitize_public_payload(
+            {
+                'study_id': req.study_id,
+                'snapshot_id': bundle.get('snapshot_id'),
+                'export_sig': list(bundle.get('export_sig') or ()),
+                'report_md': bundle.get('report_md'),
+                'shareable': bool(data_pkg.get('shareable')),
+                'provenance_company_count': len(prov.get('companies') or {}),
+                'mandatory_checks_version': manifest.get('mandatory_checks_version'),
+                'download_zip_url': f'/api/v1/studies/{req.study_id}/export.zip?sample={req.sample}',
+                'download_md_url': f'/api/v1/studies/{req.study_id}/report.md?sample={req.sample}',
+            }
+        )
+
+    @app.get('/api/v1/studies/{study_id}/export.zip')
+    def download_export_zip(study_id: str, request: Request, sample: str = Query(default='c15')) -> Response:
+        session_id = _require_session(request)
+        try:
+            _, _, _, blob, meta = _build_sample_context(_resolve_db_path(), sample=sample, session_id=session_id)
+            bundle = _service().export_study(session_id, study_id=study_id, raw_csv_blob=blob, raw_metadata=meta)
+        except Exception as exc:
+            raise _map_domain_error(exc) from exc
+        return Response(
+            content=bundle['zip_bytes'],
+            media_type='application/zip',
+            headers={'Content-Disposition': f'attachment; filename="bundle_{study_id}.zip"'},
+        )
+
+    @app.get('/api/v1/studies/{study_id}/report.md')
+    def download_report_md(study_id: str, request: Request, sample: str = Query(default='c15')) -> Response:
+        session_id = _require_session(request)
+        try:
+            _, _, _, blob, meta = _build_sample_context(_resolve_db_path(), sample=sample, session_id=session_id)
+            bundle = _service().export_study(session_id, study_id=study_id, raw_csv_blob=blob, raw_metadata=meta)
+        except Exception as exc:
+            raise _map_domain_error(exc) from exc
+        return Response(
+            content=bundle['report_md'],
+            media_type='text/markdown; charset=utf-8',
+            headers={'Content-Disposition': f'attachment; filename="report_{study_id}.md"'},
+        )
+
+    dist_dir = ROOT / 'frontend' / 'dist'
+    if dist_dir.is_dir():
+        assets_dir = dist_dir / 'assets'
+        if assets_dir.is_dir():
+            app.mount('/assets', StaticFiles(directory=str(assets_dir)), name='frontend-assets')
+
+        @app.get('/{full_path:path}', include_in_schema=False)
+        def serve_spa(full_path: str) -> Response:
+            if full_path.startswith('api/'):
+                return JSONResponse({'detail': {'code': 'not_found', 'message': '接口不存在'}}, status_code=404)
+            dist_root = dist_dir.resolve()
+            target = (dist_root / full_path).resolve()
+            if full_path and target.is_relative_to(dist_root) and target.is_file():
+                return FileResponse(target)
+            return FileResponse(dist_root / 'index.html')
+
+    return app
+
+
+app = create_app(preload_samples=True)

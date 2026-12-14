@@ -1,0 +1,77 @@
+import type { ExportResponse } from '../types';
+import { Markdown } from './Markdown';
+import { Badge, Callout, Disclosure, Section, Spinner } from './ui';
+
+const PREVIEW_CHARS = 9000;
+
+function cutAtLine(text: string, n: number): string {
+  if (text.length <= n) return text;
+  const cut = text.lastIndexOf('\n', n);
+  return text.slice(0, cut > 0 ? cut : n);
+}
+
+export function ExportPanel({
+  exported,
+  fresh,
+  exporting,
+  stepCount,
+  onExport,
+}: {
+  exported: ExportResponse | null;
+  fresh: boolean;
+  exporting: boolean;
+  stepCount: number;
+  onExport: () => void;
+}) {
+  const truncated = exported ? exported.report_md.length > PREVIEW_CHARS : false;
+  return (
+    <Section
+      id="export"
+      title="报告与复算包"
+      desc="报告里的每个数字都由程序回填；复算包可以离线重算并逐项核对。"
+      aside={exported && (fresh ? <Badge tone="green">已是最新</Badge> : <Badge tone="amber">有新结果未打包</Badge>)}
+    >
+      {exported && !fresh && (
+        <Callout tone="warn" title="研究有更新">
+          上次打包之后又产生了新的结果或检查，请重新生成，避免分享过期报告。
+        </Callout>
+      )}
+
+      <div className="robust-actions">
+        <button type="button" className="btn btn-primary" onClick={onExport} disabled={exporting}>
+          {exporting ? <Spinner label="正在生成…" /> : exported && fresh ? '重新生成' : `生成报告（包含 ${stepCount} 步）`}
+        </button>
+        {exported && fresh && (
+          <>
+            <a className="btn btn-secondary" href={exported.download_md_url} download>
+              下载报告 .md
+            </a>
+            <a className="btn btn-secondary" href={exported.download_zip_url} download>
+              下载复算包 .zip
+            </a>
+          </>
+        )}
+      </div>
+
+      {exported && fresh && (
+        <>
+          <p className="muted small">
+            {exported.shareable ? '可分享：复算包内附带原始数据集' : '仅限本地：复算包不含私有原始数据'} · 溯源覆盖{' '}
+            {exported.provenance_company_count} 家公司
+            {exported.mandatory_checks_version ? ` · 检查清单版本 ${exported.mandatory_checks_version}` : ''}
+          </p>
+          <Disclosure summary="预览报告">
+            <div className="report-preview">
+              <Markdown source={cutAtLine(exported.report_md, PREVIEW_CHARS)} />
+              {truncated && (
+                <p className="preview-more">
+                  预览只显示开头部分（完整报告约 {Math.round(exported.report_md.length / 1000)} 千字），请下载查看全文。
+                </p>
+              )}
+            </div>
+          </Disclosure>
+        </>
+      )}
+    </Section>
+  );
+}

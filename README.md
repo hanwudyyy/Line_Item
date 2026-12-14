@@ -19,6 +19,21 @@ make app
 .isolated/bin/python -m finance_lab.replay reports/bd5fbc9266b3ae57.json
 ```
 
+## 网页工作台（React + FastAPI）
+
+需要 Node.js 20 以上。第一次运行先安装前端依赖并构建，之后启动后端即可，后端会同时提供页面和接口。
+
+```bash
+make setup
+make web-install
+make web-build
+make api
+```
+
+打开 [本机 8000 端口](http://127.0.0.1:8000)。首次启动要把数据集导入本地数据库，第一次打开页面需要等 10–20 秒。修改前端代码时另开一个终端运行 make web-dev，在 5173 端口热更新，接口自动转发到 8000。环境变量 FINANCE_LAB_DB 可以把数据库指到别处，便于试用时不影响默认库。
+
+一次研究分五步：提问、核对方案、看结果、稳健性检查、导出。页面把系统替你补上的默认设置标成黄色，确认后才计算。追问时只说要改的地方；换一类分析请切到“问一个新问题”，之前的研究会保留在左侧“历史研究”中。模型解析需要在 .env 中配置 LLM_BASE_URL、LLM_API_KEY 和 LLM_MODEL，未配置时页面只提供规则解析。
+
 ## 在新电脑上复现
 
 已验证 macOS arm64、Python 3.14.7。解压后进入 finance-lab 并运行 make setup，再运行 make test。需要联网探测时另运行 make setup-source。锁文件记录了本机的依赖版本，其他平台未验证。无 Make 时按 Makefile 中的 Python 命令执行。不要复制虚拟环境。

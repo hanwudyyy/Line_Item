@@ -34,6 +34,7 @@ from .query import execute_confirmed_plan
 from .report import build_report_bundle_zip, generate_study_report
 from .schema import normalize_stock_code
 from .storage import _authorize_snapshot, _connect, init_db, run_db_write
+from .dictionary import canonical_metric_id, get_metric
 from .tasks import get_task, has_task
 from .tools import ToolRunner
 
@@ -1096,12 +1097,21 @@ class StudyService:
         self._export_lock = threading.RLock()
         self._exports: dict[str, dict[str, Any]] = {}
 
-    @staticmethod
-    def _hydrate_executions(executions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    @classmethod
+    def _hydrate_executions(cls, executions: list[dict[str, Any]]) -> list[dict[str, Any]]:
         out = list(executions or [])
-        for idx in range(1, len(out)):
-            if not out[idx].get('moved_companies'):
-                out[idx]['moved_companies'] = _compute_moved_companies(out[idx - 1], out[idx])
+        for idx, ex in enumerate(out):
+            if idx > 0 and not ex.get('moved_companies'):
+                ex['moved_companies'] = _compute_moved_companies(out[idx - 1], ex)
+            plan = ex.get('plan') or {}
+            res = ex.get('result')
+            if plan.get('task') == 'compare' and isinstance(res, dict) and 'stat_test' not in res and 'display_stat_test' not in ex:
+                try:
+                    st = get_task('compare').compute_exact_stats(res, plan).get('stat_test')
+                except Exception:  # noqa: BLE001 - display-only field
+                    st = None
+                if isinstance(st, dict):
+                    ex['display_stat_test'] = st
         return out
 
     @staticmethod
@@ -1780,6 +1790,7 @@ class StudyService:
             max_calls=int(max_calls),
             llm_client=active_client,
             run_task_mandatory=False,
+            budget_from_baseline=True,
         )
         primary_intent = {
             'status': 'executable',
