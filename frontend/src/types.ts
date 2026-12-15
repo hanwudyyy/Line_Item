@@ -204,6 +204,48 @@ export interface ParseResponse {
   candidate: Candidate;
   pending_clarification: ClarificationInfo | null;
   parent_result_id?: string | null;
+  question_id?: string | null;
+  scope_advice?: ScopeAdvice | null;
+}
+
+/** 问题超出当前数据集时的诊断与建议（/api/v1/scope-advice） */
+export interface ScopeIssue {
+  kind: 'company_elsewhere' | 'year_out_of_range' | 'metric_unavailable' | string;
+  message: string;
+  [k: string]: unknown;
+}
+export interface ScopeAction {
+  type: 'switch_sample' | 'ask' | 'import' | string;
+  label: string;
+  sample?: string;
+  question?: string;
+  reason?: string;
+  market?: string;
+}
+export interface ScopeAdvice {
+  issues: ScopeIssue[];
+  actions: ScopeAction[];
+  current?: { title: string; years: number[]; company_count: number };
+}
+
+export type QuestionStatus =
+  | 'submitted' | 'awaiting_confirmation' | 'needs_clarification' | 'needs_model'
+  | 'out_of_scope' | 'done' | 'failed' | 'cancelled';
+export interface QuestionLogItem {
+  question_id: string;
+  created_at: string;
+  updated_at: string;
+  mode: 'quick' | 'research' | 'followup' | string;
+  engine: string | null;
+  sample: string | null;
+  sample_title: string | null;
+  question: string;
+  status: QuestionStatus;
+  detail: string | null;
+  study_id: string | null;
+  result_id: string | null;
+  run_id: string | null;
+  operation_id: string | null;
 }
 
 export interface StatTest {
@@ -414,6 +456,7 @@ export interface EvidenceDetail {
 }
 
 export interface ResearchRecord {
+  scope_advice?: ScopeAdvice | null;
   parent_run_id?: string;
   followup?: string;
   reused?: Array<{result_id: string; parent_result_id: string}>;
@@ -422,6 +465,7 @@ export interface ResearchRecord {
   version: string;
   question: string;
   sample: string;
+  snapshot?: { id?: string; sample_title?: string; [k: string]: unknown } | null;
   mode: 'confirm' | 'auto';
   engine: 'rule' | 'model';
   status:
@@ -516,4 +560,10 @@ export interface SecContactStatus {
   name: string | null;
   email_masked: string | null;
   env_preview?: string;
+}
+
+/** /api/v1/search：按公司或行业找数据集 */
+export interface SearchResult {
+  companies: Array<{ code: string; name: string; ticker: string | null; sample: string; sample_title: string; years: number[] }>;
+  samples: Array<{ sample: string; title: string }>;
 }

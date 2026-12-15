@@ -1,8 +1,9 @@
-import { forwardRef, useRef, useState, type KeyboardEvent } from 'react';
+import { forwardRef, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useCatalog, useReadableSummary } from '../lib/catalog';
 import { shortTitle } from '../lib/plan';
-import { clsx } from '../lib/format';
 import type { Execution } from '../types';
+import { clsx } from '../lib/format';
+
 import { Spinner } from './ui';
 
 interface Props {
@@ -11,29 +12,40 @@ interface Props {
   onSubmit: () => void;
   depth: 'quick' | 'research';
   onDepthChange: (d: 'quick' | 'research') => void;
-  autoResearch: boolean;
-  onAutoResearchChange: (v: boolean) => void;
   mode: 'rule' | 'model';
   onModeChange: (m: 'rule' | 'model') => void;
   modelConfigured: boolean;
   modelName?: string | null;
   onOpenModelSettings?: () => void;
   parsing: boolean;
-  parent: Execution | null;
-  parentStep: number;
+  /** 可追问的对象：当前打开的深入研究，或快速回答的最新一步。没有时为 null。 */
+  follow: FollowTarget | null;
   intent: 'followup' | 'new';
   onIntentChange: (v: 'followup' | 'new') => void;
   docked?: boolean;
+  /** 提交前的提示（例如问题里的公司在别的数据集），带一个一键操作。 */
+  hint?: { text: string; action: string; onAction: () => void } | null;
 }
 
 const isNarrow = () => typeof window !== 'undefined' && window.matchMedia('(max-width: 640px)').matches;
 
+export interface FollowTarget {
+  kind: 'quick' | 'research';
+  /** 简短标题，显示在“针对：”后面 */
+  label: string;
+  full?: string;
+  /** 快速回答的步数、方案（由组件内按数据集生成简短标题） */
+  step?: number;
+  plan?: Execution['plan'];
+  summary?: string;
+}
+
 export const Composer = forwardRef<HTMLTextAreaElement, Props>(function Composer(
-  { value, onChange, onSubmit, depth, onDepthChange, autoResearch, onAutoResearchChange, mode, onModeChange, modelConfigured, modelName, onOpenModelSettings, parsing, parent, parentStep, intent, onIntentChange, docked },
+  { value, onChange, onSubmit, depth, onDepthChange, mode, onModeChange, modelConfigured, modelName, onOpenModelSettings, parsing, follow, intent, onIntentChange, docked, hint },
   ref,
 ) {
-  const readable = useReadableSummary();
   const cat = useCatalog();
+  const readable = useReadableSummary();
   // 窄屏停靠时，空输入框失焦后收起成一行，把屏幕留给结果（样式只在窄屏生效）。
   const [compact, setCompact] = useState(true);
   const sectionRef = useRef<HTMLElement | null>(null);
@@ -43,7 +55,7 @@ export const Composer = forwardRef<HTMLTextAreaElement, Props>(function Composer
       if (el && !el.contains(document.activeElement)) setCompact(true);
     }, 200);
   };
-  const researchOn = depth === 'research' && (!parent || intent === 'new');
+  const researchOn = depth === 'research' && (!follow || intent === 'new');
   const submit = () => {
     if (value.trim() && !parsing) onSubmit();
   };
@@ -62,7 +74,7 @@ export const Composer = forwardRef<HTMLTextAreaElement, Props>(function Composer
       onBlur={onBlurWithin}
     >
       <div className="composer-top">
-        {parent && (
+        {follow && (
           <div className="seg" role="radiogroup" aria-label="提问方式">
             <button
               type="button"
@@ -71,7 +83,7 @@ export const Composer = forwardRef<HTMLTextAreaElement, Props>(function Composer
               className={clsx('seg-btn', intent === 'followup' && 'on')}
               onClick={() => onIntentChange('followup')}
             >
-              追问第 {parentStep} 步
+              {follow?.kind === 'research' ? '追问这项研究' : `追问第 ${follow?.step} 步`}
             </button>
             <button
               type="button"
@@ -84,18 +96,28 @@ export const Composer = forwardRef<HTMLTextAreaElement, Props>(function Composer
             </button>
           </div>
         )}
-        {parent && (
+        {follow && (
           <span className="composer-hint">
             {intent === 'followup' ? (
               <>
-                针对：<span title={readable(parent.summary_zh)}>{shortTitle(parent.plan, cat) || readable(parent.summary_zh)}</span>
+                针对：<span title={follow.full || readable(follow.summary) || follow.label}>
+                  {follow.label || (follow.plan && shortTitle(follow.plan, cat)) || readable(follow.summary)}
+                </span>
               </>
             ) : (
-              '新问题会开启新的研究，当前研究保存在左侧历史中'
+              '新问题会重新开始，当前内容保存在左侧提问记录里'
             )}
           </span>
         )}
       </div>
+      {hint && (
+        <div className="composer-note" role="status">
+          <span>{hint.text}</span>
+          <button type="button" className="link-btn small" onClick={hint.onAction}>
+            {hint.action} →
+          </button>
+        </div>
+      )}
       <div className="composer-box">
         <label htmlFor="question" className="sr-only">
           研究问题
@@ -108,87 +130,59 @@ export const Composer = forwardRef<HTMLTextAreaElement, Props>(function Composer
           value={value}
           placeholder={
             docked && compact && isNarrow()
-              ? parent && intent === 'followup'
-                ? `追问第 ${parentStep} 步…`
+              ? follow && intent === 'followup'
+                ? follow?.kind === 'research' ? '追问这项研究…' : `追问第 ${follow?.step} 步…`
                 : '提一个新问题…'
-              : parent && intent === 'followup'
-              ? '只说要改的地方，例如：换成2023年、把阈值改成10个百分点'
-              : `例如：${cat.catalog?.examples?.find((e) => e.task === 'peer_compare')?.question || '2024年贵州茅台的毛利率在同业中处于什么分位'}？`
+              : follow && intent === 'followup'
+              ? follow?.kind === 'research'
+                ? '在这项研究基础上继续问，保留原数据和已算结果。例如：只看毛利率、换成 2024 年、再和辉瑞比一比'
+                : '只说要改的地方，例如：换成2023年、把阈值改成10个百分点'
+              : depth === 'research'
+              ? '深入研究适合问“为什么”“靠什么”“能不能持续”，例如：某公司利润增长，钱收回来了吗？'
+              : `快速回答：查指标、排名、分组比较。例如：${cat.catalog?.examples?.find((e) => e.task === 'peer_compare')?.question || '2024年贵州茅台的毛利率在同业中处于什么分位'}？`
           }
           onChange={(e) => onChange(e.target.value)}
           onKeyDown={onKey}
         />
-        {(!parent || intent === 'new') && (
-          <div className="composer-depth">
-            <div className="seg" role="radiogroup" aria-label="回答方式">
-              <button
-                type="button"
-                role="radio"
-                aria-checked={depth === 'quick'}
-                className={clsx('seg-btn', depth === 'quick' && 'on')}
-                onClick={() => onDepthChange('quick')}
-                title="解析成一个计算方案，确认后直接算出结果"
-              >
-                快速回答
-              </button>
-              <button
-                type="button"
-                role="radio"
-                aria-checked={depth === 'research'}
-                className={clsx('seg-btn', depth === 'research' && 'on')}
-                onClick={() => onDepthChange('research')}
-                title="拆成子问题，自动补往年与同业参照，每一步都写明理由"
-              >
-                深入研究
-              </button>
-            </div>
-            {depth === 'research' && (
-              <label className="check small">
-                <input type="checkbox" checked={autoResearch} onChange={(e) => onAutoResearchChange(e.target.checked)} />
-                自动研究（授权预算内不再逐步确认）
-              </label>
-            )}
-          </div>
-        )}
         <div className="composer-bar">
-          <div className="seg" role="radiogroup" aria-label="解析方式">
+          {(!follow || intent === 'new') && (
             <button
               type="button"
-              role="radio"
-              aria-checked={mode === 'rule'}
-              className={clsx('seg-btn', mode === 'rule' && 'on')}
-              onClick={() => onModeChange('rule')}
-              title="内置规则解析，离线、秒级，适合常见问法"
+              role="switch"
+              aria-checked={depth === 'research'}
+              aria-label="回答方式：快速回答或深入研究"
+              className={clsx('depth-switch', depth === 'research' && 'on')}
+              onClick={() => onDepthChange(depth === 'quick' ? 'research' : 'quick')}
+              title={depth === 'quick' ? '快速回答：给出计算方案，确认后算出结果' : '深入研究：拆成子问题、补往年和同行对照，给出带证据的结论（较慢）'}
             >
-              规则解析
+              <span className="depth-thumb" aria-hidden />
+              <span className={clsx('depth-opt', depth === 'quick' && 'cur')}>快速</span>
+              <span className={clsx('depth-opt', depth === 'research' && 'cur')}>深入</span>
             </button>
-            <button
-              type="button"
-              role="radio"
-              aria-checked={mode === 'model'}
-              className={clsx('seg-btn', mode === 'model' && 'on')}
-              onClick={() => {
-                if (!modelConfigured && onOpenModelSettings) {
-                  onOpenModelSettings();
-                  return;
-                }
-                onModeChange('model');
-              }}
-              title={modelConfigured ? `由 ${modelName} 理解问题（5–30 秒），程序仍会校验方案` : '点击配置模型'}
-            >
-              模型解析
-            </button>
-          </div>
-          <span className="muted small hide-sm">
-            {mode === 'model' ? '模型只负责理解问题，计算全部由程序完成' : 'Enter 提交 · Shift+Enter 换行'}
-          </span>
-          <button type="button" className="btn btn-primary" onClick={submit} disabled={!value.trim() || parsing}>
+          )}
+          <EngineMenu
+            mode={mode}
+            onModeChange={onModeChange}
+            modelConfigured={modelConfigured}
+            modelName={modelName}
+            onOpenModelSettings={onOpenModelSettings}
+          />
+          <span className="composer-hint-inline hide-sm">Enter 提交 · Shift+Enter 换行</span>
+          <button
+            type="button"
+            className="btn btn-primary composer-send"
+            onClick={submit}
+            disabled={!value.trim() || parsing}
+            aria-label={researchOn ? '开始研究' : follow && intent === 'followup' ? '提交追问' : '生成计算方案'}
+          >
             {parsing ? (
-              <Spinner label={researchOn ? (mode === 'model' ? '模型规划中…' : '规划中…') : mode === 'model' ? '模型理解中…' : '解析中…'} />
+              <Spinner label={researchOn ? '规划中…' : '理解中…'} />
             ) : researchOn ? (
               '开始研究'
+            ) : follow && intent === 'followup' ? (
+              '提交追问'
             ) : (
-              '解析问题'
+              '提交'
             )}
           </button>
         </div>
@@ -196,3 +190,92 @@ export const Composer = forwardRef<HTMLTextAreaElement, Props>(function Composer
     </section>
   );
 });
+
+/** “理解问题用”下拉：平时只显示当前用的是什么，点开再选。 */
+function EngineMenu({
+  mode,
+  onModeChange,
+  modelConfigured,
+  modelName,
+  onOpenModelSettings,
+}: {
+  mode: 'rule' | 'model';
+  onModeChange: (m: 'rule' | 'model') => void;
+  modelConfigured: boolean;
+  modelName?: string | null;
+  onOpenModelSettings?: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDoc = (e: MouseEvent) => {
+      if (box.current && !box.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: globalThis.KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    document.addEventListener('mousedown', onDoc);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDoc);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+  const useModel = mode === 'model' && modelConfigured;
+  const pick = (m: 'rule' | 'model') => {
+    setOpen(false);
+    if (m === 'model' && !modelConfigured) {
+      onOpenModelSettings?.();
+      return;
+    }
+    onModeChange(m);
+  };
+  return (
+    <div className="engine-menu" ref={box}>
+      <button
+        type="button"
+        className={clsx('engine-chip', useModel && 'model')}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        title="选择由谁来理解你的问题（数字始终由程序计算）"
+      >
+        {useModel ? (modelName ? `AI · ${modelName}` : 'AI 模型') : '内置规则'}
+        <span aria-hidden className="engine-caret">▾</span>
+      </button>
+      {open && (
+        <ul className="engine-pop" role="menu">
+          <li>
+            <button type="button" role="menuitemradio" aria-checked={useModel} onClick={() => pick('model')}>
+              <b>AI 模型{useModel ? ' ✓' : ''}</b>
+              <span>
+                {modelConfigured
+                  ? `由 ${modelName || '已配置的模型'} 理解问题，能处理自由问法，约 5–30 秒；问题和数据集概况会发给模型服务`
+                  : '还没配置模型，点击去配置'}
+              </span>
+            </button>
+          </li>
+          <li>
+            <button type="button" role="menuitemradio" aria-checked={!useModel} onClick={() => pick('rule')}>
+              <b>内置规则{!useModel ? ' ✓' : ''}</b>
+              <span>离线、秒级，能理解常见问法，不发送任何数据</span>
+            </button>
+          </li>
+          {onOpenModelSettings && (
+            <li className="engine-pop-foot">
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setOpen(false);
+                  onOpenModelSettings();
+                }}
+              >
+                {modelConfigured ? '模型设置…' : '配置模型…'}
+              </button>
+            </li>
+          )}
+        </ul>
+      )}
+    </div>
+  );
+}

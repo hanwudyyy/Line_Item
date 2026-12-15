@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api } from './api';
-import { Composer } from './components/Composer';
+import { Composer, type FollowTarget } from './components/Composer';
 import { ExportPanel } from './components/ExportPanel';
 import { HelpDrawer } from './components/HelpDrawer';
 import { ModelSettingsModal } from './components/ModelSettingsModal';
 import { PlanReview } from './components/PlanReview';
+import { QuestionLog, Q_STATUS } from './components/QuestionLog';
+import { ScopeAdvice } from './components/ScopeAdvice';
 import { ResearchPending, ResearchView } from './components/ResearchView';
 import { RobustnessPanel } from './components/RobustnessPanel';
 import { ResultView, followUps } from './components/results/ResultView';
@@ -15,7 +17,7 @@ import { CatalogProvider } from './lib/catalog';
 import { setCurrency } from './lib/format';
 import { IndustryImport } from './components/IndustryImport';
 import { type HistoryItem, loadHistory, removeHistory, upsertHistory } from './lib/history';
-import type { AgentRun, Catalog, Execution, ExportResponse, MandatoryBatch, ModelConfigStatus, ParseResponse, ResearchRecord, ResearchRunItem, SampleInfo, Workspace } from './types';
+import type { QuestionLogItem, ScopeAdvice as ScopeAdviceData, AgentRun, Catalog, Execution, ExportResponse, MandatoryBatch, ModelConfigStatus, ParseResponse, ResearchRecord, SampleInfo, Workspace } from './types';
 
 const errMsg = (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback);
 
@@ -40,12 +42,21 @@ export default function App() {
   const [parsedAsNew, setParsedAsNew] = useState(false);
   const [history, setHistory] = useState<HistoryItem[]>(() => loadHistory());
   const [slowBoot, setSlowBoot] = useState(false);
-  const [mode, setMode] = useState<'rule' | 'model'>('rule');
+  // 默认用 AI 模型理解问题（未配置时自动退回内置规则）；用户的选择记在浏览器里
+  const [mode, setModeState] = useState<'rule' | 'model'>(() =>
+    (typeof localStorage !== 'undefined' && localStorage.getItem('fl_parse_mode') === 'rule' ? 'rule' : 'model'),
+  );
+  const setMode = (m: 'rule' | 'model') => {
+    setModeState(m);
+    try {
+      localStorage.setItem('fl_parse_mode', m);
+    } catch {
+      /* storage may be unavailable */
+    }
+  };
   const [depth, setDepth] = useState<'quick' | 'research'>('quick');
-  const [autoResearch, setAutoResearch] = useState(false);
   const [research, setResearch] = useState<ResearchRecord | null>(null);
   const [researching, setResearching] = useState(false);
-  const [researchRuns, setResearchRuns] = useState<ResearchRunItem[]>([]);
   const [jobToken, setJobToken] = useState('');
   const [researchStarted, setResearchStarted] = useState<number | null>(null);
   const [parsed, setParsed] = useState<ParseResponse | null>(null);
@@ -65,6 +76,13 @@ export default function App() {
   const [helpOpen, setHelpOpen] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [logOpen, setLogOpen] = useState(false);
+  const [switching, setSwitching] = useState<string | null>(null);
+  const [companyHint, setCompanyHint] = useState<{ name: string; sample: string; title: string } | null>(null);
+  const [questions, setQuestions] = useState<QuestionLogItem[]>([]);
+  const [questionsLoaded, setQuestionsLoaded] = useState(false);
+  const [pendingQ, setPendingQ] = useState<QuestionLogItem | null>(null);
+  const [revisit, setRevisit] = useState<{ item: QuestionLogItem; advice: ScopeAdviceData | null } | null>(null);
   const [modelConfig, setModelConfig] = useState<ModelConfigStatus | null>(null);
 
   const composerRef = useRef<HTMLTextAreaElement>(null);
@@ -105,6 +123,9 @@ export default function App() {
 
   const loadSample = useCallback(
     async (next: string, study?: string | null) => {
+      // 立刻给出反馈：侧栏和主区先显示“正在切换”，不再停在旧数据上
+      setSwitching(next);
+      try {
       const [cat, ws, mcfg] = await Promise.all([
         api.catalog(next),
         api.workspace(next, study).catch(async (e) => {
@@ -123,6 +144,9 @@ export default function App() {
       setCatalog(cat);
       if (mcfg) setModelConfig(mcfg);
       applyWorkspace(ws);
+      } finally {
+        setSwitching(null);
+      }
     },
     [applyWorkspace],
   );
@@ -164,16 +188,34 @@ export default function App() {
     if (pollRef.current) window.clearInterval(pollRef.current);
   }, []);
 
-  const loadResearchRuns = useCallback(async () => {
+  /** 侧栏提问记录：以服务端的提问记录表为准。 */
+  const loadQuestions = useCallback(async () => {
     try {
-      setResearchRuns((await api.researchList(sample)).runs);
+      setQuestions((await api.questions()).questions);
     } catch {
-      /* 历史列表失败不影响主流程 */
+      /* 列表失败不影响主流程 */
+    } finally {
+      setQuestionsLoaded(true);
     }
-  }, [sample]);
+  }, []);
   useEffect(() => {
-    if (!booting) void loadResearchRuns();
-  }, [booting, loadResearchRuns]);
+    if (!booting) void loadQuestions();
+  }, [booting, loadQuestions]);
+
+  /** 提交时先在侧栏放一条“处理中”，服务端返回后用真实记录替换。 */
+  const markSubmitted = (q: string, mode: 'quick' | 'research' | 'followup') => {
+    setRevisit(null);
+    setPendingQ({
+      question_id: `pending-${Date.now()}`, created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+      mode, engine: null, sample, sample_title: null, question: q, status: 'submitted', detail: null,
+      study_id: null, result_id: null, run_id: null, operation_id: null,
+    });
+  };
+  const settleSubmitted = async () => {
+    await loadQuestions();
+    setPendingQ(null);
+  };
+
 
   const openResearch = async (runId: string) => {
     setError(null);
@@ -181,23 +223,55 @@ export default function App() {
       if (researching) return;
       setResearch(await api.researchGet(runId));
       setDepth('research');
+      setIntent('followup');
       scrollToId('research');
     } catch (e) {
       setError(errMsg(e, '打开研究记录失败'));
     }
   };
 
-  const changeSample = async (next: string) => {
-    if (next === sample) return;
+  const changeSample = async (next: string, company?: string, keepQuestion = false) => {
+    if (next === sample) {
+      if (company) setNotice(`「${company}」就在当前数据集里，可以直接提问。`);
+      return;
+    }
     setError(null);
     setNotice(null);
+    setParsed(null);
+    setRevisit(null);
     try {
       await loadSample(next, null);
-      setQuestion('');
+      if (!keepQuestion) setQuestion('');
+      if (company) {
+        const t = samples.find((x) => x.key === next)?.title.replace(/（.*$/, '') || next;
+        setNotice(`已切换到「${t}」，${company}在这个数据集里，可以直接提问。`);
+        window.requestAnimationFrame(() => composerRef.current?.focus());
+      }
     } catch (e) {
       setError(errMsg(e, '切换数据集失败'));
     }
   };
+
+  // 输入时发现问题里的公司在别的数据集：提交前就提示，并可一键切换（保留已输入的问题）
+  useEffect(() => {
+    const text = question.trim();
+    setCompanyHint(null);
+    if (text.length < 2 || booting || switching) return;
+    const t = window.setTimeout(async () => {
+      try {
+        const adv = await api.scopeAdvice(sample, text);
+        const issue = adv.issues.find((i) => i.kind === 'company_elsewhere');
+        const act = adv.actions.find((a) => a.type === 'switch_sample' && a.sample);
+        if (issue && act?.sample) {
+          const name = String((issue as { companies?: Array<{ name?: string }> }).companies?.[0]?.name || '这家公司');
+          setCompanyHint({ name, sample: act.sample, title: act.label.replace(/^切换到/, '') });
+        }
+      } catch {
+        /* 提示失败不影响提问 */
+      }
+    }, 700);
+    return () => window.clearTimeout(t);
+  }, [question, sample, booting, switching]);
 
   const newStudy = async () => {
     setError(null);
@@ -223,22 +297,24 @@ export default function App() {
     setParsed(null);
     const previous = research;
     setResearch(null);
+    markSubmitted(q, parent ? 'followup' : 'research');
     try {
-      const rec = await api.researchStart({ token, parent_run_id: parent, sample, question: q, mode: autoResearch ? 'auto' : 'confirm', engine: engineOverride || (mode === 'model' ? 'auto' : 'rule') });
+      const rec = await api.researchStart({ token, parent_run_id: parent, sample, question: q, mode: 'confirm', engine: engineOverride || (effectiveMode === 'model' ? 'auto' : 'rule') });
       setResearch(rec);
+      setIntent('followup');
       setQuestion('');
       scrollToId('research');
-      void loadResearchRuns();
     } catch (e) {
       setResearch(previous);
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setResearching(false);
       setResearchStarted(null);
+      void settleSubmitted();
     }
   };
 
-  const actResearch = async (kind: 'confirm' | 'decline') => {
+  const actResearch = async (kind: 'confirm' | 'decline', auto = false) => {
     if (!research || researching) return;
     const token = crypto.randomUUID();
     setJobToken(token);
@@ -248,10 +324,9 @@ export default function App() {
     try {
       const rec =
         kind === 'confirm'
-          ? await api.researchConfirm(research.run_id, research.revision, token)
+          ? await api.researchConfirm(research.run_id, research.revision, token, auto)
           : await api.researchDecline(research.run_id, research.revision, token);
       setResearch(rec);
-      void loadResearchRuns();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       try {
@@ -262,6 +337,7 @@ export default function App() {
     } finally {
       setResearching(false);
       setResearchStarted(null);
+      void loadQuestions();
     }
   };
 
@@ -274,10 +350,11 @@ export default function App() {
     setParsing(true);
     setError(null);
     setStale(null);
+    markSubmitted(q, 'quick');
     try {
       // A new question starts a fresh study; the current one stays reachable via history.
       if (asNew && !continueNew) await api.reset(sample);
-      const resp = await api.parse({ sample, question: q, mode, study_id: asNew ? null : studyId });
+      const resp = await api.parse({ sample, question: q, mode: effectiveMode, study_id: asNew ? null : studyId });
       setParsed(resp);
       setParsedAsNew(asNew);
       setParsedQuestion(q);
@@ -286,6 +363,7 @@ export default function App() {
       setError(errMsg(e, '解析失败'));
     } finally {
       setParsing(false);
+      void settleSubmitted();
     }
   };
 
@@ -319,6 +397,7 @@ export default function App() {
         upsertHistory({
           study_id: resp.study_id,
           sample,
+          question: parsedQuestion,
           title: userSteps[0]?.summary_zh || '研究',
           plan: userSteps[0]?.plan || null,
           steps: userSteps.length,
@@ -328,7 +407,7 @@ export default function App() {
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) {
         setParsed(null);
-        setStale(`${e.message}（研究在解析之后发生了变化，为避免算错对象，需要重新解析。）`);
+        setStale(`${e.message}（生成方案之后研究又有了变化，为避免算错对象，请重新生成方案。）`);
         try {
           const ws = await api.workspace(sample, studyId);
           setExecutions(ws.executions || []);
@@ -342,6 +421,7 @@ export default function App() {
       }
     } finally {
       setConfirming(false);
+      void loadQuestions();
     }
   };
 
@@ -433,18 +513,6 @@ export default function App() {
     void parse(q, { followup: true });
   };
 
-  const openHistory = async (h: HistoryItem) => {
-    setError(null);
-    setNotice(null);
-    try {
-      await loadSample(h.sample, h.study_id);
-      setQuestion('');
-      scrollToId('top');
-    } catch (e) {
-      setError(errMsg(e, '打开历史研究失败'));
-    }
-  };
-
   const editQuestion = () => {
     setParsed(null);
     setStale(null);
@@ -453,12 +521,106 @@ export default function App() {
     composerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   };
 
+  /** 切到建议的数据集，把问题填回输入框，让用户确认后再提交。 */
+  const switchAndPrefill = async (next: string, q: string) => {
+    setParsed(null);
+    setResearch(null);
+    await changeSample(next);
+    setQuestion(q);
+    const title = samples.find((x) => x.key === next)?.title.replace(/（.*$/, '') || next;
+    setNotice(`已切换到「${title}」，问题已填回输入框，确认无误后提交即可。`);
+    window.requestAnimationFrame(() => {
+      composerRef.current?.focus();
+      composerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+  };
+
+  /** 打开一条提问：有研究就打开研究，有结果就打开结果，没算出来就把问题和原因、建议摆出来。 */
+  const openQuestion = async (q: QuestionLogItem) => {
+    setLogOpen(false);
+    setError(null);
+    setNotice(null);
+    try {
+      const otherSample = Boolean(q.sample && q.sample !== sample && samples.some((x) => x.key === q.sample));
+      if (q.run_id) {
+        if (otherSample) await loadSample(q.sample as string, null);
+        setRevisit(null);
+        await openResearch(q.run_id);
+        return;
+      }
+      if (q.study_id && q.sample) {
+        await loadSample(q.sample, q.study_id);
+        setRevisit(null);
+        if (q.result_id) setSelectedId(q.result_id);
+        scrollToId('result');
+        return;
+      }
+      if (otherSample) await loadSample(q.sample as string, null);
+      setParsed(null);
+      setResearch(null);
+      setDepth(q.mode === 'quick' ? 'quick' : 'research');
+      setIntent('new');
+      setQuestion(q.question);
+      const advice = ['out_of_scope', 'needs_clarification', 'failed', 'needs_model'].includes(q.status)
+        ? await api.scopeAdvice(q.sample || sample, q.question).catch(() => null)
+        : null;
+      setRevisit({ item: q, advice });
+      scrollToId('top');
+    } catch (e) {
+      setError(errMsg(e, '打开记录失败'));
+    }
+  };
+
+  const reaskLogItem = async (q: QuestionLogItem) => {
+    setLogOpen(false);
+    if (q.sample && q.sample !== sample && samples.some((x) => x.key === q.sample)) await changeSample(q.sample);
+    setParsed(null);
+    setDepth(q.mode === 'quick' ? 'quick' : 'research');
+    setIntent('new');
+    setQuestion(q.question);
+    window.requestAnimationFrame(() => {
+      composerRef.current?.focus();
+      composerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+  };
+
   const fu = selected && catalog
     ? followUps(selected, catalog.coverage.years, catalog.coverage.adjacent_years, catalog.companies, sample)
     : [];
 
   const activeModelConfigured = Boolean(modelConfig ? modelConfig.configured : catalog?.model.configured);
   const activeModelName = modelConfig ? modelConfig.model : catalog?.model.model;
+  const effectiveMode: 'rule' | 'model' = mode === 'model' && activeModelConfigured ? 'model' : 'rule';
+
+  // 可追问的对象：打开着的深入研究优先（且研究已走到可追问的状态），否则是快速回答的最新一步
+  const researchFollowable = Boolean(
+    research &&
+      !research.scope_advice?.issues?.length &&
+      (['done', 'budget_exhausted', 'needs_clarification'].includes(research.status) ||
+        (research.status === 'cancelled' && research.results.length > 0)),
+  );
+  const follow: FollowTarget | null = research
+    ? researchFollowable
+      ? { kind: 'research', label: research.question.length > 28 ? `${research.question.slice(0, 28)}…` : research.question, full: research.question }
+      : null
+    : parent
+      ? { kind: 'quick', label: '', plan: parent.plan, summary: parent.summary_zh, step: steps.length }
+      : null;
+
+  const submitQuestion = () => {
+    if (follow && intent === 'followup') {
+      if (follow.kind === 'research' && research) void startResearch(question, undefined, research.run_id);
+      else void parse();
+      return;
+    }
+    if (depth === 'research') {
+      void startResearch();
+      return;
+    }
+    // 新的快速回答：关掉正在看的研究，让方案卡片出现在主区
+    if (research) setResearch(null);
+    void parse(undefined, steps.length > 0 ? { asNew: true } : undefined);
+  };
 
   const composerEl = (docked: boolean) => (
     <Composer
@@ -468,22 +630,32 @@ export default function App() {
                     setQuestion(v);
                     if (parsed) setParsed(null);
                   }}
-                  onSubmit={() => (depth === 'research' && (intent === 'new' || steps.length === 0) ? startResearch() : parse())}
+                  onSubmit={submitQuestion}
                   depth={depth}
                   onDepthChange={setDepth}
-                  autoResearch={autoResearch}
-                  onAutoResearchChange={setAutoResearch}
-                  mode={mode}
+                  mode={effectiveMode}
                   onModeChange={setMode}
                   modelConfigured={activeModelConfigured}
                   modelName={activeModelName}
                   onOpenModelSettings={() => setModelOpen(true)}
                   parsing={parsing || researching}
-                  parent={parent}
-                  parentStep={steps.length}
+                  follow={follow}
                   intent={intent}
                   onIntentChange={setIntent}
                   docked={docked}
+                  hint={
+                    companyHint
+                      ? {
+                          text: `${companyHint.name.replace(/（.*$/, '')}不在当前数据集，它在${companyHint.title}`,
+                          action: '切换过去',
+                          onAction: () => {
+                            const h = companyHint;
+                            setCompanyHint(null);
+                            void changeSample(h.sample, undefined, true);
+                          },
+                        }
+                      : null
+                  }
                 />
   );
 
@@ -500,6 +672,12 @@ export default function App() {
                     void parse(opt, parsedAsNew ? { continueNew: true } : { followup: true });
                   }}
                   onEdit={editQuestion}
+                  onSwitchSample={(k, q) => void switchAndPrefill(k, q)}
+                  onAsk={(q) => {
+                    setQuestion(q);
+                    void parse(q, parsedAsNew ? { continueNew: true } : steps.length > 0 ? { asNew: true } : undefined);
+                  }}
+                  onImport={() => setImportOpen(true)}
                   onAskAsNew={
                     steps.length > 0 && !parsedAsNew && parsed?.candidate.status !== 'rejected'
                       ? () => {
@@ -530,6 +708,9 @@ export default function App() {
                 研究 {studyId.replace('ST_', '')}
               </span>
             )}
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setImportOpen(true)}>
+              数据
+            </button>
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => setModelOpen(true)}>
               模型设置
             </button>
@@ -551,18 +732,25 @@ export default function App() {
               setSelectedId(rid);
               scrollToId('result');
             }}
-            onSampleChange={changeSample}
+            onSampleChange={(k, company) => void changeSample(k, company)}
+            switching={switching}
             onImportIndustry={() => setImportOpen(true)}
             onNewStudy={newStudy}
-            history={history.filter((h) => h.study_id !== studyId)}
-            onOpenHistory={openHistory}
-            researchRuns={researchRuns.filter((r) => r.run_id !== research?.run_id)}
-            onOpenResearch={(id) => void openResearch(id)}
+            questions={pendingQ ? [pendingQ, ...questions] : questions}
+            activeRunId={research?.run_id || null}
+            activeStudyId={research ? null : studyId}
+            onOpenQuestion={(q) => void openQuestion(q)}
+            onOpenLog={() => setLogOpen(true)}
             busy={busy}
           />
 
           <main className={`main${steps.length === 0 ? ' home' : ''}`}>
-            {booting ? (
+            {switching && !booting ? (
+              <div className="boot switching-view">
+                <Spinner label={`正在切换到「${samples.find((x) => x.key === switching)?.title.replace(/（.*$/, '') || switching}」…`} />
+                <p className="muted small">第一次打开某个数据集需要把它导入本地数据库，之后会很快。</p>
+              </div>
+            ) : booting ? (
               <div className="boot">
                 <Spinner label="正在加载数据集…" />
                 {slowBoot && <p className="muted small">首次启动需要把数据集导入本地数据库，约 10–20 秒，之后会很快。</p>}
@@ -595,6 +783,44 @@ export default function App() {
                   </Callout>
                 )}
 
+                {revisit && (
+                  <section className="card revisit" aria-label="之前的提问">
+                    <header className="card-head">
+                      <div>
+                        <div className="eyebrow">之前的提问 · {Q_STATUS[revisit.item.status]?.text || revisit.item.status}</div>
+                        <h2 className="card-title">
+                          {revisit.item.status === 'awaiting_confirmation'
+                            ? '这个问题还没有确认计算'
+                            : revisit.item.status === 'submitted'
+                              ? '这个问题还没有处理完'
+                              : '这个问题上次没有算出结果'}
+                        </h2>
+                        <p className="card-desc question-echo">“{revisit.item.question}”</p>
+                      </div>
+                    </header>
+                    {revisit.advice && revisit.advice.issues.length > 0 ? (
+                      <ScopeAdvice
+                        advice={revisit.advice}
+                        onSwitch={(k, q) => void switchAndPrefill(k, q)}
+                        onAsk={(q) => {
+                          setRevisit(null);
+                          setQuestion(q);
+                          void (revisit.item.mode === 'quick' ? parse(q, steps.length > 0 ? { asNew: true } : undefined) : startResearch(q));
+                        }}
+                        onImport={() => setImportOpen(true)}
+                      />
+                    ) : (
+                      revisit.item.detail &&
+                      revisit.item.status !== 'awaiting_confirmation' && <p className="muted">原因：{revisit.item.detail}</p>
+                    )}
+                    <p className="muted small">问题已填回下方输入框，可以修改后重新提交。</p>
+                    <div className="plan-actions end">
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => setRevisit(null)}>
+                        关闭
+                      </button>
+                    </div>
+                  </section>
+                )}
                 {researching && (
                   <div id={research ? undefined : "research"}>
                     <ResearchPending key={jobToken} startedAt={researchStarted} token={jobToken} />
@@ -609,10 +835,18 @@ export default function App() {
                       onParent={openResearch}
                       onFollow={(q) => void startResearch(q, undefined, research.run_id)}
                       onConfirm={() => void actResearch('confirm')}
+                      onConfirmAll={() => void actResearch('confirm', true)}
                       onDecline={() => void actResearch('decline')}
                       onAnswer={(opt) => void startResearch(opt, undefined, research.run_id)}
                       onClose={() => setResearch(null)}
                       onOpenModelSettings={() => setModelOpen(true)}
+                      onSwitchSample={(k, q) => void switchAndPrefill(k, q)}
+                      onAsk={(q) => {
+                        setQuestion(q);
+                        void startResearch(q);
+                      }}
+                      onImport={() => setImportOpen(true)}
+                      sampleTitle={samples.find((x) => x.key === research.sample)?.title}
                     />
                   </div>
                 )}
@@ -623,10 +857,10 @@ export default function App() {
                   <>
                     <Welcome
                       composer={composerEl(false)}
-                      showExamples={!parsed && !stale}
+                      showExamples={!parsed && !stale && !revisit && questionsLoaded && questions.length === 0 && !pendingQ}
                       onPick={pickExample}
                       modelConfigured={activeModelConfigured}
-                      mode={mode}
+                      mode={effectiveMode}
                       onPickResearch={(q, engine) => {
                         // G2-06：按当前解析方式提交，不替用户切换到模型模式
                         setDepth('research');
@@ -675,6 +909,12 @@ export default function App() {
             )}
           </main>
         </div>
+        <QuestionLog
+          open={logOpen}
+          onClose={() => setLogOpen(false)}
+          onOpen={(q) => void openQuestion(q)}
+          onReask={(q) => void reaskLogItem(q)}
+        />
         <HelpDrawer open={helpOpen} onClose={() => setHelpOpen(false)} modelConfig={modelConfig} />
         <IndustryImport
           open={importOpen}
@@ -704,7 +944,6 @@ export default function App() {
             setCatalog((prev) =>
               prev ? { ...prev, model: { configured: next.configured, model: next.model, source: next.source } } : prev,
             );
-            if (!next.configured && mode === 'model') setMode('rule');
           }}
         />
       </div>

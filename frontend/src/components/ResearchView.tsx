@@ -7,6 +7,8 @@ import { useCatalog, useReadableSummary } from '../lib/catalog';
 import { clsx } from '../lib/format';
 import type { HypothesisEvidence, ResearchAction, ResearchConclusion, ResearchHypothesis, ResearchRecord, ResearchResult, ResearchStep } from '../types';
 import { Badge, Callout, Disclosure, Spinner } from './ui';
+import { ScopeAdvice } from './ScopeAdvice';
+import type { ScopeAdvice as ScopeAdviceData } from '../types';
 
 const OP_LABEL: Record<string, string> = {
   peer_set: '定义比较对象',
@@ -141,6 +143,7 @@ const SOURCE_ZH: Record<string, string> = {
   rule_topic: '识别为研究专题或多公司对比，按内置专题计划（未调用模型）',
   model: '由模型拆解问题并提出计划，程序已校验',
   guard: '越界请求，已拦截',
+  rule: '按内置规则理解',
 };
 
 const SIGNAL_ZH: Record<string, string> = {
@@ -348,17 +351,17 @@ function Conclusion({ c, subq, run }: { run: string; c: ResearchConclusion; subq
     }
     return [...byResult.entries()].map(([rid, vals]) => (
       <button type="button" key={rid} className="rs-ref" aria-label={`查看 ${rid} 的计算依据`}
-        onClick={() => setProof({id:f.id, refs:f.refs.filter(r => r.split(':')[0] === rid)})} title={`${rid} 中的引用值：${vals.join('，')}`}>
-        {rid}
+        onClick={() => setProof({id:f.id, refs:f.refs.filter(r => r.split(':')[0] === rid)})} title={`第 ${rid.replace(/^R/, '')} 步分析中的引用值：${vals.join('，')}`}>
+        依据{byResult.size > 1 ? rid.replace(/^R/, '') : ''}
       </button>
     ));
   };
   return (
     <div className="rs-conclusion">
-      <div className="rs-label">
-        结论{' '}
-        <span className="muted small">
-          （{c.source === 'model' ? '模型撰写' : '程序生成'}；每个数字都已与引用结果逐项核对）
+      <div className="rs-label rs-concl-head">
+        结论
+        <span className="rs-verified" title={`${c.source === 'model' ? '模型撰写' : '程序生成'}；每个数字都已与计算结果逐项核对，点数字可看计算依据`}>
+          ✓ 数字已核对
         </span>
       </div>
       {c.takeaway && (
@@ -371,7 +374,7 @@ function Conclusion({ c, subq, run }: { run: string; c: ResearchConclusion; subq
         <div key={gi} className="rs-answer">
           {g.title && (
             <div className="rs-answer-q">
-              {g.id && <b>{g.id}</b>} {g.title}
+              {g.title}
             </div>
           )}
           {g.facts.length === 0 && g.interps.length === 0 && <p className="muted small">现有结果不足以回答这个子问题。</p>}
@@ -392,7 +395,7 @@ function Conclusion({ c, subq, run }: { run: string; c: ResearchConclusion; subq
             <ul className="rs-interps">
               {g.interps.map((i) => (
                 <li key={i.id}>
-                  <Badge tone="blue">解读</Badge> {human(i.text)} <span className="muted small">（依据 {i.based_on.join('、')}）</span>
+                  <Badge tone="blue">解读</Badge> <span title={`依据事实 ${i.based_on.join('、')}`}>{human(i.text)}</span>
                 </li>
               ))}
             </ul>
@@ -420,20 +423,68 @@ function Conclusion({ c, subq, run }: { run: string; c: ResearchConclusion; subq
   );
 }
 
+/** 研究方式说明（来源、专题、默认设置）：放在折叠区里，不占阅读主线。 */
+function MethodNotes({ u }: { u: NonNullable<ResearchRecord['understanding']> | Record<string, never> }) {
+  const uu = u as NonNullable<ResearchRecord['understanding']>;
+  const items = [
+    uu.source && SOURCE_ZH[uu.source] ? `理解方式：${SOURCE_ZH[uu.source]}` : null,
+    uu.topic && TOPIC_ZH[uu.topic] ? `研究专题：${TOPIC_ZH[uu.topic]}` : null,
+    (uu.defaults_used || []).length ? `默认设置：${(uu.defaults_used || []).join('；')}` : null,
+  ].filter(Boolean) as string[];
+  if (!items.length) return null;
+  return (
+    <ul className="plain-list muted small rs-method">
+      {items.map((t) => (
+        <li key={t}>{t}</li>
+      ))}
+    </ul>
+  );
+}
+
+/** 用户原话：引用样式，默认两行，长问题可展开。 */
+function QuestionQuote({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  const long = text.length > 90;
+  return (
+    <blockquote className={clsx('rs-quote', !open && long && 'clamped')}>
+      <span className="rs-quote-label">你的问题</span>
+      <span className="rs-quote-text">{text}</span>
+      {long && (
+        <button type="button" className="link-btn small" onClick={() => setOpen((v) => !v)}>
+          {open ? '收起' : '展开全文'}
+        </button>
+      )}
+    </blockquote>
+  );
+}
+
 interface Props {
   record: ResearchRecord;
   busy: boolean;
   onFollow: (q:string) => void;
   onParent: (id:string) => void;
   onConfirm: () => void;
+  onConfirmAll?: () => void;
   onDecline: () => void;
   onAnswer: (text: string) => void;
   onClose: () => void;
   onOpenModelSettings: () => void;
+  onSwitchSample: (sample: string, question: string) => void;
+  onAsk: (question: string) => void;
+  onImport: () => void;
+  sampleTitle?: string;
 }
 
-export function ResearchView({ record, busy, onFollow, onParent, onConfirm, onDecline, onAnswer, onClose, onOpenModelSettings }: Props) {
-  const [follow, setFollow] = useState('');
+export function ResearchView({ record, busy, onFollow, onParent, onConfirm, onConfirmAll, onDecline, onAnswer, onClose, onOpenModelSettings, onSwitchSample, onAsk, onImport, sampleTitle }: Props) {
+  const [advice, setAdvice] = useState<ScopeAdviceData | null>(record.scope_advice || null);
+  const failedish = ['rejected', 'missing_data', 'failed', 'needs_clarification', 'needs_model'].includes(record.status);
+  useEffect(() => {
+    // 打开旧记录时没有附带建议，按需向后端要一次
+    if (failedish && !record.scope_advice && record.sample) {
+      api.scopeAdvice(record.sample, record.question).then(setAdvice).catch(() => setAdvice(null));
+    }
+  }, [record.run_id, failedish, record.scope_advice, record.sample, record.question]);
+  const hasAdvice = failedish && Boolean(advice && advice.issues.length > 0);
   const human = useHuman();
   const describe = useDescribe();
   const st = STATUS[record.status] || { text: record.status, tone: 'gray' };
@@ -443,45 +494,62 @@ export function ResearchView({ record, busy, onFollow, onParent, onConfirm, onDe
   const offset = record.steps.length;
   const ended = ['done', 'budget_exhausted'].includes(record.status);
   const openLimits = record.limitations.filter((l) => !l.addressed);
+  const planPending = Boolean(pending && record.status === 'awaiting_confirmation');
+  const stepList = (
+    <ol className="rs-steps">
+      {record.steps.map((s, i) => (
+        <StepCard key={i} id={`R${i + 1}`} step={s} result={resultById.get(`R${i + 1}`)} />
+      ))}
+    </ol>
+  );
   const closedLimits = record.limitations.filter((l) => l.addressed);
 
   return (
     <section className="card research" aria-label="研究过程">
       <div className="rs-top">
-        <div>
-          <div className="eyebrow">深入研究 · {record.engine === 'model' ? '模型规划' : '规则规划'}</div>
-          <h2 className="rs-question">{record.question}</h2>
+        <div className="rs-top-left">
+          <h2 className="rs-kicker">深入研究</h2>
+          <Badge tone={hasAdvice ? 'red' : st.tone}>{hasAdvice ? '超出数据范围' : st.text}</Badge>
+          <span className="rs-engine" title={record.engine === 'model' ? '由模型拆解问题、规划步骤，计算仍由程序完成' : '由内置规则拆解问题、规划步骤'}>
+            {record.engine === 'model' ? 'AI 模型规划' : '内置规则规划'}
+            {sampleTitle ? ` · ${sampleTitle.replace(/（.*$/, '')}` : ''}
+          </span>
         </div>
-        <div className="rs-top-right">
-          <Badge tone={st.tone}>{st.text}</Badge>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>
-            关闭
-          </button>
-        </div>
+        <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭研究" title="关闭（研究会保存在提问记录里）">
+          ×
+        </button>
       </div>
+      <QuestionQuote text={record.question} />
 
       {record.parent_run_id && <button type="button" disabled={busy} className="link-btn small"
         onClick={() => onParent(record.parent_run_id!)}>← 回到上一步研究</button>}
       {record.status === 'cancelled' && <p>已停止研究，保留 {record.results.length} 项计算结果，未生成完整结论。</p>}
       {!!record.reused?.length && <p className="muted small">沿用上一步计算：{record.reused.map(x => x.parent_result_id + ' → ' + x.result_id).join('、')}</p>}
-      {u.source && <p className="muted small">{SOURCE_ZH[u.source] || u.source}</p>}
-      {u.topic && TOPIC_ZH[u.topic] && <p className="muted small">研究专题：{TOPIC_ZH[u.topic]}</p>}
-      {u.intent && <p className="rs-intent">{human(u.intent)}</p>}
-      {(u.defaults_used || []).length > 0 && (
-        <p className="muted small">默认设置：{(u.defaults_used || []).join('；')}</p>
-      )}
+      {u.intent && !ended && !planPending && !hasAdvice && <p className="rs-intent">{human(u.intent)}</p>}
 
+      {hasAdvice && (
+        <ScopeAdvice advice={advice} onSwitch={onSwitchSample} onAsk={onAsk} onImport={onImport} />
+      )}
       {['rejected', 'missing_data', 'failed'].includes(record.status) && (
-        <Callout tone="error" title={st.text}>
-          {human(u.reason || '无法完成这个研究')}
-          {(u.errors || []).length > 0 && (
-            <ul className="plain-list muted small">
-              {(u.errors || []).slice(0, 5).map((e) => (
-                <li key={e}>{e}</li>
-              ))}
-            </ul>
-          )}
-        </Callout>
+        hasAdvice ? (
+          <Disclosure summary="查看系统给出的原始说明">
+            <p className="muted small">{human(u.reason || '无法完成这个研究')}</p>
+          </Disclosure>
+        ) : (
+          <Callout tone="error" title={record.status === 'failed' ? '研究没有完成' : '这个问题当前数据集回答不了'}>
+            <p className="rs-reason">{human(u.reason || '无法完成这个研究')}</p>
+            {(u.errors || []).length > 0 && (
+              <Disclosure summary={`技术细节（${(u.errors || []).length} 条）`}>
+                <ul className="plain-list muted small">
+                  {(u.errors || []).slice(0, 5).map((e) => (
+                    <li key={e}>{e}</li>
+                  ))}
+                </ul>
+              </Disclosure>
+            )}
+            <p className="muted small">可以换个问法、换一个数据集，或在左上角“数据集”里导入需要的公司。</p>
+          </Callout>
+        )
       )}
       {record.status === 'needs_model' && (
         <Callout
@@ -496,7 +564,7 @@ export function ResearchView({ record, busy, onFollow, onParent, onConfirm, onDe
           {u.reason}
         </Callout>
       )}
-      {record.status === 'needs_clarification' && (
+      {record.status === 'needs_clarification' && !hasAdvice && (
         <Callout tone="warn" title="需要你补充">
           <p>{u.clarification?.question || record.actions[record.actions.length - 1]?.clarification?.question || u.reason}</p>
           <div className="chip-row">
@@ -509,9 +577,85 @@ export function ResearchView({ record, busy, onFollow, onParent, onConfirm, onDe
         </Callout>
       )}
 
+      {pending && record.status === 'awaiting_confirmation' && (
+        <div className="rs-plan">
+          {pending.kind === 'plan' ? (
+            <>
+              <div className="rs-plan-head">
+                <span className="rs-label">研究计划</span>
+                <span className="muted small">确认后才开始计算</span>
+              </div>
+              {u.intent && <p className="rs-plan-intent">{human(u.intent)}</p>}
+              {record.sub_questions.length > 0 && (
+                <ol className="rs-plan-q">
+                  {record.sub_questions.map((q) => (
+                    <li key={q.id}>{q.text}</li>
+                  ))}
+                </ol>
+              )}
+            </>
+          ) : (
+            <>
+              <div className="rs-plan-head">
+                <span className="rs-label">模型建议再补充 {pending.steps.length} 项分析</span>
+              </div>
+              {pending.reason && <p className="rs-plan-intent">{human(pending.reason)}</p>}
+            </>
+          )}
+          <div className="rs-actions">
+            <button type="button" className="btn btn-primary" onClick={onConfirm} disabled={busy}>
+              {busy ? <Spinner label="执行中…" /> : pending.kind === 'plan' ? '确认计划，开始计算' : '执行这些分析'}
+            </button>
+            {pending.kind === 'plan' && record.engine === 'model' && record.mode !== 'auto' && onConfirmAll && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={onConfirmAll}
+                disabled={busy}
+                title="确认计划，并授权模型在预算内自行追加分析，中途不再停下来问你"
+              >
+                按计划全部执行
+              </button>
+            )}
+            {pending.kind === 'review' && (
+              <button type="button" className="btn btn-ghost" onClick={onDecline} disabled={busy}>
+                不追加，直接结束
+              </button>
+            )}
+          </div>
+          <Disclosure
+            summary={
+              pending.kind === 'plan'
+                ? `查看计划细节：${pending.steps.length} 步分析${(record.hypotheses || []).length ? `、${(record.hypotheses || []).length} 条待检验的假设` : ''}${(u.defaults_used || []).length ? '、默认设置' : ''}`
+                : `查看这 ${pending.steps.length} 项分析`
+            }
+          >
+            {pending.kind === 'plan' && (record.hypotheses || []).length > 0 && <HypothesisPanel hyps={record.hypotheses || []} planned />}
+            <div className="rs-label">分析步骤</div>
+            <ol className="rs-steps pending">
+              {pending.steps.map((s, i) => (
+                <li key={i} className="rs-step">
+                  <div className="rs-step-head">
+                    <span className="rs-id">{offset + i + 1}</span>
+                    <b>{OP_LABEL[s.op] || s.op}</b>
+                    <ActorBadge actor={s.actor} />
+                  </div>
+                  <div className="rs-desc">{describe(s)}</div>
+                  {s.reason && <div className="rs-reason">理由：{human(s.reason)}</div>}
+                </li>
+              ))}
+            </ol>
+            <MethodNotes u={u} />
+            <p className="muted small">
+              预算：模型调用 {record.usage.model_calls}/{record.budget.model_calls} 次 · 分析步数上限 {record.budget.op_steps}
+            </p>
+          </Disclosure>
+        </div>
+      )}
+
       {ended && record.conclusion && <Conclusion run={record.run_id} c={record.conclusion} subq={record.sub_questions} />}
 
-      {record.sub_questions.length > 0 && !(ended && record.conclusion) && (
+      {record.sub_questions.length > 0 && !(ended && record.conclusion) && !planPending && !hasAdvice && (
         <div className="rs-subq">
           <div className="rs-label">要回答的子问题</div>
           <ol>
@@ -525,73 +669,19 @@ export function ResearchView({ record, busy, onFollow, onParent, onConfirm, onDe
         </div>
       )}
 
-      {record.steps.length > 0 &&
-        (() => {
-          const list = (
-            <ol className="rs-steps">
-              {record.steps.map((s, i) => (
-                <StepCard key={i} id={`R${i + 1}`} step={s} result={resultById.get(`R${i + 1}`)} />
-              ))}
-            </ol>
-          );
-          return ended && record.conclusion ? (
-            <Disclosure summary={`已执行的分析（${record.steps.length} 步，数字均由程序计算，结论中的 R 编号对应这里）`}>{list}</Disclosure>
-          ) : (
-            <div>
-              <div className="rs-label">已执行的分析（数字均由程序计算）</div>
-              {list}
-            </div>
-          );
-        })()}
+      {!ended && record.steps.length > 0 && (
+        <Disclosure summary={`已执行的分析（${record.steps.length} 步，数字均由程序计算）`}>{stepList}</Disclosure>
+      )}
 
       {ended && record.filing_evidence && <FilingEvidence reports={record.filing_evidence.reports} />}
 
-      {ended && (record.hypotheses || []).length > 0 && <HypothesisPanel hyps={record.hypotheses || []} planned={false} />}
-
-      {pending && record.status === 'awaiting_confirmation' && (
-        <div className="rs-pending">
-          {(record.hypotheses || []).length > 0 && pending.kind === 'plan' && (
-            <HypothesisPanel hyps={record.hypotheses || []} planned />
-          )}
-          <div className="rs-label">
-            {pending.kind === 'plan' ? '研究计划（确认后才计算）' : '模型建议追加的分析（确认后执行）'}
-          </div>
-          {pending.reason && <p className="rs-reason">{human(pending.reason)}</p>}
-          <ol className="rs-steps pending">
-            {pending.steps.map((s, i) => (
-              <li key={i} className="rs-step">
-                <div className="rs-step-head">
-                  <span className="rs-id">R{offset + i + 1}</span>
-                  <b>{OP_LABEL[s.op] || s.op}</b>
-                  <ActorBadge actor={s.actor} />
-                </div>
-                <div className="rs-desc">{describe(s)}</div>
-                {s.reason && <div className="rs-reason">理由：{human(s.reason)}</div>}
-              </li>
-            ))}
-          </ol>
-          <div className="rs-actions">
-            <button type="button" className="btn btn-primary" onClick={onConfirm} disabled={busy}>
-              {busy ? <Spinner label="执行中…" /> : pending.kind === 'plan' ? '确认计划，开始计算' : '执行这些分析'}
-            </button>
-            {pending.kind === 'review' && (
-              <button type="button" className="btn btn-ghost" onClick={onDecline} disabled={busy}>
-                不追加，直接结束
-              </button>
-            )}
-          </div>
-          <p className="muted small">
-            预算：模型调用 {record.usage.model_calls}/{record.budget.model_calls} 次 · 分析步数上限 {record.budget.op_steps}
-          </p>
-        </div>
-      )}
 
       {ended && (openLimits.length > 0 || record.unfinished.length > 0) && (
         <Callout tone="warn" title="局限与未完成项">
           <ul className="plain-list">
             {openLimits.map((l, i) => (
               <li key={i}>
-                <span className="rs-id">{[l.result_id, ...(l.also || [])].filter(Boolean).join("、")}</span> {human(l.text)}
+                <span title={[l.result_id, ...(l.also || [])].filter(Boolean).join('、')}>{human(l.text)}</span>
               </li>
             ))}
             {record.unfinished.map((t, i) => (
@@ -600,48 +690,66 @@ export function ResearchView({ record, busy, onFollow, onParent, onConfirm, onDe
           </ul>
         </Callout>
       )}
-      {ended && closedLimits.length > 0 && (
-        <p className="muted small">已自动处理：{closedLimits.map((l) => human(l.text)).join('；')}</p>
-      )}
 
-      {record.actions.length > 0 && (
-        <Disclosure summary={`研究过程记录（${record.actions.length} 条，每个动作都附理由）`}>
-          <ActionLog actions={record.actions} />
-        </Disclosure>
-      )}
-
-      {record.engine === 'model' && record.usage.model_calls > 0 && (
-        <p className="muted small">
-          模型调用：{record.usage.model_calls}/{record.budget.model_calls} 次（成功 {record.usage.successes ?? record.usage.model_calls} 次
-          {record.usage.failures ? `，失败 ${record.usage.failures} 次` : ''}）· token：
-          {record.usage.tokens_known === false
-            ? '未知（模型服务未返回用量）'
-            : `输入 ${record.usage.prompt_tokens ?? 0}、输出 ${record.usage.completion_tokens ?? 0}`}
-          {record.usage.latency_ms ? ` · 模型耗时 ${Math.round(record.usage.latency_ms / 1000)} 秒` : ''}
-        </p>
-      )}
-
-      {(ended || record.status === 'needs_clarification' || (record.status === 'cancelled' && record.results.length > 0)) && (
-        <form className="rs-follow" onSubmit={e => {e.preventDefault(); if(follow.trim() && !busy) onFollow(follow.trim());}}>
-          <label htmlFor="rs-follow">继续这项研究 · 保留原样本和历史结果</label>
-          <div><input id="rs-follow" maxLength={500} disabled={busy} value={follow}
-            onChange={e => setFollow(e.target.value)} placeholder="例如，只看毛利率，或换成 2024 年" />
-            <button type="submit" className="btn btn-primary" disabled={busy || !follow.trim()}>追问</button></div>
-        </form>
-      )}
       {(ended || (record.status === 'cancelled' && record.results.length > 0)) && (
-        <div className={clsx('rs-actions')}>
+        <div className="rs-actions rs-export">
           <a className="btn btn-secondary btn-sm" href={`/api/v1/research/${record.run_id}/export.zip`}>
             下载复算包
           </a>
-          <span className="muted small">
-            含完整样本数据和你的原始问题，可离线重算每个结果并核对结论；不含模型原始输出与未通过核对的草稿。
-            <a className="link-btn" href={`/api/v1/research/${record.run_id}/export.zip?variant=audit`}>
-              下载开发审计版
-            </a>
-            （额外包含模型原始输出，仅供排查，请勿外发）
-          </span>
+          <span className="muted small">含数据和你的问题，可离线重算每个数字。</span>
         </div>
+      )}
+
+      {(ended || record.status === 'cancelled') && (
+        <Disclosure summary="研究过程与依据（分析步骤、假设检验、操作记录）">
+          <div className="rs-process">
+            <MethodNotes u={u} />
+            {record.sub_questions.length > 0 && (
+              <div>
+                <div className="rs-label">拆出的子问题</div>
+                <ol className="rs-plan-q">
+                  {record.sub_questions.map((q) => (
+                    <li key={q.id}>
+                      {q.text}
+                      {q.why && <span className="muted small">（{q.why}）</span>}
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            )}
+            {record.steps.length > 0 && (
+              <div>
+                <div className="rs-label">已执行的分析（{record.steps.length} 步，数字均由程序计算；结论里的“依据”对应这里的编号）</div>
+                {stepList}
+              </div>
+            )}
+            {(record.hypotheses || []).length > 0 && <HypothesisPanel hyps={record.hypotheses || []} planned={false} />}
+            {closedLimits.length > 0 && <p className="muted small">已自动处理的局限：{closedLimits.map((l) => human(l.text)).join('；')}</p>}
+            {record.actions.length > 0 && (
+              <div>
+                <div className="rs-label">操作记录（{record.actions.length} 条，每个动作都附理由）</div>
+                <ActionLog actions={record.actions} />
+              </div>
+            )}
+            {record.engine === 'model' && record.usage.model_calls > 0 && (
+              <p className="muted small">
+                模型调用：{record.usage.model_calls}/{record.budget.model_calls} 次（成功 {record.usage.successes ?? record.usage.model_calls} 次
+                {record.usage.failures ? `，失败 ${record.usage.failures} 次` : ''}）· token：
+                {record.usage.tokens_known === false
+                  ? '未知（模型服务未返回用量）'
+                  : `输入 ${record.usage.prompt_tokens ?? 0}、输出 ${record.usage.completion_tokens ?? 0}`}
+                {record.usage.latency_ms ? ` · 模型耗时 ${Math.round(record.usage.latency_ms / 1000)} 秒` : ''}
+              </p>
+            )}
+            <p className="muted small">
+              开发排查用：
+              <a className="link-btn" href={`/api/v1/research/${record.run_id}/export.zip?variant=audit`}>
+                下载审计版复算包
+              </a>
+              （额外包含模型原始输出，请勿外发）
+            </p>
+          </div>
+        </Disclosure>
       )}
     </section>
   );

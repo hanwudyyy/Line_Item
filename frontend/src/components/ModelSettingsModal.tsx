@@ -94,7 +94,7 @@ export function ModelSettingsModal({
     ? config.source === 'custom'
       ? `正在使用本次会话自定义 · ${config.model}`
       : `正在使用环境变量 · ${config.model}`
-    : '当前未配置模型，规则解析始终可用';
+    : '当前未配置模型，内置规则始终可用';
 
   const onProviderChange = (nextId: string) => {
     setProvider(nextId);
@@ -207,7 +207,7 @@ export function ModelSettingsModal({
             <Callout tone={config?.env_configured ? 'info' : 'warn'}>
               {config?.env_configured
                 ? `已读取服务端环境变量（当前模型：${config.env_model}）。选择“保存并使用”将恢复环境变量配置并清除会话自定义覆盖。`
-                : '服务端环境变量（LLM_BASE_URL / LLM_API_KEY / LLM_MODEL）未配置。可切换到“本次会话自定义”接入自己的模型，或继续使用离线规则解析。'}
+                : '服务端环境变量（LLM_BASE_URL / LLM_API_KEY / LLM_MODEL）未配置。可切换到“本次会话自定义”接入自己的模型，或继续使用离线的内置规则。'}
             </Callout>
           ) : (
             <>

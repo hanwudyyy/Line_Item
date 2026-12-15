@@ -1,4 +1,7 @@
 import type {
+  SearchResult,
+  QuestionLogItem,
+  ScopeAdvice,
   AgentRun,
   Catalog,
   ConfirmResponse,
@@ -132,13 +135,23 @@ export const api = {
   researchStart: (body: { token: string; parent_run_id?: string; sample: string; question: string; mode: 'confirm' | 'auto'; engine: 'auto' | 'rule' }) =>
     post<ResearchRecord>('/api/v1/research/start', body),
 
+  questions: (p: { status?: string; sample?: string } = {}) => {
+    const qs = new URLSearchParams();
+    if (p.status) qs.set('status', p.status);
+    if (p.sample) qs.set('sample', p.sample);
+    return request<{ questions: QuestionLogItem[] }>(`/api/v1/questions?${qs}`);
+  },
+  deleteQuestion: (id: string) => request<{ ok: boolean }>(`/api/v1/questions/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  search: (q: string) => request<SearchResult>(`/api/v1/search?q=${encodeURIComponent(q)}`),
+  scopeAdvice: (sample: string, question: string) => post<ScopeAdvice>('/api/v1/scope-advice', { sample, question }),
+
   researchList: (sample: string) =>
     request<{ runs: ResearchRunItem[] }>(`/api/v1/research?sample=${encodeURIComponent(sample)}`),
 
   researchGet: (runId: string) => request<ResearchRecord>(`/api/v1/research/${encodeURIComponent(runId)}`),
 
-  researchConfirm: (runId: string, revision: number, token: string) =>
-    post<ResearchRecord>(`/api/v1/research/${encodeURIComponent(runId)}/confirm`, { expected_revision: revision, token }),
+  researchConfirm: (runId: string, revision: number, token: string, auto = false) =>
+    post<ResearchRecord>(`/api/v1/research/${encodeURIComponent(runId)}/confirm`, { expected_revision: revision, token, auto }),
 
   researchDecline: (runId: string, revision: number, token: string) =>
     post<ResearchRecord>(`/api/v1/research/${encodeURIComponent(runId)}/decline`, { expected_revision: revision, token }),

@@ -4,6 +4,8 @@ export interface HistoryItem {
   study_id: string;
   sample: string;
   title: string;
+  /** 用户第一次提问的原话（侧栏优先显示它，而不是方案摘要）。 */
+  question?: string;
   /** First step's plan, used to build a short title when the same dataset is open. */
   plan?: Record<string, unknown> | null;
   steps: number;
@@ -33,8 +35,10 @@ function save(items: HistoryItem[]): HistoryItem[] {
 }
 
 export function upsertHistory(item: Omit<HistoryItem, 'updated_at'>): HistoryItem[] {
-  const rest = loadHistory().filter((x) => x.study_id !== item.study_id);
-  return save([{ ...item, updated_at: Date.now() }, ...rest]);
+  const all = loadHistory();
+  const prev = all.find((x) => x.study_id === item.study_id);
+  const rest = all.filter((x) => x.study_id !== item.study_id);
+  return save([{ ...item, question: prev?.question || item.question, updated_at: Date.now() }, ...rest]);
 }
 
 export function removeHistory(studyId: string): HistoryItem[] {

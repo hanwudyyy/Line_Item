@@ -52,6 +52,7 @@ from .llm_client import (
 )
 from .samples import SAMPLES, load_sample
 from .sources.base import SourceError
+from . import question_log
 from .sources.edgar import web as edgar_web
 from .schema import STANDARD_FIELDS
 from .storage import DEFAULT_DB, get_snapshot_coverage, import_snapshot
@@ -328,6 +329,11 @@ def meta_for_selection(sample: str) -> dict:
         return {}
 
 
+class _ScopeAdviceReq(BaseModel):
+    sample: str = Field(min_length=1, max_length=80)
+    question: str = Field(min_length=1, max_length=2000)
+
+
 class _SecContactReq(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     email: str = Field(min_length=3, max_length=120)
@@ -372,6 +378,7 @@ class _ResearchStartReq(_ResearchRequest):
 
 class _ResearchActReq(_ResearchRequest):
     expected_revision: int
+    auto: bool = False  # 确认计划时一并授权：之后的追加分析不再逐步确认
 
 
 class _WorkspaceResetReq(BaseModel):
@@ -452,6 +459,19 @@ def create_app(
                     _build_sample_context(resolved, sample=sk, session_id='__preload__')
                 except Exception:  # noqa: BLE001 - best-effort warmup
                     pass
+
+            def _warm_rest() -> None:
+                # 其余数据集放到后台预热：首次切换时不必再等导入（2–3 秒）
+                from .scope_advice import warm_all
+
+                for sk in list(SAMPLES):
+                    try:
+                        _build_sample_context(resolved, sample=sk, session_id='__preload__')
+                    except Exception:  # noqa: BLE001
+                        pass
+                warm_all()
+
+            threading.Thread(target=_warm_rest, name='sample-warmup', daemon=True).start()
         yield
 
     app = FastAPI(title='财报研究助手 API', version='1.0.0', lifespan=_lifespan)
@@ -712,6 +732,8 @@ def create_app(
     @app.post('/api/v1/research/start')
     def research_start(req: _ResearchStartReq, request: Request, response: Response) -> dict[str, Any]:
         session_id = _get_or_issue_session(request, response)
+        qid = _qlog_submit(session_id, mode='followup' if req.parent_run_id else 'research', question=req.question,
+                           engine=req.engine, sample=req.sample)
         try:
             parent = _research_store().load(session_id, req.parent_run_id) if req.parent_run_id else None
             if parent:
@@ -740,9 +762,21 @@ def create_app(
                     rec['actions'].append({'actor': 'user', 'action': 'authorize_budget', 'round': 0, 'at': rec['created_at'],
                                            'reason': f'用户授权自动研究，预算：{rec["budget"]}'})
                     eng.confirm(rec)
-            return _run_controlled(session_id, req.token, rec, eng, start)
+            out = _run_controlled(session_id, req.token, rec, eng, start)
         except Exception as exc:
-            raise _research_error(exc) from exc
+            err = _research_error(exc)
+            _qlog_update(qid, status='failed', detail=_err_text(err))
+            raise err from exc
+        st, detail = question_log.research_status(out)
+        advice = _advice_for(req.question, req.sample) if st in ('needs_clarification', 'out_of_scope', 'failed', 'needs_model') else None
+        if advice and advice['issues']:
+            st = 'out_of_scope' if st in ('needs_clarification', 'failed') else st
+            detail = ' '.join(i['message'] for i in advice['issues'])
+        _qlog_update(qid, status=st, detail=detail, run_id=out.get('run_id'))
+        if qid:
+            response.headers['X-Question-Id'] = qid
+        # 研究记录的形状保持与 GET /research/{id} 一致；只有确实超出范围时才附带建议
+        return {**out, 'scope_advice': advice} if advice and advice['issues'] else out
 
     @app.get('/api/v1/research')
     def research_list(request: Request, response: Response, sample: str | None = Query(default=None)) -> dict[str, Any]:
@@ -766,10 +800,18 @@ def create_app(
                 raise ResearchConflict('研究记录已被更新，请刷新后再操作')
             blob, meta = _record_data(rec)
             eng = _engine_from(session_id, blob, meta, 'auto' if rec.get('engine') == 'model' else 'rule')
+            if action == 'confirm' and req.auto and rec.get('mode') != 'auto':
+                from .research import _now
+                rec['mode'] = 'auto'
+                rec['actions'].append({'actor': 'user', 'action': 'authorize_budget', 'round': rec.get('round', 0), 'at': _now(),
+                                       'reason': f'用户授权按计划全部执行，预算：{rec["budget"]}'})
             execute = eng.confirm if action == 'confirm' else eng.decline
-            return _run_controlled(session_id, req.token, rec, eng, lambda: execute(rec), req.expected_revision)
+            out = _run_controlled(session_id, req.token, rec, eng, lambda: execute(rec), req.expected_revision)
         except Exception as exc:
             raise _research_error(exc) from exc
+        st, detail = question_log.research_status(out)
+        _qlog_update(_qlog_find(session_id, run_id=run_id), status=st, detail=detail)
+        return out
 
     @app.post('/api/v1/research/{run_id}/confirm')
     def research_confirm(run_id: str, req: _ResearchActReq, request: Request, response: Response) -> dict[str, Any]:
@@ -1081,9 +1123,77 @@ def create_app(
             {**_annotate_executions(ws), 'sample': req.sample, 'mandatory_checks': [], 'latest_agent_run': None, 'export_sig': []}
         )
 
+    # ---------------- 统一提问记录 ----------------
+    def _qlog_submit(session_id: str, **kw: Any) -> str | None:
+        try:
+            return question_log.submit(_resolve_db_path(), session_id, **kw)
+        except Exception:  # noqa: BLE001 —— 记录失败不影响提问本身
+            return None
+
+    def _qlog_update(qid: str | None, **kw: Any) -> None:
+        try:
+            question_log.update(_resolve_db_path(), qid, **kw)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _qlog_find(session_id: str, **link: str) -> str | None:
+        try:
+            return question_log.find(_resolve_db_path(), session_id, **link)
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _err_text(err: Exception) -> str:
+        d = getattr(err, 'detail', None)
+        return (d.get('message') if isinstance(d, dict) else str(d or err))[:500]
+
+    def _advice_for(question: str, sample: str) -> dict[str, Any] | None:
+        from .scope_advice import scope_advice
+
+        try:
+            return scope_advice(question, sample, titles={x['key']: x['title'] for x in _all_samples()})
+        except Exception:  # noqa: BLE001 —— 建议只是辅助，出错时不影响主流程
+            return None
+
+    @app.get('/api/v1/questions')
+    def questions_list(request: Request, response: Response, status: str | None = Query(default=None),
+                       sample: str | None = Query(default=None), limit: int = Query(default=200, ge=1, le=1000)) -> dict[str, Any]:
+        session_id = _get_or_issue_session(request, response)
+        try:  # 补上记录表出现之前的深入研究，侧栏才不会漏
+            question_log.backfill_research(_resolve_db_path(), session_id, _research_store().list(session_id, None, limit=200))
+        except Exception:  # noqa: BLE001
+            pass
+        titles = {x['key']: x['title'] for x in _all_samples()}
+        items = question_log.list_questions(_resolve_db_path(), session_id, status=status, sample=sample, limit=limit)
+        for it in items:
+            it['sample_title'] = titles.get(it.get('sample') or '', it.get('sample'))
+        return {'questions': items, 'statuses': list(question_log.STATUSES)}
+
+    @app.delete('/api/v1/questions/{question_id}')
+    def questions_delete(question_id: str, request: Request) -> dict[str, Any]:
+        session_id = _require_session(request)
+        if not question_log.delete(_resolve_db_path(), session_id, question_id):
+            raise HTTPException(status_code=404, detail={'code': 'not_found', 'message': '没有这条提问记录'})
+        return {'ok': True}
+
+    @app.get('/api/v1/search')
+    def search_data(request: Request, response: Response, q: str = Query(default='', max_length=80)) -> dict[str, Any]:
+        """按公司或行业找数据集（侧栏“找公司”）。"""
+        from .scope_advice import search
+
+        _get_or_issue_session(request, response)
+        return search(q, titles={x['key']: x['title'] for x in _all_samples()})
+
+    @app.post('/api/v1/scope-advice')
+    def scope_advice_api(req: _ScopeAdviceReq, request: Request, response: Response) -> dict[str, Any]:
+        """问题超出当前数据集时给出可操作的建议（换数据集、改年份、换指标）。"""
+        _get_or_issue_session(request, response)
+        return _advice_for(req.question, req.sample) or {'issues': [], 'actions': []}
+
     @app.post('/api/v1/parse')
     def parse_question(req: _ParseReq, request: Request, response: Response) -> dict[str, Any]:
         session_id = _get_or_issue_session(request, response)
+        qid = _qlog_submit(session_id, mode='quick', question=req.question, engine=req.mode, sample=req.sample,
+                           study_id=req.study_id)
         try:
             snap_id, dataset_key, ctx, _, _ = _build_sample_context(_resolve_db_path(), sample=req.sample, session_id=session_id)
             svc = _service()
@@ -1105,8 +1215,16 @@ def create_app(
                 study_id=req.study_id,
             )
         except Exception as exc:
-            raise _map_domain_error(exc) from exc
-        return _sanitize_public_payload(parsed)
+            err = _map_domain_error(exc)
+            _qlog_update(qid, status='failed', detail=_err_text(err))
+            raise err from exc
+        st, detail = question_log.quick_parse_status(parsed)
+        advice = _advice_for(req.question, req.sample) if st != 'awaiting_confirmation' else None
+        if advice and advice['issues']:
+            st = 'out_of_scope' if st in ('needs_clarification', 'failed') else st
+            detail = ' '.join(i['message'] for i in advice['issues'])
+        _qlog_update(qid, status=st, detail=detail, operation_id=parsed.get('operation_id'))
+        return {**_sanitize_public_payload(parsed), 'question_id': qid, 'scope_advice': advice}
 
     @app.post('/api/v1/confirm')
     def confirm_and_execute(req: _ConfirmReq, request: Request) -> dict[str, Any]:
@@ -1127,7 +1245,12 @@ def create_app(
             active_sid = out['study_id']
             out['export_sig'] = list(svc.get_export_signature(session_id, study_id=active_sid))
         except Exception as exc:
-            raise _map_domain_error(exc) from exc
+            err = _map_domain_error(exc)
+            _qlog_update(_qlog_find(session_id, operation_id=req.operation_id), status='failed', detail=_err_text(err))
+            raise err from exc
+        e1 = (out.get('execution') or {}).get('e1') or {}
+        _qlog_update(_qlog_find(session_id, operation_id=req.operation_id), status='done', detail=None,
+                     study_id=out.get('study_id'), result_id=e1.get('result_id'))
         return _sanitize_public_payload(_annotate_executions(out))
 
     @app.post('/api/v1/mandatory-checks')

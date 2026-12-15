@@ -108,7 +108,7 @@ export function ResultView({
           {TASK_LABEL[task] || task}
         </h2>
         <span>第 {stepNo} 步{!isLatest && ' · 回看'}</span>
-        <span>{ex.mode === 'model' ? '模型解析' : '规则解析'}</span>
+        <span>{ex.mode === 'model' ? 'AI 模型理解' : '内置规则理解'}</span>
         <span className="verified">✓ 程序计算 · 可复算</span>
       </div>
       <p className="result-scope">{readable(ex.summary_zh)}</p>

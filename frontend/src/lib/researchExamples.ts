@@ -31,6 +31,6 @@ export function researchExamplePlan(
             ...(b ? [`${a}和${b}${lastYear}年谁的毛利率更高`] : [`${a}${lastYear}年ROE变化靠什么`]),
           ],
     engine: 'rule',
-    note: modelConfigured ? '当前为规则解析（不调用模型）。切换到“模型解析”可使用更开放的问法，届时会把问题与数据集概况发送给模型服务。' : null,
+    note: modelConfigured ? '当前用内置规则理解问题（不调用模型）。把“理解问题用”切到“AI 模型”可使用更开放的问法，届时会把问题与数据集概况发送给模型服务。' : null,
   };
 }
