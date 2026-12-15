@@ -1226,6 +1226,23 @@ def generate_study_report(
         ),
     }
 
+    # G2-7：编译后的操作程序及其运行结果，复核时按操作程序再算一遍并与任务结果核对
+    quick_ops_format: str | None = None
+    ops_blob, ops_meta = _resolve_shareable_dataset(
+        sample_key=snapshot_info.get('sample_key'),
+        dataset_sha256=snapshot_info['dataset_sha256'],
+        raw_csv_blob=raw_csv_blob,
+        raw_metadata=raw_metadata,
+    )
+    if ops_blob is not None:
+        from . import semantics as _sem
+        from .ops.quick_record import QUICK_OPS_FORMAT, build_ops_file
+
+        ops_file = build_ops_file(plans_payload, results_payload, ops_blob, ops_meta,
+                                  _sem.normalize_template((ops_meta or {}).get('statement_template')))
+        files_bytes['ops.json'] = _canonical_json(ops_file).encode('utf-8')
+        quick_ops_format = QUICK_OPS_FORMAT
+
     files_sha256 = {
         rel_path: _sha256_bytes(blob)
         for rel_path, blob in sorted(files_bytes.items())
@@ -1259,6 +1276,8 @@ def generate_study_report(
     }
     if mandatory_runs:
         manifest['mandatory_checks_version'] = MANDATORY_CHECKS_VERSION
+    if quick_ops_format:
+        manifest['quick_ops_format'] = quick_ops_format
     manifest['step_comparisons_version'] = COMPARE_VERSION
     manifest_text = _canonical_json(manifest)
     files_bytes['manifest.json'] = manifest_text.encode('utf-8')

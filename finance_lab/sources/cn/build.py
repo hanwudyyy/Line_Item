@@ -241,6 +241,9 @@ def build_cn_sample(
         'selection_rules': [f'用户输入的 {len(codes)} 个代码', f'{years[0]}–{years[-1]} 每年都有年报', f'报表模板一致（{template}）'],
         'exclusions_summary': {'member_count': len(fetched), 'listed_count': len(codes), 'by_reason': reasons, 'excluded': excluded},
         'members': [{'code': c, 'name': names[c], 'aliases': [names[c]], 'org_type': org[c]} for c in sorted(fetched)],
+        'periods': {c: {str(y): {'period_end': f'{y}-12-31',
+                                 'filed': str(fetched[c]['profit'][y].get('NOTICE_DATE') or '')[:10] or None} for y in years}
+                    for c in sorted(fetched)},
         'market': 'cn',
         'provenance_file': 'provenance.json',
         'source_fetch_count': len(fetches),

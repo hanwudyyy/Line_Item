@@ -1,0 +1,112 @@
+"""Follow-up plans and inspectable evidence derived only from a session-owned snapshot."""
+import re
+from .company_resolver import extract_mentioned_metrics
+from .conclusion import build_catalog
+from .dictionary import get_metric
+from .intent import _detect_out_of_bounds, _normalize_text
+from .topics import resolve_companies
+
+
+def plan_branch(eng, rec, parent):
+    panel = eng.panel
+    q = rec['question']
+    if _detect_out_of_bounds(_normalize_text(q)):
+        return eng.plan(rec, {})
+    args = next((s['args'] for s in parent['steps'] if any(s['args'].get(k)
+                 for k in ('companies', 'company', 'target'))), {})
+    codes = args.get('companies') or [args.get('company') or args.get('target')]
+    matched = resolve_companies(q, panel)
+    if matched['ambiguous'] or matched['outside']:
+        raise ValueError('追问中的公司不明确或不在原样本中，请填写完整公司名称')
+    codes = matched['codes'] or [c for c in codes if c]
+    asked = extract_mentioned_metrics(q)
+    old = args.get('metrics') or ([args['metric']] if args.get('metric') else [])
+    metrics = asked or old
+    dates = sorted(set(int(x) for x in re.findall(r'(?<!\d)(?:19|20)\d{2}(?!\d)', q)))
+    years = dates or args.get('years') or [args.get('year') or args.get('end_year') or max(panel.years)]
+    if len(dates) == 2 and re.search('至|到|[-~—]', q):
+        years = list(range(dates[0], dates[1]+1))
+    if any(y not in panel.years for y in years):
+        raise ValueError('指定年度不在原研究的样本范围内')
+    peer = bool(re.search('同业|同行|行业|排名|排第', q)) or (
+        bool(args.get('target')) and not asked and len(years) == 1)
+    if peer and len(dates) > 1:
+        raise ValueError('同业排名追问请指定一个年度')
+    if not codes and not matched['codes'] and parent['status'] != 'needs_clarification':
+        raise ValueError('上一项研究没有确定单家公司，请在追问中指明公司')
+    if parent['status'] == 'needs_clarification':
+        rec['question'] = parent['question'] + '（' + q + '）'
+    elif codes and metrics and (asked or peer or dates or matched['codes']) and not re.search(
+            r'为什么|为何|原因|驱动|筛选|高于|低于|近.{1,2}年|超过|百分|[<>%]|杜邦|现金流质量|持续|分解|增长了多少', q):
+        if peer and not asked and len(metrics) > 1:
+            raise ValueError('上一步包含多项指标，请指定要与同行比较的指标')
+        steps = []
+        if peer:
+            for code in codes:
+                for metric in metrics:
+                    a = {'target': code, 'metric': metric, 'year': max(years),
+                         'peers': panel.industry(code, max(years))}
+                    for key in ('as_of', 'period_window_days', 'order'):
+                        if key in args and (key != 'order' or not asked):
+                            a[key] = args[key]
+                    if re.search('从高到低|降序', q):
+                        a['order'] = 'desc'
+                    elif re.search('从低到高|升序', q):
+                        a['order'] = 'asc'
+                    steps.append({'op': 'cross_section', 'args': a})
+        else:
+            a = {'metrics': metrics, 'years': years}
+            if len(codes) == 1:
+                steps.append({'op': 'series', 'args': {**a, 'company': codes[0]}})
+            else:
+                steps.append({'op': 'company_compare', 'args': {**a, 'companies': codes}})
+        if len(steps) > rec['budget']['op_steps']:
+            raise ValueError('追问超过分析步数预算，请缩小公司或指标范围')
+        title = '、'.join(panel.name(c) for c in codes) + ' · ' + '、'.join(map(str, [max(years)] if peer else years))
+        title += ' 年 · ' + '、'.join(get_metric(m)['zh_name'] for m in metrics) + ('同业排名' if peer else '')
+        rec['understanding'] = {}
+        return eng._accept_plan(rec, {'intent': title, 'sub_questions': [{'id': 'Q1', 'text': title}],
+            'steps': [{**step, 'reason': '沿用原研究快照，按追问调整分析', 'sub_question': 'Q1'} for step in steps]},
+            source='branch')
+    elif codes and not matched['codes']:
+        rec['question'] = '、'.join(panel.name(c).split('（')[0] for c in codes) + '：' + q
+    ctx = {'sample': rec['sample'], 'years': panel.years, 'available_fields': panel.fields,
+           'adjacent_years': [y for y in panel.years if y-1 in panel.years and y+1 in panel.years],
+           'industries_by_year': {y: panel.industries(y) for y in panel.years},
+           'companies': [{'code': c, 'name': panel.name(c)} for c in panel.codes]}
+    return eng.plan(rec, ctx)
+
+
+def inspect_evidence(rec, panel, result_id):
+    result = next((r for r in rec['results'] if r['result_id'] == result_id), None)
+    if not result:
+        raise KeyError('未找到该结果')
+    entries = []
+    for ref, fact in build_catalog([result], rec['currency']).items():
+        item = {'ref': ref, 'label': fact['label'], 'display': fact['display'],
+                'exact': str(fact['value']), 'inputs': []}
+        if len(fact['metrics']) == 1:
+            metric = fact['metrics'][0]
+            try:
+                spec = get_metric(metric)
+            except KeyError:  # Computed outputs may have no dictionary definition.
+                entries.append(item)
+                continue
+            item['formula'] = spec.get('formula')
+            item['definition'] = spec.get('scope_rule')
+            # A group statistic has no single-company numerator or denominator.
+            if len(fact['names']) == 1 and ref.endswith('.value') and len(fact['years']) == 1:
+                y = fact['years'][0]
+                codes = [c for c in panel.codes if panel.has_year(c, y) and panel.name(c, y) == fact['names'][0]]
+                if len(codes) == 1:
+                    c = codes[0]
+                    item.update(company=c, period=panel.period(c, y))
+                    required = (spec.get('expr_spec') or {}).get('required') or [(metric, [0])]
+                    for field, offsets in required:
+                        for offset in offsets:
+                            v = panel.raw(c, field, y + offset)
+                            item['inputs'].append({'field': field, 'year': y + offset,
+                                                   'value': str(v) if v is not None else None})
+        entries.append(item)
+    return {'entries': entries, 'snapshot': (rec.get('snapshot') or {}).get('id') or rec['dataset'],
+            'currency': rec['currency'], 'summary': result['summary'], 'operation': result['op']}

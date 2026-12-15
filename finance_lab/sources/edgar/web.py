@@ -48,7 +48,23 @@ def _dec(s: str) -> Decimal | None:
         return None
 
 
+_EXAMPLES_CACHE: dict[str, tuple[tuple, list[dict[str, str]]]] = {}
+
+
 def examples_for(key: str) -> list[dict[str, str]]:
+    """示例问题（按文件签名缓存；样本重建后自动失效）。"""
+    _, path, _ = SAMPLES[key]
+    st, mt = path.stat(), path.with_suffix('.json').stat()
+    sig = (st.st_mtime_ns, st.st_size, mt.st_mtime_ns, mt.st_size)
+    hit = _EXAMPLES_CACHE.get(key)
+    if hit and hit[0] == sig:
+        return [dict(x) for x in hit[1]]
+    out = _examples_for(key)
+    _EXAMPLES_CACHE[key] = (sig, out)
+    return [dict(x) for x in out]
+
+
+def _examples_for(key: str) -> list[dict[str, str]]:
     """Example questions in phrasings the rule parser is verified to handle (see tests/test_g1_edgar.py)."""
     meta = sample_metadata(key)
     _, path, _ = SAMPLES[key]

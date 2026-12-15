@@ -9,7 +9,8 @@ from fractions import Fraction
 from typing import Any, Callable
 
 from ..dictionary import INDICATOR_DICTIONARY, canonical_metric_id, check_metric_availability, get_metric
-from .base import TaskPlugin, fraction_str, metric_window_years
+from .. import kernels as K
+from .base import TaskPlugin, fraction_str, legacy_metric_of, metric_window_years, removal_reasons
 from .ranking import delta_unit_label, exact_quantiles, rank_metric_items, unit_label
 
 _SCOPE_NOTE = '排名仅适用于本次同业快照中的有效样本（含目标公司，按未舍入精确分数排序）'
@@ -140,21 +141,15 @@ class PeerCompareTask(TaskPlugin):
         spec = get_metric(metric_id)
 
         seen_codes: set[str] = set()
-        peer_items: list[dict[str, Any]] = []
-        for code, name, ymap in selected:
+        for code, _name, _ymap in selected:
             if code in seen_codes:
                 raise ValueError(f'同业对比样本中公司代码重复: {code}（同一公司跨年不能计作多家）')
             seen_codes.add(code)
-            if code in exclude_set:
-                excluded[code] = '已按指定条件移除'
-                continue
-            val_frac, err_msg = compute_metric(metric_id, ymap, year)
-            if err_msg is not None or val_frac is None:
-                excluded[code] = err_msg or '缺少必要字段'
-                continue
-            peer_items.append({'code': code, 'name': name, 'value_frac': val_frac})
 
-        ranked = rank_metric_items(peer_items, order=order)
+        # G2-7：排名、分位、四分位由统一内核计算（与深入研究的 cross_section 同一实现）
+        cs = K.cross_section([(c, n) for c, n, _ in selected], legacy_metric_of(selected, compute_metric), metric_id, year,
+                             order, excluded=excluded, skip=removal_reasons(exclude_set))
+        ranked = cs['ranked']
         records: list[dict[str, Any]] = []
         target_row: dict[str, Any] | None = None
         for item in ranked:
@@ -177,7 +172,7 @@ class PeerCompareTask(TaskPlugin):
 
         peer_n = len(ranked)
         if peer_n > 0:
-            q = exact_quantiles([it['value_frac'] for it in ranked])
+            q = cs['quantiles']
             q1_f, med_f, q3_f = q['q1'], q['median'], q['q3']
         else:
             q1_f = med_f = q3_f = None

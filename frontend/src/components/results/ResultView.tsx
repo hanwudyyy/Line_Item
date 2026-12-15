@@ -4,6 +4,7 @@ import { TASK_LABEL } from '../../lib/format';
 import { diffText, planRows } from '../../lib/plan';
 import type { Dict, Execution, TaskId } from '../../types';
 import { Tabs } from '../ui';
+import { QuickEvidence } from '../ResearchEvidence';
 import { Comparison, ComparisonTrace } from './Comparison';
 import { CompareDetail, CompareSummary } from './CompareResult';
 import { DupontDetail, DupontSummary } from './DupontResult';
@@ -159,6 +160,9 @@ export function ResultView({
                 );
               })}
             </ul>
+            <h3 className="sub-title">计算依据</h3>
+            <p className="small muted">与深入研究使用同一套证据：每个数字的口径、公式、所用原始字段和精确值。</p>
+            <QuickEvidence ex={ex} />
             {ex.step_comparison && <ComparisonTrace cmp={ex.step_comparison} parentStep={parentStep} />}
             <h3 className="sub-title">溯源编号</h3>
             <p className="small muted">

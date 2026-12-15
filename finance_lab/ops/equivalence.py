@@ -7,7 +7,7 @@ from typing import Any, Iterator
 from .. import semantics as _sem
 from ..dictionary import INDICATOR_DICTIONARY
 from .compile import check_equivalence, compile_task_plan
-from .engine import run_program
+from .engine import OpsValidationError, run_program
 from .panel import Panel
 
 _GROUP_METRICS = ('ar_minus_revenue_growth_pp', 'revenue_growth_pct', 'net_margin', 'roa')
@@ -77,7 +77,7 @@ def run_equivalence(blob: bytes, sample: str, template: str = 'general', *, limi
     from ..query import _execute_extended_dsl
 
     panel = Panel.from_blob(blob)
-    checked, failures, skipped = 0, [], 0
+    checked, failures, skipped, rejected_v4 = 0, [], 0, 0
     by_task: dict[str, int] = {}
     for plan in generate_plans(panel, sample, template):
         if limit is not None and checked >= limit:
@@ -88,10 +88,15 @@ def run_equivalence(blob: bytes, sample: str, template: str = 'general', *, limi
             skipped += 1
             continue
         program = compile_task_plan(plan)
-        ops_res = run_program(program, panel, template=template)
+        # G2-7：v4 会拒绝缺数据的方案（与快速回答的校验一致，另有测试核对）；计算等价按 v3 比对，v4 的计算与 v3 相同
+        try:
+            run_program(program, panel, template=template)
+        except OpsValidationError:
+            rejected_v4 += 1
+        ops_res = run_program(program, panel, template=template, version='g1c-ops-v3')
         diff = check_equivalence(plan, task_res, ops_res)
         checked += 1
         by_task[plan['task']] = by_task.get(plan['task'], 0) + 1
         if diff:
             failures.append({'plan': plan, 'diff': diff[:5]})
-    return {'checked': checked, 'skipped': skipped, 'by_task': by_task, 'failures': failures}
+    return {'checked': checked, 'skipped': skipped, 'rejected_v4': rejected_v4, 'by_task': by_task, 'failures': failures}

@@ -28,6 +28,16 @@ def fraction_str(val: Fraction | None) -> str | None:
     return f'{val.numerator}/{val.denominator}'
 
 
+def legacy_metric_of(selected: list, compute_metric: Callable) -> Callable:
+    """G2-7：把任务层的年度表与取数函数包装成统一内核的取数接口 (code, metric, year)。"""
+    ymaps = {code: ymap for code, _name, ymap in selected}
+    return lambda code, mid, year: compute_metric(mid, ymaps[code], year)
+
+
+def removal_reasons(exclude_set: set[str]) -> dict[str, str]:
+    return {c: '已按指定条件移除' for c in exclude_set}
+
+
 def metric_window_years(metric_id: str, at_year: int) -> set[int]:
     try:
         offs = get_metric(canonical_metric_id(metric_id)).get('window_offsets') or [0]

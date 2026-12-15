@@ -24,8 +24,19 @@ from . import ops
 from . import semantics as _sem
 from .ops.compile import compile_task_plan
 from .research import ResearchEngine, ResearchError
-from .research_store import ResearchConflict, ResearchStore, build_research_bundle
+from .research_progress import ProgressRegistry, Cancelled, checkpoint
+from .research_branch import plan_branch, inspect_evidence
+from .research_store import (
+    SNAPSHOT_ROOT,
+    ResearchConflict,
+    ResearchStore,
+    build_research_bundle,
+    cleanup_snapshots,
+    ensure_snapshot,
+    load_snapshot,
+)
 from .sources.cn.build import parse_codes
+from .sources.selection import selection_funnel
 from .sources.storage_info import cleanup_orphan_cache, delete_sample, storage_report
 from .intent import ModelIntentBackend, _summarize_plan_zh
 from .step_compare import compare_steps
@@ -138,13 +149,19 @@ _BOUNDARIES: list[str] = [
 ]
 
 _MODEL_PRESETS: list[dict[str, str]] = [
+    # 基础地址均为 OpenAI 兼容接口（程序在其后拼接 /chat/completions）；2026-12 逐个核对可达。
     {'id': 'deepseek', 'label': 'DeepSeek', 'base_url': 'https://api.deepseek.com', 'docs_url': 'https://api-docs.deepseek.com/'},
-    {'id': 'openai', 'label': 'OpenAI', 'base_url': 'https://api.openai.com/v1', 'docs_url': 'https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create'},
-    {'id': 'gemini', 'label': 'Gemini (OpenAI 兼容)', 'base_url': 'https://generativelanguage.googleapis.com/v1beta/openai', 'docs_url': ''},
-    {'id': 'openrouter', 'label': 'OpenRouter', 'base_url': 'https://openrouter.ai/api/v1', 'docs_url': ''},
-    {'id': 'kimi', 'label': 'Kimi (Moonshot)', 'base_url': 'https://api.moonshot.cn/v1', 'docs_url': ''},
-    {'id': 'minimax', 'label': 'MiniMax', 'base_url': 'https://api.minimax.chat/v1', 'docs_url': ''},
-    {'id': 'anthropic', 'label': 'Anthropic (OpenAI 兼容)', 'base_url': 'https://api.anthropic.com/v1', 'docs_url': ''},
+    {'id': 'qwen', 'label': '通义千问（阿里云百炼）', 'base_url': 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+     'docs_url': 'https://help.aliyun.com/zh/model-studio/compatibility-of-openai-with-dashscope'},
+    {'id': 'zhipu', 'label': '智谱 GLM', 'base_url': 'https://open.bigmodel.cn/api/paas/v4', 'docs_url': 'https://docs.bigmodel.cn/'},
+    {'id': 'kimi', 'label': 'Kimi（Moonshot，国内）', 'base_url': 'https://api.moonshot.cn/v1', 'docs_url': 'https://platform.moonshot.cn/docs/intro'},
+    {'id': 'kimi_intl', 'label': 'Kimi（Moonshot，国际）', 'base_url': 'https://api.moonshot.ai/v1', 'docs_url': 'https://platform.kimi.com/docs/api/models-overview'},
+    {'id': 'minimax', 'label': 'MiniMax（国内）', 'base_url': 'https://api.minimaxi.com/v1', 'docs_url': 'https://platform.minimaxi.com/docs/api-reference/text-openai-api'},
+    {'id': 'siliconflow', 'label': '硅基流动', 'base_url': 'https://api.siliconflow.cn/v1', 'docs_url': 'https://docs.siliconflow.cn/'},
+    {'id': 'openai', 'label': 'OpenAI', 'base_url': 'https://api.openai.com/v1', 'docs_url': 'https://platform.openai.com/docs/models'},
+    {'id': 'gemini', 'label': 'Gemini（OpenAI 兼容）', 'base_url': 'https://generativelanguage.googleapis.com/v1beta/openai', 'docs_url': 'https://ai.google.dev/gemini-api/docs/openai'},
+    {'id': 'anthropic', 'label': 'Anthropic（OpenAI 兼容）', 'base_url': 'https://api.anthropic.com/v1', 'docs_url': 'https://platform.claude.com/docs/en/api/openai-sdk'},
+    {'id': 'openrouter', 'label': 'OpenRouter', 'base_url': 'https://openrouter.ai/api/v1', 'docs_url': 'https://openrouter.ai/models'},
 ]
 
 
@@ -248,7 +265,7 @@ def _sanitize_public_payload(obj: Any) -> Any:
 
 
 _SAMPLE_CACHE_LOCK = threading.RLock()
-_SAMPLE_CACHE: dict[tuple[str, str], tuple[str, str, dict[str, Any], bytes, dict[str, Any]]] = {}
+_SAMPLE_CACHE: dict[tuple[str, str, int, int], tuple[str, str, dict[str, Any], bytes, dict[str, Any]]] = {}
 
 
 def _build_sample_context(
@@ -259,10 +276,12 @@ def _build_sample_context(
 ) -> tuple[str, str, dict[str, Any], bytes, dict[str, Any]]:
     # 样本文件被重建后（修改时间变化）不再使用旧缓存
     try:
-        mtime = SAMPLES[sample][1].stat().st_mtime_ns
+        path = SAMPLES[sample][1]
+        mtime = path.stat().st_mtime_ns
+        meta_mtime = path.with_suffix('.json').stat().st_mtime_ns
     except (KeyError, OSError):
-        mtime = 0
-    cache_key = (str(db_path.resolve()), sample, mtime)
+        mtime = meta_mtime = 0
+    cache_key = (str(db_path.resolve()), sample, mtime, meta_mtime)
     with _SAMPLE_CACHE_LOCK:
         cached = _SAMPLE_CACHE.get(cache_key)
     if cached is not None:
@@ -298,6 +317,22 @@ def _build_sample_context(
     return sid, dataset_key, ctx, blob, meta
 
 
+def meta_for_selection(sample: str) -> dict:
+    from .samples import BUILTIN_SAMPLES, sample_metadata
+
+    if sample in BUILTIN_SAMPLES:
+        return {}
+    try:
+        return sample_metadata(sample)
+    except (KeyError, OSError):
+        return {}
+
+
+class _SecContactReq(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    email: str = Field(min_length=3, max_length=120)
+
+
 class _BuildReq(BaseModel):
     sic: str = Field(pattern=r'^\d{4}$')
 
@@ -322,7 +357,12 @@ class _OpsReplayReq(BaseModel):
     recorded: dict[str, Any]
 
 
-class _ResearchStartReq(BaseModel):
+class _ResearchRequest(BaseModel):
+    token: str | None = Field(default=None, pattern=r'^[a-zA-Z0-9_-]{12,64}$')
+
+
+class _ResearchStartReq(_ResearchRequest):
+    parent_run_id: str | None = None
     sample: str = 'c15'
     question: str = Field(min_length=1, max_length=500)
     mode: str = Field(default='confirm', pattern=r'^(confirm|auto)$')
@@ -330,7 +370,7 @@ class _ResearchStartReq(BaseModel):
     budget: dict[str, int] | None = None
 
 
-class _ResearchActReq(BaseModel):
+class _ResearchActReq(_ResearchRequest):
     expected_revision: int
 
 
@@ -529,7 +569,7 @@ def create_app(
         sha = hashlib.sha256(blob).hexdigest()
         cached = _ops_panels.get(sample)
         if cached is None or cached[0] != sha:
-            cached = (sha, ops.Panel.from_blob(blob), _sem.normalize_template((meta or {}).get('statement_template')))
+            cached = (sha, ops.Panel.from_blob(blob, meta), _sem.normalize_template((meta or {}).get('statement_template')))
             _ops_panels[sample] = cached
         return cached[1], cached[2]
 
@@ -565,9 +605,9 @@ def create_app(
     @app.post('/api/v1/ops/replay')
     def ops_replay(req: _OpsReplayReq, request: Request, response: Response) -> dict[str, Any]:
         _get_or_issue_session(request, response)
-        blob, _, _ = load_sample(req.sample)
+        blob, _, meta = load_sample(req.sample)
         try:
-            return ops.replay_program(req.recorded, blob)
+            return ops.replay_program(req.recorded, blob, meta)
         except (ops.OpsValidationError, KeyError, ValueError, TypeError) as exc:
             return {'ok': False, 'mismatches': [{'field': 'program', 'message': str(exc)}]}
 
@@ -577,15 +617,30 @@ def create_app(
 
     def _research_engine(session_id: str, sample: str, engine_kind: str) -> tuple[ResearchEngine, dict]:
         _, _, ctx, blob, meta = _build_sample_context(_resolve_db_path(), sample=sample, session_id=session_id)
+        eng = _engine_from(session_id, blob, meta, engine_kind, ctx.get('unit'))
+        eng.snapshot_blob, eng.snapshot_meta = blob, meta
+        return eng, ctx
+
+    def _engine_from(session_id: str, blob: bytes, meta: dict | None, engine_kind: str, unit: Any = None) -> ResearchEngine:
         client = None
         if engine_kind == 'auto':
             _, cfg = _resolve_session_llm(session_id)
             if cfg is not None:
                 client = _make_llm_client(cfg)
-        cur = str((meta or {}).get('currency') or ctx.get('unit') or '').upper()
-        eng = ResearchEngine(ops.Panel.from_blob(blob), template=(meta or {}).get('statement_template') or 'general',
-                             currency='USD' if cur in ('USD', '美元') else 'CNY', client=client)
-        return eng, ctx
+        cur = str((meta or {}).get('currency') or unit or (meta or {}).get('unit') or '').upper()
+        return ResearchEngine(ops.Panel.from_blob(blob, meta), template=(meta or {}).get('statement_template') or 'general',
+                              currency='USD' if cur in ('USD', '美元') else 'CNY', client=client)
+
+    def _record_data(rec: dict) -> tuple[bytes, dict]:
+        """研究绑定的样本版本：优先读快照；旧记录没有快照时，仅在当前样本内容未变时使用当前样本。"""
+        try:
+            return load_snapshot((rec.get('snapshot') or {}).get('id') or rec['dataset'])
+        except KeyError:
+            blob, _, meta = load_sample(rec['sample'])
+            if hashlib.sha256(blob).hexdigest() != rec['dataset']:
+                raise ResearchError('snapshot_missing', '这条研究创建时的样本版本已不存在（早于快照机制），当前样本已变化，无法继续或导出') from None
+            ensure_snapshot(blob, meta)
+            return blob, meta
 
     def _research_public(record: dict) -> dict[str, Any]:
         out = deepcopy(record)
@@ -602,24 +657,92 @@ def create_app(
             return HTTPException(status_code=409 if exc.code == 'not_pending' else 400, detail={'code': exc.code, 'message': str(exc)})
         return _map_domain_error(exc)
 
+    progress = ProgressRegistry()
+
+    @app.get('/api/v1/research/progress/{token}')
+    def progress_get(token: str, request: Request):
+        try:
+            return progress.read(_require_session(request), token)
+        except KeyError as exc:
+            raise _research_error(exc) from exc
+
+    @app.post('/api/v1/research/progress/{token}/cancel')
+    def progress_cancel(token: str, request: Request):
+        try:
+            return progress.read(_require_session(request), token, cancel=True)
+        except KeyError as exc:
+            raise _research_error(exc) from exc
+
+    @app.get('/api/v1/research/{run_id}/evidence/{result_id}')
+    def evidence_get(run_id: str, result_id: str, request: Request):
+        session_id = _require_session(request)
+        try:
+            rec = _research_store().load(session_id, run_id)
+            blob, meta = _record_data(rec)
+            return inspect_evidence(rec, ops.Panel.from_blob(blob, meta), result_id)
+        except Exception as exc:
+            raise _research_error(exc) from exc
+
+    def _run_controlled(session_id, token, rec, eng, action, revision=None):
+        from .filing_evidence import VERSION, collect
+        from .research import _now
+        store = _research_store()
+        if rec.get('parent_run_id'):
+            parent = store.load(session_id, rec['parent_run_id'])
+            if parent['snapshot']['id'] != rec['snapshot']['id']:
+                raise ResearchConflict('父研究的快照不一致')
+            if parent['ops_version'] == rec['ops_version']:
+                eng.panel.prior_results = parent['results']
+        with progress.track(session_id, token):
+            try:
+                checkpoint('正在准备分析方案')
+                action()
+                checkpoint('正在保存研究')
+            except Cancelled:
+                rec.update(status='cancelled', pending=None, conclusion=None, hypotheses=[], limitations=[])
+                rec['steps'] = rec['steps'][:len(rec['results'])]
+                rec['guards'] = [g for g in rec['guards'] if g['step'] in {r['result_id'] for r in rec['results']}]
+                rec['filing_evidence'] = {'version': VERSION, 'reports': collect(rec['results'], eng.panel)}
+                rec['actions'].append({'actor': 'user', 'action': 'cancel', 'round': rec['round'],
+                                       'at': _now(), 'reason': '用户停止研究，保留已完成的计算'})
+            rec['updated_at'] = _now()
+            store.save(session_id, rec, expected_revision=revision)
+        return _research_public(rec)
+
     @app.post('/api/v1/research/start')
     def research_start(req: _ResearchStartReq, request: Request, response: Response) -> dict[str, Any]:
         session_id = _get_or_issue_session(request, response)
         try:
-            eng, ctx = _research_engine(session_id, req.sample, req.engine)
+            parent = _research_store().load(session_id, req.parent_run_id) if req.parent_run_id else None
+            if parent:
+                if parent['sample'] != req.sample or not parent.get('snapshot'):
+                    raise ResearchConflict('请在原研究所属样本内追问')
+                if parent['status'] not in ('done', 'budget_exhausted', 'needs_clarification', 'cancelled'):
+                    raise ResearchConflict('请先完成当前研究')
+                blob, meta = _record_data(parent)
+                eng = _engine_from(session_id, blob, meta, req.engine)
+                snapshot = parent['snapshot']
+            else:
+                eng, ctx = _research_engine(session_id, req.sample, req.engine)
+                snapshot = {**ensure_snapshot(eng.snapshot_blob, eng.snapshot_meta),
+                            'sample_title': (eng.snapshot_meta or {}).get('title') or req.sample}
             rec = eng.new_record(req.question.strip(), req.sample, req.mode, req.budget)
-            rec['engine'] = 'model' if eng.client is not None else 'rule'
-            eng.plan(rec, ctx)
-            if req.mode == 'auto' and rec['status'] == 'awaiting_confirmation':
-                # 自动研究：用户在发起时已授权预算，计划直接执行
-                rec['actions'].append({'actor': 'user', 'action': 'authorize_budget', 'round': 0, 'at': rec['created_at'],
-                                       'reason': f'用户授权自动研究，预算：{rec["budget"]}'})
-                eng.confirm(rec)
-            rec['updated_at'] = rec['created_at'] if not rec['actions'] else rec['actions'][-1]['at']
-            _research_store().save(session_id, rec)
+            rec.update(engine='model' if eng.client is not None else 'rule', snapshot=snapshot)
+            if parent:
+                rec.update(parent_run_id=parent['run_id'], followup=req.question.strip())
+
+            def start():
+                if parent:
+                    plan_branch(eng, rec, parent)
+                else:
+                    eng.plan(rec, ctx)
+                if req.mode == 'auto' and rec['status'] == 'awaiting_confirmation':
+                    rec['actions'].append({'actor': 'user', 'action': 'authorize_budget', 'round': 0, 'at': rec['created_at'],
+                                           'reason': f'用户授权自动研究，预算：{rec["budget"]}'})
+                    eng.confirm(rec)
+            return _run_controlled(session_id, req.token, rec, eng, start)
         except Exception as exc:
             raise _research_error(exc) from exc
-        return _research_public(rec)
 
     @app.get('/api/v1/research')
     def research_list(request: Request, response: Response, sample: str | None = Query(default=None)) -> dict[str, Any]:
@@ -641,18 +764,12 @@ def create_app(
             rec = store.load(session_id, run_id)
             if rec.get('revision') != req.expected_revision:
                 raise ResearchConflict('研究记录已被更新，请刷新后再操作')
-            eng, _ = _research_engine(session_id, rec['sample'], 'auto' if rec.get('engine') == 'model' else 'rule')
-            if eng.panel.dataset_sha256 != rec['dataset']:
-                raise ResearchError('dataset_changed', '数据集已重新导入，与研究记录不一致，请重新发起研究')
-            if action == 'confirm':
-                eng.confirm(rec)
-            else:
-                eng.decline(rec)
-            rec['updated_at'] = rec['actions'][-1]['at']
-            store.save(session_id, rec, expected_revision=req.expected_revision)
+            blob, meta = _record_data(rec)
+            eng = _engine_from(session_id, blob, meta, 'auto' if rec.get('engine') == 'model' else 'rule')
+            execute = eng.confirm if action == 'confirm' else eng.decline
+            return _run_controlled(session_id, req.token, rec, eng, lambda: execute(rec), req.expected_revision)
         except Exception as exc:
             raise _research_error(exc) from exc
-        return _research_public(rec)
 
     @app.post('/api/v1/research/{run_id}/confirm')
     def research_confirm(run_id: str, req: _ResearchActReq, request: Request, response: Response) -> dict[str, Any]:
@@ -663,16 +780,17 @@ def create_app(
         return _research_act(run_id, req, request, response, 'decline')
 
     @app.get('/api/v1/research/{run_id}/export.zip')
-    def research_export(run_id: str, request: Request, response: Response) -> Response:
+    def research_export(run_id: str, request: Request, response: Response,
+                        variant: str = Query(default='share', pattern=r'^(share|audit)$')) -> Response:
         session_id = _get_or_issue_session(request, response)
         try:
             rec = _research_store().load(session_id, run_id)
-            blob, _, meta = load_sample(rec['sample'])
-            data = build_research_bundle(rec, blob, meta)
+            blob, meta = _record_data(rec)
+            data = build_research_bundle(rec, blob, meta, variant=variant)
         except Exception as exc:
             raise _research_error(exc) from exc
         return Response(content=data, media_type='application/zip',
-                        headers={'Content-Disposition': f'attachment; filename="research_{run_id}.zip"'})
+                        headers={'Content-Disposition': f'attachment; filename="research_{run_id}{"_audit" if variant == "audit" else ""}.zip"'})
 
     # ---------------- 数据集管理：占用空间、删除、A 股自选组合 ----------------
     @app.get('/api/v1/datasets')
@@ -680,8 +798,11 @@ def create_app(
         _get_or_issue_session(request, response)
         rep = storage_report()
         info = {x['key']: x for x in _all_samples()}
+        refs = _research_store().references()
         for it in rep['items']:
             it.update({k: info.get(it['key'], {}).get(k) for k in ('title', 'market', 'built_at')})
+            it['research_refs'] = refs['by_sample'].get(it['key'], 0)
+        rep['snapshot_bytes'] = sum(f.stat().st_size for f in SNAPSHOT_ROOT.rglob('*') if f.is_file()) if SNAPSHOT_ROOT.is_dir() else 0
         return rep
 
     @app.delete('/api/v1/datasets/{key}')
@@ -692,6 +813,8 @@ def create_app(
             raise HTTPException(status_code=409, detail={'code': 'build_busy', 'message': '该数据集正在导入，不能删除'})
         try:
             res = delete_sample(key, purge_cache=purge_cache)
+            # 被研究引用的样本版本已保存在快照中，删除目录后旧研究仍可打开、继续和导出
+            res['research_refs'] = _research_store().references()['by_sample'].get(key, 0)
         except SourceError as exc:
             code = 404 if exc.code == 'not_found' else 400
             raise HTTPException(status_code=code, detail=exc.to_dict()) from exc
@@ -704,7 +827,15 @@ def create_app(
     @app.post('/api/v1/datasets/cache/cleanup')
     def cleanup_cache(request: Request, response: Response) -> dict[str, Any]:
         _get_or_issue_session(request, response)
-        return cleanup_orphan_cache()
+        res = cleanup_orphan_cache()
+        current = set()
+        for k in SAMPLES:
+            try:
+                current.add(hashlib.sha256(SAMPLES[k][1].read_bytes()).hexdigest())
+            except OSError:
+                pass
+        res.update(cleanup_snapshots(_research_store().references()['snapshots'], keep=current))
+        return res
 
     @app.post('/api/v1/cn/build')
     def build_cn(req: _CnBuildReq, request: Request, response: Response) -> dict[str, Any]:
@@ -715,6 +846,33 @@ def create_app(
         except SourceError as exc:
             raise HTTPException(status_code=409 if exc.code == 'build_busy' else 400, detail=exc.to_dict()) from exc
         return {'job': job}
+
+    # ---------------- SEC 联系方式（EDGAR User-Agent），界面填写，保存在本地 ----------------
+    @app.get('/api/v1/sec-contact')
+    def get_sec_contact(request: Request, response: Response) -> dict[str, Any]:
+        from .sources.edgar.contact import contact_status
+
+        _get_or_issue_session(request, response)
+        return contact_status()
+
+    @app.put('/api/v1/sec-contact')
+    def put_sec_contact(req: _SecContactReq, request: Request, response: Response) -> dict[str, Any]:
+        from .sources.edgar.contact import contact_status, save_contact
+
+        _get_or_issue_session(request, response)
+        try:
+            save_contact(req.name, req.email)
+        except SourceError as exc:
+            raise HTTPException(status_code=400, detail=exc.to_dict()) from exc
+        return contact_status()
+
+    @app.delete('/api/v1/sec-contact')
+    def delete_sec_contact(request: Request, response: Response) -> dict[str, Any]:
+        from .sources.edgar.contact import clear_contact, contact_status
+
+        _get_or_issue_session(request, response)
+        clear_contact()
+        return contact_status()
 
     @app.get('/api/v1/industries')
     def list_industries(request: Request, response: Response) -> dict[str, Any]:
@@ -765,6 +923,7 @@ def create_app(
             ],
             'metrics': _metric_catalog(fields, ctx.get('statement_template') or 'general'),
             'statement_template': ctx.get('statement_template') or 'general',
+            'selection': selection_funnel(sample, meta_for_selection(sample)),
             'fields': {m['metric_id']: m.get('zh_name') for m in list_metrics() if m.get('kind') == 'raw'},
             'tasks': tasks,
             'examples': (
@@ -805,7 +964,7 @@ def create_app(
                     raw_key = existing.api_key
             if not raw_key:
                 raise LLMServiceError('missing_api_key', '请填写 API Key')
-            cfg = LLMConfig(provider='custom', base_url=clean_url, api_key=raw_key, model=model_name)
+            cfg = LLMConfig(provider='custom', base_url=clean_url, api_key=raw_key, model=model_name, timeout_s=60.0)
             transport = llm_transport_factory(cfg) if llm_transport_factory is not None else None
             res = test_llm_connection(cfg, transport=transport)
             with state_lock:
@@ -853,7 +1012,7 @@ def create_app(
                     raw_key = existing.api_key
             if not raw_key:
                 raise LLMServiceError('missing_api_key', '请填写 API Key')
-            cfg = LLMConfig(provider='custom', base_url=clean_url, api_key=raw_key, model=model_name)
+            cfg = LLMConfig(provider='custom', base_url=clean_url, api_key=raw_key, model=model_name, timeout_s=60.0)
             fp = _draft_fingerprint(cfg)
             with state_lock:
                 already_verified = verified_drafts.get(session_id) == fp
@@ -1087,6 +1246,24 @@ def create_app(
                 'download_md_url': f'/api/v1/studies/{req.study_id}/report.md?sample={req.sample}',
             }
         )
+
+    @app.get('/api/v1/studies/{study_id}/evidence/{result_id}')
+    def study_evidence(study_id: str, result_id: str, request: Request, sample: str = Query(default='c15')) -> dict[str, Any]:
+        """G2-7：快速回答的计算依据，与深入研究同一个证据接口（按编译后的操作程序生成）。"""
+        from .ops.quick_record import quick_evidence
+
+        session_id = _require_session(request)
+        try:
+            res = _service().store.get_result_record(session_id, result_id=result_id)
+            if res.get('study_id') != study_id:
+                raise KeyError(f'结果 {result_id} 不属于研究 {study_id}')
+            _, _, ctx, blob, meta = _build_sample_context(_resolve_db_path(), sample=sample, session_id=session_id)
+            cur = str((meta or {}).get('currency') or (meta or {}).get('unit') or '').upper()
+            return quick_evidence(res['params'], (res.get('assumptions') or {}).get('exclude_codes'), res['summary'],
+                                  blob, meta, template=ctx.get('statement_template') or 'general',
+                                  currency='USD' if cur in ('USD', '美元') else 'CNY', snapshot_id=res.get('snapshot_id'))
+        except Exception as exc:
+            raise _map_domain_error(exc) from exc
 
     @app.get('/api/v1/studies/{study_id}/export.zip')
     def download_export_zip(study_id: str, request: Request, sample: str = Query(default='c15')) -> Response:

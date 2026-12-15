@@ -9,7 +9,8 @@ from fractions import Fraction
 from typing import Any, Callable
 
 from ..dictionary import INDICATOR_DICTIONARY, canonical_metric_id, check_metric_availability, get_metric
-from .base import ALLOWED_EVENTS, TaskPlugin, fraction_str, metric_window_years
+from .. import kernels as K
+from .base import ALLOWED_EVENTS, TaskPlugin, fraction_str, legacy_metric_of, metric_window_years
 
 _DIRECTION_ZH = {
     'increase': '上升',
@@ -298,30 +299,22 @@ class CompanyLookupTask(TaskPlugin):
             primary_val: float | None = None
             primary_frac: str | None = None
 
+            metric_of = legacy_metric_of([target_entry], compute_metric)
             for mid in metrics:
                 spec = get_metric(mid)
                 series: list[dict] = []
-                prev_frac: Fraction | None = None
                 valid_pairs: list[tuple[int, Fraction]] = []
 
-                for yr in eval_years:
-                    val_frac, err_msg = compute_metric(mid, ymap, yr)
+                # G2-7：逐年取值与相对上一个有值年份的变化由统一内核计算（与深入研究的 series 同一实现）
+                for k in K.series_points(metric_of, code, mid, eval_years):
+                    yr, val_frac, err_msg = k['year'], k['value'], k['reason']
                     raw_fracs = _extract_raw_fractions(ymap, mid, yr)
-                    is_avail = (err_msg is None) and (val_frac is not None)
-                    delta_frac: Fraction | None = None
-                    dir_str: str | None = None
-                    if is_avail and val_frac is not None:
+                    is_avail = val_frac is not None
+                    delta_frac: Fraction | None = k['delta']
+                    dir_str: str | None = k['direction']
+                    if is_avail:
                         avail_pts += 1
                         valid_pairs.append((yr, val_frac))
-                        if prev_frac is not None:
-                            delta_frac = val_frac - prev_frac
-                            if delta_frac > 0:
-                                dir_str = 'increase'
-                            elif delta_frac < 0:
-                                dir_str = 'decrease'
-                            else:
-                                dir_str = 'flat'
-                        prev_frac = val_frac
 
                     pt = {
                         'year': yr,

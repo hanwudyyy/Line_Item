@@ -384,7 +384,7 @@ def resolve_dimension(text: str, template: Any = 'general') -> dict[str, Any] | 
     metrics = [m for m in DIMENSIONS[dim]['primary'] if tmpl in SEMANTICS[m]['templates']]
     if not metrics:
         return None
-    names = '、'.join(SEMANTICS[m]['zh_name'] for m in metrics)
+    names = '、'.join(SEMANTICS[m]['zh_name'] for m in metrics[:3])  # 与单公司查询实际使用的前三项一致
     return {
         'dimension': dim,
         'dimension_zh': DIMENSIONS[dim]['zh'],

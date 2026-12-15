@@ -15,10 +15,12 @@ from ..stats_engine import (
     fisher_exact_two_sided,
     permutation_mean_diff_test,
 )
+from .. import kernels as K
 from .base import (
+    legacy_metric_of,
+    removal_reasons,
     ALLOWED_EVENTS,
     ALLOWED_SUMMARIES,
-    OPS_MAP,
     TaskPlugin,
     _ALLOWED_OUTCOME_KEYS,
     fraction_str,
@@ -154,39 +156,22 @@ class CompareTask(TaskPlugin):
         year = int(plan['year'])
         gb = plan['group_by']
         g_metric = gb['metric']
-        op_fn = OPS_MAP[gb['op']]
-        threshold = Fraction(str(gb['threshold_pp']))
         outcome = plan['outcome']
         o_metric = outcome['metric']
         horizon = outcome['horizon']
         event = outcome['event']
+        summary_kind = plan['summary']
 
+        # G2-7：分组、结果指标变化、组间检验由统一内核计算（与深入研究的 group_compare 同一实现）
+        rows = K.outcome_rows([(c, n) for c, n, _ in selected], legacy_metric_of(selected, compute_metric),
+                              group_metric=g_metric, op=gb['op'], threshold=gb['threshold_pp'], outcome_metric=o_metric,
+                              horizon=horizon, event=event, year=year, excluded=excluded, skip=removal_reasons(exclude_set))
         records = []
-        exact_changes: dict[str, Fraction] = {}
-        for code, name, ymap in selected:
-            if code in exclude_set:
-                excluded[code] = '已按指定条件移除'
-                continue
-
-            g_val, g_err = compute_metric(g_metric, ymap, year)
-            if g_err is not None or g_val is None:
-                excluded[code] = g_err or '缺少必要字段'
-                continue
-
-            observed = op_fn(g_val, threshold)
-            now_val, now_err = compute_metric(o_metric, ymap, year)
-            later_val, later_err = compute_metric(o_metric, ymap, year + horizon)
-            if now_err is not None or later_err is not None or now_val is None or later_val is None:
-                excluded[code] = now_err or later_err or '缺次年结果字段'
-                continue
-
-            delta = later_val - now_val
-            exact_changes[code] = delta
-            event_hit = (later_val > now_val) if event == 'increase' else (later_val < now_val)
-
+        for r in rows:
+            g_val, now_val, later_val, delta, event_hit = r['group_value'], r['now'], r['later'], r['change'], r['hit']
             rec = {
-                'code': code,
-                'name': name,
+                'code': r['code'],
+                'name': r['name'],
                 'metric_value': float(g_val),
                 'outcome_pct': float(now_val),
                 'next_outcome_pct': float(later_val),
@@ -195,7 +180,7 @@ class CompareTask(TaskPlugin):
                 'down': later_val < now_val,
                 'event': event,
                 'event_hit': event_hit,
-                'observed': observed,
+                'observed': r['in_group'],
             }
             if event == 'increase':
                 rec['up'] = event_hit
@@ -206,17 +191,12 @@ class CompareTask(TaskPlugin):
                 rec['next_roa_pct'] = float(later_val)
             records.append(rec)
 
-        summary_kind = plan['summary']
+        seed = int(plan.get('permutation_seed')) if plan.get('permutation_seed') is not None else 42
+        n_perm = int(plan.get('n_permutations')) if plan.get('n_permutations') is not None else 2000
+        gs = K.group_summary(rows, summary_kind, seed=seed, n_permutations=n_perm)
         groups = []
-        for flag in (True, False):
-            subset = [r for r in records if r['observed'] == flag]
-            n = len(subset)
-            k = sum(1 for r in subset if r['event_hit'])
-            mean_chg = (
-                float(sum((exact_changes[r['code']] for r in subset), Fraction(0)) / n)
-                if n
-                else None
-            )
+        for g in gs['groups']:
+            n, k = g['n'], g['event_count']
             entry: dict[str, Any] = {
                 'n': n,
                 'event': event,
@@ -227,34 +207,19 @@ class CompareTask(TaskPlugin):
             if event == 'increase':
                 entry['up'] = k
             if summary_kind == 'mean_diff':
-                entry['mean_change'] = mean_chg
+                entry['mean_change'] = float(g['change_sum'] / n) if n else None
             groups.append(entry)
 
-        obs_recs_sorted = sorted((r for r in records if r['observed'] is True), key=lambda r: str(r['code']))
-        ctrl_recs_sorted = sorted((r for r in records if r['observed'] is False), key=lambda r: str(r['code']))
         if summary_kind == 'mean_diff':
-            seed = int(plan.get('permutation_seed')) if plan.get('permutation_seed') is not None else 42
-            n_perm = int(plan.get('n_permutations')) if plan.get('n_permutations') is not None else 2000
-            perm_res = permutation_mean_diff_test(
-                [exact_changes[r['code']] for r in obs_recs_sorted],
-                [exact_changes[r['code']] for r in ctrl_recs_sorted],
-                seed=seed,
-                n_permutations=n_perm,
-            )
             stat_test: dict[str, Any] = {
                 'method': 'permutation_mean_diff',
-                'perm_algorithm': perm_res['algorithm_version'],
-                **perm_res,
+                'perm_algorithm': gs['test']['algorithm_version'],
+                **gs['test'],
             }
         else:
-            obs_k = groups[0]['event_count']
-            obs_n = groups[0]['n']
-            ctrl_k = groups[1]['event_count']
-            ctrl_n = groups[1]['n']
-            fisher_res = fisher_exact_two_sided(obs_k, obs_n - obs_k, ctrl_k, ctrl_n - ctrl_k)
             stat_test = {
                 'method': 'fisher_exact',
-                **fisher_res,
+                **gs['test'],
             }
 
         result = {

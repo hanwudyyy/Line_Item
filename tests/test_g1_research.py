@@ -179,7 +179,8 @@ def test_model_plan_review_confirm_and_guard() -> None:
     # R2 为模型追加；结束时程序兜底补上往年数据（guard）
     assert ops[:2] == [('series', 'model'), ('cross_section', 'model')]
     assert ('series', 'guard') in ops
-    assert rec['guards'] and rec['usage']['model_calls'] == 3
+    assert rec['guards'] and rec['usage']['model_calls'] == 4  # 规划 1 + 审视 2 + 撰写结论 1（G2-02 起统一计入）
+    assert [c['role'] for c in rec['model_calls']] == ['planner', 'reviewer', 'reviewer', 'writer']
     acts = [(a['actor'], a['action']) for a in rec['actions']]
     assert ('model', 'propose_steps') in acts and ('guard', 'add_reference') in acts and ('model', 'finish') in acts
     assert all(a.get('reason') for a in rec['actions'])
@@ -332,8 +333,16 @@ def test_zero_point_series_is_target_missing_not_single_point() -> None:
     from finance_lab.samples import load_sample
 
     panel = Panel.from_blob(load_sample('c15')[0])
-    r = run_program({'steps': [{'id': 'R1', 'op': 'series', 'args': {'company': '600519', 'metrics': ['roe'], 'years': [2021]}}]}, panel)
+    prog = {'steps': [{'id': 'R1', 'op': 'series', 'args': {'company': '600519', 'metrics': ['roe'], 'years': [2021]}}]}
+    r = run_program(prog, panel, version='g1c-ops-v3')
     assert [s['code'] for s in r['results'][0]['signals']] == ['target_missing']
+    # G2-7 v4：所选年份都缺往年数据（ROE 要用平均权益），与快速回答一致，直接拒绝并说明原因
+    from finance_lab.ops import OpsValidationError, validate_program
+
+    errs = validate_program(prog, panel)
+    assert [e['code'] for e in errs] == ['missing_data'] and '往年数据' in errs[0]['message']
+    with pytest.raises(OpsValidationError):
+        run_program(prog, panel)
 
 
 @pytest.mark.parametrize('sample', ['c15', 'annual', 'us_sic3711'])

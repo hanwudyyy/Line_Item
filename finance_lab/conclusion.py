@@ -24,10 +24,12 @@ from fractions import Fraction
 from typing import Any
 
 from .dictionary import get_metric
+from .kernels import dupont_contributions
+from .hypotheses import STATUS_ZH as HYP_STATUS_ZH, guard_phrases, unproven_claim_errors
 from .llm_client import LLMClient, LLMServiceError
 
 CONCLUSION_VERSION = 'g1e-conclusion-v1'
-WRITER_PROMPT_VERSION = 'g1e-writer-v1'
+WRITER_PROMPT_VERSION = 'g2-writer-v2'
 MAX_REWRITES = 2
 
 # ---------------------------------------------------------------- 措辞
@@ -71,6 +73,8 @@ def _frac(v: Any) -> Fraction | None:
 
 
 def _disp(v: Fraction, unit: str, currency: str) -> str:
+    if unit == 'boolean_0_1':
+        return '是' if v else '否'
     if unit in ('%',):
         return f'{float(v):.2f}%'
     if unit in ('percentage_point', 'pp'):
@@ -94,91 +98,181 @@ def _dunit(unit: str) -> str:
 
 
 def build_catalog(results: list[dict], currency: str = 'CNY') -> dict[str, dict[str, Any]]:
-    """把各结果中的关键数值整理成可引用清单：编号 → {value(Fraction), unit, label, display, names}。"""
+    """把各结果中的关键数值整理成可引用清单。
+
+    每个数值都绑定主体（公司）、报告期、指标与单位：编号 → {value, unit, label, display, names,
+    years, metrics, kind}。核验时文本中的每个数字必须对应到这样一个完整的财务事实。
+    """
     cat: dict[str, dict[str, Any]] = {}
 
-    def put(rid: str, path: str, raw: Any, unit: str, label: str, names: list[str] | None = None, kind: str = 'level') -> None:
+    def put(rid: str, path: str, raw: Any, unit: str, label: str, names: list[str] | None = None, kind: str = 'level',
+            *, years: tuple[int, ...] | list[int] | None = None, metrics: set[str] | list[str] | None = None) -> None:
         v = _frac(raw)
         if v is None:
             return
         cat[f'{rid}:{path}'] = {'value': v, 'unit': unit, 'label': label, 'display': _disp(v, unit, currency),
-                                'names': names or [], 'kind': kind}
+                                'names': names or [], 'kind': kind, 'currency': currency,
+                                'years': sorted(set(years or [])), 'metrics': sorted(set(metrics or []))}
 
     for r in results:
         rid, op, o = r['result_id'], r['op'], r['output']
         if op == 'peer_set':
-            put(rid, 'n', o['n'], 'int', f'{o["year"]} 年比较对象家数')
+            put(rid, 'n', o['n'], 'int', f'{o["year"]} 年比较对象家数', years=[o['year']])
         elif op == 'series':
             for i, m in enumerate(o['metrics']):
+                mids = {m['metric_id']}
                 for j, p in enumerate(m['points']):
                     lab = f'{o["name"]} {p["year"]} 年{m["zh_name"]}'
-                    put(rid, f'metrics[{i}].points[{j}].value', p['value'], m['unit'], lab, [o['name']])
+                    put(rid, f'metrics[{i}].points[{j}].value', p['value'], m['unit'], lab, [o['name']],
+                        years=[p['year']], metrics=mids)
                     if p.get('delta_from_prev'):
                         put(rid, f'metrics[{i}].points[{j}].delta_from_prev', p['delta_from_prev'], _dunit(m['unit']),
-                            f'{o["name"]} {m["zh_name"]} {p.get("prev_year")}→{p["year"]} 年变化', [o['name']], 'change')
+                            f'{o["name"]} {m["zh_name"]} {p.get("prev_year")}→{p["year"]} 年变化', [o['name']], 'change',
+                            years=[p.get('prev_year') or p['year'], p['year']], metrics=mids)
         elif op == 'cross_section':
             base = f'{o["year"]} 年{o["zh_name"]}同业'
+            yr, mids = [o['year']], {o['metric_id']}
             for k, zh in (('median', '中位数'), ('q1', '下四分位'), ('q3', '上四分位'), ('min', '最小值'), ('max', '最大值')):
-                put(rid, f'stats.{k}', (o.get('stats') or {}).get(k), o['unit'], f'{base}{zh}')
-            put(rid, 'n', o['n'], 'int', f'{base}有效样本家数')
+                put(rid, f'stats.{k}', (o.get('stats') or {}).get(k), o['unit'], f'{base}{zh}', years=yr, metrics=mids)
+            put(rid, 'n', o['n'], 'int', f'{base}有效样本家数', years=yr, metrics=mids)
             t = o.get('target') or {}
             if t.get('available'):
                 nm = [t['name']]
-                put(rid, 'target.value', t['value'], o['unit'], f'{t["name"]} {o["year"]} 年{o["zh_name"]}', nm)
-                put(rid, 'target.rank', t['rank'], 'int', f'{t["name"]}{o["zh_name"]}排名（{"从低到高" if o["order"] == "asc" else "从高到低"}）', nm)
-                put(rid, 'target.percentile', t['percentile'], 'pp_plain', f'{t["name"]}{o["zh_name"]}分位（0–100）', nm)
-                put(rid, 'target.diff_vs_median', t['diff_vs_median'], _dunit(o['unit']), f'{t["name"]}与中位数之差', nm, 'diff')
+                put(rid, 'target.value', t['value'], o['unit'], f'{t["name"]} {o["year"]} 年{o["zh_name"]}', nm, years=yr, metrics=mids)
+                put(rid, 'target.rank', t['rank'], 'int', f'{t["name"]}{o["zh_name"]}排名（{"从低到高" if o["order"] == "asc" else "从高到低"}）',
+                    nm, years=yr, metrics=mids)
+                put(rid, 'target.percentile', t['percentile'], 'pp_plain', f'{t["name"]}{o["zh_name"]}分位（0–100）', nm, years=yr, metrics=mids)
+                put(rid, 'target.diff_vs_median', t['diff_vs_median'], _dunit(o['unit']), f'{t["name"]}与中位数之差', nm, 'diff',
+                    years=yr, metrics=mids)
             for idx in list(range(min(3, len(o['members'])))) + list(range(max(3, len(o['members']) - 2), len(o['members']))):
                 m = o['members'][idx]
-                put(rid, f'members[{idx}].value', m['value'], o['unit'], f'{m["name"]} {o["year"]} 年{o["zh_name"]}（第 {m["rank"]} 名）', [m['name']])
+                put(rid, f'members[{idx}].value', m['value'], o['unit'], f'{m["name"]} {o["year"]} 年{o["zh_name"]}（第 {m["rank"]} 名）',
+                    [m['name']], years=yr, metrics=mids)
         elif op == 'trend':
-            nm = [o['name']]
+            nm, mids = [o['name']], {o['metric_id']}
             lab = f'{o["name"]} {o["zh_name"]} {o["start_year"]}→{o["end_year"]}'
-            put(rid, 'start', o.get('start'), o['unit'], f'{o["name"]} {o["start_year"]} 年{o["zh_name"]}', nm)
-            put(rid, 'end', o.get('end'), o['unit'], f'{o["name"]} {o["end_year"]} 年{o["zh_name"]}', nm)
-            put(rid, 'change', o.get('change'), _dunit(o['unit']), f'{lab}变化', nm, 'change')
-            put(rid, 'change_rate_pct', o.get('change_rate_pct'), '%', f'{lab}变化率', nm, 'change')
+            span = [o['start_year'], o['end_year']]
+            put(rid, 'start', o.get('start'), o['unit'], f'{o["name"]} {o["start_year"]} 年{o["zh_name"]}', nm, years=[o['start_year']], metrics=mids)
+            put(rid, 'end', o.get('end'), o['unit'], f'{o["name"]} {o["end_year"]} 年{o["zh_name"]}', nm, years=[o['end_year']], metrics=mids)
+            put(rid, 'change', o.get('change'), _dunit(o['unit']), f'{lab}变化', nm, 'change', years=span, metrics=mids)
+            put(rid, 'change_rate_pct', o.get('change_rate_pct'), '%', f'{lab}变化率', nm, 'change', years=span, metrics=mids)
             if o.get('cagr_pct_approx') is not None:
-                put(rid, 'cagr_pct_approx', o['cagr_pct_approx'], '%', f'{lab}年复合增速（近似）', nm, 'change')
+                put(rid, 'cagr_pct_approx', o['cagr_pct_approx'], '%', f'{lab}年复合增速（近似）', nm, 'change', years=span, metrics=mids)
         elif op == 'decompose' and o.get('available'):
             nm = [o['name']]
             if o['kind'] == 'dupont':
-                put(rid, 'roe_base', o['roe_base'], '%', f'{o["name"]} {o["base_year"]} 年 ROE', nm)
-                put(rid, 'roe_curr', o['roe_curr'], '%', f'{o["name"]} {o["year"]} 年 ROE', nm)
-                put(rid, 'delta_roe', o['delta_roe'], 'percentage_point', f'{o["name"]} ROE {o["base_year"]}→{o["year"]} 变化', nm, 'change')
+                span = [o['base_year'], o['year']]
+                put(rid, 'roe_base', o['roe_base'], '%', f'{o["name"]} {o["base_year"]} 年 ROE', nm, years=[o['base_year']], metrics={'roe', 'dupont_roe'})
+                put(rid, 'roe_curr', o['roe_curr'], '%', f'{o["name"]} {o["year"]} 年 ROE', nm, years=[o['year']], metrics={'roe', 'dupont_roe'})
+                put(rid, 'delta_roe', o['delta_roe'], 'percentage_point', f'{o["name"]} ROE {o["base_year"]}→{o["year"]} 变化', nm, 'change',
+                    years=span, metrics={'roe', 'dupont_roe'})
                 labels = {'net_profit_margin_parent': '归母净利率', 'asset_turnover': '总资产周转率', 'equity_multiplier': '权益乘数'}
-                for k, v in o['contributions_fraction'].items():
-                    put(rid, f'contributions.{k}', v, 'percentage_point', f'{labels.get(k, k)}对 ROE 变化的贡献', nm, 'change')
+                fmet = {'net_profit_margin_parent': {'net_margin', 'parent_profit'}, 'asset_turnover': {'asset_turnover'},
+                        'equity_multiplier': {'debt_to_assets', 'debt_to_equity'}}
+                for k, v in dupont_contributions(o):
+                    put(rid, f'contributions.{k}', v, 'percentage_point', f'{labels.get(k, k)}对 ROE 变化的贡献', nm, 'change',
+                        years=span, metrics=fmet.get(k, set()) | {'roe', 'dupont_roe'})
             elif o['kind'] == 'profit':
-                for k, zh, unit, kind in (('profit_base', f'{o["base_year"]} 年净利润', '元', 'level'),
-                                          ('profit_curr', f'{o["year"]} 年净利润', '元', 'level'),
-                                          ('profit_change', '净利润变化', '元', 'change'),
-                                          ('revenue_effect', '营收变化的贡献', '元', 'change'),
-                                          ('margin_effect', '净利率变化的贡献', '元', 'change'),
-                                          ('net_margin_base_pct', f'{o["base_year"]} 年净利率', '%', 'level'),
-                                          ('net_margin_curr_pct', f'{o["year"]} 年净利率', '%', 'level')):
-                    put(rid, k, o.get(k), unit, f'{o["name"]} {zh}', nm, kind)
+                b, y = o['base_year'], o['year']
+                for k, zh, unit, kind, yrs, mids in (
+                    ('profit_base', f'{b} 年净利润', '元', 'level', [b], {'profit'}),
+                    ('profit_curr', f'{y} 年净利润', '元', 'level', [y], {'profit'}),
+                    ('profit_change', '净利润变化', '元', 'change', [b, y], {'profit'}),
+                    ('revenue_effect', '营收变化的贡献', '元', 'change', [b, y], {'revenue', 'profit'}),
+                    ('margin_effect', '净利率变化的贡献', '元', 'change', [b, y], {'net_margin', 'profit'}),
+                    ('net_margin_base_pct', f'{b} 年净利率', '%', 'level', [b], {'net_margin'}),
+                    ('net_margin_curr_pct', f'{y} 年净利率', '%', 'level', [y], {'net_margin'}),
+                ):
+                    put(rid, k, o.get(k), unit, f'{o["name"]} {zh}', nm, kind, years=yrs, metrics=mids)
             else:
                 for i, it in enumerate(o['items']):
                     put(rid, f'items[{i}].share_of_revenue_pct', it.get('share_of_revenue_pct'), '%',
-                        f'{o["name"]} {o["year"]} 年{it["zh_name"]}占营收比', nm)
+                        f'{o["name"]} {o["year"]} 年{it["zh_name"]}占营收比', nm, years=[o['year']], metrics={it['field']})
         elif op == 'screen':
-            put(rid, 'eligible_n', o['eligible_n'], 'int', f'{o["year"]} 年参与筛选家数')
-            put(rid, 'matched_n', o['matched_n'], 'int', f'{o["year"]} 年入选家数')
+            yr = [o['year']]
+            put(rid, 'eligible_n', o['eligible_n'], 'int', f'{o["year"]} 年参与筛选家数', years=yr)
+            put(rid, 'matched_n', o['matched_n'], 'int', f'{o["year"]} 年入选家数', years=yr)
             for i, m in enumerate(o['matched'][:10]):
                 for mid, v in m['values'].items():
-                    put(rid, f'matched[{i}].values.{mid}', v, get_metric(mid)['unit'], f'{m["name"]} {get_metric(mid)["zh_name"]}', [m['name']])
+                    put(rid, f'matched[{i}].values.{mid}', v, get_metric(mid)['unit'], f'{m["name"]} {o["year"]} 年{get_metric(mid)["zh_name"]}',
+                        [m['name']], years=yr, metrics={mid})
         elif op == 'group_compare':
+            om = o['outcome']['metric']
+            yrs = [o['year'], o['year'] + o['outcome']['horizon']]
             for i, g in enumerate(o['groups']):
                 gl = '符合条件组' if g['in_group'] else '其余公司'
-                put(rid, f'groups[{i}].n', g['n'], 'int', f'{gl}家数')
-                put(rid, f'groups[{i}].event_count', g['event_count'], 'int', f'{gl}发生事件家数')
-                put(rid, f'groups[{i}].rate', _frac(g.get('rate')) * 100 if g.get('rate') else None, '%', f'{gl}事件比例')
-                put(rid, f'groups[{i}].mean_change', g.get('mean_change'), _dunit(get_metric(o['outcome']['metric'])['unit']),
-                    f'{gl}平均变化', kind='change')
-            put(rid, 'diff_pp', o.get('diff_pp'), 'percentage_point', '两组事件比例之差', kind='diff')
-            put(rid, 'diff', o.get('diff'), _dunit(get_metric(o['outcome']['metric'])['unit']), '两组平均变化之差', kind='diff')
-            put(rid, 'test.p_value', o['test'].get('p_value'), 'plain', '检验 p 值')
+                put(rid, f'groups[{i}].n', g['n'], 'int', f'{gl}家数', years=yrs)
+                put(rid, f'groups[{i}].event_count', g['event_count'], 'int', f'{gl}发生事件家数', years=yrs)
+                put(rid, f'groups[{i}].rate', _frac(g.get('rate')) * 100 if g.get('rate') else None, '%', f'{gl}事件比例', years=yrs)
+                put(rid, f'groups[{i}].mean_change', g.get('mean_change'), _dunit(get_metric(om)['unit']),
+                    f'{gl}平均变化', kind='change', years=yrs, metrics={om})
+            put(rid, 'diff_pp', o.get('diff_pp'), 'percentage_point', '两组事件比例之差', kind='diff', years=yrs)
+            put(rid, 'diff', o.get('diff'), _dunit(get_metric(om)['unit']), '两组平均变化之差', kind='diff', years=yrs, metrics={om})
+            put(rid, 'test.p_value', o['test'].get('p_value'), 'plain', '检验 p 值', years=yrs)
+        elif op == 'company_compare':
+            for i, m in enumerate(o['metrics']):
+                mids, u = {m['metric_id']}, m['unit']
+                for j, e in enumerate(m['by_year']):
+                    yr = [e['year']]
+                    for k, row in enumerate(e['rows']):
+                        put(rid, f'metrics[{i}].by_year[{j}].rows[{k}].value', row['value'], u,
+                            f'{row["name"]} {e["year"]} 年{m["zh_name"]}', [row['name']], years=yr, metrics=mids)
+                    if e.get('spread'):
+                        put(rid, f'metrics[{i}].by_year[{j}].spread', e['spread'], _dunit(u),
+                            f'{e["year"]} 年{m["zh_name"]}最高（{e["highest"]["name"]}）与最低（{e["lowest"]["name"]}）之差',
+                            [e['highest']['name'], e['lowest']['name']], 'diff', years=yr, metrics=mids)
+        elif op == 'cash_quality':
+            nm = [o['name']]
+            fields = (('profit', '净利润', '元', 'level', {'profit'}, False),
+                      ('operating_cash_flow', '经营现金流', '元', 'level', {'operating_cash_flow'}, False),
+                      ('ocf_minus_profit', '经营现金流减净利润', '元', 'diff', {'operating_cash_flow', 'profit', 'ocf_to_profit'}, False),
+                      ('ocf_to_profit', '净现比', 'ratio', 'level', {'ocf_to_profit'}, False),
+                      ('revenue', '营业收入', '元', 'level', {'revenue'}, False),
+                      ('ar', '应收账款', '元', 'level', {'ar'}, False),
+                      ('inventory', '存货', '元', 'level', {'inventory'}, False),
+                      ('revenue_growth_pct', '营收增速', '%', 'change', {'revenue', 'revenue_growth_pct'}, True),
+                      ('profit_growth_pct', '净利润增速', '%', 'change', {'profit', 'profit_growth_pct'}, True),
+                      ('ar_growth_pct', '应收账款增速', '%', 'change', {'ar', 'ar_growth_pct'}, True),
+                      ('inventory_growth_pct', '存货增速', '%', 'change', {'inventory'}, True),
+                      ('profit_change', '净利润比上年变化', '元', 'change', {'profit'}, True),
+                      ('operating_cash_flow_change', '经营现金流比上年变化', '元', 'change', {'operating_cash_flow'}, True),
+                      ('ar_change', '应收账款比上年变化', '元', 'change', {'ar'}, True),
+                      ('inventory_change', '存货比上年变化', '元', 'change', {'inventory'}, True))
+            for j, row in enumerate(o['rows']):
+                y = row['year']
+                for key, zh, unit, kind, mids, yoy in fields:
+                    put(rid, f'rows[{j}].{key}', row.get(key), unit, f'{o["name"]} {y} 年{zh}', nm, kind,
+                        years=[y - 1, y] if yoy else [y], metrics=mids)
+            cum = o['cumulative']
+            for key, zh, unit, kind, mids in (('profit', '累计净利润', '元', 'level', {'profit'}),
+                                              ('operating_cash_flow', '累计经营现金流', '元', 'level', {'operating_cash_flow'}),
+                                              ('ocf_minus_profit', '累计经营现金流减累计净利润', '元', 'diff', {'operating_cash_flow', 'profit'}),
+                                              ('ocf_to_profit', '累计净现比', 'ratio', 'level', {'ocf_to_profit'})):
+                put(rid, f'cumulative.{key}', cum.get(key), unit, f'{o["name"]} {o["start_year"]}–{o["end_year"]} 年{zh}', nm, kind,
+                    years=cum.get('years') or [], metrics=mids)
+        elif op == 'peer_persistence':
+            nm, mids, u = [o['name']], {o['metric_id']}, o['unit']
+            for j, row in enumerate(o['rows']):
+                yr = [row['year']]
+                put(rid, f'rows[{j}].target', row.get('target'), u, f'{o["name"]} {row["year"]} 年{o["zh_name"]}', nm, years=yr, metrics=mids)
+                put(rid, f'rows[{j}].median_rolling', row.get('median_rolling'), u, f'{row["year"]} 年同行{o["zh_name"]}中位数（逐年样本，不含本公司）',
+                    years=yr, metrics=mids)
+                put(rid, f'rows[{j}].median_fixed', row.get('median_fixed'), u, f'{row["year"]} 年同行{o["zh_name"]}中位数（固定样本，不含本公司）',
+                    years=yr, metrics=mids)
+                put(rid, f'rows[{j}].gap_rolling', row.get('gap_rolling'), _dunit(u), f'{o["name"]} {row["year"]} 年与同行中位数之差', nm, 'diff',
+                    years=yr, metrics=mids)
+                put(rid, f'rows[{j}].n_rolling', row.get('n_rolling'), 'int', f'{row["year"]} 年同行家数（逐年样本）', years=yr)
+            span = [o['start_year'], o['end_year']]
+            put(rid, 'n_fixed', len(o['fixed_members']), 'int', '固定样本家数', years=span)
+            pers = o['persistence']
+            put(rid, 'persistence.years_judged', pers.get('years_judged'), 'int', '可判断的年份数', nm, years=span, metrics=mids)
+            put(rid, 'persistence.years_ahead', pers.get('years_ahead'), 'int', '优于同行中位数的年份数', nm, years=span, metrics=mids)
+            d = o['decomposition']
+            if d.get('available'):
+                for key, zh, names in (('gap_change', '与同行中位数差距的变化', nm), ('own_change', '公司自身变化', nm),
+                                       ('peer_change', '同行整体变化（固定样本）', []), ('composition_effect', '样本构成变化的影响', [])):
+                    put(rid, f'decomposition.{key}', d[key], _dunit(u), f'{o["start_year"]}→{o["end_year"]} 年{o["zh_name"]}{zh}', names, 'change',
+                        years=span, metrics=mids)
         elif op == 'diff_results':
             for i, it in enumerate(o['items']):
                 put(rid, f'items[{i}].delta', it.get('delta'), 'plain', f'{o["target"]} 相对 {o["base"]}：{it["label"]}', kind='diff')
@@ -189,38 +283,153 @@ def catalog_for_model(cat: dict[str, dict[str, Any]]) -> list[dict[str, str]]:
     return [{'ref': k, 'label': v['label'], 'display': v['display']} for k, v in cat.items()]
 
 
-# ---------------------------------------------------------------- 数字核对
+# ---------------------------------------------------------------- 数字核对（逐项绑定主体、期间、指标、单位）
 
 _NUM_RE = re.compile(
-    r'(?<![A-Za-z\d.])(-?\d{1,3}(?:,\d{3})+(?:\.\d+)?|-?\d+(?:\.\d+)?)\s*(万亿|亿|万)?\s*(?:美元|元)?\s*(%|个百分点|倍|天|位|家|名|年)?'
+    r'(?<![A-Za-z\d.])((?:(?<!\d)-)?\d{1,3}(?:,\d{3})+(?:\.\d+)?|(?:(?<!\d)-)?\d+(?:\.\d+)?)'
+    r'\s*(万亿|亿|万)?\s*(美元|元)?\s*(%|个百分点|倍|天|位|家|名|年|次)?'
 )
+_YEAR_RE = re.compile(r'(?<![\d.])((?:19|20)\d{2})(?=\s*(?:年|财年|[–\-—→~至到、和与及]|$))')
+_CLAUSE_RE = re.compile(r'[，。；;！!？?\n]|,(?!\d{3}(?!\d))')  # 千分位逗号不切分
+# 负值可以用绝对值表述的语境（“下降 3.2 个百分点”“亏损 18 亿元”“低于中位数 2 个百分点”）
+_MAGNITUDE_CUES = DOWN_WORDS + LOWER_WORDS + ('亏损', '净流出', '流出', '负增长', '降幅', '跌幅', '缺口')
+# 行业统计值（无公司主体）可出现在提到公司的分句中，前提是分句点明了同业口径
+_PEER_CUES = ('同业', '同行', '行业', '中位数', '四分位', '分位', '平均', '最高', '最低', '家', '名单', '组', '样本')
+
+# 引用值的登记单位 → 文本中允许的单位后缀
+_UNIT_OK: dict[str, set[str]] = {
+    '%': {'%'},
+    'percentage_point': {'个百分点'},
+    'int': {'', '位', '名', '家', '次'},
+    'pp_plain': {''},
+    'plain': {'', '倍', '次'},
+    '倍': {'', '倍'},
+    'ratio': {'', '倍'},
+    '次': {'', '次'},
+    '天': {'天'},
+}
 
 
 def extract_numbers(text: str) -> list[dict[str, Any]]:
     out = []
     for m in _NUM_RE.finditer(text or ''):
-        raw, scale_word, unit = m.group(1), m.group(2), m.group(3)
+        raw, scale_word, cur, unit = m.group(1), m.group(2), m.group(3), m.group(4)
         digits = raw.replace(',', '')
-        if unit == '年' or (re.fullmatch(r'(19|20)\d{2}', digits) and not scale_word and unit not in ('%', '个百分点', '倍', '天', '家')):
-            continue  # 年份
+        if unit == '年' or (re.fullmatch(r'(19|20)\d{2}', digits) and not scale_word and not cur
+                            and unit not in ('%', '个百分点', '倍', '天', '家')):
+            continue  # 年份另行核对
         dec = len(digits.split('.')[1]) if '.' in digits else 0
         scale = {'万亿': 10**12, '亿': 10**8, '万': 10**4}.get(scale_word or '', 1)
-        out.append({'raw': m.group(0).strip(), 'value': Fraction(digits) * scale,
-                    'tol': Fraction(1, 2) * Fraction(1, 10**dec) * scale, 'unit': unit or ''})
+        out.append({'raw': m.group(0).strip(), 'value': Fraction(digits) * scale, 'pos': m.start(),
+                    'tol': Fraction(1, 2) * Fraction(1, 10**dec) * scale, 'unit': unit or '',
+                    'money': bool(scale_word or cur), 'currency': cur})
     return out
 
 
-def _matches(num: dict[str, Any], values: list[Fraction]) -> bool:
-    for v in values:
-        for cand in (v, -v, v * 100):
-            if abs(num['value'] - cand) <= num['tol'] + Fraction(1, 10**9):
-                return True
-    return False
+def extract_years(text: str) -> set[int]:
+    return {int(y) for y in _YEAR_RE.findall(text or '')}
+
+
+def _unit_ok(num: dict[str, Any], entry: dict[str, Any]) -> bool:
+    unit = entry['unit']
+    if unit == '元':
+        if num['unit'] not in ('',):
+            return False
+        if num['currency']:
+            want = '美元' if entry.get('currency') == 'USD' else '元'
+            if num['currency'] != want:
+                return False
+        return num['money'] or abs(entry['value']) < 10**4
+    if num['money']:
+        return False
+    return num['unit'] in _UNIT_OK.get(unit, {''})
+
+
+def _value_ok(num: dict[str, Any], v: Fraction, clause: str) -> bool:
+    eps = num['tol'] + Fraction(1, 10**9)
+    if abs(num['value'] - v) <= eps:
+        return True
+    # 负值只在明确的“下降/亏损/低于”语境下允许写成绝对值
+    return v < 0 < num['value'] and abs(num['value'] + v) <= eps and any(c in clause for c in _MAGNITUDE_CUES)
+
+
+def _clause_context(clause: str, company_names: list[str]) -> dict[str, Any]:
+    from .company_resolver import extract_mentioned_metrics
+
+    seen: list[tuple[int, int]] = []
+    companies: list[str] = []
+    for nm in company_names:  # 长名优先
+        pos = clause.find(nm)
+        if nm and pos >= 0 and not any(a <= pos < b for a, b in seen):
+            seen.append((pos, pos + len(nm)))
+            companies.append(nm)
+    metrics = set(extract_mentioned_metrics(clause, include_raw=True))
+    if 'roe' in metrics:
+        metrics.add('dupont_roe')
+    return {'companies': companies, 'years': extract_years(clause), 'metrics': metrics,
+            'peer': any(c in clause for c in _PEER_CUES)}
+
+
+def _entry_fits(entry: dict[str, Any], ctx: dict[str, Any]) -> bool:
+    if ctx['companies']:
+        if entry['names']:
+            if not any(c in n for c in ctx['companies'] for n in entry['names']):
+                return False
+        elif not ctx['peer']:
+            return False
+    if ctx['years'] and entry['years'] and not (set(entry['years']) & ctx['years']):
+        return False
+    if ctx['metrics'] and entry['metrics'] and not (set(entry['metrics']) & ctx['metrics']):
+        return False
+    return True
+
+
+def check_text(text: str, refs: list[str], cat: dict[str, dict[str, Any]], company_names: list[str]) -> list[str]:
+    """文本中的每个数字、年份、公司和指标都必须能落到所引用的同一个财务事实上；返回错误说明。"""
+    errs: list[str] = []
+    entries = [cat[r] for r in refs if r in cat]
+    cited_years = {y for e in entries for y in e['years']}
+    stray_years = sorted(y for y in extract_years(text) if cited_years and y not in cited_years)
+    if stray_years:
+        errs.append(f'提到的年份不在所引用的数据中：{"、".join(map(str, stray_years))}')
+    cited_names = ' '.join(n for e in entries for n in e['names'])
+    whole = _clause_context(text, company_names)
+    for nm in whole['companies']:
+        if nm not in cited_names:
+            errs.append(f'提到的公司“{nm}”不在所引用的结果中（需引用该公司的数值）')
+    unmatched: list[str] = []
+    pos = 0
+    for clause in _CLAUSE_RE.split(text):
+        ctx = _clause_context(clause, company_names)
+        for num in extract_numbers(clause):
+            if not any(_unit_ok(num, e) and _value_ok(num, e['value'], clause) and _entry_fits(e, ctx) for e in entries):
+                unmatched.append(num['raw'])
+        pos += len(clause) + 1
+    if unmatched:
+        errs.append('数字与所引用的公司、期间、指标或单位对不上：' + '、'.join(unmatched))
+    return errs
 
 
 # ---------------------------------------------------------------- 声明核对
 
-def verify_fact(fact: Any, cat: dict[str, dict[str, Any]], results: list[dict], company_names: list[str]) -> dict[str, Any]:
+_METRIC_NAMES: list[str] | None = None
+
+
+def _strip_metric_names(text: str) -> str:
+    global _METRIC_NAMES
+    if _METRIC_NAMES is None:
+        from .dictionary import INDICATOR_DICTIONARY
+
+        names = {n for e in INDICATOR_DICTIONARY.values() for n in [e['zh_name'], *e.get('aliases', [])] if len(n) >= 3}
+        _METRIC_NAMES = sorted(names, key=len, reverse=True)
+    for n in _METRIC_NAMES:
+        if n in text:
+            text = text.replace(n, '〔指标〕')
+    return text
+
+
+def verify_fact(fact: Any, cat: dict[str, dict[str, Any]], results: list[dict], company_names: list[str],
+                guards: list[dict] | None = None) -> dict[str, Any]:
     """核对一条事实声明；返回 {ok, errors[], numbers_checked}。"""
     errs: list[str] = []
     if not isinstance(fact, dict) or not isinstance(fact.get('text'), str) or not fact['text'].strip():
@@ -235,15 +444,13 @@ def verify_fact(fact: Any, cat: dict[str, dict[str, Any]], results: list[dict], 
     hits = wording_hits(text, DISALLOWED_FACT)
     if hits:
         errs.append(f'含禁止措辞：{"、".join(hits)}')
-    vals = [cat[r]['value'] for r in refs if r in cat]
-    nums = extract_numbers(text)
-    unmatched = [n['raw'] for n in nums if not _matches(n, vals)]
-    if unmatched:
-        errs.append(f'数字与引用结果不一致或无出处：{"、".join(unmatched)}')
-    # 方向词
+    errs += check_text(text, refs, cat, company_names)
+    errs += unproven_claim_errors(text, guards)
+    # 方向词（先去掉指标名称本身，如“营收连续三年增长”“营业收入同比增速”中的字样）
     cmp_ = fact.get('compare')
-    up, down = wording_hits(text, UP_WORDS), wording_hits(text, DOWN_WORDS)
-    hi, lo = wording_hits(text, HIGHER_WORDS), wording_hits(text, LOWER_WORDS)
+    dir_text = _strip_metric_names(text)
+    up, down = wording_hits(dir_text, UP_WORDS), wording_hits(dir_text, DOWN_WORDS)
+    hi, lo = wording_hits(dir_text, HIGHER_WORDS), wording_hits(dir_text, LOWER_WORDS)
     rel = None
     if cmp_ is not None:
         if not (isinstance(cmp_, dict) and cmp_.get('left') in cat and cmp_.get('right') in cat):
@@ -267,20 +474,11 @@ def verify_fact(fact: Any, cat: dict[str, dict[str, Any]], results: list[dict], 
         if not ok_dir:
             errs.append(f'变化措辞“{(up or down)[0]}”与引用数值的变化方向不一致' if rel or signs else
                         f'使用了变化措辞“{(up or down)[0]}”，但没有给出 compare 或变化值引用')
-    # 提到的公司必须是所引用数值的主体（不能借用同业名单里的其他公司）
-    ref_names = ' '.join(n for r in refs if r in cat for n in cat[r]['names'])
-    seen_spans: list[tuple[int, int]] = []
-    for nm in company_names:  # 长名优先，避免“特斯拉（Tesla）”与“特斯拉”重复报错
-        pos = text.find(nm)
-        if not nm or pos < 0 or any(a <= pos < b for a, b in seen_spans):
-            continue
-        seen_spans.append((pos, pos + len(nm)))
-        if nm not in ref_names:
-            errs.append(f'提到的公司“{nm}”不在所引用的结果中（需引用该公司的数值）')
-    return {'ok': not errs, 'errors': errs, 'numbers_checked': len(nums)}
+    return {'ok': not errs, 'errors': errs, 'numbers_checked': len(extract_numbers(text))}
 
 
-def verify_interpretation(item: Any, facts_ok: dict[str, dict], cat: dict[str, dict[str, Any]]) -> dict[str, Any]:
+def verify_interpretation(item: Any, facts_ok: dict[str, dict], cat: dict[str, dict[str, Any]],
+                          company_names: list[str] | None = None, guards: list[dict] | None = None) -> dict[str, Any]:
     if not isinstance(item, dict) or not isinstance(item.get('text'), str) or not item['text'].strip():
         return {'ok': False, 'errors': ['解读缺少文本']}
     based = item.get('based_on')
@@ -293,14 +491,14 @@ def verify_interpretation(item: Any, facts_ok: dict[str, dict], cat: dict[str, d
     hits = wording_hits(item['text'], DISALLOWED_INTERP)
     if hits:
         errs.append(f'含禁止措辞：{"、".join(hits)}')
-    vals = [cat[r]['value'] for b in based if b in facts_ok for r in facts_ok[b]['refs'] if r in cat]
-    unmatched = [n['raw'] for n in extract_numbers(item['text']) if not _matches(n, vals)]
-    if unmatched:
-        errs.append(f'解读中的数字不在所引事实中：{"、".join(unmatched)}')
+    refs = [r for b in based if b in facts_ok for r in facts_ok[b]['refs']]
+    errs += [e.replace('数字与所引用', '解读中的数字与所依据事实') for e in check_text(item['text'], refs, cat, company_names or [])]
+    errs += unproven_claim_errors(item['text'], guards)
     return {'ok': not errs, 'errors': errs}
 
 
-def verify_plain(item: Any, facts_ok: dict[str, dict], interps_ok: dict[str, dict], cat: dict[str, dict[str, Any]]) -> dict[str, Any]:
+def verify_plain(item: Any, facts_ok: dict[str, dict], interps_ok: dict[str, dict], cat: dict[str, dict[str, Any]],
+                 company_names: list[str] | None = None, guards: list[dict] | None = None) -> dict[str, Any]:
     """大白话总结：可以口语化，但只能依据已核对的事实或解读，数字只能来自所依据的事实。"""
     if not isinstance(item, dict) or not isinstance(item.get('text'), str) or not item['text'].strip():
         return {'ok': False, 'errors': ['大白话缺少文本']}
@@ -321,10 +519,9 @@ def verify_plain(item: Any, facts_ok: dict[str, dict], interps_ok: dict[str, dic
     for b in based:
         if b in interps_ok:
             fact_ids |= {x for x in interps_ok[b].get('based_on') or [] if x in facts_ok}
-    vals = [cat[r]['value'] for f in fact_ids for r in facts_ok[f]['refs'] if r in cat]
-    unmatched = [n['raw'] for n in extract_numbers(text) if not _matches(n, vals)]
-    if unmatched:
-        errs.append(f'大白话中的数字不在所依据的事实中：{"、".join(unmatched)}')
+    refs = [r for f in fact_ids for r in facts_ok[f]['refs']]
+    errs += [e.replace('数字与所引用', '大白话中的数字与所依据事实') for e in check_text(text, refs, cat, company_names or [])]
+    errs += unproven_claim_errors(text, guards)
     return {'ok': not errs, 'errors': errs}
 
 
@@ -333,9 +530,11 @@ def verify_plain(item: Any, facts_ok: dict[str, dict], interps_ok: dict[str, dic
 def rule_draft(record: dict, cat: dict[str, dict[str, Any]]) -> dict[str, Any]:
     facts: list[dict[str, Any]] = []
     interps: list[dict[str, Any]] = []
+    cc_seen: dict[tuple, tuple[str, str | None]] = {}
+    cc_interp: dict[tuple, int] = {}
     for r in record.get('results') or []:
         rid, op, o = r['result_id'], r['op'], r['output']
-        if op == 'cross_section' and (o.get('target') or {}).get('available'):
+        if op == 'cross_section' and (o.get('target') or {}).get('available') and o['unit'] != 'boolean_0_1':
             t = o['target']
             med = f'{rid}:stats.median'
             fid = f'F{len(facts) + 1}'
@@ -383,13 +582,22 @@ def rule_draft(record: dict, cat: dict[str, dict[str, Any]]) -> dict[str, Any]:
         elif op == 'decompose' and o.get('available') and o['kind'] == 'dupont':
             fid = f'F{len(facts) + 1}'
             labels = {'net_profit_margin_parent': '归母净利率', 'asset_turnover': '总资产周转率', 'equity_multiplier': '权益乘数'}
-            contrib = {k: Fraction(v) for k, v in o['contributions_fraction'].items()}
-            top = max(contrib, key=lambda k: abs(contrib[k]))
-            facts.append({'id': fid, 'refs': [f'{rid}:roe_base', f'{rid}:roe_curr', f'{rid}:contributions.{top}'],
+            contrib = {k: Fraction(v) for k, v in dupont_contributions(o)}
+            delta = Fraction(o['delta_roe_fraction'])
+            parts = '，'.join(f'{labels.get(k, k)} {cat[f"{rid}:contributions.{k}"]["display"]}' for k in contrib)
+            facts.append({'id': fid, 'refs': [f'{rid}:roe_base', f'{rid}:roe_curr', f'{rid}:delta_roe',
+                                              *[f'{rid}:contributions.{k}' for k in contrib]],
                           'text': f'{o["name"]} ROE 从 {o["base_year"]} 年的 {cat[f"{rid}:roe_base"]["display"]}变为 {o["year"]} 年的 '
-                                  f'{cat[f"{rid}:roe_curr"]["display"]}，其中{labels[top]}的贡献为 {cat[f"{rid}:contributions.{top}"]["display"]}。'})
-            if not o.get('order_sensitive'):
-                interps.append({'id': f'I{len(interps) + 1}', 'based_on': [fid], 'text': f'按连环替代拆解，ROE 的变化主要来自{labels[top]}。'})
+                                  f'{cat[f"{rid}:roe_curr"]["display"]}，变化 {cat[f"{rid}:delta_roe"]["display"]}；'
+                                  f'连环替代的三项贡献：{parts}' + ('，三项相加等于 ROE 的变化。' if o.get('identity_exact') else '。')})
+            if not o.get('order_sensitive') and delta:
+                same = sorted((k for k in contrib if contrib[k] and (contrib[k] > 0) == (delta > 0)), key=lambda k: -abs(contrib[k]))
+                against = [k for k in contrib if contrib[k] and (contrib[k] > 0) != (delta > 0)]
+                if same:
+                    txt = f'ROE {"上升" if delta > 0 else "下降"}主要由{labels[same[0]]}带动'
+                    if against:
+                        txt += f'，{"、".join(labels[k] for k in against)}起反向作用'
+                    interps.append({'id': f'I{len(interps) + 1}', 'based_on': [fid], 'text': txt + '。'})
         elif op == 'decompose' and o.get('available') and o['kind'] == 'profit':
             fid = f'F{len(facts) + 1}'
             facts.append({'id': fid, 'refs': [f'{rid}:profit_change', f'{rid}:revenue_effect', f'{rid}:margin_effect'],
@@ -403,14 +611,179 @@ def rule_draft(record: dict, cat: dict[str, dict[str, Any]]) -> dict[str, Any]:
             name_refs = [f'{rid}:matched[{i}].values.{next(iter(m["values"]))}' for i, m in enumerate(o['matched'][:8]) if m['values']]
             facts.append({'id': f'F{len(facts) + 1}', 'refs': [f'{rid}:eligible_n', f'{rid}:matched_n', *name_refs],
                           'text': f'{o["year"]} 年 {o["eligible_n"]} 家参与筛选，{o["matched_n"]} 家满足全部条件' + (f'：{names}。' if names else '。')})
+        elif op == 'company_compare':
+            from . import semantics as _sem
+            for i, m in enumerate(o['metrics']):
+                usable = [(j, e) for j, e in enumerate(m['by_year']) if e['rows']]
+                if not usable:
+                    continue
+                picks = [usable[-1]] if len(usable) == 1 else [usable[0], usable[-1]]
+                key_cc = (tuple(sorted(x['code'] for x in o['companies'])), m['metric_id'])
+                fids, bests = [], []
+                for j, e in picks:
+                    prior = cc_seen.get((key_cc, e['year']))
+                    if prior:
+                        fids.append(prior[0])
+                        bests.append(prior[1])
+                        continue
+                    base = f'{rid}:metrics[{i}].by_year[{j}]'
+                    vals = '，'.join(f'{r["name"]}为 {cat[f"{base}.rows[{k}].value"]["display"]}' for k, r in enumerate(e['rows']))
+                    refs = [f'{base}.rows[{k}].value' for k in range(len(e['rows']))]
+                    text = f'{e["year"]} 年{m["zh_name"]}：{vals}'
+                    fact: dict[str, Any] = {'id': f'F{len(facts) + 1}', 'refs': refs}
+                    if e.get('spread') is not None and not e.get('all_equal'):
+                        hi = next(k for k, r in enumerate(e['rows']) if r['code'] == e['highest']['code'])
+                        lo = next(k for k, r in enumerate(e['rows']) if r['code'] == e['lowest']['code'])
+                        text += f'；最高的{e["highest"]["name"]}高于最低的{e["lowest"]["name"]} {cat[f"{base}.spread"]["display"]}'
+                        refs.append(f'{base}.spread')
+                        fact['compare'] = {'left': f'{base}.rows[{hi}].value', 'right': f'{base}.rows[{lo}].value'}
+                        d = _sem.direction_of(m['metric_id'])
+                        bests.append(e['highest']['name'] if d == _sem.HIGHER else e['lowest']['name'] if d == _sem.LOWER else None)
+                    else:
+                        bests.append(None)
+                    if e['missing']:
+                        text += '；' + '、'.join(x['name'] for x in e['missing']) + '无法计算'
+                    fact['text'] = text + '。'
+                    facts.append(fact)
+                    fids.append(fact['id'])
+                    cc_seen[(key_cc, e['year'])] = (fact['id'], bests[-1])
+                if bests and bests[-1]:
+                    if len(bests) == 2 and bests[0] == bests[-1]:
+                        item = {'based_on': fids, 'text': f'在所比较的公司中，{bests[-1]}的{m["zh_name"]}在期初和期末都是最好的。'}
+                    else:
+                        item = {'based_on': fids[-1:], 'text': f'在所比较的公司中，{bests[-1]}的{m["zh_name"]}最好。'}
+                    if key_cc in cc_interp:  # 同一组公司同一指标：保留覆盖年份更多的解读
+                        interps[cc_interp[key_cc]].update(item)
+                    else:
+                        cc_interp[key_cc] = len(interps)
+                        interps.append({'id': f'I{len(interps) + 1}', **item})
+        elif op == 'cash_quality':
+            cum = o['cumulative']
+            if cum.get('profit'):
+                refs = [f'{rid}:cumulative.profit', f'{rid}:cumulative.operating_cash_flow']
+                text = (f'{o["name"]} {cum["years"][0]}–{cum["years"][-1]} 年累计净利润 {cat[refs[0]]["display"]}，'
+                        f'累计经营现金流 {cat[refs[1]]["display"]}')
+                if f'{rid}:cumulative.ocf_to_profit' in cat:
+                    refs.append(f'{rid}:cumulative.ocf_to_profit')
+                    text += f'，累计净现比 {cat[refs[-1]]["display"]}'
+                cum_fid = f'F{len(facts) + 1}'
+                facts.append({'id': cum_fid, 'refs': refs, 'text': text + '。'})
+            else:
+                cum_fid = None
+            div_fids, level_fids, level_years, dir_fids, dir_years = [], [], [], [], []
+            for j, row in enumerate(o['rows']):
+                if row['year'] not in o['divergence_years'] or len(div_fids) >= 3:
+                    continue
+                level = bool({'negative_ocf', 'ocf_below_profit'} & set(row['flags']))
+                b = f'{rid}:rows[{j}]'
+                fid = f'F{len(facts) + 1}'
+                if not level:
+                    facts.append({'id': fid, 'refs': [f'{b}.profit_change', f'{b}.operating_cash_flow_change'],
+                                  'text': f'{o["name"]} {row["year"]} 年净利润比上年增加 {cat[f"{b}.profit_change"]["display"]}，'
+                                          f'经营现金流比上年减少 {cat[f"{b}.operating_cash_flow_change"]["display"].lstrip("-")}。'})
+                else:
+                    facts.append({'id': fid, 'refs': [f'{b}.profit', f'{b}.operating_cash_flow', f'{b}.ocf_minus_profit'],
+                                  'compare': {'left': f'{b}.operating_cash_flow', 'right': f'{b}.profit'},
+                                  'text': f'{o["name"]} {row["year"]} 年净利润 {cat[f"{b}.profit"]["display"]}，经营现金流 '
+                                          f'{cat[f"{b}.operating_cash_flow"]["display"]}，经营现金流低于净利润 {cat[f"{b}.ocf_minus_profit"]["display"].lstrip("-")}。'})
+                div_fids.append(fid)
+                (level_fids if level else dir_fids).append(fid)
+                (level_years if level else dir_years).append(str(row['year']))
+            if level_fids:
+                interps.append({'id': f'I{len(interps) + 1}', 'based_on': level_fids,
+                                'text': f'{"、".join(level_years)} 年利润没有完全变成现金，需要结合应收账款、存货和现金流量表补充资料进一步核实。'})
+            if dir_fids:
+                interps.append({'id': f'I{len(interps) + 1}', 'based_on': dir_fids,
+                                'text': f'{"、".join(dir_years)} 年经营现金流仍不低于净利润，但与利润反向变化，现金流回落的去向需要进一步核实。'})
+            if not o['divergence_years'] and cum_fid and cum.get('ocf_to_profit') and Fraction(cum['ocf_to_profit']['fraction']) >= 1:
+                interps.append({'id': f'I{len(interps) + 1}', 'based_on': [cum_fid],
+                                'text': '所看区间内没有出现经营现金流低于净利润、或利润增加而现金流减少的年份，利润基本收回了现金。'})
+        elif op == 'peer_persistence':
+            rows = [(j, r) for j, r in enumerate(o['rows']) if r.get('gap_rolling')]
+            if rows:
+                j, r = rows[-1]
+                t, med = f'{rid}:rows[{j}].target', f'{rid}:rows[{j}].median_rolling'
+                g = Fraction(r['gap_rolling']['fraction'])
+                rel = '高于' if g > 0 else '低于' if g < 0 else '等于'
+                facts.append({'id': f'F{len(facts) + 1}', 'refs': [t, med],
+                              **({'compare': {'left': t, 'right': med}} if g else {}),
+                              'text': f'{o["name"]} {r["year"]} 年{o["zh_name"]}为 {cat[t]["display"]}，{rel}同行中位数 {cat[med]["display"]}（不含本公司）。'})
+            pers = o['persistence']
+            if pers.get('years_judged'):
+                fid = f'F{len(facts) + 1}'
+                facts.append({'id': fid, 'refs': [f'{rid}:persistence.years_judged', f'{rid}:persistence.years_ahead'],
+                              'text': f'{o["name"]}的{o["zh_name"]}在可判断的 {pers["years_judged"]} 个年份中，'
+                                      f'有 {pers["years_ahead"]} 个年份处在同行中位数的较好一侧。'})
+                word = {'every_year_ahead': '每年都好于同行中位数，优势比较稳定',
+                        'every_year_behind': '每年都弱于同行中位数，没有看到优势',
+                        'mixed': '有的年份好于同行中位数、有的年份不如，优势并不稳定'}.get(pers['pattern'])
+                if word:
+                    interps.append({'id': f'I{len(interps) + 1}', 'based_on': [fid], 'text': f'{o["name"]}的{o["zh_name"]}{word}。'})
+            d = o['decomposition']
+            if d.get('available'):
+                fid = f'F{len(facts) + 1}'
+                k = {key: f'{rid}:decomposition.{key}' for key in ('gap_change', 'own_change', 'peer_change', 'composition_effect')}
+                facts.append({'id': fid, 'refs': list(k.values()),
+                              'text': f'{o["start_year"]}→{o["end_year"]} 年{o["name"]}的{o["zh_name"]}与同行中位数的差距变化 {cat[k["gap_change"]]["display"]}，'
+                                      f'拆开看：公司自身变化 {cat[k["own_change"]]["display"]}，同行整体变化 {cat[k["peer_change"]]["display"]}，'
+                                      f'样本构成变化的影响 {cat[k["composition_effect"]]["display"]}。'})
+                parts = {'own_change': Fraction(d['own_change']['fraction']), 'peer_change': -Fraction(d['peer_change']['fraction']),
+                         'composition_effect': -Fraction(d['composition_effect']['fraction'])}
+                top = max(parts, key=lambda x: abs(parts[x]))
+                own, peer = Fraction(d['own_change']['fraction']), Fraction(d['peer_change']['fraction'])
+                gap = Fraction(d['gap_change']['fraction'])
+                if own and peer and (own > 0) == (peer > 0) and abs(gap) * 4 < max(abs(own), abs(peer)):
+                    interps.append({'id': f'I{len(interps) + 1}', 'based_on': [fid],
+                                    'text': f'{o["name"]}的{o["zh_name"]}与同行同向变化、幅度接近，相对差距基本稳定。'})
+                elif parts[top]:
+                    zh = {'own_change': '公司自身的变化', 'peer_change': '同行整体的变化', 'composition_effect': '同行样本构成的变化'}[top]
+                    interps.append({'id': f'I{len(interps) + 1}', 'based_on': [fid], 'text': f'{o["zh_name"]}与同行差距的变化主要来自{zh}。'})
         elif op == 'group_compare':
             g0, g1 = o['groups']
             facts.append({'id': f'F{len(facts) + 1}', 'refs': [f'{rid}:groups[0].n', f'{rid}:groups[0].event_count', f'{rid}:groups[1].n', f'{rid}:groups[1].event_count'],
                           'text': f'符合条件的 {g0["n"]} 家中 {g0["event_count"]} 家发生该事件，其余 {g1["n"]} 家中 {g1["event_count"]} 家发生。'})
+    # G2-4：程序判定为“支持”或“矛盾”的假设，写成依据相应事实的解读；其余状态只进局限说明
+    hyp_interps = []
+    for h in record.get('hypotheses') or []:
+        if h.get('status') not in ('supported', 'contradicted'):
+            continue
+        rids = {r.split(':')[0] for e in h['supporting'] + h['contradicting'] for r in e['refs']}
+        based = [f['id'] for f in facts if any(r.split(':')[0] in rids for r in f['refs'])]
+        if not based:
+            continue
+        if h['status'] == 'supported':
+            txt = f'假设“{h["text"]}”得到数据支持，检查过的反证都不成立。'
+        elif h.get('premise'):
+            txt = f'前提“{h["text"]}”与数据不符，不需要再解释原因。'
+        else:
+            txt = f'假设“{h["text"]}”与数据不符。'
+        item = {'id': f'I{len(interps) + 1}', 'based_on': based[:6], 'text': txt}
+        interps.append(item)
+        hyp_interps.append(item)
     takeaway = None
-    if interps:
-        takeaway = {'text': '简单说：' + '；'.join(i['text'].rstrip('。') for i in interps[:3]) + '。',
-                    'based_on': [i['id'] for i in interps[:3]]}
+    if hyp_interps:
+        hs = {h['id']: h for h in record.get('hypotheses') or []}
+        prem = [h for h in hs.values() if h.get('premise')]
+        sup = [h['text'] for h in hs.values() if h.get('status') == 'supported' and not h.get('premise')]
+        con = [h['text'] for h in hs.values() if h.get('status') == 'contradicted' and not h.get('premise')]
+        ext = [h['text'] for h in hs.values() if h.get('status') == 'out_of_scope']
+        parts = []
+        if prem and prem[0].get('status') == 'contradicted':
+            parts.append(f'“{prem[0]["text"]}”与数据不符')
+        else:
+            if prem and prem[0].get('status') == 'supported':
+                parts.append(prem[0]['text'])
+            if sup:
+                parts.append('数据支持的解释：' + '、'.join(sup))
+            if con:
+                parts.append('与数据不符的解释：' + '、'.join(con))
+            if ext:
+                parts.append('、'.join(ext) + '需要财报以外的证据才能判断')
+        takeaway = {'text': '简单说：' + '；'.join(parts) + '。', 'based_on': [i['id'] for i in hyp_interps]}
+    pick = (hyp_interps + [i for i in interps if i not in hyp_interps])[:3]
+    if pick and takeaway is None:
+        takeaway = {'text': '简单说：' + '；'.join(i['text'].rstrip('。') for i in pick) + '。',
+                    'based_on': [i['id'] for i in pick]}
     return {'facts': facts, 'interpretations': interps, 'answers': [], 'plain': {}, 'takeaway': takeaway}
 
 
@@ -432,7 +805,9 @@ _WRITER_SYSTEM = """你是财报研究助手的结论撰写模块。你只能根
 5b. 每个子问题再写一段“大白话”（answers[].plain = {"text": ..., "based_on": [事实或解读编号]}），给没有财务背景的人看：用日常语言讲清楚“这说明什么、该怎么理解”，可以打比方、可以说“这意味着”“换句话说”，不超过 120 字；只能复述所依据事实里的数字，不能预测、不能给投资建议。
 5c. 最后写一句整体的“一句话总结”（takeaway = {"text": ..., "based_on": [...]}），同样的约束。
 6. 事实总数不超过 20 条，挑最能回答问题的写；同一公司多年的数值可以合并成一条。每个子问题至少给一条事实；结果不足以回答的子问题，在 answers 中给出空 facts，程序会写入局限说明。
-7. 如果收到 rejected（上轮未通过核对的声明及原因），请改写这些声明，或删去无法支持的声明。"""
+7. 如果收到 rejected（上轮未通过核对的声明及原因），请改写这些声明，或删去无法支持的声明。
+8. 如果给了 hypotheses（程序判定的假设状态）：解释原因时只能把“支持”的假设写成数据支持的解释；“矛盾”的要说明与数据不符；
+   “证据不足”“超出数据范围”的只能写成“可能”“待验证”，并说明缺什么证据；forbidden_claims 中的说法不加“可能/待验证”会被程序拒绝。"""
 
 
 def _clean_items(items: Any, prefix: str) -> list[dict[str, Any]]:
@@ -447,16 +822,27 @@ def _clean_items(items: Any, prefix: str) -> list[dict[str, Any]]:
     return out
 
 
-def write_conclusion(record: dict, client: LLMClient | None, company_names: list[str]) -> dict[str, Any]:
-    """生成并核对结论。模型不可用或调用失败时退回程序生成的事实与解读。"""
+def write_conclusion(record: dict, client: Any, company_names: list[str]) -> dict[str, Any]:
+    """生成并核对结论。模型不可用、额度用完或调用失败时退回程序生成的事实与解读。
+
+    ``client`` 应为 ``ModelGateway``（统一计入研究的模型调用额度）；传入裸客户端时仅用于测试。
+    """
+    from .model_gateway import ModelBudgetExceeded, ModelGateway
+
+    gateway = client
+    if gateway is not None and not hasattr(gateway, 'call'):
+        gateway = ModelGateway(gateway, {'budget': {'model_calls': 10**6}})
     results = record.get('results') or []
     currency = record.get('currency') or 'CNY'
     cat = build_catalog(results, currency)
+    guards = guard_phrases(record.get('hypotheses') or [])
     out: dict[str, Any] = {'version': CONCLUSION_VERSION, 'source': 'rule', 'attempts': [], 'dropped': [],
-                           'facts': [], 'interpretations': [], 'answers': [], 'model_calls': []}
+                           'facts': [], 'interpretations': [], 'answers': []}
     draft: dict[str, Any] | None = None
     rejected: list[dict[str, Any]] = []
-    if client is not None and results:
+    if gateway is not None and results and gateway.remaining() <= 0:
+        out['budget_note'] = '模型调用额度已用完，结论由程序根据结果生成'
+    if gateway is not None and results and gateway.remaining() > 0:
         payload = {
             'question': record['question'],
             'sub_questions': record.get('sub_questions') or [],
@@ -464,6 +850,10 @@ def write_conclusion(record: dict, client: LLMClient | None, company_names: list
             'citable_values': catalog_for_model(cat),
             'limitations': [l['text'] for l in record.get('limitations') or [] if not l.get('addressed')],
         }
+        if record.get('hypotheses'):
+            payload['hypotheses'] = [{'id': h['id'], 'text': h['text'], 'status': HYP_STATUS_ZH.get(h.get('status'), h.get('status')),
+                                      'note': h.get('note'), 'forbidden_claims': h.get('forbidden_claims') or []}
+                                     for h in record['hypotheses']]
         kept_f: dict[str, dict] = {}
         kept_i: dict[str, dict] = {}
         kept_p: dict[str, dict] = {}
@@ -472,32 +862,34 @@ def write_conclusion(record: dict, client: LLMClient | None, company_names: list
             if attempt:
                 payload['rejected'] = rejected
                 payload['accepted_fact_ids'] = sorted(kept_f)
-            resp = None
-            for tries in range(2):  # 结论较长，放宽超时；临时网络错误重试一次
+            parsed = None
+            for tries in range(2):  # 结论较长，放宽超时；临时网络错误重试一次（重试同样计入额度）
                 try:
-                    resp = client.complete_json(_WRITER_SYSTEM, payload, prompt_version=WRITER_PROMPT_VERSION, timeout_s=120)
+                    parsed = gateway.call('writer', _WRITER_SYSTEM, payload, WRITER_PROMPT_VERSION, timeout_s=120)
+                    break
+                except ModelBudgetExceeded as exc:
+                    out['budget_note'] = f'{exc}；未完成的改写已停止'
                     break
                 except LLMServiceError as exc:
                     out['model_error'] = str(exc)
                     if exc.code not in ('http_error', 'timeout') or tries:
                         break
-            if resp is None:
+            if parsed is None:
                 break
             out.pop('model_error', None)
-            out['model_calls'].append({'prompt_version': WRITER_PROMPT_VERSION, 'model': resp['meta'].get('model'),
-                                       'latency_ms': resp['meta'].get('latency_ms'), 'raw_text': resp['meta'].get('raw_text')})
-            parsed = resp['parsed']
+            if not isinstance(parsed, dict):
+                parsed = {}
             facts = _clean_items(parsed.get('facts'), 'F')
             interps = _clean_items(parsed.get('interpretations'), 'I')
             rejected = []
             for f in facts:
-                chk = verify_fact(f, cat, results, company_names)
+                chk = verify_fact(f, cat, results, company_names, guards=guards)
                 if chk['ok']:
                     kept_f[f['id']] = {k: f[k] for k in ('id', 'text', 'refs', 'compare') if k in f}
                 else:
                     rejected.append({'id': f['id'], 'text': f.get('text'), 'errors': chk['errors'], 'layer': 'fact'})
             for it in interps:
-                chk = verify_interpretation(it, kept_f, cat)
+                chk = verify_interpretation(it, kept_f, cat, company_names, guards=guards)
                 if chk['ok']:
                     kept_i[it['id']] = {k: it[k] for k in ('id', 'text', 'based_on')}
                 else:
@@ -505,7 +897,7 @@ def write_conclusion(record: dict, client: LLMClient | None, company_names: list
             plains: dict[str, dict] = {}
             for a in parsed.get('answers') or []:
                 if isinstance(a, dict) and isinstance(a.get('plain'), dict):
-                    chk = verify_plain(a['plain'], kept_f, kept_i, cat)
+                    chk = verify_plain(a['plain'], kept_f, kept_i, cat, company_names, guards=guards)
                     sq = str(a.get('sub_question') or '')
                     if chk['ok']:
                         plains[sq] = {'text': a['plain']['text'], 'based_on': a['plain']['based_on']}
@@ -515,7 +907,7 @@ def write_conclusion(record: dict, client: LLMClient | None, company_names: list
                 kept_p.update(plains)
             tk = parsed.get('takeaway')
             if isinstance(tk, dict):
-                chk = verify_plain(tk, kept_f, kept_i, cat)
+                chk = verify_plain(tk, kept_f, kept_i, cat, company_names, guards=guards)
                 if chk['ok']:
                     kept_t = {'text': tk['text'], 'based_on': tk['based_on']}
                 else:
@@ -532,11 +924,11 @@ def write_conclusion(record: dict, client: LLMClient | None, company_names: list
             out['dropped'] = rejected
     if draft is None:
         draft = rule_draft(record, cat)
-        draft['facts'] = [f for f in draft['facts'] if verify_fact(f, cat, results, company_names)['ok']]
+        draft['facts'] = [f for f in draft['facts'] if verify_fact(f, cat, results, company_names, guards=guards)['ok']]
         ok_ids = {f['id']: f for f in draft['facts']}
-        draft['interpretations'] = [i for i in draft['interpretations'] if verify_interpretation(i, ok_ids, cat)['ok']]
+        draft['interpretations'] = [i for i in draft['interpretations'] if verify_interpretation(i, ok_ids, cat, company_names, guards=guards)['ok']]
         ok_i = {i['id']: i for i in draft['interpretations']}
-        if draft.get('takeaway') and not verify_plain(draft['takeaway'], ok_ids, ok_i, cat)['ok']:
+        if draft.get('takeaway') and not verify_plain(draft['takeaway'], ok_ids, ok_i, cat, company_names, guards=guards)['ok']:
             draft['takeaway'] = None
         out['answers'] = []
     out['facts'] = draft['facts']
@@ -558,10 +950,11 @@ def write_conclusion(record: dict, client: LLMClient | None, company_names: list
 def reverify_conclusion(conclusion: dict, record: dict, company_names: list[str]) -> list[dict[str, Any]]:
     """复算时重新核对最终结论中的每条事实与解读。"""
     cat = build_catalog(record.get('results') or [], record.get('currency') or 'CNY')
+    guards = guard_phrases(record.get('hypotheses') or [])
     errs = []
     ok_facts = {}
     for f in conclusion.get('facts') or []:
-        chk = verify_fact(f, cat, record.get('results') or [], company_names)
+        chk = verify_fact(f, cat, record.get('results') or [], company_names, guards=guards)
         if not chk['ok']:
             errs.append({'id': f.get('id'), 'errors': chk['errors']})
         else:
@@ -571,17 +964,17 @@ def reverify_conclusion(conclusion: dict, record: dict, company_names: list[str]
                 errs.append({'id': f.get('id'), 'errors': ['引用数值的显示值与重算不一致']})
     ok_interps = {}
     for it in conclusion.get('interpretations') or []:
-        chk = verify_interpretation(it, ok_facts, cat)
+        chk = verify_interpretation(it, ok_facts, cat, company_names, guards=guards)
         if not chk['ok']:
             errs.append({'id': it.get('id'), 'errors': chk['errors']})
         else:
             ok_interps[it['id']] = it
     for sq, pl in (conclusion.get('plain') or {}).items():
-        chk = verify_plain(pl, ok_facts, ok_interps, cat)
+        chk = verify_plain(pl, ok_facts, ok_interps, cat, company_names, guards=guards)
         if not chk['ok']:
             errs.append({'id': f'P:{sq}', 'errors': chk['errors']})
     if conclusion.get('takeaway'):
-        chk = verify_plain(conclusion['takeaway'], ok_facts, ok_interps, cat)
+        chk = verify_plain(conclusion['takeaway'], ok_facts, ok_interps, cat, company_names, guards=guards)
         if not chk['ok']:
             errs.append({'id': 'TAKEAWAY', 'errors': chk['errors']})
     return errs

@@ -27,12 +27,17 @@ from . import semantics as _sem
 from .dictionary import INDICATOR_DICTIONARY, canonical_metric_id, get_metric
 from .intent import _detect_out_of_bounds, _normalize_text, interpret_question
 from .llm_client import LLMClient, LLMServiceError
+from .model_gateway import ModelBudgetExceeded, ModelGateway, empty_usage
 from .ops import OP_SPECS, OPS_VERSION, OpsValidationError, Panel, op_catalog, run_program, validate_program
 from .ops.compile import compile_task_plan
+from .kernels import dupont_contributions
+from .topics import detect_topic
+from .research_progress import checkpoint, current
+from .hypotheses import STATUS_ZH as HYP_STATUS_ZH, evaluate as evaluate_hypotheses, guide_catalog, required_steps, validate_hypotheses
 
-RESEARCH_VERSION = 'g1d-research-v1'
-PLANNER_PROMPT_VERSION = 'g1d-planner-v1'
-REVIEWER_PROMPT_VERSION = 'g1d-reviewer-v1'
+RESEARCH_VERSION = 'g2-research-v2'
+PLANNER_PROMPT_VERSION = 'g2-planner-v3'
+REVIEWER_PROMPT_VERSION = 'g2-reviewer-v2'
 DEFAULT_BUDGET = {'model_calls': 4, 'op_steps': 20, 'review_rounds': 3}
 BUDGET_LIMITS = {'model_calls': (1, 10), 'op_steps': (4, 24), 'review_rounds': (0, 5)}
 
@@ -84,6 +89,25 @@ def _delta_unit(unit: str) -> str:
     return 'percentage_point' if unit in ('%', 'percentage_point') else unit
 
 
+def _period_lines(rid: str, o: dict) -> list[str]:
+    """D-01：财年期末跨度与按期末 / 截止日调整的说明。"""
+    p = o.get('periods') or {}
+    if not p.get('available'):
+        return []
+    out = []
+    span = p.get('span')
+    if span and span['days'] > 92:
+        out.append(f'{rid} 各公司该财年期末从 {span["min"]} 到 {span["max"]}，相差 {span["days"]} 天（财年不完全对齐）')
+    if p.get('n_after', 0) < p.get('n_before', 0):
+        how = '、'.join(x for x in ((f'期末相差不超过 {p["window_days"]} 天' if p.get('window_days') else ''),
+                                    (f'截至 {p["as_of"]} 已披露' if p.get('as_of') else '')) if x)
+        s = f'{rid} 按{how}调整后比较对象 {p["n_after"]} 家（调整前 {p["n_before"]} 家）'
+        if p.get('target_rank_before') is not None and o.get('target', {}).get('available'):
+            s += f'，目标名次 {o["target"]["rank"]}/{o["n"]}（调整前 {p["target_rank_before"]}/{p.get("valid_n_before")}）'
+        out.append(s)
+    return out
+
+
 def summarize_result(res: dict, currency: str = 'CNY') -> list[str]:
     """把一个操作结果写成几行事实摘要（只引用结果里已有的数），供界面与模型审视使用。"""
     op, o = res['op'], res['output']
@@ -110,6 +134,7 @@ def summarize_result(res: dict, currency: str = 'CNY') -> list[str]:
                              f'{_fmt({"fraction": str(abs(Fraction(t["diff_vs_median"]["fraction"])))}, _delta_unit(o["unit"]), currency)}')
             else:
                 lines.append(f'{rid} {t["name"]}的{o["zh_name"]}无法计算：{t.get("reason")}')
+        lines += _period_lines(rid, o)
     elif op == 'trend':
         if o.get('change'):
             s = (f'{rid} {o["name"]} {o["zh_name"]} {o["start_year"]}→{o["end_year"]}：'
@@ -125,7 +150,7 @@ def summarize_result(res: dict, currency: str = 'CNY') -> list[str]:
             lines.append(f'{rid} {o["name"]} {o["kind"]} 拆解无法计算：{o.get("reason")}')
         elif o['kind'] == 'dupont':
             labels = {'net_profit_margin_parent': '归母净利率', 'asset_turnover': '总资产周转率', 'equity_multiplier': '权益乘数'}
-            contrib = '，'.join(f'{labels[k]} {float(Fraction(v)):+.2f} 个百分点' for k, v in o['contributions_fraction'].items())
+            contrib = '，'.join(f'{labels[k]} {float(Fraction(v)):+.2f} 个百分点' for k, v in dupont_contributions(o))
             lines.append(f'{rid} {o["name"]} ROE {o["base_year"]}→{o["year"]}：{_fmt(o["roe_base"], "%", currency)} → '
                          f'{_fmt(o["roe_curr"], "%", currency)}；贡献：{contrib}')
         elif o['kind'] == 'profit':
@@ -138,6 +163,7 @@ def summarize_result(res: dict, currency: str = 'CNY') -> list[str]:
     elif op == 'screen':
         names = '、'.join(m['name'] for m in o['matched'][:10])
         lines.append(f'{rid} {o["year"]} 年筛选：{o["eligible_n"]} 家参与，{o["matched_n"]} 家入选' + (f'：{names}' if names else ''))
+        lines += _period_lines(rid, o)
     elif op == 'group_compare':
         g0, g1 = o['groups']
         om = get_metric(o['outcome']['metric'])['zh_name']
@@ -149,6 +175,58 @@ def summarize_result(res: dict, currency: str = 'CNY') -> list[str]:
                          f'差 {_fmt(o.get("diff_pp"), "percentage_point", currency)}，p={o["test"].get("p_value")}')
     elif op == 'derive':
         lines.append(f'{rid} 衍生指标 {o["name"]}：{o["n"]} 家可计算')
+    elif op == 'company_compare':
+        for m in o['metrics']:
+            for e in m['by_year']:
+                vals = '，'.join(f'{r["name"]} {_fmt(r["value"], m["unit"], currency)}' for r in e['rows'])
+                s = f'{rid} {e["year"]} 年{m["zh_name"]}：{vals or "均无法计算"}'
+                if e.get('spread') and not e.get('all_equal'):
+                    s += f'；最高的{e["highest"]["name"]}比最低的{e["lowest"]["name"]}高 {_fmt(e["spread"], _delta_unit(m["unit"]), currency)}'
+                if e['missing']:
+                    s += '；无法计算：' + '、'.join(x['name'] for x in e['missing'])
+                lines.append(s)
+    elif op == 'cash_quality':
+        cum = o['cumulative']
+        if cum.get('profit'):
+            lines.append(f'{rid} {o["name"]} {cum["years"][0]}–{cum["years"][-1]} 年累计净利润 {_fmt(cum["profit"], "元", currency)}，'
+                         f'累计经营现金流 {_fmt(cum["operating_cash_flow"], "元", currency)}'
+                         + (f'，净现比 {_fmt(cum["ocf_to_profit"], "ratio", currency)}' if cum.get('ocf_to_profit') else ''))
+        for r in o['rows']:
+            if r['year'] in o['divergence_years']:
+                why = {'negative_ocf': '经营现金流为负', 'ocf_below_profit': '经营现金流低于净利润',
+                       'profit_up_cash_down': '利润增加而经营现金流减少'}
+                tags = '、'.join(why[f] for f in r['flags'] if f in why)
+                lines.append(f'{rid} {r["year"]} 年{tags}：净利润 {_fmt(r["profit"], "元", currency)}，经营现金流 '
+                             f'{_fmt(r["operating_cash_flow"], "元", currency)}'
+                             + (f'，现金流比利润少 {_fmt({"fraction": str(-Fraction(r["ocf_minus_profit"]["fraction"]))}, "元", currency)}'
+                                if Fraction(r['ocf_minus_profit']['fraction']) < 0 else ''))
+        if not o['divergence_years']:
+            lines.append(f'{rid} {o["start_year"]}–{o["end_year"]} 年没有出现经营现金流低于净利润或与利润反向变化的年份')
+        else:
+            for r in o['rows']:
+                if r.get('explanations'):
+                    lines.append(f'{rid} {r["year"]} 年可能的解释：' + '；'.join(e['text'] for e in r['explanations']))
+            lines.append(f'{rid} 待查资料：' + '、'.join(o['pending_materials']))
+        if o['low_base_years']:
+            lines.append(f'{rid} 利润增速受低基数影响的年份：{"、".join(map(str, o["low_base_years"]))}')
+    elif op == 'peer_persistence':
+        rows = [r for r in o['rows'] if r.get('gap_rolling')]
+        if rows:
+            first, last = rows[0], rows[-1]
+            lines.append(f'{rid} {o["name"]} {o["zh_name"]}与同行中位数之差（{o["basis"]}，不含本公司）：'
+                         f'{first["year"]} 年 {_fmt(first["gap_rolling"], _delta_unit(o["unit"]), currency)}，'
+                         f'{last["year"]} 年 {_fmt(last["gap_rolling"], _delta_unit(o["unit"]), currency)}')
+        lines.append(f'{rid} 固定样本（区间内每年都有数据的同行）{len(o["fixed_members"])} 家')
+        pers = o['persistence']
+        if pers.get('note'):
+            lines.append(f'{rid} {pers["note"]}')
+        if pers.get('years_judged'):
+            lines.append(f'{rid} 可判断的 {pers["years_judged"]} 个年份中，{pers["years_ahead"]} 个年份处在同行中位数的较好一侧')
+        d = o['decomposition']
+        if d.get('available'):
+            u = _delta_unit(o['unit'])
+            lines.append(f'{rid} 差距变化 {_fmt(d["gap_change"], u, currency)} = 自身变化 {_fmt(d["own_change"], u, currency)} − '
+                         f'同行整体变化 {_fmt(d["peer_change"], u, currency)} − 样本构成变化 {_fmt(d["composition_effect"], u, currency)}')
     elif op == 'diff_results':
         parts = [f'{i["label"]} {float(Fraction(i["delta"]["fraction"])):+.4g}' for i in o['items'] if i.get('delta')]
         lines.append(f'{rid} {o["target"]} 相对 {o["base"]}：' + ('，'.join(parts[:8]) or '无可比项'))
@@ -166,6 +244,9 @@ _LIMIT_TEMPLATES = {
     'empty_result': '筛选结果为空：{message}',
     'sign_change': '变化率不可用：{message}',
     'order_sensitive': '归因对顺序敏感：{message}',
+    'fiscal_misaligned': '财年错位：{message}',
+    'low_base': '低基数：{message}',
+    'sample_changed': '样本构成变化：{message}',
 }
 
 
@@ -202,6 +283,14 @@ def build_limitations(record: dict) -> list[dict[str, Any]]:
                 item['text'] += f'（已由 {by} 补充往年参照）'
             out.append(item)
             by_text[f'{s["code"]}|{text}'] = item
+    for h in record.get('hypotheses') or []:
+        if h.get('status') in ('insufficient', 'out_of_scope'):
+            txt = f'假设 {h["id"]}“{h["text"]}”{HYP_STATUS_ZH[h["status"]]}'
+            if h.get('note'):
+                txt += f'：{h["note"]}'
+            if h.get('next_step'):
+                txt += f'；下一步：{h["next_step"]}'
+            out.append({'result_id': None, 'code': 'hypothesis_open', 'text': txt})
     return out
 
 
@@ -335,11 +424,19 @@ _PLANNER_SYSTEM = """你是财报研究助手的研究规划模块。你的任�
 1. 只能使用 op_catalog 中的操作；参数必须符合其 required/optional 定义。第 k 个步骤的结果编号为 Rk，后面的步骤可用 {"ref": "Rk"} 引用前面 peer_set 的名单或用 diff_results 比较两个结果。
 2. 公司只能用 context.companies 中的 code；年份必须在 context.years 内；指标只能用 metrics 中 applicable=true 的 metric_id。
 3. 好的研究要有参照：问单一年份时，同时看往年（series 或 trend）和同业位置（cross_section）；问“为什么/驱动因素”时用 decompose；问“哪些公司”时用 screen。
+   问“利润增长、钱收回来了吗/利润质量”时用 cash_quality；问“比同行强在哪、能否持续”时用 peer_persistence；
+   问 2–5 家指定公司之间的比较时用 company_compare，只比较这些公司，不要换成全行业排名；没写年份时用共同有数据的最近一年并在 intent 中说明。
+   如果给了 topic_hint（程序识别出的研究专题和参考步骤），可以采用、删减或补充，但要保留其核心步骤。
 4. 每个步骤必须写 reason；不要重复相同的步骤；总步数不超过 budget.op_steps。
 5. 需要上一年数据的指标（如 ROE、ROA、增速、周转天数、杜邦拆解）在 first_computable_year 之前无法计算；trend 的 start_year、decompose 的 base_year 也要不早于该年。
 6. peers 只能写行业名称或 {"ref": "Rk"}（引用 peer_set 结果）；diff_results 的 base/target 必须是 {"ref": "Rk"}。
 7. 问题有实质歧义（如口径不明、公司不唯一）时 status="clarify"；请求预测、估值、投资建议或超出财报数据范围时 status="reject"。
-8. 你看不到任何数据数值，禁止在 intent、reason 中写出具体数字结论。"""
+8. 你看不到任何数据数值，禁止在 intent、reason 中写出具体数字结论。
+9. 问“为什么/靠什么/原因”时，把每个候选解释写成假设（hypotheses，格式见 method_guides.hypothesis_schema）：
+   每个假设至少一个支持检验（role=support）和一个可能推翻它的反证检验（role=refute），检验只能用 check_kinds 中的类型；
+   “先确认现象是否真的发生”写成 premise=true 的前提假设；需要财报以外证据的解释（售价、销量、市场份额、政策等）写成 scope=out_of_data，
+   并用 forbidden_claims 登记在没有证据时不能断言的说法。程序会自动补上检验所需的步骤、判定每个假设的状态，你不要写状态。
+   method_guides 给出各类问题的方法、常见误区和停止条件，按问题选用，不必每题照搬。"""
 
 _REVIEWER_SYSTEM = """你是财报研究助手的研究审视模块。你会看到用户问题、子问题、已执行步骤的结果摘要（由程序计算）和充分性信号。
 请判断现有结果是否足以回答各个子问题，并决定下一步。只输出一个 JSON 对象：
@@ -351,7 +448,9 @@ _REVIEWER_SYSTEM = """你是财报研究助手的研究审视模块。你会看�
 1. 只有确有必要才追加步骤：补参照（往年、同业、规模相近公司）、往下拆（decompose）、比较两个结果（diff_results）。新步骤编号从 next_result_id 开始顺延，可引用已有结果编号。
 2. 出现 single_point（只有一个时间点）、target_missing、small_sample 等信号时，优先补参照；无法补时选择 finish，程序会把局限写入说明。
 3. 不得重复已执行的步骤；追加步数不得超过 remaining_budget.op_steps。
-4. 不要写结论，不要写出新的数字；数字只能来自结果摘要。"""
+4. 不要写结论，不要写出新的数字；数字只能来自结果摘要。
+5. hypotheses 是程序判定的假设状态（支持/矛盾/证据不足/超出数据范围）。证据不足时优先补能检验它的步骤；
+   可以在输出中加 "hypotheses": [...] 提出新的假设（格式同规划阶段），程序会补检验步骤并判定，不要自己写状态。"""
 
 
 def _context_for_model(question: str, panel: Panel, template: str, currency: str, budget: dict) -> dict[str, Any]:
@@ -376,6 +475,7 @@ def _context_for_model(question: str, panel: Panel, template: str, currency: str
         },
         'metrics': metrics,
         'op_catalog': op_catalog()['ops'],
+        **guide_catalog(),
         'budget': budget,
     }
 
@@ -452,11 +552,18 @@ def _try_append(record: dict, new_steps: list[dict[str, Any]], panel: Panel, act
 
 
 def _execute(record: dict, panel: Panel) -> None:
-    res = run_program(_program_of(record['steps']), panel, template=record['template'])
+    old_count = len(record['results'])
+    res = run_program(_program_of(record['steps']), panel, template=record['template'],
+                      progress=current.get(), prior=getattr(panel, 'prior_results', None))
+    if len(res['results']) < old_count:
+        checkpoint()
+    if record.get('parent_run_id'):
+        record['reused'] = res.get('reused', [])
     record['program_run'] = {k: res[k] for k in ('ops_version', 'dataset', 'template', 'program', 'program_digest')}
     record['results'] = res['results']
     for r in record['results']:
         r['summary'] = summarize_result(r, record['currency'])
+    checkpoint()
 
 
 def _apply_guards(record: dict, panel: Panel) -> None:
@@ -478,8 +585,36 @@ def _apply_guards(record: dict, panel: Panel) -> None:
         _execute(record, panel)
 
 
+def _check_hypotheses(record: dict, panel: Panel) -> None:
+    """G2-4：补上假设检验所需而尚未执行的步骤（计入预算），再由程序判定每个假设的状态。"""
+    hyps = record.get('hypotheses') or []
+    if not hyps:
+        return
+    adds = required_steps(hyps, record['steps'], panel)
+    if adds:
+        room = record['budget']['op_steps'] - len(record['steps'])
+        use, skipped = adds[:max(0, room)], adds[max(0, room):]
+        if use:
+            accepted, _ = _try_append(record, [{k: v for k, v in a.items()} for a in use], panel, 'hypothesis', record['round'])
+            if accepted:
+                record['actions'].append({'actor': 'program', 'action': 'add_checks', 'round': record['round'], 'at': _now(),
+                                          'reason': '为检验假设补充所需的分析',
+                                          'steps': [f'R{record["steps"].index(a) + 1}' for a in accepted]})
+                _execute(record, panel)
+        for a in skipped:
+            record['unfinished'].append(f'假设检验因预算不足未执行：{a["reason"]}')
+    record['hypotheses'] = evaluate_hypotheses(hyps, record['results'], panel, record.get('currency') or 'CNY')
+
+
 def _finish(record: dict, panel: Panel, status: str = 'done') -> None:
+    checkpoint('检查往年和同行参照')
     _apply_guards(record, panel)
+    checkpoint('核对研究假设')
+    _check_hypotheses(record, panel)
+    checkpoint('关联年报原文')
+    if record.get('version') == RESEARCH_VERSION:
+        from .filing_evidence import VERSION, collect
+        record['filing_evidence'] = {'version': VERSION, 'reports': collect(record['results'], panel)}
     record['limitations'] = build_limitations(record)
     record['status'] = status
     record['pending'] = None
@@ -497,16 +632,20 @@ class ResearchEngine:
         self.client = client
 
     # -- 模型调用（计入预算并记入研究记录）
-    def _call_model(self, record: dict, system: str, payload: dict, prompt_version: str) -> dict:
-        if record['usage']['model_calls'] >= record['budget']['model_calls']:
-            raise ResearchError('budget_exhausted', '模型调用次数已达预算上限')
-        record['usage']['model_calls'] += 1
-        assert self.client is not None
-        resp = self.client.complete_json(system, payload, prompt_version=prompt_version)
-        record['model_calls'].append({'prompt_version': prompt_version, 'model': resp['meta'].get('model'),
-                                      'latency_ms': resp['meta'].get('latency_ms'), 'raw_text': resp['meta'].get('raw_text'),
-                                      'at': _now()})
-        return resp['parsed']
+    def gateway(self, record: dict) -> ModelGateway | None:
+        return ModelGateway(self.client, record) if self.client is not None else None
+
+    def _reserve(self, record: dict) -> int:
+        """为结论撰写预留的模型调用次数（授权不少于 2 次时预留 1 次）。"""
+        return 1 if record['budget']['model_calls'] >= 2 else 0
+
+    def _call_model(self, record: dict, system: str, payload: dict, prompt_version: str, role: str = 'planner') -> dict:
+        gw = self.gateway(record)
+        assert gw is not None
+        try:
+            return gw.call(role, system, payload, prompt_version, reserve=self._reserve(record))
+        except ModelBudgetExceeded as exc:
+            raise ResearchError('budget_exhausted', str(exc)) from exc
 
     def new_record(self, question: str, sample: str, mode: str, budget: dict | None) -> dict[str, Any]:
         if mode not in ('confirm', 'auto'):
@@ -515,10 +654,10 @@ class ResearchEngine:
             'run_id': 'RR_' + uuid.uuid4().hex[:12], 'version': RESEARCH_VERSION, 'ops_version': OPS_VERSION,
             'question': question, 'sample': sample, 'dataset': self.panel.dataset_sha256,
             'template': self.template, 'currency': self.currency, 'mode': mode,
-            'budget': normalize_budget(budget), 'usage': {'model_calls': 0},
+            'budget': normalize_budget(budget), 'usage': empty_usage(),
             'status': 'new', 'revision': 0, 'round': 0, 'understanding': None,
             'sub_questions': [], 'steps': [], 'results': [], 'guards': [], 'actions': [],
-            'pending': None, 'limitations': [], 'unfinished': [], 'model_calls': [],
+            'pending': None, 'limitations': [], 'unfinished': [], 'model_calls': [], 'hypotheses': [],
             'created_at': _now(), 'updated_at': _now(),
         }
 
@@ -529,11 +668,17 @@ class ResearchEngine:
         if oob is not None:
             record.update(status='rejected', understanding={'source': 'guard', 'reason': oob['reason']})
             return record
+        topic = detect_topic(q, self.panel, self.template)
+        if topic is not None and (self.client is None or topic['status'] == 'reject'):
+            return self._apply_topic(record, topic)
+        topic_plan = topic['plan'] if topic and topic['status'] == 'plan' else None
         rule = interpret_question(q, {**context, 'statement_template': self.template})
         conf = rule_confidence(rule)
         record['understanding'] = {'rule_status': rule.get('status'), 'rule_confidence': conf,
                                    'rule_summary': rule.get('summary_zh')}
         use_model = self.client is not None and conf != 'high'
+        if not use_model and topic is not None:
+            return self._apply_topic(record, topic)
         if not use_model:
             if rule.get('status') in ('executable', 'executable_with_defaults'):
                 return self._accept_plan(record, rule_plan(rule, self.panel, self.template),
@@ -550,21 +695,33 @@ class ResearchEngine:
         payload = _context_for_model(q, self.panel, self.template, self.currency, record['budget'])
         if conf == 'medium':
             payload['rule_hint'] = {'summary': rule.get('summary_zh'), 'defaults_used': (rule.get('explanation') or {}).get('defaults_used')}
+        if topic is not None:
+            record['understanding']['topic'] = topic['topic']
+            payload['topic_hint'] = {'topic': topic['topic'], 'status': topic['status'],
+                                     **({'intent': topic_plan['intent'], 'defaults_used': topic_plan['defaults_used'],
+                                         'suggested_steps': [{k: st[k] for k in ('op', 'args', 'reason')} for st in topic_plan['steps']]}
+                                        if topic_plan else {'reason': topic.get('reason')})}
         try:
             parsed = self._call_model(record, _PLANNER_SYSTEM, payload, PLANNER_PROMPT_VERSION)
             plan, status, notes = self._model_plan(parsed)
-            if status == 'failed' and record['usage']['model_calls'] < record['budget']['model_calls']:
+            if status == 'failed' and self.gateway(record).remaining() > self._reserve(record):
                 # 校验失败时带着逐条原因重试一次
                 payload['validation_feedback'] = notes
                 parsed = self._call_model(record, _PLANNER_SYSTEM, payload, PLANNER_PROMPT_VERSION)
                 plan, status, notes = self._model_plan(parsed)
         except LLMServiceError as exc:
+            if topic_plan is not None:
+                record['understanding']['model_error'] = str(exc)
+                return self._accept_plan(record, topic_plan, source='rule_after_model_error')
             if rule.get('status') in ('executable', 'executable_with_defaults'):
                 record['understanding']['model_error'] = str(exc)
                 return self._accept_plan(record, rule_plan(rule, self.panel, self.template), source='rule_after_model_error')
             record.update(status='failed')
             record['understanding'].update(source='model', reason=f'模型服务不可用：{exc}')
             return record
+        if plan is None and status == 'failed' and topic_plan is not None:
+            record['understanding']['model_errors'] = notes
+            return self._accept_plan(record, topic_plan, source='rule_after_model_error')
         if plan is None:
             record['status'] = status
             pd = parsed if isinstance(parsed, dict) else {}
@@ -576,6 +733,15 @@ class ResearchEngine:
         if notes:
             record['understanding']['model_notes'] = notes
         return self._accept_plan(record, plan, source='model')
+
+    def _apply_topic(self, record: dict, topic: dict) -> dict:
+        """G2-3：研究专题与多公司对比的规则通道。"""
+        record['understanding'] = {'source': 'rule_topic', 'topic': topic['topic'], 'topic_status': topic['status']}
+        if topic['status'] == 'plan':
+            return self._accept_plan(record, topic['plan'], source='rule_topic')
+        record['status'] = {'clarify': 'needs_clarification', 'missing_data': 'missing_data', 'reject': 'rejected'}[topic['status']]
+        record['understanding'].update(reason=topic.get('reason'), clarification=topic.get('clarification'))
+        return record
 
     def _model_plan(self, parsed: Any) -> tuple[dict | None, str, list[str]]:
         if not isinstance(parsed, dict):
@@ -592,7 +758,9 @@ class ResearchEngine:
         if errors:
             return None, 'failed', [f'{e.get("step") or ""} {e["message"]}'.strip() for e in errors]
         subs = [s for s in parsed.get('sub_questions') or [] if isinstance(s, dict) and isinstance(s.get('text'), str)]
-        return {'intent': str(parsed.get('intent') or '')[:200],
+        hyps, hnotes = validate_hypotheses(parsed.get('hypotheses'), self.panel, self.template)
+        notes = notes + hnotes
+        return {'intent': str(parsed.get('intent') or '')[:200], 'hypotheses': hyps,
                 'sub_questions': [{'id': str(s.get('id') or f'Q{i + 1}'), 'text': s['text'][:120],
                                    **({'why': str(s['why'])[:160]} if s.get('why') else {})} for i, s in enumerate(subs)],
                 'steps': steps, 'defaults_used': []}, 'ok', notes
@@ -601,7 +769,12 @@ class ResearchEngine:
         record['understanding'].update(source=source, intent=plan['intent'], defaults_used=plan.get('defaults_used') or [])
         record['sub_questions'] = plan['sub_questions']
         actor = 'model' if source == 'model' else 'rule'
-        steps = [{**s, 'actor': actor, 'round': 0} for s in plan['steps']][: record['budget']['op_steps']]
+        hyps = list(plan.get('hypotheses') or [])
+        record['hypotheses'] = hyps
+        plan_steps = list(plan['steps']) + required_steps(hyps, list(plan['steps']), self.panel)
+        if len(plan_steps) > record['budget']['op_steps']:
+            record['unfinished'].append(f'计划步骤超过预算 {record["budget"]["op_steps"]} 步，其余 {len(plan_steps) - record["budget"]["op_steps"]} 步未列入')
+        steps = [{**s, 'actor': actor, 'round': 0} for s in plan_steps][: record['budget']['op_steps']]
         errors = validate_program(_program_of(steps), self.panel, template=self.template)
         if errors:
             raise OpsValidationError(errors)
@@ -621,7 +794,8 @@ class ResearchEngine:
         from .conclusion import write_conclusion
 
         if record['status'] in ('done', 'budget_exhausted') and not record.get('conclusion'):
-            record['conclusion'] = write_conclusion(record, self.client, self.company_names())
+            checkpoint('生成并核对结论')
+            record['conclusion'] = write_conclusion(record, self.gateway(record), self.company_names())
             record['actions'].append({'actor': 'program', 'action': 'conclude', 'round': record['round'], 'at': _now(),
                                       'reason': f'生成结论：{len(record["conclusion"]["facts"])} 条事实、'
                                                 f'{len(record["conclusion"]["interpretations"])} 条解读通过核对，'
@@ -655,8 +829,8 @@ class ResearchEngine:
             if record['round'] >= record['budget']['review_rounds']:
                 _finish(record, self.panel)
                 return record
-            if record['usage']['model_calls'] >= record['budget']['model_calls']:
-                record['unfinished'].append('模型调用预算已用完，未再审视是否需要补充分析')
+            if self.gateway(record).remaining() <= self._reserve(record):
+                record['unfinished'].append('模型调用预算已用完（为撰写结论预留 1 次），未再审视是否需要补充分析')
                 _finish(record, self.panel, 'budget_exhausted')
                 return record
             payload = {
@@ -666,17 +840,35 @@ class ResearchEngine:
                 'executed_steps': _program_of(record['steps'])['steps'],
                 'next_result_id': f'R{len(record["steps"]) + 1}',
                 'remaining_budget': {'op_steps': record['budget']['op_steps'] - len(record['steps']),
-                                     'model_calls': record['budget']['model_calls'] - record['usage']['model_calls'] - 1},
+                                     'model_calls': self.gateway(record).remaining() - self._reserve(record) - 1},
                 'op_catalog': op_catalog()['ops'],
             }
+            if record.get('hypotheses'):
+                record['hypotheses'] = evaluate_hypotheses(record['hypotheses'], record['results'], self.panel, self.currency)
+                payload['hypotheses'] = [{'id': h['id'], 'text': h['text'], 'status': h['status'], 'note': h.get('note'),
+                                          'supporting': [e['desc'] for e in h['supporting']],
+                                          'contradicting': [e['desc'] for e in h['contradicting']]} for h in record['hypotheses']]
+                payload.update(guide_catalog())
             try:
-                parsed = self._call_model(record, _REVIEWER_SYSTEM, payload, REVIEWER_PROMPT_VERSION)
+                parsed = self._call_model(record, _REVIEWER_SYSTEM, payload, REVIEWER_PROMPT_VERSION, role='reviewer')
             except LLMServiceError as exc:
                 record['unfinished'].append(f'审视时模型服务不可用：{exc}')
                 _finish(record, self.panel)
                 return record
             action = parsed.get('action') if isinstance(parsed, dict) else None
             reason = str((parsed or {}).get('reason') or '').strip()[:300]
+            if isinstance(parsed, dict) and parsed.get('hypotheses'):
+                new_h, hnotes = validate_hypotheses(parsed['hypotheses'], self.panel, self.template)
+                taken = {h['id'] for h in record['hypotheses']}
+                for h in new_h:
+                    if h['id'] in taken:
+                        h['id'] = f'H{len(taken) + 1}'
+                    h['premise'] = False
+                    taken.add(h['id'])
+                record['hypotheses'] = (record.get('hypotheses') or []) + new_h
+                if new_h or hnotes:
+                    record['actions'].append({'actor': 'model', 'action': 'add_hypotheses', 'round': record['round'], 'at': _now(),
+                                              'reason': f'提出 {len(new_h)} 个新假设', **({'notes': hnotes} if hnotes else {})})
             if action not in ('add_steps', 'finish', 'clarify') or not reason:
                 record['actions'].append({'actor': 'model', 'action': 'invalid', 'round': record['round'], 'at': _now(),
                                           'reason': '审视输出不合法（缺少动作或理由），按结束处理'})
@@ -762,8 +954,15 @@ def company_names(panel: Panel) -> list[str]:
 
 
 def record_digest(record: dict) -> str:
-    keep = {k: record[k] for k in ('question', 'dataset', 'template', 'steps', 'guards') if k in record}
+    keep = {k: record[k] for k in ('question', 'dataset', 'template', 'steps', 'guards',
+                                      'parent_run_id', 'followup', 'reused') if k in record}
+    if 'filing_evidence' in record:
+        keep['filing_evidence'] = record['filing_evidence']
+        keep['hypothesis_specs'] = [{k: v for k, v in h.items() if k not in ('supporting', 'contradicting', 'missing')}
+                                    for h in record.get('hypotheses') or []]
     keep['results'] = [r['digest'] for r in record.get('results') or []]
+    if record.get('hypotheses'):  # 旧记录没有该字段，保持原摘要不变
+        keep['hypotheses'] = [{'id': h['id'], 'status': h.get('status')} for h in record['hypotheses']]
     concl = record.get('conclusion') or {}
     keep['conclusion'] = {'facts': concl.get('facts') or [], 'interpretations': concl.get('interpretations') or [],
                           'plain': concl.get('plain') or {}, 'takeaway': concl.get('takeaway')}

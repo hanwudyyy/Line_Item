@@ -25,7 +25,7 @@ interface Props {
 
 const IMPORT_VALUE = '__import__';
 const RUN_STATUS: Record<string, string> = {
-  done: '已完成',
+  done: '已完成', cancelled: '已停止',
   budget_exhausted: '部分完成',
   awaiting_confirmation: '待确认',
   needs_clarification: '待补充',

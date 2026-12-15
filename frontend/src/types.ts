@@ -98,6 +98,16 @@ export interface Catalog {
   boundaries: string[];
   market?: 'us' | 'cn';
   statement_template?: 'general' | 'bank' | 'insurance';
+  selection?: {
+    available: boolean;
+    initial?: number;
+    initial_zh?: string;
+    stages?: Array<{ code: string; zh: string; count_in: number; excluded: number; count_out: number }>;
+    final?: number;
+    reconciled?: boolean;
+    uses_later_info?: boolean;
+    notes: string[];
+  };
   model: { configured: boolean; model: string | null; source?: 'env' | 'custom' };
 }
 
@@ -375,7 +385,39 @@ export interface ResearchAction {
   clarification?: { question?: string; options?: string[] } | null;
 }
 
+export interface FilingReport {
+  name: string;
+  code: string;
+  year: number;
+  accession: string;
+  filed: string;
+  period_end: string;
+  url: string;
+  facts: Array<{ ref: string; metric: string; label: string; display: string }>;
+  passages: Array<{
+    kind: 'management' | 'segment' | 'risk' | 'policy';
+    section: string;
+    reading: string;
+    excerpt: string;
+    anchor: string;
+  }>;
+}
+
+export interface ResearchProgress {stage: string; completed: number; total: number; cancelling: boolean}
+export interface EvidenceDetail {
+  summary: string[]; snapshot: string; currency: string; operation: string | null;
+  /** 快速回答：编译成操作程序的情况（replayable / not_compiled / not_equivalent）。 */
+  ops_status?: string; ops_reason?: string | null; ops_version?: string;
+  entries: Array<{ ref: string; label: string; display: string; exact: string; company?: string;
+    formula?: string; definition?: string; period?: {filed?: string; period_end?: string; accn?: string};
+    inputs: Array<{field: string; year: number; value: string | null}> }>;
+}
+
 export interface ResearchRecord {
+  parent_run_id?: string;
+  followup?: string;
+  reused?: Array<{result_id: string; parent_result_id: string}>;
+  filing_evidence?: { version: string; reports: FilingReport[] };
   run_id: string;
   version: string;
   question: string;
@@ -385,6 +427,7 @@ export interface ResearchRecord {
   status:
     | 'awaiting_confirmation'
     | 'done'
+    | 'cancelled'
     | 'budget_exhausted'
     | 'needs_clarification'
     | 'needs_model'
@@ -394,12 +437,13 @@ export interface ResearchRecord {
     | 'new';
   revision: number;
   budget: { model_calls: number; op_steps: number; review_rounds: number };
-  usage: { model_calls: number };
+  usage: { model_calls: number; successes?: number; failures?: number; latency_ms?: number; prompt_tokens?: number; completion_tokens?: number; tokens_known?: boolean };
   understanding: {
     source?: string;
     intent?: string;
     reason?: string | null;
     rule_confidence?: string;
+    topic?: string;
     defaults_used?: string[];
     clarification?: { question?: string; options?: string[] } | null;
     model_error?: string;
@@ -407,11 +451,12 @@ export interface ResearchRecord {
     errors?: string[];
   } | null;
   sub_questions: Array<{ id: string; text: string; why?: string }>;
+  hypotheses?: ResearchHypothesis[];
   steps: ResearchStep[];
   results: ResearchResult[];
   pending: { kind: 'plan' | 'review'; steps: ResearchStep[]; reason?: string } | null;
   actions: ResearchAction[];
-  limitations: Array<{ result_id: string; code: string; text: string; addressed?: boolean; addressed_by?: string; also?: string[] }>;
+  limitations: Array<{ result_id: string | null; code: string; text: string; addressed?: boolean; addressed_by?: string; also?: string[] }>;
   unfinished: string[];
   guards: Array<{ step: string; covers: string; reason: string }>;
   conclusion?: ResearchConclusion | null;
@@ -436,4 +481,39 @@ export interface ResearchRunItem {
   question: string;
   status: string;
   updated_at: string;
+}
+
+export interface HypothesisEvidence {
+  check_id: string;
+  role: 'support' | 'refute';
+  kind: string;
+  desc: string;
+  outcome: 'holds' | 'fails' | 'missing';
+  refs: string[];
+  values: Record<string, string>;
+  reason?: string;
+}
+
+export interface ResearchHypothesis {
+  id: string;
+  text: string;
+  scope: 'in_data' | 'out_of_data';
+  premise?: boolean;
+  guide?: string | null;
+  requires?: string[];
+  next_step?: string | null;
+  status?: 'supported' | 'contradicted' | 'insufficient' | 'out_of_scope';
+  note?: string;
+  supporting?: HypothesisEvidence[];
+  contradicting?: HypothesisEvidence[];
+  missing?: HypothesisEvidence[];
+}
+
+export interface SecContactStatus {
+  configured: boolean;
+  /** panel：界面填写；env：环境变量或 .env */
+  source: 'panel' | 'env' | null;
+  name: string | null;
+  email_masked: string | null;
+  env_preview?: string;
 }

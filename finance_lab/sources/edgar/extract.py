@@ -209,7 +209,8 @@ def extract_company_years(
             missing.append(y)
             continue
         later = [f for f in filings if f['filed'] > filing['filed']]
-        row = CompanyYear(code=code, name=name, year=y, period_end=filing['period_end'], accn=filing['accn'])
+        row = CompanyYear(code=code, name=name, year=y, period_end=filing['period_end'], accn=filing['accn'],
+                          filed=filing.get('filed'))
         for field in CONCEPTS:
             row.fields[field] = extract_field(facts, field, filing, later, template)
         rows.append(row)

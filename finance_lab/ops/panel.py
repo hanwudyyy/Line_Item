@@ -22,13 +22,17 @@ YearRow = dict[str, Fraction | None]
 
 
 class Panel:
-    def __init__(self, dataset_sha256: str, rows: dict[str, dict[int, tuple[str, str, YearRow]]], fields: list[str]):
+    def __init__(self, dataset_sha256: str, rows: dict[str, dict[int, tuple[str, str, YearRow]]], fields: list[str],
+                 periods: dict[str, dict[int, dict]] | None = None):
         self.dataset_sha256 = dataset_sha256
         self._rows = rows
         self.fields = list(fields)
+        # D-01：各公司各财年的期末日期与披露日期（样本元数据提供；内置样本没有）
+        self.periods = periods or {}
+        self.edgar_ciks: dict[str, str] = {}
 
     @classmethod
-    def from_blob(cls, blob: bytes) -> 'Panel':
+    def from_blob(cls, blob: bytes, meta: dict | None = None) -> 'Panel':
         reader = csv.DictReader(io.StringIO(decode_csv_bytes(blob)))
         _is_v2, _has_sub, value_fields = _detect_csv_layout(reader.fieldnames)
         rows: dict[str, dict[int, tuple[str, str, YearRow]]] = {}
@@ -55,7 +59,13 @@ class Panel:
             rows.setdefault(code, {})[year] = (row['name'].strip(), row['industry'].strip(), vals)
         if not rows:
             raise ValueError('空样本')
-        return cls(hashlib.sha256(blob).hexdigest(), rows, value_fields)
+        periods = {str(c): {int(y): dict(v) for y, v in ys.items()}
+                   for c, ys in ((meta or {}).get('periods') or {}).items()}
+        panel = cls(hashlib.sha256(blob).hexdigest(), rows, value_fields, periods)
+        if meta and meta.get('kind') == 'edgar':
+            panel.edgar_ciks = {str(m['code']).split('.')[0]: str(m['cik']) for m in meta.get('members') or []
+                                if isinstance(m, dict) and m.get('code') and m.get('cik')}
+        return panel
 
     # ---- 基本信息 ----
     @property
@@ -65,6 +75,9 @@ class Panel:
     @property
     def years(self) -> list[int]:
         return sorted({y for ym in self._rows.values() for y in ym})
+
+    def period(self, code: str, year: int) -> dict | None:
+        return self.periods.get(code, {}).get(year)
 
     def has_company(self, code: str) -> bool:
         return code in self._rows

@@ -25,10 +25,24 @@ def _dir_bytes(p: Path) -> int:
     return sum(f.stat().st_size for f in p.rglob('*') if f.is_file()) if p.is_dir() else 0
 
 
+_PROV_CACHE: dict[Path, tuple[tuple[int, int], list[Path]]] = {}
+
+
 def _cache_files(key: str, sample_dir: Path) -> list[Path]:
     prov_p = sample_dir / 'provenance.json'
     if not prov_p.is_file():
         return []
+    st = prov_p.stat()
+    sig = (st.st_mtime_ns, st.st_size)
+    hit = _PROV_CACHE.get(prov_p)
+    if hit and hit[0] == sig:
+        return [p for p in hit[1] if p.is_file()]
+    files = _cache_files_uncached(key, prov_p)
+    _PROV_CACHE[prov_p] = (sig, files)
+    return [p for p in files if p.is_file()]
+
+
+def _cache_files_uncached(key: str, prov_p: Path) -> list[Path]:
     try:
         fetches = json.loads(prov_p.read_text(encoding='utf-8')).get('fetches') or []
     except (OSError, json.JSONDecodeError):
@@ -41,7 +55,7 @@ def _cache_files(key: str, sample_dir: Path) -> list[Path]:
         elif key.startswith('cn_') and f.get('cache_file'):
             body = CN_CACHE / f['cache_file']
             files += [body, body.with_suffix('.meta.json')]
-    return [p for p in dict.fromkeys(files) if p.is_file()]
+    return list(dict.fromkeys(files))
 
 
 def _built_keys() -> list[str]:

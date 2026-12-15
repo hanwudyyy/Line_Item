@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, api } from '../api';
 import type { BuildJob, DatasetStorage, IndustryOption } from '../types';
 import { Callout, Spinner } from './ui';
+import { SecContactPanel } from './SecContactPanel';
 import { clsx } from '../lib/format';
 
 const TEMPLATE_ZH: Record<string, string> = { general: '一般企业', bank: '银行', insurance: '保险' };
@@ -234,6 +235,7 @@ export function IndustryImport({
             <Spinner label="读取数据集…" />
           ) : tab === 'us' ? (
             <>
+              <SecContactPanel forceOpen={job?.state === 'failed' && job.error?.code === 'missing_user_agent'} />
               <input
                 className="text-input"
                 placeholder="搜索行业，或直接输入 4 位 SIC 代码"

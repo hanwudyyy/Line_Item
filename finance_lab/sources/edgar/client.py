@@ -1,9 +1,9 @@
 """Rate-limited, caching HTTP client for SEC EDGAR.
 
 SEC asks automated clients to identify themselves in the User-Agent and to stay
-under 10 requests per second. The contact string is read from the environment
-(``SEC_USER_AGENT``) or the project ``.env`` and is never written to caches,
-logs or exported bundles.
+under 10 requests per second. The contact string comes from the in-app settings
+panel (see ``contact.py``), falling back to ``SEC_USER_AGENT`` in the environment
+or the project ``.env``. It is never written to caches, logs or exported bundles.
 """
 from __future__ import annotations
 
@@ -20,7 +20,6 @@ from pathlib import Path
 from typing import Any, Callable
 
 from ...core import ROOT
-from ...llm_client import _read_dotenv
 from ..base import SourceError
 
 DEFAULT_CACHE_DIR = ROOT / 'data/cache/edgar'
@@ -32,9 +31,9 @@ Transport = Callable[[str, dict[str, str], float], tuple[int, bytes]]
 
 
 def resolve_user_agent() -> str | None:
-    ua = os.getenv('SEC_USER_AGENT') or _read_dotenv(ROOT / '.env').get('SEC_USER_AGENT')
-    ua = (ua or '').strip()
-    return ua or None
+    from .contact import resolve_user_agent as _resolve
+
+    return _resolve()
 
 
 def _default_transport(url: str, headers: dict[str, str], timeout: float) -> tuple[int, bytes]:
@@ -106,7 +105,7 @@ class EdgarClient:
         if not self.user_agent:
             raise SourceError(
                 'missing_user_agent',
-                'SEC 要求访问时提供联系方式：请在 .env 中设置 SEC_USER_AGENT（例如“项目名 邮箱”）',
+                'SEC 要求访问时提供联系方式：请在「数据集管理 → SEC 联系方式」中填写名称和邮箱',
             )
         headers = {'User-Agent': self.user_agent, 'Accept-Encoding': 'gzip'}
         status, body = 0, b''
@@ -136,7 +135,7 @@ class EdgarClient:
             )
             raise SourceError('not_found', 'SEC 上没有该资源', {'url': url})
         if status == 403:
-            raise SourceError('forbidden', 'SEC 拒绝访问（检查 SEC_USER_AGENT 或访问频率）', {'url': url})
+            raise SourceError('forbidden', 'SEC 拒绝访问（检查 SEC 联系方式是否填写正确，或稍后再试）', {'url': url})
         if status == 429:
             raise SourceError('rate_limited', 'SEC 限流，请稍后重试', {'url': url})
         if status != 200:

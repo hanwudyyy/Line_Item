@@ -243,10 +243,14 @@ def build_industry_sample(
             'excluded': exclusions,
         },
         'members': members,
+        # D-01：每家公司每个财年的期末日期与 10-K 申报日期（用于财年对齐与截止日过滤）
+        'periods': {r.code.split('.')[0]: {} for r in rows},
         'provenance_file': 'provenance.json',
         'source_fetch_count': len(fetches),
     }
 
+    for r in rows:
+        metadata['periods'][r.code.split('.')[0]][str(r.year)] = {'period_end': r.period_end, 'filed': r.filed, 'accn': r.accn}
     out = Path(out_dir) if out_dir else sample_dir(sic)
     out.mkdir(parents=True, exist_ok=True)
     (out / 'panel.csv').write_bytes(csv_bytes)

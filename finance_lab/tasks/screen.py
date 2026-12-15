@@ -9,8 +9,10 @@ from fractions import Fraction
 from typing import Any, Callable
 
 from ..dictionary import INDICATOR_DICTIONARY, canonical_metric_id, check_metric_availability, get_metric
-from .base import ALLOWED_OPS, OPS_MAP, TaskPlugin, fraction_str, metric_window_years, validate_group_by_clause
-from .ranking import rank_metric_items, unit_label
+from .. import kernels as K
+from .base import (ALLOWED_OPS, TaskPlugin, fraction_str, legacy_metric_of, metric_window_years, removal_reasons,
+                   validate_group_by_clause)
+from .ranking import unit_label
 
 _ALLOWED_SORT_KEYS = frozenset({'metric', 'order'})
 
@@ -169,29 +171,11 @@ class ScreenTask(TaskPlugin):
             )
         year = int(plan['year'])
         gb = plan['group_by']
-        g_metric = gb['metric']
-        op_fn = OPS_MAP[gb['op']]
-        threshold = Fraction(str(gb['threshold_pp']))
-
-        records = []
-        for code, name, ymap in selected:
-            if code in exclude_set:
-                excluded[code] = '已按指定条件移除'
-                continue
-            g_val, g_err = compute_metric(g_metric, ymap, year)
-            if g_err is not None or g_val is None:
-                excluded[code] = g_err or '缺少必要字段'
-                continue
-            observed = op_fn(g_val, threshold)
-            records.append(
-                {
-                    'code': code,
-                    'name': name,
-                    'metric_value': float(g_val),
-                    'matched': observed,
-                    'observed': observed,
-                }
-            )
+        rows = K.threshold_split([(c, n) for c, n, _ in selected], legacy_metric_of(selected, compute_metric),
+                                 gb['metric'], gb['op'], gb['threshold_pp'], year,
+                                 excluded=excluded, skip=removal_reasons(exclude_set))
+        records = [{'code': r['code'], 'name': r['name'], 'metric_value': float(r['value']),
+                    'matched': r['in_group'], 'observed': r['in_group']} for r in rows]
 
         groups = []
         for flag in (True, False):
@@ -227,53 +211,20 @@ class ScreenTask(TaskPlugin):
         rule_version: str,
     ) -> dict:
         year = int(plan['year'])
-        conds = plan['conditions']
-        norm_conds = [
-            {
-                'metric': canonical_metric_id(str(c['metric'])),
-                'op': str(c['op']),
-                'threshold': Fraction(str(c.get('threshold') if 'threshold' in c else c.get('threshold_pp'))),
-            }
-            for c in conds
-        ]
-        sb = plan.get('sort_by') or {}
-        sort_metric = canonical_metric_id(str(sb.get('metric') or norm_conds[0]['metric']))
-        sort_order = str(sb.get('order') or 'desc')
+        conds = [{'metric': c['metric'], 'op': c['op'],
+                  'threshold': c.get('threshold') if 'threshold' in c else c.get('threshold_pp')} for c in plan['conditions']]
         top_n = int(plan['top_n']) if plan.get('top_n') is not None else None
-
-        eval_metrics = list(dict.fromkeys([c['metric'] for c in norm_conds] + [sort_metric]))
-        eligible_rows: list[dict[str, Any]] = []
-        for code, name, ymap in selected:
-            if code in exclude_set:
-                excluded[code] = '已按指定条件移除'
-                continue
-            vals: dict[str, Fraction] = {}
-            missing_reason = None
-            for mid in eval_metrics:
-                v, err = compute_metric(mid, ymap, year)
-                if err is not None or v is None:
-                    missing_reason = f"{get_metric(mid)['zh_name']}: {err or '缺少必要字段'}"
-                    break
-                vals[mid] = v
-            if missing_reason is not None:
-                excluded[code] = missing_reason
-                continue
-            eligible_rows.append({'code': code, 'name': name, 'vals': vals})
-
-        # Sequential AND funnel
-        current_pool = list(eligible_rows)
+        # G2-7：取数、顺序漏斗、排序与前 N 名（含并列扩展）由统一内核计算（与深入研究的 screen 同一实现）
+        fr = K.screen_funnel([(c, n) for c, n, _ in selected], legacy_metric_of(selected, compute_metric), conds, year,
+                             sort_by=plan.get('sort_by'), top_n=top_n, excluded=excluded, skip=removal_reasons(exclude_set))
+        norm_conds = fr['conditions']
+        sort_metric, sort_order = fr['sort_metric'], fr['sort_order']
+        eligible_rows = fr['eligible']
         funnel: list[dict[str, Any]] = []
-        for idx, nc in enumerate(norm_conds):
-            mid, op_str, th_frac = nc['metric'], nc['op'], nc['threshold']
-            op_fn = OPS_MAP[op_str]
+        for st in fr['steps']:
+            mid, op_str, th_frac = st['metric'], st['op'], st['threshold']
             spec = get_metric(mid)
-            passed: list[dict[str, Any]] = []
-            filtered_out: list[dict[str, Any]] = []
-            for row in current_pool:
-                if op_fn(row['vals'][mid], th_frac):
-                    passed.append(row)
-                else:
-                    filtered_out.append(row)
+            passed, filtered_out = st['passed'], st['failed']
 
             # Identify boundary companies closest to threshold (up to 2 passing + 2 failing)
             near_pass = sorted(passed, key=lambda r: (abs(r['vals'][mid] - th_frac), r['code']))[:2]
@@ -282,33 +233,23 @@ class ScreenTask(TaskPlugin):
                 {
                     'code': r['code'],
                     'name': r['name'],
-                    'passed': True,
+                    'passed': ok,
                     'value': float(r['vals'][mid]),
                     'fraction': fraction_str(r['vals'][mid]),
                     'distance': float(abs(r['vals'][mid] - th_frac)),
                 }
-                for r in near_pass
-            ] + [
-                {
-                    'code': r['code'],
-                    'name': r['name'],
-                    'passed': False,
-                    'value': float(r['vals'][mid]),
-                    'fraction': fraction_str(r['vals'][mid]),
-                    'distance': float(abs(r['vals'][mid] - th_frac)),
-                }
-                for r in near_fail
+                for rows_, ok in ((near_pass, True), (near_fail, False)) for r in rows_
             ]
             funnel.append(
                 {
-                    'step': idx + 1,
+                    'step': st['step'],
                     'metric': mid,
                     'zh_name': spec['zh_name'],
                     'op': op_str,
                     'threshold': float(th_frac),
                     'threshold_fraction': fraction_str(th_frac),
                     'unit': spec['unit'],
-                    'input_count': len(current_pool),
+                    'input_count': len(st['input']),
                     'passed_count': len(passed),
                     'filtered_out_count': len(filtered_out),
                     'filtered_out_codes': [r['code'] for r in filtered_out],
@@ -316,20 +257,9 @@ class ScreenTask(TaskPlugin):
                     'boundary_companies': boundary,
                 }
             )
-            current_pool = passed
 
-        ranked_passed = rank_metric_items(
-            [{'code': r['code'], 'name': r['name'], 'value_frac': r['vals'][sort_metric], 'vals': r['vals']} for r in current_pool],
-            order=sort_order,
-        )
-        cutoff_tie_extended = False
-        if top_n is not None and len(ranked_passed) > top_n:
-            cutoff_rank = ranked_passed[top_n - 1]['rank']
-            selected_ranked = [it for it in ranked_passed if it['rank'] <= cutoff_rank]
-            if len(selected_ranked) > top_n:
-                cutoff_tie_extended = True
-        else:
-            selected_ranked = ranked_passed
+        selected_ranked = fr['selected']
+        cutoff_tie_extended = fr['cutoff_tie_extended']
 
         selected_by_code = {it['code']: it for it in selected_ranked}
         records: list[dict[str, Any]] = []

@@ -45,3 +45,4 @@ class CompanyYear:
     period_end: str
     accn: str
     fields: dict[str, FieldValue] = field(default_factory=dict)
+    filed: str | None = None

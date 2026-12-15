@@ -29,13 +29,20 @@ from ..dictionary import INDICATOR_DICTIONARY, canonical_metric_id, get_metric
 from ..stats_engine import (
     DEFAULT_DUPONT_CHAIN_ORDER,
     evaluate_dupont_change,
-    fisher_exact_two_sided,
-    permutation_mean_diff_test,
 )
+from .. import kernels as K
 from ..tasks.ranking import exact_quantiles, rank_metric_items
 from .panel import Panel
 
-OPS_VERSION = 'g1c-ops-v1'
+OPS_VERSION = 'g1c-ops-v4'
+# v1：无期末对齐信息；v2：加入期末对齐；v3：加入多公司对比与三个研究专题操作（旧研究包按原版本复算）
+SUPPORTED_OPS_VERSIONS = ('g1c-ops-v1', 'g1c-ops-v2', 'g1c-ops-v3', 'g1c-ops-v4')
+# v4（G2-7）：与快速回答共用指标可用性校验，所需字段在样本中没有数据的指标直接拒绝；计算与输出同 v3
+DATA_CHECK_VERSIONS = frozenset({'g1c-ops-v4'})
+V3_OPS = frozenset({'company_compare', 'cash_quality', 'peer_persistence'})
+MAX_COMPARE_COMPANIES = 5
+MAX_TOPIC_SPAN = 10
+MISALIGN_DAYS = 92
 MAX_STEPS = 24
 SMALL_SAMPLE_N = 5
 HIGH_MISSING_SHARE = Fraction(3, 10)
@@ -101,9 +108,11 @@ OP_SPECS: dict[str, dict[str, Any]] = {
     'cross_section': {
         'zh': '某年某指标的同业分布与位置',
         'required': {'metric': 'metric', 'year': 'int'},
-        'optional': {'peers': 'peers', 'target': 'company', 'order': 'order'},
+        'optional': {'peers': 'peers', 'target': 'company', 'order': 'order', 'period_window_days': 'window', 'as_of': 'date'},
         'produces': 'cross_section',
-        'description': '中位数、四分位、极值、排名与分位；order 未给时按指标方向取默认（越低越好的指标从低到高）。',
+        'description': '中位数、四分位、极值、排名与分位；order 未给时按指标方向取默认（越低越好的指标从低到高）。'
+                       '输出各公司该财年的期末日期跨度；period_window_days 只保留期末与目标公司（无目标时与中位期末）相差不超过该天数的公司，'
+                       'as_of（YYYY-MM-DD）排除截至当日尚未披露年报的公司；两者都会给出调整前后的样本数与名次。',
     },
     'trend': {
         'zh': '区间变化',
@@ -122,9 +131,9 @@ OP_SPECS: dict[str, dict[str, Any]] = {
     'screen': {
         'zh': '多条件筛选',
         'required': {'year': 'int', 'conditions': 'conditions'},
-        'optional': {'peers': 'peers', 'sort_by': 'sort_by', 'top_n': 'int'},
+        'optional': {'peers': 'peers', 'sort_by': 'sort_by', 'top_n': 'int', 'period_window_days': 'window', 'as_of': 'date'},
         'produces': 'screen',
-        'description': '最多 3 个“且”条件；给出名单与每个条件淘汰了谁；并列名次一并保留。',
+        'description': '最多 3 个“且”条件；给出名单与每个条件淘汰了谁；并列名次一并保留。period_window_days、as_of 同 cross_section。',
     },
     'group_compare': {
         'zh': '分组比较',
@@ -139,6 +148,31 @@ OP_SPECS: dict[str, dict[str, Any]] = {
         'optional': {'peers': 'peers', 'role': 'enum:group|outcome'},
         'produces': 'derive',
         'description': '表达式语法同 construct_variable（field/lag/yoy/add/sub/div/mean/consecutive_growth/const）；role=group 时禁止未来年份。',
+    },
+    'company_compare': {
+        'zh': '多家公司同口径对比',
+        'required': {'companies': 'compare_companies', 'metrics': 'metrics', 'years': 'years'},
+        'optional': {},
+        'produces': 'company_compare',
+        'description': '2–5 家公司、1–6 个指标、1–10 个年份逐项对比：各家数值与名次、最高与最低之差；'
+                       '检查各公司同一财年的期末日期是否错位。只比较所列公司，不换成全行业排名。',
+    },
+    'cash_quality': {
+        'zh': '利润与现金流对照',
+        'required': {'company': 'company', 'start_year': 'int', 'end_year': 'int'},
+        'optional': {},
+        'produces': 'cash_quality',
+        'description': '逐年对照净利润、经营现金流、应收账款与存货变化、营收与利润增速（最多 10 年）；'
+                       '标出现金流与利润背离的年份与幅度、利润增速受低基数影响的年份，列出可替代解释与待查资料。银行业不适用。',
+    },
+    'peer_persistence': {
+        'zh': '相对同行优势的持续性',
+        'required': {'company': 'company', 'metric': 'metric', 'start_year': 'int', 'end_year': 'int'},
+        'optional': {'peers': 'str'},
+        'produces': 'peer_persistence',
+        'description': '逐年比较目标公司与同行中位数（同行不含目标公司，peers 为行业名称，默认取目标公司 end_year 所在行业）。'
+                       '同时给出逐年样本与固定样本（区间内每年都有数据的同一批公司）两种口径，'
+                       '把与同行差距的变化拆成公司自身变化、同行整体变化、样本构成变化三部分，三者精确加总。',
     },
     'diff_results': {
         'zh': '两个结果的精确差值',
@@ -178,6 +212,9 @@ def op_catalog() -> dict[str, Any]:
             'inconclusive': '组间差异未得到检验支持',
             'empty_result': '没有公司满足条件',
             'sign_change': '期初值非正，变化率没有意义',
+            'fiscal_misaligned': '比较对象的财年期末日期相差超过 92 天',
+            'low_base': '上年利润非正或很小，利润增速被低基数放大',
+            'sample_changed': '逐年同行样本的构成发生变化',
         },
     }
 
@@ -185,8 +222,9 @@ def op_catalog() -> dict[str, Any]:
 # ---------------------------------------------------------------- 校验
 
 class _Validator:
-    def __init__(self, panel: Panel, template: str):
+    def __init__(self, panel: Panel, template: str, *, check_data: bool = True):
         self.panel = panel
+        self.check_data = check_data
         self.template = _sem.normalize_template(template)
         self.years = set(panel.years)
         self.errors: list[dict[str, Any]] = []
@@ -200,12 +238,15 @@ class _Validator:
         if not isinstance(v, str) or canonical_metric_id(v) not in INDICATOR_DICTIONARY:
             self.err('unknown_metric', f'{key} 不是已登记的指标：{v!r}')
             return None
-        mid = canonical_metric_id(v)
-        chk = _sem.applicability(mid, self.template)
-        if not chk['ok']:
-            self.err('not_applicable', _sem.not_applicable_message(chk), metric=mid, alternatives=chk['alternatives'])
+        adm = K.metric_admissible(v, self.template, has_data=self.panel.field_has_data if self.check_data else None)
+        if adm['code'] == 'not_applicable':
+            self.err('not_applicable', adm['message'], metric=adm['metric_id'], alternatives=adm['alternatives'])
             return None
-        return mid
+        if adm['code'] == 'missing_data':
+            self.err('missing_data', f'{key}：{adm["message"]}', metric=adm['metric_id'], alternatives=adm['alternatives'],
+                     missing_fields=adm['missing_fields'])
+            return None
+        return adm['metric_id']
 
     def company(self, v: Any, key: str) -> None:
         if not isinstance(v, str) or not self.panel.has_company(v):
@@ -252,7 +293,7 @@ class _Validator:
         elif typ == 'str':
             if not isinstance(v, str) or not v.strip():
                 self.err('bad_type', f'{key} 必须为非空字符串')
-            elif key == 'industry' and v not in self.panel.industries():
+            elif key in ('industry', 'peers') and v not in self.panel.industries():
                 self.err('unknown_industry', f'行业不存在：{v!r}')
         elif typ == 'metric':
             self.metric(v, key)
@@ -267,6 +308,12 @@ class _Validator:
         elif typ == 'companies':
             if not isinstance(v, list) or not v or len(v) > 200:
                 self.err('bad_type', f'{key} 必须为非空公司代码数组')
+            else:
+                for i, c in enumerate(v):
+                    self.company(c, f'{key}[{i}]')
+        elif typ == 'compare_companies':
+            if not isinstance(v, list) or not 2 <= len(v) <= MAX_COMPARE_COMPANIES or len(set(map(str, v))) != len(v):
+                self.err('bad_type', f'{key} 必须为 2–{MAX_COMPARE_COMPANIES} 家不重复的公司代码')
             else:
                 for i, c in enumerate(v):
                     self.company(c, f'{key}[{i}]')
@@ -337,6 +384,13 @@ class _Validator:
         elif typ == 'chain_order':
             if not isinstance(v, list) or sorted(v) != sorted(DEFAULT_DUPONT_CHAIN_ORDER):
                 self.err('bad_value', f'chain_order 必须是 {list(DEFAULT_DUPONT_CHAIN_ORDER)} 的一个排列')
+        elif typ == 'window':
+            if type(v) is not int or not 1 <= v <= 400:
+                self.err('bad_value', f'{key} 必须为 1–400 的整数（天）')
+        elif typ == 'date':
+            import re as _re
+            if not isinstance(v, str) or not _re.fullmatch(r'\d{4}-\d{2}-\d{2}', v):
+                self.err('bad_value', f'{key} 必须为 YYYY-MM-DD 格式的日期')
         elif typ == 'expr':
             if not isinstance(v, dict):
                 self.err('bad_type', 'expr 必须为表达式对象')
@@ -388,6 +442,22 @@ class _Validator:
                 self.err('missing_arg', 'peer_set 需要指定 industry：该年有多个行业')
         if op == 'trend' and args['start_year'] >= args['end_year']:
             self.err('bad_value', 'trend 的 start_year 必须早于 end_year')
+        if op == 'company_compare' and len(args['years']) > MAX_TOPIC_SPAN:
+            self.err('bad_value', f'company_compare 最多 {MAX_TOPIC_SPAN} 个年份')
+        if op == 'cash_quality':
+            if args['start_year'] > args['end_year']:
+                self.err('bad_value', 'cash_quality 的 start_year 不能晚于 end_year')
+            elif args['end_year'] - args['start_year'] + 1 > MAX_TOPIC_SPAN:
+                self.err('bad_value', f'cash_quality 最多覆盖 {MAX_TOPIC_SPAN} 年')
+            if self.template == 'bank':
+                self.err('not_applicable', '银行的经营现金流主要随存贷款变动，不适合用来检验利润含金量')
+        if op == 'peer_persistence':
+            if args['start_year'] >= args['end_year']:
+                self.err('bad_value', 'peer_persistence 的 start_year 必须早于 end_year')
+            elif args['end_year'] - args['start_year'] + 1 > MAX_TOPIC_SPAN:
+                self.err('bad_value', f'peer_persistence 最多覆盖 {MAX_TOPIC_SPAN} 年')
+            if 'peers' not in args and not self.panel.industry(args['company'], args['end_year']):
+                self.err('missing_arg', f'目标公司 {args["end_year"]} 年没有行业归属，peer_persistence 需要指定 peers（行业名称）')
         if op == 'decompose':
             by = args.get('base_year')
             if args['kind'] in ('dupont', 'profit'):
@@ -409,6 +479,11 @@ class _Validator:
             gm = canonical_metric_id(args['group_by']['metric'])
             if min(get_metric(gm).get('window_offsets') or [0]) < -10:  # pragma: no cover
                 self.err('bad_value', '分组指标窗口异常')
+        if self.check_data:
+            try:
+                self.data_window_checks(op, args)
+            except (KeyError, TypeError):  # 参数缺失或类型错误已由前面的检查报告
+                pass
         if op == 'derive':
             from ..tools import MAX_EXPR_DEPTH, ToolRunner, _ExprError
 
@@ -427,8 +502,46 @@ class _Validator:
                 self.err('lookahead', f'分组变量禁止使用未来年份（+{max_off}）')
 
 
-def validate_program(program: Any, panel: Panel, *, template: str = 'general') -> list[dict[str, Any]]:
-    v = _Validator(panel, template)
+    def data_window_checks(self, op: str, args: dict) -> None:
+        """v4：单一年份的截面类操作，指标所需的窗口年份须都在样本内；杜邦拆解所需字段须有数据。
+        与快速回答的任务校验一致（多年序列允许个别年份缺失，不在此检查）。"""
+        pairs: list[tuple[str, int, int]] = []  # (指标, 年份, 前瞻年数)
+        if op == 'cross_section':
+            pairs.append((args['metric'], args['year'], 0))
+        elif op == 'screen':
+            ms = [c['metric'] for c in args['conditions']] + ([args['sort_by']['metric']] if args.get('sort_by') else [])
+            pairs += [(m, args['year'], 0) for m in ms]
+        elif op == 'group_compare':
+            pairs += [(args['group_by']['metric'], args['year'], 0),
+                      (args['outcome']['metric'], args['year'], args['outcome']['horizon'])]
+        if op == 'series' and isinstance(args.get('metrics'), list) and isinstance(args.get('years'), list) and args['years']:
+            for m in args['metrics']:
+                if (isinstance(m, str) and canonical_metric_id(m) in INDICATOR_DICTIONARY
+                        and all(type(y) is int for y in args['years'])
+                        and all(K.missing_window_years(m, y, self.years) for y in args['years'])):
+                    mid = canonical_metric_id(m)
+                    self.err('missing_data', f'所选年份都缺少计算{get_metric(mid)["zh_name"]}所需的往年数据', metric=mid)
+        for m, y, h in pairs:
+            if not isinstance(m, str) or canonical_metric_id(m) not in INDICATOR_DICTIONARY:
+                continue
+            miss = K.missing_window_years(m, y, self.years, horizon=h)
+            if miss:
+                self.err('missing_data', f'计算 {y} 年{get_metric(canonical_metric_id(m))["zh_name"]}需要 '
+                                         f'{"、".join(map(str, miss))} 年数据，样本中没有', metric=canonical_metric_id(m),
+                         missing_years=miss)
+        if op == 'decompose' and args['kind'] == 'dupont':
+            adm = K.metric_admissible('dupont_roe', self.template, has_data=self.panel.field_has_data)
+            if adm['code'] == 'missing_data':
+                self.err('missing_data', '杜邦拆解：' + adm['message'], missing_fields=adm['missing_fields'])
+            by = args.get('base_year', args['year'] - 1)
+            miss = sorted({by - 1, by, args['year'] - 1, args['year']} - self.years)
+            if miss and by < args['year']:
+                self.err('missing_data', f'杜邦拆解要用平均资产与平均权益，需要 {"、".join(map(str, miss))} 年数据，样本中没有',
+                         missing_years=miss)
+
+
+def validate_program(program: Any, panel: Panel, *, template: str = 'general', version: str = OPS_VERSION) -> list[dict[str, Any]]:
+    v = _Validator(panel, template, check_data=version in DATA_CHECK_VERSIONS)
     if not isinstance(program, dict) or set(program) - {'steps', 'note'} or not isinstance(program.get('steps'), list):
         return [{'step': None, 'code': 'bad_program', 'message': '程序必须为 {"steps": [...]}'}]
     steps = program['steps']
@@ -450,10 +563,66 @@ def validate_program(program: Any, panel: Panel, *, template: str = 'general') -
 # ---------------------------------------------------------------- 执行
 
 class _Runner:
-    def __init__(self, panel: Panel, template: str):
+    def __init__(self, panel: Panel, template: str, version: str = OPS_VERSION):
         self.panel = panel
         self.template = template
+        self.version = version
         self.results: dict[str, dict[str, Any]] = {}
+
+    # -- D-01 财年对齐（v2）
+    def period_align(self, codes: list[str], year: int, target: str | None, a: dict) -> tuple[list[str], dict[str, Any], list]:
+        """返回 (保留的公司, 期末信息, 信号)。v1 不做任何处理以保持旧结果可复算。"""
+        if self.version == 'g1c-ops-v1':
+            return codes, {}, []
+        from datetime import date
+
+        def pe(c: str) -> date | None:
+            p = self.panel.period(c, year) or {}
+            try:
+                return date.fromisoformat(str(p.get('period_end'))[:10])
+            except ValueError:
+                return None
+
+        if not self.panel.periods:
+            info: dict[str, Any] = {'available': False, 'note': '样本没有记录期末日期，无法检查财年是否对齐'}
+            if a.get('period_window_days') or a.get('as_of'):
+                info['note'] += '；period_window_days / as_of 未生效'
+            return codes, info, []
+        kept, dropped = list(codes), {}
+        if a.get('as_of'):
+            cutoff = a['as_of']
+            for c in list(kept):
+                filed = (self.panel.period(c, year) or {}).get('filed')
+                if not filed or str(filed)[:10] > cutoff:
+                    dropped[c] = f'截至 {cutoff} 尚未披露 {year} 财年年报' + (f'（披露日 {str(filed)[:10]}）' if filed else '（披露日未知）')
+                    kept.remove(c)
+        ref = None
+        if a.get('period_window_days'):
+            ends = sorted(d for d in (pe(c) for c in kept) if d)
+            ref = pe(target) if target and pe(target) else (ends[len(ends) // 2] if ends else None)
+            if ref:
+                for c in list(kept):
+                    d = pe(c)
+                    if d is None or abs((d - ref).days) > a['period_window_days']:
+                        dropped[c] = (f'期末 {d.isoformat()} 与参照期末 {ref.isoformat()} 相差 {abs((d - ref).days)} 天'
+                                      if d else '期末日期未知')
+                        kept.remove(c)
+        if target and target in dropped:  # 目标公司本身始终保留，便于给出名次
+            dropped.pop(target)
+            kept = sorted(kept + [target])
+        ends = sorted(d for d in (pe(c) for c in kept) if d)
+        info = {'available': True,
+                'span': {'min': ends[0].isoformat(), 'max': ends[-1].isoformat(), 'days': (ends[-1] - ends[0]).days} if ends else None,
+                'target': ({'period_end': (self.panel.period(target, year) or {}).get('period_end'),
+                            'filed': (self.panel.period(target, year) or {}).get('filed')} if target else None),
+                'reference_period_end': ref.isoformat() if ref else None,
+                'window_days': a.get('period_window_days'), 'as_of': a.get('as_of'),
+                'n_before': len(codes), 'n_after': len(kept), 'excluded_by_period': dropped}
+        sig = []
+        if ends and (ends[-1] - ends[0]).days > MISALIGN_DAYS:
+            sig.append(_signal('fiscal_misaligned', f'同业各公司 {year} 财年的期末日期从 {ends[0].isoformat()} 到 {ends[-1].isoformat()}，'
+                                                    f'相差 {(ends[-1] - ends[0]).days} 天，横向比较前请注意财年错位'))
+        return kept, info, sig
 
     # -- 参照系
     def peer_codes(self, peers: Any, year: int) -> tuple[list[str], str]:
@@ -467,6 +636,9 @@ class _Runner:
 
     def nm(self, code: str, year: int | None = None) -> str:
         return self.panel.name(code, year)
+
+    def metric_of(self, code: str, mid: str, year: int):  # 统一内核的取数接口
+        return self.panel.metric(code, mid, year)
 
     # -- 各操作
     def op_peer_set(self, a: dict) -> tuple[dict, list]:
@@ -508,17 +680,14 @@ class _Runner:
         metrics_out, sig = [], []
         for m in a['metrics']:
             mid = canonical_metric_id(m)
-            pts, prev = [], None
-            for y in years:
-                v, err = self.panel.metric(code, mid, y)
-                p: dict[str, Any] = {'year': y, 'value': num(v), 'reason': err}
-                if v is not None and prev is not None:
-                    p['delta_from_prev'] = num(v - prev[1])
-                    p['prev_year'] = prev[0]
-                    p['direction'] = 'increase' if v > prev[1] else 'decrease' if v < prev[1] else 'flat'
+            pts = []
+            for k in K.series_points(self.metric_of, code, mid, years):
+                p: dict[str, Any] = {'year': k['year'], 'value': num(k['value']), 'reason': k['reason']}
+                if k['delta'] is not None:
+                    p['delta_from_prev'] = num(k['delta'])
+                    p['prev_year'] = k['prev_year']
+                    p['direction'] = k['direction']
                 pts.append(p)
-                if v is not None:
-                    prev = (y, v)
             avail = [p for p in pts if p['value'] is not None]
             metrics_out.append({'metric_id': mid, 'zh_name': get_metric(mid)['zh_name'], 'unit': get_metric(mid)['unit'],
                                 'points': pts, 'available_n': len(avail)})
@@ -537,24 +706,35 @@ class _Runner:
         target = a.get('target')
         if target and target not in codes:
             codes = sorted(codes + [target])
-        items, excluded = [], {}
-        for c in codes:
-            v, err = self.panel.metric(c, mid, year)
-            if v is None:
-                excluded[c] = err
-            else:
-                items.append({'code': c, 'name': self.nm(c, year), 'value_frac': v})
-        ranked = rank_metric_items(items, order=order)
+        all_codes = list(codes)
+        codes, period_info, period_sig = self.period_align(codes, year, target, a)
+        excluded: dict[str, str] = {}
+        cs = K.cross_section([(c, self.nm(c, year)) for c in codes], self.metric_of, mid, year, order, excluded=excluded)
+        ranked = cs['ranked']
         out: dict[str, Any] = {
             'metric_id': mid, 'zh_name': get_metric(mid)['zh_name'], 'unit': get_metric(mid)['unit'],
             'year': year, 'basis': basis, 'order': order, 'order_default': 'order' not in a,
             'n': len(ranked), 'excluded': excluded,
             'members': [{'code': r['code'], 'name': r['name'], 'value': num(r['value_frac']), 'rank': r['rank'],
-                         'tie_count': r['tie_count'], 'percentile': num(r['percentile_frac'])} for r in ranked],
+                         'tie_count': r['tie_count'], 'percentile': num(r['percentile_frac']),
+                         **({'period_end': (self.panel.period(r['code'], year) or {}).get('period_end')}
+                            if period_info.get('available') else {})} for r in ranked],
         }
-        sig = []
+        sig = list(period_sig)
+        if period_info:
+            out['periods'] = period_info
+            if target and period_info.get('available') and period_info['n_after'] < period_info['n_before']:
+                # 调整前的名次，便于对照
+                before = []
+                for c in all_codes:
+                    v, _ = self.panel.metric(c, mid, year)
+                    if v is not None:
+                        before.append({'code': c, 'name': self.nm(c, year), 'value_frac': v})
+                rb = next((r for r in rank_metric_items(before, order=order) if r['code'] == target), None)
+                period_info['target_rank_before'] = rb['rank'] if rb else None
+                period_info['valid_n_before'] = len(before)
+        q = cs['quantiles']
         if ranked:
-            q = exact_quantiles([r['value_frac'] for r in ranked])
             out['stats'] = {k: num(v) for k, v in q.items()}
         if len(ranked) < SMALL_SAMPLE_N:
             sig.append(_signal('small_sample', f'有效样本只有 {len(ranked)} 家', n=len(ranked)))
@@ -688,50 +868,25 @@ class _Runner:
     def op_screen(self, a: dict) -> tuple[dict, list]:
         year = a['year']
         codes, basis = self.peer_codes(a.get('peers'), year)
-        conds = [{'metric': canonical_metric_id(c['metric']), 'op': c['op'], 'threshold': Fraction(str(c['threshold']))}
-                 for c in a['conditions']]
-        sb = a.get('sort_by') or {}
-        sort_m = canonical_metric_id(sb.get('metric') or conds[0]['metric'])
-        sort_o = sb.get('order') or 'desc'
-        eval_ms = list(dict.fromkeys([c['metric'] for c in conds] + [sort_m]))
-        eligible, excluded = [], {}
-        for c in codes:
-            vals, miss = {}, None
-            for m in eval_ms:
-                v, err = self.panel.metric(c, m, year)
-                if v is None:
-                    miss = f"{get_metric(m)['zh_name']}: {err}"
-                    break
-                vals[m] = v
-            if miss:
-                excluded[c] = miss
-            else:
-                eligible.append({'code': c, 'name': self.nm(c, year), 'vals': vals})
-        pool, funnel = list(eligible), []
-        for i, cnd in enumerate(conds):
-            fn = _OPS_CMP[cnd['op']]
-            passed = [r for r in pool if fn(r['vals'][cnd['metric']], cnd['threshold'])]
-            out_rows = [r for r in pool if r not in passed]
-            funnel.append({'step': i + 1, 'metric': cnd['metric'], 'zh_name': get_metric(cnd['metric'])['zh_name'],
-                           'op': cnd['op'], 'threshold': num(cnd['threshold']), 'input_count': len(pool),
-                           'passed_count': len(passed), 'filtered_out_codes': [r['code'] for r in out_rows]})
-            pool = passed
-        ranked = rank_metric_items([{'code': r['code'], 'name': r['name'], 'value_frac': r['vals'][sort_m], 'vals': r['vals']}
-                                    for r in pool], order=sort_o)
+        codes, period_info, period_sig = self.period_align(codes, year, None, a)
+        excluded: dict[str, str] = {}
         top_n = a.get('top_n')
-        tie_ext = False
-        if top_n is not None and len(ranked) > top_n:
-            cut = ranked[top_n - 1]['rank']
-            sel = [r for r in ranked if r['rank'] <= cut]
-            tie_ext = len(sel) > top_n
-        else:
-            sel = ranked
+        fr = K.screen_funnel([(c, self.nm(c, year)) for c in codes], self.metric_of, a['conditions'], year,
+                             sort_by=a.get('sort_by'), top_n=top_n, excluded=excluded)
+        eligible, sel, tie_ext = fr['eligible'], fr['selected'], fr['cutoff_tie_extended']
+        sort_m, sort_o = fr['sort_metric'], fr['sort_order']
+        funnel = [{'step': st['step'], 'metric': st['metric'], 'zh_name': get_metric(st['metric'])['zh_name'],
+                   'op': st['op'], 'threshold': num(st['threshold']), 'input_count': len(st['input']),
+                   'passed_count': len(st['passed']), 'filtered_out_codes': [r['code'] for r in st['failed']]}
+                  for st in fr['steps']]
         out = {'year': year, 'basis': basis, 'eligible_n': len(eligible), 'excluded': excluded, 'funnel': funnel,
                'sort_by': {'metric': sort_m, 'order': sort_o}, 'top_n': top_n, 'cutoff_tie_extended': tie_ext,
                'matched_n': len(sel),
                'matched': [{'code': r['code'], 'name': r['name'], 'rank': r['rank'], 'tie_count': r['tie_count'],
                             'values': {m: num(v) for m, v in sorted(r['vals'].items())}} for r in sel]}
-        sig = []
+        sig = list(period_sig)
+        if period_info:
+            out['periods'] = period_info
         if not sel:
             sig.append(_signal('empty_result', '没有公司满足全部条件'))
         if len(eligible) < SMALL_SAMPLE_N:
@@ -745,48 +900,30 @@ class _Runner:
         year = a['year']
         gb, oc = a['group_by'], a['outcome']
         gm, om = canonical_metric_id(gb['metric']), canonical_metric_id(oc['metric'])
-        th, fn = Fraction(str(gb['threshold'])), _OPS_CMP[gb['op']]
+        th = Fraction(str(gb['threshold']))
         horizon, event = oc['horizon'], oc['event']
         summary = a.get('summary', 'event_rate')
         codes, basis = self.peer_codes(a.get('peers'), year)
-        rows, excluded = [], {}
-        for c in codes:
-            g, gerr = self.panel.metric(c, gm, year)
-            if g is None:
-                excluded[c] = gerr
-                continue
-            now, e1 = self.panel.metric(c, om, year)
-            later, e2 = self.panel.metric(c, om, year + horizon)
-            if now is None or later is None:
-                excluded[c] = e1 or e2
-                continue
-            hit = later > now if event == 'increase' else later < now
-            rows.append({'code': c, 'in_group': fn(g, th), 'group_value': g, 'change': later - now, 'hit': hit})
-        groups = []
-        for flag in (True, False):
-            sub = [r for r in rows if r['in_group'] is flag]
-            n, k = len(sub), sum(r['hit'] for r in sub)
-            g = {'in_group': flag, 'n': n, 'event_count': k, 'rate': num(Fraction(k, n)) if n else None,
-                 'mean_change': num(sum((r['change'] for r in sub), Fraction(0)) / n) if n else None,
-                 'codes': sorted(r['code'] for r in sub)}
-            groups.append(g)
+        excluded: dict[str, str] = {}
+        rows = K.outcome_rows([(c, '') for c in codes], self.metric_of, group_metric=gm, op=gb['op'], threshold=th,
+                              outcome_metric=om, horizon=horizon, event=event, year=year, excluded=excluded)
+        gs = K.group_summary(rows, summary, seed=a.get('permutation_seed', 42), n_permutations=a.get('n_permutations', 2000))
+        groups = [{'in_group': g['in_group'], 'n': g['n'], 'event_count': g['event_count'],
+                   'rate': num(Fraction(g['event_count'], g['n'])) if g['n'] else None,
+                   'mean_change': num(g['change_sum'] / g['n']) if g['n'] else None, 'codes': g['codes']}
+                  for g in gs['groups']]
         out: dict[str, Any] = {'year': year, 'basis': basis, 'group_by': {'metric': gm, 'op': gb['op'], 'threshold': num(th)},
                                'outcome': {'metric': om, 'horizon': horizon, 'event': event}, 'summary': summary,
                                'groups': groups, 'excluded': excluded}
         g0, g1 = groups
         sig = []
+        test = gs['test']
         if summary == 'mean_diff':
-            obs = [r['change'] for r in sorted(rows, key=lambda r: r['code']) if r['in_group']]
-            ctl = [r['change'] for r in sorted(rows, key=lambda r: r['code']) if not r['in_group']]
-            seed = a.get('permutation_seed', 42)
-            n_perm = a.get('n_permutations', 2000)
-            test = permutation_mean_diff_test(obs, ctl, seed=seed, n_permutations=n_perm)
             out['test'] = {'method': 'permutation_mean_diff', **{k: test.get(k) for k in
                            ('p_value', 'p_value_fraction', 'obs_diff_fraction', 'permutation_seed', 'n_permutations', 'algorithm_version', 'suppressed', 'suppressed_code')}}
             if g0['n'] and g1['n']:
                 out['diff'] = num(Fraction(g0['mean_change']['fraction']) - Fraction(g1['mean_change']['fraction']))
         else:
-            test = fisher_exact_two_sided(g0['event_count'], g0['n'] - g0['event_count'], g1['event_count'], g1['n'] - g1['event_count'])
             out['test'] = {'method': 'fisher_exact', **{k: test.get(k) for k in ('p_value', 'p_value_fraction', 'suppressed', 'suppressed_code')}}
             if g0['n'] and g1['n']:
                 out['diff_pp'] = num(100 * (Fraction(g0['event_count'], g0['n']) - Fraction(g1['event_count'], g1['n'])))
@@ -824,6 +961,221 @@ class _Runner:
         sig = []
         if len(vals) < SMALL_SAMPLE_N:
             sig.append(_signal('small_sample', f'只有 {len(vals)} 家可计算'))
+        return out, sig
+
+    # -- G2-3 多公司对比
+    def op_company_compare(self, a: dict) -> tuple[dict, list]:
+        codes, years = list(a['companies']), a['years']
+        sig: list[dict[str, Any]] = []
+        metrics_out = []
+        for m in a['metrics']:
+            mid = canonical_metric_id(m)
+            spec = get_metric(mid)
+            order = _sem.default_rank_order(mid)
+            by_year, missing = [], []
+            for y in years:
+                items, miss = [], []
+                for c in codes:
+                    v, err = self.panel.metric(c, mid, y)
+                    if v is None:
+                        miss.append({'code': c, 'name': self.nm(c), 'reason': err})
+                        missing.append(f'{self.nm(c)} {y} 年')
+                    else:
+                        items.append({'code': c, 'name': self.nm(c, y), 'value_frac': v})
+                ranked = rank_metric_items(items, order=order)
+                entry: dict[str, Any] = {
+                    'year': y, 'n': len(ranked), 'missing': miss,
+                    'rows': [{'code': r['code'], 'name': r['name'], 'value': num(r['value_frac']), 'rank': r['rank'],
+                              'tie_count': r['tie_count']} for r in ranked]}
+                if len(ranked) >= 2:
+                    by_val = sorted(ranked, key=lambda r: (-r['value_frac'], codes.index(r['code'])))
+                    hi, lo = by_val[0], by_val[-1]
+                    entry['highest'] = {'code': hi['code'], 'name': hi['name'], 'value': num(hi['value_frac'])}
+                    entry['lowest'] = {'code': lo['code'], 'name': lo['name'], 'value': num(lo['value_frac'])}
+                    entry['spread'] = num(hi['value_frac'] - lo['value_frac'])
+                    entry['all_equal'] = hi['value_frac'] == lo['value_frac']
+                by_year.append(entry)
+            metrics_out.append({'metric_id': mid, 'zh_name': spec['zh_name'], 'unit': spec['unit'], 'order': order,
+                                'direction': _sem.direction_of(mid), 'by_year': by_year})
+            if missing:
+                sig.append(_signal('target_missing', f'{spec["zh_name"]}无法计算：{"、".join(missing[:6])}'
+                                                     + ('等' if len(missing) > 6 else ''), metric=mid))
+        periods: dict[str, dict[str, Any]] = {}
+        from datetime import date
+        for y in years:
+            ends = {}
+            for c in codes:
+                pe = (self.panel.period(c, y) or {}).get('period_end')
+                if pe:
+                    ends[c] = str(pe)[:10]
+            if ends:
+                periods[str(y)] = ends
+                ds = sorted(date.fromisoformat(d) for d in ends.values())
+                if (ds[-1] - ds[0]).days > MISALIGN_DAYS:
+                    sig.append(_signal('fiscal_misaligned', f'{y} 财年各公司期末日期从 {ds[0].isoformat()} 到 {ds[-1].isoformat()}，'
+                                                            f'相差 {(ds[-1] - ds[0]).days} 天，对比时请注意财年错位'))
+        out = {'companies': [{'code': c, 'name': self.nm(c)} for c in codes], 'years': years, 'metrics': metrics_out,
+               'periods': periods}
+        return out, sig
+
+    # -- G2-3 专题一：利润增长，钱收回来了吗
+    _DIVERGENCE = ('negative_ocf', 'ocf_below_profit', 'profit_up_cash_down')
+    PENDING_CASH = ('现金流量表补充资料（净利润调节为经营活动现金流量）',
+                    '应收账款账龄、主要客户与坏账准备',
+                    '存货构成与跌价准备',
+                    '非经常性损益与公允价值变动、投资收益明细')
+
+    def op_cash_quality(self, a: dict) -> tuple[dict, list]:
+        code, y0, y1 = a['company'], a['start_year'], a['end_year']
+
+        def R(f: str, y: int) -> Fraction | None:
+            return self.panel.raw(code, f, y)
+
+        def growth(cur: Fraction | None, prev: Fraction | None) -> Fraction | None:
+            return 100 * (cur - prev) / prev if cur is not None and prev is not None and prev > 0 else None
+
+        rows, sig = [], []
+        missing_fields: dict[str, list[int]] = {}
+        for y in range(y0, y1 + 1):
+            cur = {f: R(f, y) for f in ('profit', 'operating_cash_flow', 'revenue', 'ar', 'inventory')}
+            prev = {f: R(f, y - 1) for f in cur}
+            for f in ('profit', 'operating_cash_flow', 'revenue'):
+                if cur[f] is None:
+                    missing_fields.setdefault(f, []).append(y)
+            p, ocf = cur['profit'], cur['operating_cash_flow']
+            row: dict[str, Any] = {'year': y, **{f: num(v) for f, v in cur.items()}}
+            if p is not None and ocf is not None:
+                row['ocf_minus_profit'] = num(ocf - p)
+                row['ocf_to_profit'] = num(ocf / p) if p > 0 else None
+            g = {f: growth(cur[f], prev[f]) for f in ('revenue', 'profit', 'ar', 'inventory')}
+            for f in g:
+                row[f'{f}_growth_pct'] = num(g[f])
+            for f in ('profit', 'operating_cash_flow', 'ar', 'inventory'):
+                row[f'{f}_change'] = num(cur[f] - prev[f]) if cur[f] is not None and prev[f] is not None else None
+            flags = []
+            if p is not None and ocf is not None:
+                if p > 0:
+                    flags.append('negative_ocf' if ocf < 0 else 'ocf_below_profit' if ocf < p else 'ocf_covers_profit')
+                elif ocf < p:  # 亏损年份：现金流出比账面亏损还多
+                    flags.append('ocf_below_profit')
+            if None not in (p, prev['profit'], ocf, prev['operating_cash_flow']) and p > prev['profit'] and ocf < prev['operating_cash_flow']:
+                flags.append('profit_up_cash_down')
+            if p is not None and prev['profit'] is not None and p > prev['profit'] and (prev['profit'] <= 0 or (g['profit'] or 0) > 100):
+                flags.append('low_base')
+                sig.append(_signal('low_base', f'{y} 年利润增长受低基数影响（上年净利润'
+                                               f'{"非正" if prev["profit"] <= 0 else "基数较低，增速超过 100%"}），增速不宜直接比较', year=y))
+            row['flags'] = flags
+            if set(flags) & set(self._DIVERGENCE):
+                ex = []
+                if row['ar_change'] and Fraction(row['ar_change']['fraction']) > 0:
+                    faster = g['ar'] is not None and g['revenue'] is not None and g['ar'] > g['revenue']
+                    ex.append({'code': 'receivables', 'text': '应收账款增速快于营收，可能是回款放慢或放宽了信用条件' if faster
+                               else '应收账款增加，占用了部分现金'})
+                if row['inventory_change'] and Fraction(row['inventory_change']['fraction']) > 0:
+                    faster = g['inventory'] is not None and g['revenue'] is not None and g['inventory'] > g['revenue']
+                    ex.append({'code': 'inventory', 'text': '存货增速快于营收，可能是备货或销售放缓占用了现金' if faster
+                               else '存货增加，占用了部分现金'})
+                ex.append({'code': 'other', 'text': '预付款、应付款等其他营运资本变化，或公允价值变动、投资收益等非现金收益也会造成差异，现有字段无法区分'})
+                row['explanations'] = ex
+            rows.append(row)
+        both = [r for r in rows if r['profit'] and r['operating_cash_flow']]
+        cum: dict[str, Any] = {'years': [r['year'] for r in both]}
+        if both:
+            cp = sum((Fraction(r['profit']['fraction']) for r in both), Fraction(0))
+            co = sum((Fraction(r['operating_cash_flow']['fraction']) for r in both), Fraction(0))
+            cum.update(profit=num(cp), operating_cash_flow=num(co), ocf_minus_profit=num(co - cp),
+                       ocf_to_profit=num(co / cp) if cp > 0 else None)
+        out = {'company': code, 'name': self.nm(code), 'start_year': y0, 'end_year': y1, 'rows': rows, 'cumulative': cum,
+               'divergence_years': [r['year'] for r in rows if set(r['flags']) & set(self._DIVERGENCE)],
+               'low_base_years': [r['year'] for r in rows if 'low_base' in r['flags']],
+               'pending_materials': list(self.PENDING_CASH)}
+        for f, ys in missing_fields.items():
+            sig.append(_signal('target_missing' if len(ys) == len(rows) else 'high_missing',
+                               f'{get_metric(f)["zh_name"]}缺 {len(ys)}/{len(rows)} 年（{"、".join(map(str, ys))}）', metric=f))
+        if len(rows) == 1:
+            sig.append(_signal('single_point', '只看了一个年份，无法判断背离是否持续'))
+        return out, sig
+
+    # -- G2-3 专题三：比同行强在哪里，能持续吗
+    def op_peer_persistence(self, a: dict) -> tuple[dict, list]:
+        code, mid = a['company'], canonical_metric_id(a['metric'])
+        y0, y1 = a['start_year'], a['end_year']
+        years = list(range(y0, y1 + 1))
+        ind = a.get('peers') or self.panel.industry(code, y1)
+        spec = get_metric(mid)
+        direction = _sem.direction_of(mid)
+        sign = 1 if direction == _sem.HIGHER else -1 if direction == _sem.LOWER else 0
+        vals: dict[int, dict[str, Fraction]] = {}
+        for y in years:
+            vals[y] = {}
+            for c in self.panel.members(y, ind):
+                if c == code:
+                    continue
+                v, _ = self.panel.metric(c, mid, y)
+                if v is not None:
+                    vals[y][c] = v
+        fixed = sorted(set.intersection(*(set(vals[y]) for y in years))) if years else []
+        rows, sig = [], []
+        tv: dict[int, Fraction] = {}
+        med_r: dict[int, Fraction] = {}
+        med_f: dict[int, Fraction] = {}
+        for y in years:
+            t, err = self.panel.metric(code, mid, y)
+            roll = list(vals[y].values())
+            row: dict[str, Any] = {'year': y, 'target': num(t), 'n_rolling': len(roll), 'n_fixed': len(fixed)}
+            if t is None:
+                row['target_reason'] = err
+            else:
+                tv[y] = t
+            if roll:
+                med_r[y] = exact_quantiles(roll)['median']
+                row['median_rolling'] = num(med_r[y])
+            if fixed:
+                med_f[y] = exact_quantiles([vals[y][c] for c in fixed])['median']
+                row['median_fixed'] = num(med_f[y])
+            if t is not None and y in med_r:
+                row['gap_rolling'] = num(t - med_r[y])
+                ranked = rank_metric_items([{'code': c, 'name': c, 'value_frac': v} for c, v in vals[y].items()]
+                                           + [{'code': code, 'name': code, 'value_frac': t}], order=_sem.default_rank_order(mid))
+                hit = next(r for r in ranked if r['code'] == code)
+                row['rank_rolling'], row['percentile_rolling'] = hit['rank'], num(hit['percentile_frac'])
+                row['ahead'] = None if sign == 0 or t == med_r[y] else sign * (t - med_r[y]) > 0
+            if t is not None and y in med_f:
+                row['gap_fixed'] = num(t - med_f[y])
+            rows.append(row)
+        out: dict[str, Any] = {'company': code, 'name': self.nm(code), 'metric_id': mid, 'zh_name': spec['zh_name'],
+                               'unit': spec['unit'], 'direction': direction, 'start_year': y0, 'end_year': y1,
+                               'basis': ind, 'median_excludes_target': True,
+                               'fixed_members': [{'code': c, 'name': self.nm(c)} for c in fixed], 'rows': rows}
+        judged = [r for r in rows if r.get('ahead') is not None]
+        if sign == 0:
+            out['persistence'] = {'pattern': 'no_direction', 'note': '该指标没有公认的好坏方向，只报告高低，不判断强弱'}
+        else:
+            k = sum(1 for r in judged if r['ahead'])
+            out['persistence'] = {'years_judged': len(judged), 'years_ahead': k,
+                                  'pattern': ('every_year_ahead' if judged and k == len(judged) else
+                                              'every_year_behind' if judged and k == 0 else 'mixed' if judged else 'unknown')}
+        if all(y in d for d in (tv, med_r, med_f) for y in (y0, y1)):
+            own = tv[y1] - tv[y0]
+            peer = med_f[y1] - med_f[y0]
+            comp = (med_r[y1] - med_f[y1]) - (med_r[y0] - med_f[y0])
+            gap_change = (tv[y1] - med_r[y1]) - (tv[y0] - med_r[y0])
+            out['decomposition'] = {'available': True, 'gap_change': num(gap_change), 'own_change': num(own),
+                                    'peer_change': num(peer), 'composition_effect': num(comp),
+                                    'identity_exact': own - peer - comp == gap_change,
+                                    'formula': '差距变化 = 公司自身变化 − 同行整体变化（固定样本中位数） − 样本构成变化（逐年样本与固定样本中位数之差的变化）'}
+        else:
+            out['decomposition'] = {'available': False, 'reason': '期初或期末缺少目标公司数值或同行中位数'}
+            sig.append(_signal('target_missing', f'{self.nm(code)}{spec["zh_name"]}在 {y0} 或 {y1} 年缺数据或同行不足，差距变化无法拆分'))
+        missing_years = [r['year'] for r in rows if r['target'] is None]
+        if missing_years and out['decomposition']['available']:
+            sig.append(_signal('high_missing', f'{self.nm(code)}{spec["zh_name"]}缺 {"、".join(map(str, missing_years))} 年'))
+        if len(fixed) < SMALL_SAMPLE_N:
+            sig.append(_signal('small_sample', f'区间内每年都有数据的同行只有 {len(fixed)} 家', n=len(fixed)))
+        ns = [r['n_rolling'] for r in rows]
+        if ns and (max(ns) != min(ns) or len(fixed) < min(ns)):
+            span = f'逐年同行家数在 {min(ns)}–{max(ns)} 家之间' if max(ns) != min(ns) else f'逐年同行都是 {ns[0]} 家'
+            sig.append(_signal('sample_changed', f'{span}，区间内每年都有数据的只有 {len(fixed)} 家；公司进出样本会改变中位数'))
         return out, sig
 
     def op_diff_results(self, a: dict) -> tuple[dict, list]:
@@ -871,48 +1223,93 @@ class _Runner:
         return out, []
 
 
-def run_program(program: dict, panel: Panel, *, template: str = 'general') -> dict[str, Any]:
-    """校验并执行操作程序；非法程序抛出 OpsValidationError（含逐条原因）。"""
-    errors = validate_program(program, panel, template=template)
+def run_program(program: dict, panel: Panel, *, template: str = 'general', version: str = OPS_VERSION,
+                progress=None, prior: list[dict] | None = None) -> dict[str, Any]:
+    """校验并执行操作程序；非法程序抛出 OpsValidationError（含逐条原因）。version 用于按旧版本复算。"""
+    if version not in SUPPORTED_OPS_VERSIONS:
+        raise OpsValidationError([{'step': None, 'code': 'ops_version', 'message': f'不支持的操作集版本 {version}'}])
+    errors = validate_program(program, panel, template=template, version=version)
+    if version != OPS_VERSION and isinstance(program, dict):
+        for i, st in enumerate(program.get('steps') or []):
+            if isinstance(st, dict) and st.get('op') in V3_OPS and version in ('g1c-ops-v1', 'g1c-ops-v2'):
+                errors.append({'step': st.get('id') or f'第 {i + 1} 步', 'code': 'ops_version',
+                               'message': f'操作 {st["op"]} 在 {version} 中不存在'})
     if errors:
         raise OpsValidationError(errors)
-    runner = _Runner(panel, _sem.normalize_template(template))
+    runner = _Runner(panel, _sem.normalize_template(template), version)
     steps_out = []
+    # Only independent, exact snapshot matches can be reused. Replay always runs without prior.
+    reused = []
+    if progress:
+        progress.total = len(program['steps'])
+        progress.completed = 0
     for step in program['steps']:
-        out, sig = getattr(runner, f'op_{step["op"]}')(step['args'])
+        if progress and progress.cancel.is_set():
+            program = {**program, 'steps': program['steps'][:len(steps_out)]}
+            break
+        if progress:
+            progress.stage = '计算 · ' + OP_SPECS[step['op']]['zh']
+        cached = next((r for r in prior or [] if r['op'] in ('series', 'company_compare', 'cross_section')
+                       and r['op'] == step['op'] and r['args'] == step['args']
+                       and not isinstance(step['args'].get('peers'), dict)), None)
+        if not cached and step['op'] == 'series':
+            # A subset with identical years has the same point values and deltas. Recompute if
+            # any per-metric signals might need filtering.
+            a = step['args']
+            for old in prior or []:
+                if old['op'] != 'series' or old['signals'] or old['args']['company'] != a['company'] or old['args']['years'] != a['years']:
+                    continue
+                by_metric = {m['metric_id']: m for m in old['output']['metrics']}
+                if all(m in by_metric for m in a['metrics']):
+                    cached = {**old, 'output': {**old['output'], 'metrics': [by_metric[m] for m in a['metrics']]}}
+                    break
+        if cached:
+            out, sig = deepcopy(cached['output']), deepcopy(cached['signals'])
+            reused.append({'result_id': step['id'], 'parent_result_id': cached['result_id']})
+        else:
+            out, sig = getattr(runner, f'op_{step["op"]}')(step['args'])
         body = {'op': step['op'], 'args': deepcopy(step['args']), 'output': out, 'signals': sig}
         res = {'result_id': step['id'], **body, 'reason': step.get('reason'),
-               'digest': _digest({**body, 'dataset': panel.dataset_sha256, 'ops_version': OPS_VERSION})}
+               'digest': _digest({**body, 'dataset': panel.dataset_sha256, 'ops_version': version})}
         runner.results[step['id']] = res
         steps_out.append(res)
+        if progress:
+            progress.completed = len(steps_out)
     return {
-        'ops_version': OPS_VERSION,
+        **({'reused': reused} if reused else {}),
+        'ops_version': version,
         'dataset': panel.dataset_sha256,
         'template': _sem.normalize_template(template),
         'program': deepcopy(program),
-        'program_digest': _digest({'program': program, 'dataset': panel.dataset_sha256, 'ops_version': OPS_VERSION}),
+        'program_digest': _digest({'program': program, 'dataset': panel.dataset_sha256, 'ops_version': version}),
         'results': steps_out,
         'signals': [{'result_id': r['result_id'], **s} for r in steps_out for s in r['signals']],
     }
 
 
-def replay_program(recorded: dict, blob: bytes) -> dict[str, Any]:
-    """离线复算：用原始样本重新执行记录下的程序，逐个结果比对摘要与输出。"""
-    panel = Panel.from_blob(blob)
+def replay_program(recorded: dict, blob: bytes, meta: dict | None = None) -> dict[str, Any]:
+    """离线复算：用原始样本（及口径元数据）按记录的操作集版本重新执行程序，逐个结果比对摘要与输出。"""
+    panel = Panel.from_blob(blob, meta)
     mismatches: list[dict[str, Any]] = []
     if recorded.get('dataset') != panel.dataset_sha256:
         return {'ok': False, 'mismatches': [{'field': 'dataset', 'message': '样本文件与记录的数据集摘要不一致'}]}
-    if recorded.get('ops_version') != OPS_VERSION:
-        return {'ok': False, 'mismatches': [{'field': 'ops_version', 'message': f'操作集版本 {recorded.get("ops_version")} 无法用 {OPS_VERSION} 复算'}]}
-    fresh = run_program(recorded['program'], panel, template=recorded.get('template') or 'general')
+    if recorded.get('ops_version') not in SUPPORTED_OPS_VERSIONS:
+        return {'ok': False, 'mismatches': [{'field': 'ops_version', 'message': f'操作集版本 {recorded.get("ops_version")} 无法复算'}]}
+    fresh = run_program(recorded['program'], panel, template=recorded.get('template') or 'general',
+                        version=recorded['ops_version'])
     if fresh['program_digest'] != recorded.get('program_digest'):
         mismatches.append({'field': 'program_digest', 'message': '程序摘要不一致'})
+    # 文本证据依赖操作类型、结果编号和截止日期，均须来自实际执行过的步骤。
+    if [r['result_id'] for r in recorded.get('results') or []] != [r['result_id'] for r in fresh['results']]:
+        mismatches.append({'field': 'program_digest', 'message': '结果清单与执行步骤不一致'})
     rec_by_id = {r['result_id']: r for r in recorded.get('results') or []}
     for r in fresh['results']:
         old = rec_by_id.get(r['result_id'])
         if old is None:
             mismatches.append({'result_id': r['result_id'], 'message': '记录中缺少该结果'})
             continue
+        if old.get('op') != r['op'] or _canon(old.get('args')) != _canon(r['args']):
+            mismatches.append({'result_id': r['result_id'], 'field': 'args', 'message': '操作或参数与重算不一致'})
         if old.get('digest') != r['digest']:
             mismatches.append({'result_id': r['result_id'], 'field': 'digest', 'message': '结果摘要不一致'})
         if _canon(old.get('output')) != _canon(r['output']):

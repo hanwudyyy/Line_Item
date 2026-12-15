@@ -46,6 +46,7 @@ export default function App() {
   const [research, setResearch] = useState<ResearchRecord | null>(null);
   const [researching, setResearching] = useState(false);
   const [researchRuns, setResearchRuns] = useState<ResearchRunItem[]>([]);
+  const [jobToken, setJobToken] = useState('');
   const [researchStarted, setResearchStarted] = useState<number | null>(null);
   const [parsed, setParsed] = useState<ParseResponse | null>(null);
   const [parsedQuestion, setParsedQuestion] = useState('');
@@ -116,6 +117,7 @@ export default function App() {
         }),
         api.modelConfig().catch(() => null),
       ]);
+      setResearch(null);
       setSample(next);
       setCurrency(cat.coverage?.unit);
       setCatalog(cat);
@@ -176,7 +178,9 @@ export default function App() {
   const openResearch = async (runId: string) => {
     setError(null);
     try {
+      if (researching) return;
       setResearch(await api.researchGet(runId));
+      setDepth('research');
       scrollToId('research');
     } catch (e) {
       setError(errMsg(e, '打开研究记录失败'));
@@ -198,6 +202,7 @@ export default function App() {
   const newStudy = async () => {
     setError(null);
     try {
+      setResearch(null);
       applyWorkspace(await api.reset(sample));
       setQuestion('');
       composerRef.current?.focus();
@@ -207,21 +212,25 @@ export default function App() {
   };
 
   // ---- G1-D 深入研究 ----
-  const startResearch = async (text?: string, engineOverride?: 'auto' | 'rule') => {
+  const startResearch = async (text?: string, engineOverride?: 'auto' | 'rule', parent?: string) => {
     const q = (text ?? question).trim();
-    if (!q) return;
+    if (!q || researching) return;
+    const token = crypto.randomUUID();
+    setJobToken(token);
     setResearching(true);
     setResearchStarted(Date.now());
     setError(null);
     setParsed(null);
+    const previous = research;
     setResearch(null);
     try {
-      const rec = await api.researchStart({ sample, question: q, mode: autoResearch ? 'auto' : 'confirm', engine: engineOverride || (mode === 'model' ? 'auto' : 'rule') });
+      const rec = await api.researchStart({ token, parent_run_id: parent, sample, question: q, mode: autoResearch ? 'auto' : 'confirm', engine: engineOverride || (mode === 'model' ? 'auto' : 'rule') });
       setResearch(rec);
       setQuestion('');
       scrollToId('research');
       void loadResearchRuns();
     } catch (e) {
+      setResearch(previous);
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setResearching(false);
@@ -230,15 +239,17 @@ export default function App() {
   };
 
   const actResearch = async (kind: 'confirm' | 'decline') => {
-    if (!research) return;
+    if (!research || researching) return;
+    const token = crypto.randomUUID();
+    setJobToken(token);
     setResearching(true);
     setResearchStarted(Date.now());
     setError(null);
     try {
       const rec =
         kind === 'confirm'
-          ? await api.researchConfirm(research.run_id, research.revision)
-          : await api.researchDecline(research.run_id, research.revision);
+          ? await api.researchConfirm(research.run_id, research.revision, token)
+          : await api.researchDecline(research.run_id, research.revision, token);
       setResearch(rec);
       void loadResearchRuns();
     } catch (e) {
@@ -584,9 +595,9 @@ export default function App() {
                   </Callout>
                 )}
 
-                {researching && !research && (
-                  <div id="research">
-                    <ResearchPending startedAt={researchStarted} engine={mode === 'model' ? 'model' : 'rule'} auto={autoResearch} />
+                {researching && (
+                  <div id={research ? undefined : "research"}>
+                    <ResearchPending key={jobToken} startedAt={researchStarted} token={jobToken} />
                   </div>
                 )}
                 {research && (
@@ -594,10 +605,12 @@ export default function App() {
                     <ResearchView
                       record={research}
                       busy={researching}
-                      startedAt={researchStarted}
+                      key={research.run_id}
+                      onParent={openResearch}
+                      onFollow={(q) => void startResearch(q, undefined, research.run_id)}
                       onConfirm={() => void actResearch('confirm')}
                       onDecline={() => void actResearch('decline')}
-                      onAnswer={(opt) => void startResearch(`${research.question}（${opt}）`)}
+                      onAnswer={(opt) => void startResearch(opt, undefined, research.run_id)}
                       onClose={() => setResearch(null)}
                       onOpenModelSettings={() => setModelOpen(true)}
                     />
@@ -613,11 +626,12 @@ export default function App() {
                       showExamples={!parsed && !stale}
                       onPick={pickExample}
                       modelConfigured={activeModelConfigured}
-                      onPickResearch={(q) => {
+                      mode={mode}
+                      onPickResearch={(q, engine) => {
+                        // G2-06：按当前解析方式提交，不替用户切换到模型模式
                         setDepth('research');
                         setQuestion(q);
-                        if (activeModelConfigured) setMode('model');
-                        void startResearch(q, activeModelConfigured ? 'auto' : 'rule');
+                        void startResearch(q, engine);
                       }}
                       onHelp={() => setHelpOpen(true)}
                     />

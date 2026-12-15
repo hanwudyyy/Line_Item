@@ -273,6 +273,19 @@ def _resolve_bundle_csv(reader: _BundleReader, manifest: dict, csv_path: Path | 
     raise ValueError(f'该导出包未随附原始数据，请使用 --csv 提供原始文件。{hint}')
 
 
+def _resolve_bundle_meta(reader: _BundleReader, manifest: dict) -> dict | None:
+    """口径元数据：研究包随附的 dataset.json；否则按数据集摘要找内置样本的元数据。"""
+    if reader.exists('dataset.json'):
+        meta = reader.read_json('dataset.json')
+        return meta if isinstance(meta, dict) else None
+    expected_sha = manifest.get('dataset_sha256')
+    for key in SAMPLES:
+        blob, _, meta = load_sample(key)
+        if _sha256_bytes(blob) == expected_sha:
+            return meta
+    return None
+
+
 def _verify_members_csv_for_plan(
     members_rows: list[dict],
     *,
@@ -2073,10 +2086,29 @@ def verify_bundle(bundle_path: Path | str, *, csv_path: Path | str | None = None
                     }
                 )
 
+        # G2-7：按操作程序复算（manifest 声明了才检查；旧包没有该记录，仍只按任务插件复算）
+        quick_ops: dict | None = None
+        if manifest.get('quick_ops_format'):
+            from .ops.quick_record import verify_ops_file
+
+            if not reader.exists('ops.json'):
+                semantic_mismatches.append({'snapshot_id': snapshot_id, 'plan_id': None, 'call_id': None, 'tool_name': None,
+                                            'result_id': None, 'claim_id': None, 'file': 'ops.json', 'field': 'file',
+                                            'expected': 'present', 'actual': 'missing',
+                                            'message': 'manifest 声明了操作程序记录，但研究包中没有 ops.json'})
+            else:
+                ops_bad, quick_ops = verify_ops_file(
+                    reader.read_json('ops.json'), plans_data.get('plans') or [], results_data.get('results') or [],
+                    csv_blob, _resolve_bundle_meta(reader, manifest))
+                for m in ops_bad:
+                    semantic_mismatches.append({'snapshot_id': snapshot_id, 'call_id': None, 'tool_name': None,
+                                                'claim_id': None, 'expected': None, 'actual': None, **m})
+
         all_mismatches = semantic_mismatches + hash_mismatches
         return {
             'ok': not all_mismatches,
             'mode': 'r1_bundle',
+            'quick_ops': quick_ops,
             'study_id': study_id,
             'snapshot_id': snapshot_id,
             'verified_results': len(recomputed_by_rid),
@@ -2122,6 +2154,14 @@ def main() -> None:
             if args.as_json:
                 print(json.dumps(verdict, ensure_ascii=False, indent=2))
                 if not verdict['ok']:
+                    parser.exit(1)
+                return
+            if verdict.get('mode') == 'g1_research':
+                # 研究包：分层报告文件完整性、可复算结果与语义核验
+                print(verdict['summary_zh'])
+                if not verdict['ok']:
+                    for m in verdict['mismatches'][:10]:
+                        print(' -', m.get('claim_id') or m.get('result_id') or m.get('file') or '', m.get('message'))
                     parser.exit(1)
                 return
             if not verdict['ok']:

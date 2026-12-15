@@ -45,9 +45,56 @@ def _read_dotenv(dotenv_path: Path | str) -> dict[str, str]:
 class LLMServiceError(RuntimeError):
     """Explicit error raised when the model service is misconfigured, unavailable, or invalid."""
 
-    def __init__(self, code: str, message: str):
+    def __init__(self, code: str, message: str, detail: str | None = None):
         super().__init__(message)
         self.code = code
+        # 服务商返回的原始错误说明（已打码），用于判断是否可以去掉某个参数重试
+        self.detail = detail
+
+
+_SECRETISH = re.compile(r'(sk-|AIza|key-)[A-Za-z0-9_\-]{4,}')
+
+
+def _provider_message(resp: Any) -> str:
+    """从服务商的错误响应中取出说明文字（兼容 OpenAI、Gemini 数组、Anthropic 等格式），密钥样式的片段打码。"""
+    try:
+        body = resp.json()
+    except ValueError:
+        body = None
+    if isinstance(body, list) and body:
+        body = body[0]
+    msg = ''
+    if isinstance(body, dict):
+        err = body.get('error', body)
+        if isinstance(err, dict):
+            msg = str(err.get('message') or err.get('msg') or '')
+        elif isinstance(err, str):
+            msg = err
+        if not msg:
+            msg = str(body.get('message') or (body.get('base_resp') or {}).get('status_msg') or '')
+    if not msg:
+        msg = (getattr(resp, 'text', '') or '')[:200]
+    msg = _SECRETISH.sub(lambda m: m.group(1) + '***', ' '.join(msg.split()))
+    return msg[:240]
+
+
+def request_profile(base_url: str, model: str = '') -> dict[str, bool]:
+    """按服务商决定是否发送 temperature 与 response_format（OpenAI 兼容接口在这两项上差别最大）。
+
+    - OpenAI：GPT-5 系列与 o 系列只接受默认温度，传 0 会返回 400；
+    - Kimi（Moonshot）：新模型温度固定，传其它值返回 400；
+    - MiniMax：温度取值范围不含 0；
+    - Anthropic 兼容层：response_format 只接受 json_schema，json_object 返回 400。
+    其余服务商（DeepSeek、通义、智谱、硅基流动、OpenRouter、Gemini 等）两项都发送；
+    若仍因这两项被拒，调用时会去掉该参数重试一次。
+    """
+    host = (urlsplit(base_url).hostname or '').lower()
+    prof = {'temperature': True, 'response_format': True}
+    if host.endswith('api.openai.com') or host.startswith('api.moonshot') or 'minimax' in host:
+        prof['temperature'] = False
+    if host.endswith('anthropic.com'):
+        prof['response_format'] = False
+    return prof
 
 
 @dataclass(frozen=True)
@@ -209,6 +256,8 @@ class LLMClient:
         self.config = config
         self._transport = transport
         self.call_logs: list[dict[str, Any]] = []
+        # 网络超时/断连时的自动重试次数；研究网关会把它设为 0，由网关统一重试并计入额度
+        self.transport_retries = 1
 
     def _default_transport(
         self,
@@ -219,13 +268,14 @@ class LLMClient:
     ) -> dict[str, Any]:
         last_exc: Exception | None = None
         resp = None
-        for attempt in range(2):
+        attempts = 1 + max(0, int(self.transport_retries))
+        for attempt in range(attempts):
             try:
                 resp = requests.post(url, headers=headers, json=payload, timeout=timeout_s, allow_redirects=False)
                 break
             except (requests.Timeout, requests.ConnectionError) as exc:
                 last_exc = exc
-                if attempt == 0:
+                if attempt < attempts - 1:
                     time.sleep(0.2)
                     continue
                 if isinstance(exc, requests.Timeout):
@@ -246,14 +296,21 @@ class LLMClient:
         assert resp is not None
         if 300 <= resp.status_code < 400:
             raise LLMServiceError('redirect_blocked', f'模型服务返回重定向（HTTP {resp.status_code}），为保护密钥安全已拒绝跟随')
-        if resp.status_code in (401, 403):
-            raise LLMServiceError('auth_error', f'认证失败（HTTP {resp.status_code}），请检查 API Key 是否正确或有效')
-        if resp.status_code in (400, 404, 422):
-            raise LLMServiceError('bad_endpoint_or_model', f'接口地址或模型名称无效（HTTP {resp.status_code}）')
-        if resp.status_code == 429:
-            raise LLMServiceError('rate_limited', '模型服务触发限流（HTTP 429），请稍后再试')
         if resp.status_code >= 400:
-            raise LLMServiceError('http_error', f'模型服务返回异常状态码 {resp.status_code}')
+            detail = _provider_message(resp)
+            said = f'。服务商说明：{detail}' if detail else ''
+            low = detail.lower()
+            if resp.status_code in (401, 403) or (resp.status_code == 400 and ('api key' in low or 'api_key' in low)):
+                raise LLMServiceError('auth_error', f'认证失败（HTTP {resp.status_code}），请检查 API Key 是否正确或有效{said}', detail)
+            if resp.status_code == 402:
+                raise LLMServiceError('payment_required', f'账户余额不足或未开通付费（HTTP 402）{said}', detail)
+            if resp.status_code == 404:
+                raise LLMServiceError('bad_endpoint_or_model', f'接口地址或模型不存在（HTTP 404），请核对基础地址与模型名称{said}', detail)
+            if resp.status_code in (400, 422):
+                raise LLMServiceError('bad_endpoint_or_model', f'请求被拒绝（HTTP {resp.status_code}），常见原因是模型名称有误或参数不受支持{said}', detail)
+            if resp.status_code == 429:
+                raise LLMServiceError('rate_limited', f'模型服务触发限流或额度用尽（HTTP 429），请稍后再试{said}', detail)
+            raise LLMServiceError('http_error', f'模型服务返回异常状态码 {resp.status_code}{said}', detail)
         try:
             return resp.json()
         except ValueError as exc:
@@ -273,24 +330,40 @@ class LLMClient:
             'Authorization': f'Bearer {self.config.api_key}',
             'Content-Type': 'application/json',
         }
-        payload = {
+        prof = request_profile(self.config.base_url, self.config.model)
+        payload: dict[str, Any] = {
             'model': self.config.model,
-            'temperature': self.config.temperature,
-            'response_format': {'type': 'json_object'},
             'messages': [
                 {'role': 'system', 'content': system_prompt},
                 {'role': 'user', 'content': json.dumps(user_payload, ensure_ascii=False)},
             ],
         }
+        if prof['temperature']:
+            payload['temperature'] = self.config.temperature
+        if prof['response_format']:
+            payload['response_format'] = {'type': 'json_object'}
         live_call = self._transport is None
         started = time.perf_counter()
         raw_text: str | None = None
         usage: dict[str, Any] | None = None
         error_info: str | None = None
+        dropped: list[str] = []
 
         try:
             transport = self._transport or self._default_transport
-            response = transport(url, headers, payload, max(self.config.timeout_s, timeout_s or 0))
+            wait = max(self.config.timeout_s, timeout_s or 0)
+            try:
+                response = transport(url, headers, payload, wait)
+            except LLMServiceError as exc:
+                # 服务商明确拒绝 temperature / response_format 时，去掉该参数重试一次（输出仍按 JSON 解析）
+                low = (exc.detail or '').lower()
+                drop = [k for k in ('temperature', 'response_format') if k in payload and k in low]
+                if exc.code != 'bad_endpoint_or_model' or not drop:
+                    raise
+                for k in drop:
+                    payload.pop(k)
+                dropped = drop
+                response = transport(url, headers, payload, wait)
             usage = response.get('usage')
             choices = response.get('choices') or []
             if not choices or not isinstance(choices[0], dict):
@@ -322,6 +395,7 @@ class LLMClient:
                     'raw_text': raw_text,
                     'usage': usage,
                     'error': error_info,
+                    'dropped_params': dropped,
                 }
             )
 

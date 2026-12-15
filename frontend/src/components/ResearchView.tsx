@@ -1,7 +1,11 @@
+import { api } from '../api';
+import type { ResearchProgress } from '../types';
+import { ResearchEvidence } from './ResearchEvidence';
+import { FilingEvidence } from './FilingEvidence';
 import { useEffect, useState } from 'react';
 import { useCatalog, useReadableSummary } from '../lib/catalog';
 import { clsx } from '../lib/format';
-import type { ResearchAction, ResearchConclusion, ResearchRecord, ResearchResult, ResearchStep } from '../types';
+import type { HypothesisEvidence, ResearchAction, ResearchConclusion, ResearchHypothesis, ResearchRecord, ResearchResult, ResearchStep } from '../types';
 import { Badge, Callout, Disclosure, Spinner } from './ui';
 
 const OP_LABEL: Record<string, string> = {
@@ -14,7 +18,83 @@ const OP_LABEL: Record<string, string> = {
   group_compare: '分组比较',
   derive: '衍生指标',
   diff_results: '结果对比',
+  company_compare: '多公司对比',
+  cash_quality: '利润与现金流对照',
+  peer_persistence: '相对同行的持续性',
 };
+
+const TOPIC_ZH: Record<string, string> = {
+  company_compare: '多公司同口径对比',
+  cash_quality: '利润增长，钱收回来了吗',
+  roe_drivers: 'ROE 变化靠什么',
+  peer_edge: '比同行强在哪里，能持续吗',
+  profit_diagnosis: '盈利能力为什么变化（假设与反证）',
+};
+
+const HYP_STATUS: Record<string, { text: string; tone: string }> = {
+  supported: { text: '支持', tone: 'green' },
+  contradicted: { text: '矛盾', tone: 'red' },
+  insufficient: { text: '证据不足', tone: 'amber' },
+  out_of_scope: { text: '超出数据范围', tone: 'gray' },
+};
+
+function evidenceLabel(e: HypothesisEvidence): string {
+  if (e.role === 'support') return e.outcome === 'holds' ? '支持证据成立' : '支持证据不成立';
+  return e.outcome === 'holds' ? '反证成立' : '反证不成立';
+}
+
+function EvidenceLine({ e }: { e: HypothesisEvidence }) {
+  const vals = Object.entries(e.values || {});
+  return (
+    <li>
+      <span className="muted small">{evidenceLabel(e)}：</span>
+      {e.desc}
+      {vals.length > 0 && (
+        <span className="muted small">
+          （{vals.map(([ref, v]) => `${ref.split(':')[0]} ${v}`).join('，')}）
+        </span>
+      )}
+    </li>
+  );
+}
+
+function HypothesisPanel({ hyps, planned }: { hyps: ResearchHypothesis[]; planned: boolean }) {
+  return (
+    <div className="rs-hyps">
+      <div className="rs-label">{planned ? '待检验的假设（状态由程序按结果判定）' : '假设与反证（状态由程序判定，模型不能改写）'}</div>
+      <ol className="rs-hyp-list">
+        {hyps.map((h) => {
+          const st = h.status ? HYP_STATUS[h.status] : null;
+          return (
+            <li key={h.id} className={clsx('rs-hyp', h.status && `is-${h.status}`)}>
+              <div className="rs-step-head">
+                <span className="rs-id">{h.id}</span>
+                <b>{h.text}</b>
+                {h.premise && <Badge tone="ink">前提</Badge>}
+                {st ? <Badge tone={st.tone}>{st.text}</Badge> : h.scope === 'out_of_data' ? <Badge tone="gray">需财报外证据</Badge> : null}
+              </div>
+              {!planned && (
+                <ul className="plain-list small">
+                  {(h.supporting || []).map((e) => <EvidenceLine key={`s${e.check_id}`} e={e} />)}
+                  {(h.contradicting || []).map((e) => <EvidenceLine key={`c${e.check_id}`} e={e} />)}
+                  {(h.missing || []).map((e) => (
+                    <li key={`m${e.check_id}`}>
+                      <span className="muted small">缺少证据：</span>
+                      {e.desc}（{e.reason}）
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {h.note && !planned && <div className="rs-reason">{h.note}</div>}
+              {h.scope === 'out_of_data' && planned && <div className="rs-reason">需要：{(h.requires || []).join('、')}</div>}
+              {h.next_step && h.status !== 'supported' && !planned && <div className="rs-reason">下一步：{h.next_step}</div>}
+            </li>
+          );
+        })}
+      </ol>
+    </div>
+  );
+}
 
 const ACTOR: Record<string, { text: string; tone: string }> = {
   rule: { text: '规则', tone: 'gray' },
@@ -22,6 +102,7 @@ const ACTOR: Record<string, { text: string; tone: string }> = {
   guard: { text: '程序补参照', tone: 'amber' },
   user: { text: '用户', tone: 'ink' },
   program: { text: '程序', tone: 'gray' },
+  hypothesis: { text: '程序补检验', tone: 'amber' },
 };
 
 const ACTION_ZH: Record<string, string> = {
@@ -36,10 +117,13 @@ const ACTION_ZH: Record<string, string> = {
   decline: '不执行追加分析',
   invalid: '输出不合法',
   conclude: '生成结论',
+  add_checks: '补充假设检验',
+  add_hypotheses: '提出新假设',
 };
 
 const STATUS: Record<string, { text: string; tone: string }> = {
   awaiting_confirmation: { text: '等你确认', tone: 'amber' },
+  cancelled: { text: '已停止', tone: 'amber' },
   done: { text: '研究完成', tone: 'green' },
   budget_exhausted: { text: '预算用尽（部分完成）', tone: 'amber' },
   needs_clarification: { text: '需要你补充', tone: 'amber' },
@@ -50,9 +134,11 @@ const STATUS: Record<string, { text: string; tone: string }> = {
 };
 
 const SOURCE_ZH: Record<string, string> = {
+  branch: '沿用上次研究的样本快照',
   rule_fast_path: '问法明确，按内置规则直接理解（未调用模型）',
   rule_only: '按内置规则理解（含默认设置）',
-  rule_after_model_error: '模型服务不可用，改用内置规则理解',
+  rule_after_model_error: '模型服务不可用或计划未通过校验，改用内置规则理解',
+  rule_topic: '识别为研究专题或多公司对比，按内置专题计划（未调用模型）',
   model: '由模型拆解问题并提出计划，程序已校验',
   guard: '越界请求，已拦截',
 };
@@ -67,6 +153,9 @@ const SIGNAL_ZH: Record<string, string> = {
   empty_result: '结果为空',
   sign_change: '变化率不可用',
   order_sensitive: '归因顺序敏感',
+  fiscal_misaligned: '财年错位',
+  low_base: '低基数',
+  sample_changed: '样本构成变化',
 };
 
 function useDescribe() {
@@ -100,6 +189,12 @@ function useDescribe() {
         return `衍生指标 ${a.name}（${a.year} 年）`;
       case 'diff_results':
         return `${a.target?.ref} 相对 ${a.base?.ref} 的差值`;
+      case 'company_compare':
+        return `${(a.companies || []).map(c).join('、')}：${(a.metrics || []).map(m).join('、')}，${a.years?.[0]}${a.years?.length > 1 ? `–${a.years[a.years.length - 1]}` : ''} 年`;
+      case 'cash_quality':
+        return `${c(a.company)} ${a.start_year}–${a.end_year} 年净利润与经营现金流对照`;
+      case 'peer_persistence':
+        return `${c(a.company)} ${m(a.metric)}与同行中位数对比 ${a.start_year}–${a.end_year}${a.peers ? `（${a.peers}）` : ''}`;
       default:
         return step.op;
     }
@@ -116,28 +211,36 @@ function useElapsed(startedAt?: number | null): number {
   return startedAt ? Math.max(0, Math.round((now - startedAt) / 1000)) : 0;
 }
 
-function stageHint(sec: number, engine: 'model' | 'rule', phase: 'plan' | 'run' | 'auto'): string {
-  if (engine === 'rule') return phase === 'plan' ? '正在理解问题并生成计划…' : '正在计算并生成结论…';
-  if (phase === 'plan') return sec < 40 ? '模型正在拆解问题、规划要做的分析…' : '规划耗时较长，模型仍在思考…';
-  // 时间只是大致阶段提示：规划 → 执行与审视 → 撰写并核对结论
-  const t = phase === 'auto' ? sec : sec + 30;
-  if (t < 30) return '模型正在拆解问题、规划要做的分析…';
-  if (t < 40) return '程序正在执行分析…';
-  if (t < 110) return '模型正在审视结果，判断是否需要补充参照…';
-  return '模型正在撰写结论，程序会逐条核对每个数字…';
-}
-
-/** 发起研究后、计划返回前的占位卡片。 */
-export function ResearchPending({ startedAt, engine, auto }: { startedAt: number | null; engine: 'model' | 'rule'; auto: boolean }) {
+export function ResearchPending({startedAt,token}: {startedAt: number | null; token: string}) {
   const sec = useElapsed(startedAt);
-  return (
-    <section className="card research" aria-live="polite">
-      <Spinner label={stageHint(sec, engine, auto ? 'auto' : 'plan')} />
-      <p className="muted small">
-        已用 {sec} 秒。{engine === 'model' ? (auto ? '自动研究通常需要 1–4 分钟（规划、执行、审视、撰写结论）。' : '模型规划通常需要 10–40 秒。') : '规则通道一般几秒内完成。'}
-      </p>
-    </section>
-  );
+  const [progress,setProgress] = useState<ResearchProgress>();
+  const [error,setError] = useState('');
+  const [stopping,setStopping] = useState(false);
+  useEffect(() => {
+    let active = true;
+    let timer: number;
+    const poll = async () => {
+      try {
+        const p = await api.researchProgress(token);
+        if (active) { setProgress(p); setError(''); }
+      } catch { /* 首次载入快照时进度记录可能还未建立 */ }
+      if (active) timer = window.setTimeout(poll, 600);
+    };
+    void poll();
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [token]);
+  const stop = async () => {
+    setStopping(true);
+    try { setProgress(await api.researchCancel(token)); }
+    catch { setStopping(false); setError('未能确认停止请求，请重试或等待结果。'); }
+  };
+  return <section className="card research" aria-live="polite">
+    <Spinner label={stopping ? '正在停止，等待当前操作返回…' : progress?.stage || '正在载入研究…'} />
+    <p className="muted small">已用 {sec} 秒 {progress && progress.total > 0 && ` · 已计算 ${progress.completed}/${progress.total} 步`}</p>
+    <button type="button" className="btn btn-secondary btn-sm" disabled={!progress || stopping} onClick={stop}>停止研究</button>
+    <span className="muted small"> 保留已完成的计算。已发出的模型请求仍可能计费。</span>
+    {error && <p>{error}</p>}
+  </section>;
 }
 
 function useHuman() {
@@ -207,9 +310,10 @@ function ActionLog({ actions }: { actions: ResearchAction[] }) {
   );
 }
 
-function Conclusion({ c, subq }: { c: ResearchConclusion; subq: ResearchRecord['sub_questions'] }) {
+function Conclusion({ c, subq, run }: { run: string; c: ResearchConclusion; subq: ResearchRecord['sub_questions'] }) {
   const human = useHuman();
   const [expanded, setExpanded] = useState<Record<number, boolean>>({});
+  const [proof,setProof] = useState<{id: string; refs: string[]}>();
   const FOLD = 4;
   const facts = new Map(c.facts.map((f) => [f.id, f]));
   const interps = new Map(c.interpretations.map((i) => [i.id, i]));
@@ -226,6 +330,16 @@ function Conclusion({ c, subq }: { c: ResearchConclusion; subq: ResearchRecord['
   const used = new Set(groups.flatMap((g) => [...g.facts.map((f) => f.id), ...g.interps.map((i) => i.id)]));
   const rest = { facts: c.facts.filter((f) => !used.has(f.id)), interps: c.interpretations.filter((i) => !used.has(i.id)) };
   if (rest.facts.length || rest.interps.length) groups.push({ title: '其他', id: '', plain: undefined, facts: rest.facts, interps: rest.interps });
+  const factText = (f: ResearchConclusion['facts'][number]) => {
+    // Only link exact display tokens. Equal rounded values can refer to different evidence.
+    return human(f.text).split(/([+−-]?\d[\d,]*(?:\.\d+)?(?:%|个百分点|亿元|万元|美元|元|倍)?)/g).map((token, i) => {
+      if (i % 2 === 0) return token;
+      const refs = f.refs.filter(r => f.values?.[r] === token);
+      if (refs.length !== 1) return token;
+      return <button key={i} type="button" className="rs-number" title="查看计算依据"
+        onClick={() => setProof({id: f.id, refs})}>{token}</button>;
+    });
+  };
   const refChips = (f: ResearchConclusion['facts'][number]) => {
     const byResult = new Map<string, string[]>();
     for (const r of f.refs) {
@@ -233,9 +347,10 @@ function Conclusion({ c, subq }: { c: ResearchConclusion; subq: ResearchRecord['
       byResult.set(rid, [...(byResult.get(rid) || []), f.values?.[r] || r]);
     }
     return [...byResult.entries()].map(([rid, vals]) => (
-      <span key={rid} className="rs-ref" title={`${rid} 中的引用值：${vals.join('，')}`}>
+      <button type="button" key={rid} className="rs-ref" aria-label={`查看 ${rid} 的计算依据`}
+        onClick={() => setProof({id:f.id, refs:f.refs.filter(r => r.split(':')[0] === rid)})} title={`${rid} 中的引用值：${vals.join('，')}`}>
         {rid}
-      </span>
+      </button>
     ));
   };
   return (
@@ -263,7 +378,8 @@ function Conclusion({ c, subq }: { c: ResearchConclusion; subq: ResearchRecord['
           <ul className="rs-facts">
             {(expanded[gi] ? g.facts : g.facts.slice(0, FOLD)).map((f) => (
               <li key={f.id}>
-                {human(f.text)} <span className="rs-refs">{refChips(f)}</span>
+                {factText(f)} <span className="rs-refs">{refChips(f)}</span>
+                {proof?.id === f.id && <ResearchEvidence key={proof.refs.join()} run={run} refs={proof.refs} close={() => setProof(undefined)} />}
               </li>
             ))}
           </ul>
@@ -307,7 +423,8 @@ function Conclusion({ c, subq }: { c: ResearchConclusion; subq: ResearchRecord['
 interface Props {
   record: ResearchRecord;
   busy: boolean;
-  startedAt?: number | null;
+  onFollow: (q:string) => void;
+  onParent: (id:string) => void;
   onConfirm: () => void;
   onDecline: () => void;
   onAnswer: (text: string) => void;
@@ -315,8 +432,8 @@ interface Props {
   onOpenModelSettings: () => void;
 }
 
-export function ResearchView({ record, busy, startedAt, onConfirm, onDecline, onAnswer, onClose, onOpenModelSettings }: Props) {
-  const sec = useElapsed(busy ? startedAt : null);
+export function ResearchView({ record, busy, onFollow, onParent, onConfirm, onDecline, onAnswer, onClose, onOpenModelSettings }: Props) {
+  const [follow, setFollow] = useState('');
   const human = useHuman();
   const describe = useDescribe();
   const st = STATUS[record.status] || { text: record.status, tone: 'gray' };
@@ -343,7 +460,12 @@ export function ResearchView({ record, busy, startedAt, onConfirm, onDecline, on
         </div>
       </div>
 
+      {record.parent_run_id && <button type="button" disabled={busy} className="link-btn small"
+        onClick={() => onParent(record.parent_run_id!)}>← 回到上一步研究</button>}
+      {record.status === 'cancelled' && <p>已停止研究，保留 {record.results.length} 项计算结果，未生成完整结论。</p>}
+      {!!record.reused?.length && <p className="muted small">沿用上一步计算：{record.reused.map(x => x.parent_result_id + ' → ' + x.result_id).join('、')}</p>}
       {u.source && <p className="muted small">{SOURCE_ZH[u.source] || u.source}</p>}
+      {u.topic && TOPIC_ZH[u.topic] && <p className="muted small">研究专题：{TOPIC_ZH[u.topic]}</p>}
       {u.intent && <p className="rs-intent">{human(u.intent)}</p>}
       {(u.defaults_used || []).length > 0 && (
         <p className="muted small">默认设置：{(u.defaults_used || []).join('；')}</p>
@@ -387,7 +509,7 @@ export function ResearchView({ record, busy, startedAt, onConfirm, onDecline, on
         </Callout>
       )}
 
-      {ended && record.conclusion && <Conclusion c={record.conclusion} subq={record.sub_questions} />}
+      {ended && record.conclusion && <Conclusion run={record.run_id} c={record.conclusion} subq={record.sub_questions} />}
 
       {record.sub_questions.length > 0 && !(ended && record.conclusion) && (
         <div className="rs-subq">
@@ -422,8 +544,15 @@ export function ResearchView({ record, busy, startedAt, onConfirm, onDecline, on
           );
         })()}
 
+      {ended && record.filing_evidence && <FilingEvidence reports={record.filing_evidence.reports} />}
+
+      {ended && (record.hypotheses || []).length > 0 && <HypothesisPanel hyps={record.hypotheses || []} planned={false} />}
+
       {pending && record.status === 'awaiting_confirmation' && (
         <div className="rs-pending">
+          {(record.hypotheses || []).length > 0 && pending.kind === 'plan' && (
+            <HypothesisPanel hyps={record.hypotheses || []} planned />
+          )}
           <div className="rs-label">
             {pending.kind === 'plan' ? '研究计划（确认后才计算）' : '模型建议追加的分析（确认后执行）'}
           </div>
@@ -443,7 +572,7 @@ export function ResearchView({ record, busy, startedAt, onConfirm, onDecline, on
           </ol>
           <div className="rs-actions">
             <button type="button" className="btn btn-primary" onClick={onConfirm} disabled={busy}>
-              {busy ? <Spinner label={`${stageHint(sec, record.engine, 'run')}（${sec} 秒）`} /> : pending.kind === 'plan' ? '确认计划，开始计算' : '执行这些分析'}
+              {busy ? <Spinner label="执行中…" /> : pending.kind === 'plan' ? '确认计划，开始计算' : '执行这些分析'}
             </button>
             {pending.kind === 'review' && (
               <button type="button" className="btn btn-ghost" onClick={onDecline} disabled={busy}>
@@ -462,7 +591,7 @@ export function ResearchView({ record, busy, startedAt, onConfirm, onDecline, on
           <ul className="plain-list">
             {openLimits.map((l, i) => (
               <li key={i}>
-                <span className="rs-id">{[l.result_id, ...(l.also || [])].join("、")}</span> {human(l.text)}
+                <span className="rs-id">{[l.result_id, ...(l.also || [])].filter(Boolean).join("、")}</span> {human(l.text)}
               </li>
             ))}
             {record.unfinished.map((t, i) => (
@@ -481,12 +610,37 @@ export function ResearchView({ record, busy, startedAt, onConfirm, onDecline, on
         </Disclosure>
       )}
 
-      {ended && (
+      {record.engine === 'model' && record.usage.model_calls > 0 && (
+        <p className="muted small">
+          模型调用：{record.usage.model_calls}/{record.budget.model_calls} 次（成功 {record.usage.successes ?? record.usage.model_calls} 次
+          {record.usage.failures ? `，失败 ${record.usage.failures} 次` : ''}）· token：
+          {record.usage.tokens_known === false
+            ? '未知（模型服务未返回用量）'
+            : `输入 ${record.usage.prompt_tokens ?? 0}、输出 ${record.usage.completion_tokens ?? 0}`}
+          {record.usage.latency_ms ? ` · 模型耗时 ${Math.round(record.usage.latency_ms / 1000)} 秒` : ''}
+        </p>
+      )}
+
+      {(ended || record.status === 'needs_clarification' || (record.status === 'cancelled' && record.results.length > 0)) && (
+        <form className="rs-follow" onSubmit={e => {e.preventDefault(); if(follow.trim() && !busy) onFollow(follow.trim());}}>
+          <label htmlFor="rs-follow">继续这项研究 · 保留原样本和历史结果</label>
+          <div><input id="rs-follow" maxLength={500} disabled={busy} value={follow}
+            onChange={e => setFollow(e.target.value)} placeholder="例如，只看毛利率，或换成 2024 年" />
+            <button type="submit" className="btn btn-primary" disabled={busy || !follow.trim()}>追问</button></div>
+        </form>
+      )}
+      {(ended || (record.status === 'cancelled' && record.results.length > 0)) && (
         <div className={clsx('rs-actions')}>
           <a className="btn btn-secondary btn-sm" href={`/api/v1/research/${record.run_id}/export.zip`}>
             下载复算包
           </a>
-          <span className="muted small">包含研究记录、样本与清单，可离线重算每个结果并核对</span>
+          <span className="muted small">
+            含完整样本数据和你的原始问题，可离线重算每个结果并核对结论；不含模型原始输出与未通过核对的草稿。
+            <a className="link-btn" href={`/api/v1/research/${record.run_id}/export.zip?variant=audit`}>
+              下载开发审计版
+            </a>
+            （额外包含模型原始输出，仅供排查，请勿外发）
+          </span>
         </div>
       )}
     </section>

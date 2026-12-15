@@ -25,25 +25,72 @@ BUILTIN_SAMPLES: dict[str, tuple[str, Path, str]] = {
 }
 
 
+# 读取计数（D-03 性能验收用）：只在索引失效时才读取文件
+READ_COUNTS = {'panel_json': 0, 'panel_csv': 0}
+_INDEX: dict[str, object] = {'sig': None, 'items': {}}
+_META_CACHE: dict[Path, tuple[tuple[int, int], dict]] = {}
+
+
+def _stat_sig(p: Path) -> tuple[int, int] | None:
+    try:
+        st = p.stat()
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_size)
+
+
+def _scan_signature() -> tuple:
+    """只做目录遍历和 stat，不读文件内容；任何导入、删除或文件修改都会改变签名。"""
+    sig = []
+    for root in (EDGAR_ROOT, CN_ROOT):
+        if not root.is_dir():
+            continue
+        for d in sorted(root.iterdir()):
+            mp, cp = d / 'panel.json', d / 'panel.csv'
+            sig.append((str(d), _stat_sig(mp), _stat_sig(cp)))
+    return tuple(sig)
+
+
+def _read_meta(meta_p: Path) -> dict | None:
+    sig = _stat_sig(meta_p)
+    hit = _META_CACHE.get(meta_p)
+    if hit is not None and hit[0] == sig:
+        return hit[1]
+    try:
+        READ_COUNTS['panel_json'] += 1
+        meta = json.loads(meta_p.read_text(encoding='utf-8'))
+    except (OSError, json.JSONDecodeError):
+        return None
+    _META_CACHE[meta_p] = (sig, meta)
+    return meta
+
+
 def _edgar_samples() -> dict[str, tuple[str, Path, str]]:
+    """按需构建的样本索引（美股行业与 A 股自选组合）。目录签名不变时直接复用，不重读文件。"""
+    sig = _scan_signature()
+    if _INDEX['sig'] == sig:
+        return _INDEX['items']  # type: ignore[return-value]
     out: dict[str, tuple[str, Path, str]] = {}
-    metas = sorted(m for root in (EDGAR_ROOT, CN_ROOT) if root.is_dir() for m in root.glob('*/panel.json'))
-    for meta_p in metas:
-        csv_p = meta_p.with_suffix('.csv')
-        if not csv_p.is_file():
+    for d, msig, csig in sig:
+        if msig is None or csig is None:
             continue
-        try:
-            meta = json.loads(meta_p.read_text(encoding='utf-8'))
-        except (OSError, json.JSONDecodeError):
+        meta_p = Path(d) / 'panel.json'
+        csv_p = Path(d) / 'panel.csv'
+        meta = _read_meta(meta_p)
+        if meta is None:
             continue
-        key = meta_p.parent.name
         industry = ''
         try:
-            first = csv_p.read_text(encoding='utf-8').splitlines()[1]
-            industry = first.split(',')[2]
+            READ_COUNTS['panel_csv'] += 1
+            with csv_p.open(encoding='utf-8') as fh:  # 只读表头和第一行
+                fh.readline()
+                industry = fh.readline().split(',')[2]
         except (OSError, IndexError):
             pass
-        out[key] = (str(meta.get('title') or key), csv_p, industry)
+        out[Path(d).name] = (str(meta.get('title') or Path(d).name), csv_p, industry)
+    # 直接按 key 读取时只检查对应文件，避免遍历 N 个样本时做 N 次全目录扫描。
+    versions = {Path(d).name: (msig, csig) for d, msig, csig in sig}
+    _INDEX.update(sig=sig, items=out, versions=versions)
     return out
 
 
@@ -56,6 +103,13 @@ class _SampleRegistry(Mapping):
     def __getitem__(self, key: str) -> tuple[str, Path, str]:
         if key in BUILTIN_SAMPLES:
             return BUILTIN_SAMPLES[key]
+        item = _INDEX['items'].get(key)
+        if item is not None:
+            csv_p = item[1]
+            if csv_p.parent.parent in (EDGAR_ROOT, CN_ROOT):
+                current = (_stat_sig(csv_p.with_suffix('.json')), _stat_sig(csv_p))
+                if current == _INDEX.get('versions', {}).get(key):
+                    return item
         return _edgar_samples()[key]
 
     def __iter__(self) -> Iterator[str]:
@@ -65,7 +119,13 @@ class _SampleRegistry(Mapping):
         return len(self._all())
 
     def __contains__(self, key: object) -> bool:
-        return key in BUILTIN_SAMPLES or key in _edgar_samples()
+        if not isinstance(key, str):
+            return False
+        try:
+            self[key]
+        except KeyError:
+            return False
+        return True
 
 
 SAMPLES = _SampleRegistry()
@@ -79,4 +139,7 @@ def load_sample(key):
 
 def sample_metadata(key: str) -> dict:
     _, path, _ = SAMPLES[key]
-    return json.loads(path.with_suffix('.json').read_text(encoding='utf-8'))
+    meta = _read_meta(path.with_suffix('.json'))
+    if meta is None:
+        raise KeyError(f'样本元数据无法读取：{key}')
+    return json.loads(json.dumps(meta))  # 副本，调用方修改不影响缓存

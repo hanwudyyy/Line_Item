@@ -1973,3 +1973,50 @@ code {
 .btn-danger { background: var(--red); color: #fff; border: 1px solid var(--red); }
 .cn-form { display: flex; flex-direction: column; gap: 10px; }
 .cn-form .field { display: flex; flex-direction: column; gap: 4px; }
+.funnel-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+.funnel-table td { padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.funnel-table td:first-child { white-space: nowrap; color: var(--muted); }
+.funnel-table .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.funnel-final td { font-weight: 600; }
+
+/* G2-4 假设与反证 */
+.rs-hyps { margin: 12px 0; }
+.rs-hyp-list { list-style: none; padding: 0; margin: 6px 0 0; display: grid; gap: 8px; }
+.rs-hyp { border: 1px solid var(--line, #e5e5e5); border-left-width: 3px; border-radius: 8px; padding: 8px 12px; }
+.rs-hyp.is-supported { border-left-color: var(--green, #2f855a); }
+.rs-hyp.is-contradicted { border-left-color: var(--red, #c53030); }
+.rs-hyp.is-insufficient { border-left-color: var(--amber, #b7791f); }
+.rs-hyp.is-out_of_scope { border-left-color: var(--muted, #888); }
+.rs-hyp .plain-list { margin: 4px 0 0; }
+
+.rs-filings { border-top: 1px solid var(--line); margin-top: 18px; padding-top: 14px; overflow-wrap: anywhere; }
+.rs-filings h3, .rs-filings p { margin: 0 0 8px; }
+.rs-filings details { border-bottom: 1px solid var(--line-2); padding: 10px 0; font-size: .9rem; }
+.rs-filings summary { cursor: pointer; font-weight: 600; }
+.rs-filings details[open] summary { margin-bottom: 8px; }
+.rs-filings ul { margin: 4px 0; padding-left: 1.2rem; font-variant-numeric: tabular-nums; }
+.rs-filings small, .rs-filings a { color: var(--accent-ink); }
+.rs-filings article { margin: 12px 0; padding-top: 10px; border-top: 1px solid var(--line-2); }
+.rs-filings blockquote { margin: 6px 0; padding-left: 12px; border-left: 2px solid var(--accent-line); color: var(--ink-2); }
+
+.rs-follow, .rs-proof { margin: 16px 0; padding: 14px; background: var(--surface-2); border-radius: 10px; font-size: .88rem; }
+.rs-follow div { display: flex; gap: 8px; margin-top: 8px; }
+.rs-follow input { flex: 1; min-width: 0; border: 1px solid var(--line); border-radius: 8px; padding: 8px; background: var(--surface); }
+.rs-proof { overflow-wrap: anywhere; }
+.rs-proof article { margin: 10px 0; padding: 10px 0; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.rs-proof button { float: right; }
+.quick-proof { margin-top: 4px; }
+.quick-proof > button { float: none; }
+button.rs-ref { cursor: pointer; border: 1px solid var(--accent-line); }
+
+.rs-number { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
+.rs-number:hover, .rs-number:focus-visible { text-decoration-style: solid; }
+
+/* SEC 联系方式（数据集管理 → 美股） */
+.sec-contact { margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); }
+.sec-contact-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
+.sec-contact-actions { display: inline-flex; gap: 10px; margin-left: auto; }
+.sec-contact-form { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.sec-contact-form .field { display: flex; flex-direction: column; gap: 4px; }
+.sec-contact-form .sec-contact-actions { margin-left: 0; }
+.sec-contact .warn-text { color: var(--warn, #b45309); }

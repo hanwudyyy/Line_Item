@@ -68,7 +68,7 @@ def test_valid_fact_passes(ctx) -> None:
 @pytest.mark.parametrize(
     ('case', 'needle'),
     [
-        ('wrong_number', '数字与引用结果不一致'),
+        ('wrong_number', '对不上'),
         ('reversed_direction', '比较措辞'),
         ('missing_compare', '没有给出 compare'),
         ('bad_ref', '引用不存在'),
@@ -78,7 +78,7 @@ def test_valid_fact_passes(ctx) -> None:
         ('forecast', '禁止措辞'),
         ('advice', '禁止措辞'),
         ('reversed_change', '变化措辞'),
-        ('made_up_sum', '数字与引用结果不一致'),
+        ('made_up_sum', '对不上'),
     ],
 )
 def test_injected_errors_are_blocked(ctx, case: str, needle: str) -> None:

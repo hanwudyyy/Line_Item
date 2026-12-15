@@ -632,6 +632,23 @@ def validate_plan(plan: dict, context: dict) -> dict:
     if task_err is not None:
         return task_err
 
+    # G2-7：与深入研究共用指标可用性校验（报表模板适用性）；字段与年份覆盖已由任务插件按年份检查
+    from .kernels import metric_admissible
+
+    template = _sem.normalize_template(context.get('statement_template'))
+    bad = [a for a in (metric_admissible(m, template) for m in _sem.plan_metric_ids(plan)) if a['code'] == 'not_applicable']
+    if bad:
+        msg = ''.join(a['message'] for a in bad)
+        alts = list(dict.fromkeys(x for a in bad for x in a['alternatives']))
+        return {
+            'ok': False,
+            'status': 'missing_data',
+            'error': msg,
+            'missing': {'kind': 'not_applicable', 'reason': msg, 'metric_id': bad[0]['metric_id'], 'template': template,
+                        'not_applicable': [{'metric_id': a['metric_id'], 'reason': a['message']} for a in bad]},
+            'alternatives': alts,
+        }
+
     norm_plan = deepcopy(plan)
     if task == 'dupont':
         norm_plan.setdefault('base_year', int(norm_plan['year']) - 1)
