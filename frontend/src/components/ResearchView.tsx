@@ -1,3 +1,4 @@
+import { Brand } from './Brand';
 import { api } from '../api';
 import type { ResearchProgress } from '../types';
 import { ResearchEvidence } from './ResearchEvidence';
@@ -237,12 +238,23 @@ export function ResearchPending({startedAt,token}: {startedAt: number | null; to
     try { setProgress(await api.researchCancel(token)); }
     catch { setStopping(false); setError('未能确认停止请求，请重试或等待结果。'); }
   };
-  return <section className="card research" aria-live="polite">
-    <Spinner label={stopping ? '正在停止，等待当前操作返回…' : progress?.stage || '正在载入研究…'} />
-    <p className="muted small">已用 {sec} 秒 {progress && progress.total > 0 && ` · 已计算 ${progress.completed}/${progress.total} 步`}</p>
-    <button type="button" className="btn btn-secondary btn-sm" disabled={!progress || stopping} onClick={stop}>停止研究</button>
-    <span className="muted small"> 保留已完成的计算。已发出的模型请求仍可能计费。</span>
-    {error && <p>{error}</p>}
+  const pct = progress && progress.total > 0 ? Math.round((progress.completed / progress.total) * 100) : null;
+  return <section className="card research thinking" aria-live="polite">
+    <div className="rs-top">
+      <div className="rs-top-left">
+        <Brand variant="symbol" className="agent-mark busy" decorative />
+        <span className="think-text">{stopping ? '正在停止，等待当前操作返回…' : progress?.stage || '正在理解问题…'}</span>
+      </div>
+      <span className="think-time">{sec} 秒</span>
+    </div>
+    <div className="think-bar" aria-hidden><span style={pct === null ? undefined : { width: `${Math.max(6, pct)}%` }} className={pct === null ? 'indeterminate' : ''} /></div>
+    <div className="think-foot">
+      <span className="muted small">
+        {progress && progress.total > 0 ? `已计算 ${progress.completed}/${progress.total} 步 · ` : ''}停止后会保留已完成的计算，已发出的模型请求仍可能计费。
+      </span>
+      <button type="button" className="btn btn-ghost btn-sm" disabled={!progress || stopping} onClick={stop}>停止</button>
+    </div>
+    {error && <p className="error-text">{error}</p>}
   </section>;
 }
 
@@ -395,7 +407,7 @@ function Conclusion({ c, subq, run }: { run: string; c: ResearchConclusion; subq
             <ul className="rs-interps">
               {g.interps.map((i) => (
                 <li key={i.id}>
-                  <Badge tone="blue">解读</Badge> <span title={`依据事实 ${i.based_on.join('、')}`}>{human(i.text)}</span>
+                  <span title={`依据事实 ${i.based_on.join('、')}`}>{human(i.text)}</span>
                 </li>
               ))}
             </ul>
@@ -446,8 +458,7 @@ function QuestionQuote({ text }: { text: string }) {
   const [open, setOpen] = useState(false);
   const long = text.length > 90;
   return (
-    <blockquote className={clsx('rs-quote', !open && long && 'clamped')}>
-      <span className="rs-quote-label">你的问题</span>
+    <blockquote className={clsx('rs-quote', !open && long && 'clamped')} aria-label="你的问题">
       <span className="rs-quote-text">{text}</span>
       {long && (
         <button type="button" className="link-btn small" onClick={() => setOpen((v) => !v)}>
@@ -506,8 +517,10 @@ export function ResearchView({ record, busy, onFollow, onParent, onConfirm, onCo
 
   return (
     <section className="card research" aria-label="研究过程">
+      <QuestionQuote text={record.question} />
       <div className="rs-top">
         <div className="rs-top-left">
+          <Brand variant="symbol" className="agent-mark" decorative />
           <h2 className="rs-kicker">深入研究</h2>
           <Badge tone={hasAdvice ? 'red' : st.tone}>{hasAdvice ? '超出数据范围' : st.text}</Badge>
           <span className="rs-engine" title={record.engine === 'model' ? '由模型拆解问题、规划步骤，计算仍由程序完成' : '由内置规则拆解问题、规划步骤'}>
@@ -519,7 +532,6 @@ export function ResearchView({ record, busy, onFollow, onParent, onConfirm, onCo
           ×
         </button>
       </div>
-      <QuestionQuote text={record.question} />
 
       {record.parent_run_id && <button type="button" disabled={busy} className="link-btn small"
         onClick={() => onParent(record.parent_run_id!)}>← 回到上一步研究</button>}

@@ -35,6 +35,7 @@ export function Welcome({
   ];
   return (
     <div className="welcome">
+      <p className="welcome-eyebrow">Every number has a story.</p>
       <h1 className="welcome-title">你想从财报中了解什么？</h1>
       <p className="welcome-sub">
         {cov.industries.join('、')} · {cov.company_count} 家上市公司 · {cov.years[0]}–{cov.years[cov.years.length - 1]} 年报

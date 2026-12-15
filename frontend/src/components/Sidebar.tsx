@@ -1,3 +1,4 @@
+import { Brand } from './Brand';
 import { DataPanel } from './DataPanel';
 import { useCatalog, useReadableSummary } from '../lib/catalog';
 import { shortTitle } from '../lib/plan';
@@ -18,6 +19,7 @@ interface Props {
   onImportIndustry: () => void;
   onNewStudy: () => void;
   questions: QuestionLogItem[];
+  questionsLoaded?: boolean;
   activeRunId?: string | null;
   activeStudyId?: string | null;
   onOpenQuestion?: (q: QuestionLogItem) => void;
@@ -45,6 +47,7 @@ export function Sidebar({
   onImportIndustry,
   onNewStudy,
   questions,
+  questionsLoaded = true,
   activeRunId,
   activeStudyId,
   onOpenQuestion,
@@ -57,6 +60,17 @@ export function Sidebar({
   const cat = useCatalog();
   return (
     <aside className="sidebar" aria-label="数据集与研究记录">
+      <div className="side-brand">
+        <div className="side-brand-text">
+          <Brand variant="lockup" />
+          <span className="brand-name">财报研究助手</span>
+        </div>
+        <button type="button" className="new-btn" onClick={onNewStudy} disabled={busy} title="新研究" aria-label="新研究">
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden>
+            <path d="M8 3.25v9.5M3.25 8h9.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+          </svg>
+        </button>
+      </div>
       <DataPanel
         samples={samples}
         sample={sample}
@@ -123,7 +137,7 @@ export function Sidebar({
           )}
         </div>
         {questions.length === 0 ? (
-          <p className="side-empty">提交的问题会出现在这里，包括没算出来的。</p>
+          questionsLoaded ? <p className="side-empty">提交的问题会出现在这里，包括没算出来的。</p> : <div className="side-skeleton" aria-hidden><i /><i /><i /></div>
         ) : (
           <ul className="history">
             {questions.slice(0, 30).map((q) => {

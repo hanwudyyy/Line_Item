@@ -154,7 +154,7 @@ export function DataPanel({
         </div>
         <div className="data-card-meta">
           {switching ? (
-            <Spinner label="正在切换…" />
+            <Spinner label={catalog ? '正在切换…' : '加载中…'} />
           ) : (
             cov && (
               <>

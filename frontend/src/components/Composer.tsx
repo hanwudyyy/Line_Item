@@ -129,9 +129,13 @@ export const Composer = forwardRef<HTMLTextAreaElement, Props>(function Composer
           onClick={() => setCompact(false)}
           value={value}
           placeholder={
-            docked && compact && isNarrow()
+            docked && compact
               ? follow && intent === 'followup'
-                ? follow?.kind === 'research' ? '追问这项研究…' : `追问第 ${follow?.step} 步…`
+                ? isNarrow()
+                  ? follow?.kind === 'research' ? '追问这项研究…' : `追问第 ${follow?.step} 步…`
+                  : follow?.kind === 'research'
+                  ? '接着问这项研究，如：只看毛利率、换成 2024 年…'
+                  : `接着改第 ${follow?.step} 步，如：换成 2023 年…`
                 : '提一个新问题…'
               : follow && intent === 'followup'
               ? follow?.kind === 'research'

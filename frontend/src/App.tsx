@@ -1,3 +1,4 @@
+import { Brand } from './components/Brand';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api } from './api';
 import { Composer, type FollowTarget } from './components/Composer';
@@ -692,36 +693,9 @@ export default function App() {
   return (
     <CatalogProvider catalog={catalog}>
       <div className="app" id="top">
-        <header className="topbar">
-          <div className="brand">
-            <span className="logo" aria-hidden>
-              財
-            </span>
-            <div>
-              <div className="brand-name">财报研究助手</div>
-              <div className="brand-sub">提问 · 核对 · 计算 · 复算</div>
-            </div>
-          </div>
-          <div className="topbar-right">
-            {studyId && (
-              <span className="study-chip" title="研究编号，刷新页面后仍可在此浏览器中恢复">
-                研究 {studyId.replace('ST_', '')}
-              </span>
-            )}
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setImportOpen(true)}>
-              数据
-            </button>
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setModelOpen(true)}>
-              模型设置
-            </button>
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setHelpOpen(true)}>
-              帮助
-            </button>
-          </div>
-        </header>
-
         <div className="layout">
           <Sidebar
+            questionsLoaded={questionsLoaded}
             samples={samples}
             sample={sample}
             catalog={catalog}
@@ -744,7 +718,37 @@ export default function App() {
             busy={busy}
           />
 
-          <main className={`main${steps.length === 0 ? ' home' : ''}`}>
+          <div className="main-col">
+          <header className="topbar">
+            <div className="topbar-left">
+              <span className="topbar-brand" aria-hidden>
+                <Brand variant="symbol" />
+              </span>
+              {studyId && steps.length > 0 && (
+                <span className="study-chip" title="研究编号，刷新页面后仍可在此浏览器中恢复">
+                  研究 {studyId.replace('ST_', '')}
+                </span>
+              )}
+            </div>
+            <div className="topbar-right">
+              {(modelConfig || catalog) && <button
+                type="button"
+                className={`model-chip${effectiveMode === 'model' ? ' on' : ''}`}
+                onClick={() => setModelOpen(true)}
+                title={activeModelConfigured ? `已连接模型：${activeModelName || ''}` : '还没配置模型，点击配置'}
+              >
+                <span className="model-dot" aria-hidden />
+                {activeModelConfigured ? (effectiveMode === 'model' ? activeModelName || 'AI 模型' : '内置规则') : '未配置模型'}
+              </button>}
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setImportOpen(true)}>
+                数据
+              </button>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setHelpOpen(true)}>
+                帮助
+              </button>
+            </div>
+          </header>
+          <main className={`main${steps.length === 0 && !research && !researching ? ' home' : ''}`}>
             {switching && !booting ? (
               <div className="boot switching-view">
                 <Spinner label={`正在切换到「${samples.find((x) => x.key === switching)?.title.replace(/（.*$/, '') || switching}」…`} />
@@ -908,6 +912,7 @@ export default function App() {
               </>
             )}
           </main>
+          </div>
         </div>
         <QuestionLog
           open={logOpen}
