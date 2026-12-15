@@ -40,7 +40,10 @@ export function PlanReview({ parsed, question, stale, confirming, onConfirm, onD
   if (!parsed) return null;
 
   const cand = parsed.candidate;
-  const meta = STATUS_META[cand.status] || { text: cand.status, tone: 'red' as const };
+  const meta =
+    cand.status === 'missing_data' && cand.missing?.kind === 'not_applicable'
+      ? { text: '指标不适用', tone: 'amber' as const }
+      : STATUS_META[cand.status] || { text: cand.status, tone: 'red' as const };
   const executable =
     (cand.status === 'executable' || cand.status === 'executable_with_defaults') &&
     cand.validation?.ok === true &&
@@ -162,7 +165,31 @@ export function PlanReview({ parsed, question, stale, confirming, onConfirm, onD
         </div>
       )}
 
-      {cand.status === 'missing_data' && (
+      {cand.status === 'missing_data' && cand.missing?.kind === 'not_applicable' && (
+        <Callout
+          tone="warn"
+          title={`这个指标不适用于${cand.missing.template_zh || '当前行业'}`}
+          action={
+            <button type="button" className="btn btn-secondary btn-sm" onClick={onEdit}>
+              修改问题
+            </button>
+          }
+        >
+          {(cand.missing.not_applicable || []).map((n) => (
+            <p key={n.metric_id}>
+              <b>{n.zh_name}</b>：{n.reason}。
+            </p>
+          ))}
+          {(cand.missing.alternatives_zh?.length || 0) > 0 && (
+            <p>可以改看：{cand.missing.alternatives_zh?.join('、')}。</p>
+          )}
+          <p className="muted small">
+            {cand.missing.template_zh}的报表结构与一般企业不同，这类指标即使能凑出数字也没有可比意义，因此不计算。
+          </p>
+        </Callout>
+      )}
+
+      {cand.status === 'missing_data' && cand.missing?.kind !== 'not_applicable' && (
         <Callout
           tone="error"
           title="当前数据集缺少计算所需的数据"

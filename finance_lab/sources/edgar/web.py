@@ -1,0 +1,207 @@
+"""Web-facing helpers for EDGAR samples: catalog entries, example questions, background builds."""
+from __future__ import annotations
+
+import csv
+import threading
+import time
+from decimal import Decimal, InvalidOperation
+from typing import Any
+
+from ...samples import SAMPLES, sample_metadata
+from ..base import SourceError
+from .build import BuildProgress, build_industry_sample, sample_key
+from .industry import SIC_INDUSTRIES, industry_label, statement_template
+
+
+def is_edgar_sample(key: str) -> bool:
+    """按需构建的样本（美股 EDGAR 行业或 A 股自选组合），示例问题按数据生成。"""
+    return key.startswith('us_sic') or key.startswith('cn_')
+
+
+def catalog_entry(key: str) -> dict[str, str]:
+    meta = sample_metadata(key)
+    s = meta.get('exclusions_summary') or {}
+    years = meta.get('report_periods') or []
+    if key.startswith('cn_'):
+        desc = (f"东方财富年报三大表，{s.get('member_count', '?')} 家公司（输入 {s.get('listed_count', '?')} 个代码），金额单位元")
+        market = 'cn'
+    else:
+        desc = (f"SEC EDGAR 10-K 原始披露值，{s.get('member_count', '?')} 家公司"
+                f"（{s.get('listed_count', '?')} 家申报者中按规则选出），金额单位美元")
+        market = 'us'
+    return {
+        'key': key,
+        'title': meta.get('title') or key,
+        'description': desc,
+        'market': market,
+        'custom': key.startswith('cn_'),
+        'built_at': meta.get('selection_as_of') or '',
+        'period_from': years[0] if years else '',
+        'period_to': years[-1] if years else '',
+    }
+
+
+def _dec(s: str) -> Decimal | None:
+    try:
+        return Decimal(s) if s else None
+    except InvalidOperation:
+        return None
+
+
+def examples_for(key: str) -> list[dict[str, str]]:
+    """Example questions in phrasings the rule parser is verified to handle (see tests/test_g1_edgar.py)."""
+    meta = sample_metadata(key)
+    _, path, _ = SAMPLES[key]
+    rows = list(csv.DictReader(path.open(encoding='utf-8')))
+    if not rows:
+        return []
+    years = sorted({int(r['year']) for r in rows})
+    y = years[-1]
+    last = [r for r in rows if int(r['year']) == y]
+    members = {m['code']: m for m in meta.get('members') or []}
+
+    def short(code: str) -> str:
+        m = members.get(code) or {}
+        aliases = m.get('aliases') or []
+        name = aliases[0] if aliases else code.removesuffix('.US')
+        # 英文名后接年份时留空格，便于阅读（规则解析对空格不敏感）
+        return f'{name} ' if name[-1:].isascii() else name
+
+    def gm(r: dict) -> Decimal | None:
+        rev, cost = _dec(r['revenue']), _dec(r['cost_of_revenue'])
+        if rev and cost is not None and rev > 0:
+            return 100 * (rev - cost) / rev
+        return None
+
+    by_rev = sorted(last, key=lambda r: _dec(r['revenue']) or Decimal(0), reverse=True)
+    lead = by_rev[0]
+    second = by_rev[1] if len(by_rev) > 1 else lead
+    template = meta.get('statement_template') or 'general'
+    out: list[dict[str, str]] = []
+    if template == 'general':
+        with_gm = [r for r in by_rev if gm(r) is not None]
+        if with_gm:
+            out.append({'task': 'peer_compare', 'question': f'{y}年{short(with_gm[0]["code"]).strip()}的毛利率在同业中处于什么分位'})
+    out.append({'task': 'peer_compare', 'question': f'{y}年{short(second["code"]).strip()}的资产负债率在同业中排第几'})
+    out.append({'task': 'company_lookup', 'question': f'{short(lead["code"])}{years[0]}到{y}年净利率和资产负债率'})
+    if len(years) >= 2:
+        out.append({'task': 'dupont', 'question': f'对{short(lead["code"]).strip()}做{y - 1}到{y}年杜邦分解'})
+    if template == 'general':
+        gms = sorted(g for g in (gm(r) for r in last) if g is not None)
+        if gms:
+            med = gms[len(gms) // 2]
+            th = max(5, int(med // 5) * 5)
+            out.append({'task': 'screen', 'question': f'筛选{y}年毛利率高于{th}%的公司'})
+    if len(years) >= 3:
+        if template == 'general':
+            out.append({'task': 'compare', 'question': f'{years[-3]}年应收比营收增速快，次年ROA更容易下降吗'})
+        else:
+            # 银行、保险没有经营性应收账款（G1-B 适用性），改用营收增速分组
+            out.append({'task': 'compare', 'question': f'{years[-3]}年营收增速高于10%的公司，次年ROA更容易下降吗'})
+    return out
+
+
+class BuildManager:
+    """One background industry build at a time; status is polled by the UI."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._job: dict[str, Any] | None = None
+
+    def status(self) -> dict[str, Any] | None:
+        with self._lock:
+            return dict(self._job) if self._job else None
+
+    def start(self, sic: str) -> dict[str, Any]:
+        with self._lock:
+            if self._job and self._job['state'] == 'running':
+                raise SourceError('build_busy', f"正在导入 SIC {self._job['sic']}，请等待完成")
+            self._job = {
+                'sic': sic,
+                'sample': sample_key(sic),
+                'label': industry_label(sic),
+                'state': 'running',
+                'stage': 'pending',
+                'done': 0,
+                'total': 0,
+                'message': '准备中',
+                'started_at': time.time(),
+                'result': None,
+                'error': None,
+            }
+            job = dict(self._job)
+
+        def on_progress(p: BuildProgress) -> None:
+            with self._lock:
+                if self._job and self._job['sic'] == sic:
+                    self._job.update(stage=p.stage, done=p.done, total=p.total, message=p.message)
+
+        def run() -> None:
+            try:
+                res = build_industry_sample(sic, progress=BuildProgress(callback=on_progress))
+                upd = {'state': 'done', 'result': res, 'message': f"完成：{res['members']} 家公司"}
+            except SourceError as exc:
+                upd = {'state': 'failed', 'error': exc.to_dict(), 'message': str(exc)}
+            except Exception as exc:  # noqa: BLE001 - surface unexpected failures to the UI
+                upd = {'state': 'failed', 'error': {'code': 'internal_error', 'message': str(exc)}, 'message': str(exc)}
+            with self._lock:
+                if self._job and self._job['sic'] == sic:
+                    self._job.update(upd, finished_at=time.time())
+
+        threading.Thread(target=run, name=f'edgar-build-{sic}', daemon=True).start()
+        return job
+
+    def start_cn(self, name: str, codes: list[str]) -> dict[str, Any]:
+        """A 股自选组合导入（与美股行业导入共用一个后台任务槽）。"""
+        from ..cn.build import build_cn_sample, sample_key as cn_key
+
+        token = f'cn:{cn_key(name, codes)}'
+        with self._lock:
+            if self._job and self._job['state'] == 'running':
+                raise SourceError('build_busy', f"正在导入 {self._job['label']}，请等待完成")
+            self._job = {
+                'sic': token, 'kind': 'cn', 'sample': cn_key(name, codes), 'label': f'A股·{(name or "自选组合").strip()[:30]}',
+                'state': 'running', 'stage': 'pending', 'done': 0, 'total': len(codes), 'message': '准备中',
+                'started_at': time.time(), 'result': None, 'error': None,
+            }
+            job = dict(self._job)
+
+        def on_progress(stage: str, done: int, total: int, message: str) -> None:
+            with self._lock:
+                if self._job and self._job['sic'] == token:
+                    self._job.update(stage=stage, done=done, total=total, message=message)
+
+        def run() -> None:
+            try:
+                res = build_cn_sample(name, codes, progress=on_progress)
+                upd = {'state': 'done', 'result': res, 'sample': res['sample'],
+                       'message': f"完成：{res['members']} 家公司" + (f"，排除 {len(res['excluded'])} 家" if res['excluded'] else '')}
+            except SourceError as exc:
+                upd = {'state': 'failed', 'error': exc.to_dict(), 'message': str(exc)}
+            except Exception as exc:  # noqa: BLE001
+                upd = {'state': 'failed', 'error': {'code': 'internal_error', 'message': str(exc)}, 'message': str(exc)}
+            with self._lock:
+                if self._job and self._job['sic'] == token:
+                    self._job.update(upd, finished_at=time.time())
+
+        threading.Thread(target=run, name='cn-build', daemon=True).start()
+        return job
+
+
+def industry_options() -> list[dict[str, Any]]:
+    built = {k for k in SAMPLES if is_edgar_sample(k)}
+    from ..storage_info import storage_report
+
+    sizes = {it['key']: it for it in storage_report()['items']}
+    return [
+        {
+            'sic': sic,
+            'label': industry_label(sic),
+            'zh': info['zh'],
+            'template': statement_template(sic),
+            'sample': sample_key(sic),
+            'built': sample_key(sic) in built,
+            'storage': sizes.get(sample_key(sic)),
+        }
+        for sic, info in SIC_INDUSTRIES.items()
+    ]

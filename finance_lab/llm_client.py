@@ -265,6 +265,7 @@ class LLMClient:
         user_payload: dict[str, Any],
         *,
         prompt_version: str,
+        timeout_s: float | None = None,
     ) -> dict[str, Any]:
         """Call the model for a structured JSON object and record call metadata."""
         url = f"{self.config.base_url.rstrip('/')}/chat/completions"
@@ -289,7 +290,7 @@ class LLMClient:
 
         try:
             transport = self._transport or self._default_transport
-            response = transport(url, headers, payload, self.config.timeout_s)
+            response = transport(url, headers, payload, max(self.config.timeout_s, timeout_s or 0))
             usage = response.get('usage')
             choices = response.get('choices') or []
             if not choices or not isinstance(choices[0], dict):

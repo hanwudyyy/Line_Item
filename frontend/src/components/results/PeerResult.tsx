@@ -40,7 +40,7 @@ export function PeerSummary({ ex }: { ex: Execution }) {
         <Stat
           label={<Term tip="把同业按排名方向排好后，目标公司所处的位置。接近 100 表示排在最前面，50 左右表示处于中间。">百分位</Term>}
           value={fmtNum(g.percentile, 1)}
-          sub="0–100，越大越靠前"
+          sub="0–100，数值越高百分位越高"
         />
         <Stat label="行业中位数" value={fmtValue(g.median, unit)} sub={`与中位数差 ${fmtSigned(g.diff_vs_median)}${unit === '%' ? ' pp' : unitSuffix(unit)}`} />
         <Stat label="四分位区间" value={`${fmtNum(g.q1, 1)} – ${fmtNum(g.q3, 1)}`} sub="中间 50% 公司的范围" />

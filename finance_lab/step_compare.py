@@ -9,13 +9,18 @@ Display-only: nothing is written to the study, results or result IDs.
 """
 from __future__ import annotations
 
+from contextvars import ContextVar
 from fractions import Fraction
 from typing import Any
 
 from .dictionary import canonical_metric_id, get_metric
 from .tasks import get_task
 
-COMPARE_VERSION = 'f1-step-compare-v1'
+# v1：F1 首版。v2（G1）：金额差值按亿/万加币种显示；币种随样本（美股为美元）。
+# 复算按导出包记录的版本重新生成，旧包仍可通过核验。
+COMPARE_VERSION = 'f1-step-compare-v2'
+SUPPORTED_VERSIONS = ('f1-step-compare-v1', 'f1-step-compare-v2')
+_VERSION: ContextVar[str] = ContextVar('step_compare_version', default=COMPARE_VERSION)
 _EPS = Fraction(1, 200)  # |delta| below 0.005 reads as "基本不变"
 
 
@@ -59,16 +64,26 @@ def _signed(fr: Fraction | None) -> str:
     return f"{'+' if v >= 0 else '−'}{abs(v):,.2f}"
 
 
+# 金额币种：指标字典的“元”表示金额；美股样本（sample 以 us_ 开头）为美元。
+# 只由方案里的样本键决定，接口、报告和离线复算得到的文字一致。
+_CURRENCY: ContextVar[str] = ContextVar('step_compare_currency', default='元')
+
+
+def currency_for_plan(plan: dict | None) -> str:
+    return '美元' if str((plan or {}).get('sample') or '').startswith('us_') else '元'
+
+
 def _with_unit(fr: Fraction | None, unit: str) -> str:
     if fr is None:
         return '—'
     if unit == '%':
         return f'{_num(fr)}%'
     if unit in ('元', '万元'):
+        cur = _CURRENCY.get()
         yuan = fr * (10000 if unit == '万元' else 1)
         if abs(yuan) >= 10**8:
-            return f'{_num(yuan / 10**8)} 亿元'
-        return f'{_num(yuan / 10**4)} 万元'
+            return f'{_num(yuan / 10**8)} 亿{cur}'
+        return f'{_num(yuan / 10**4)} 万{cur}'
     if unit == '次':
         return _num(fr, 3)
     return _num(fr)
@@ -346,7 +361,13 @@ def _lookup(b: dict, t: dict, fields: set[str], labels: tuple[str, str]) -> tupl
         txt = f"同口径下，{labels[1]}与{labels[0]}逐年对比如下；最近一年 {last['label']} 两者基本持平。"
     else:
         rel = '高' if (last['delta'] or 0) > 0 else '低'
-        txt = f"同口径下，{labels[1]}与{labels[0]}逐年对比如下；最近一年 {last['label']} {labels[1]}比{labels[0]}{rel}约 {abs(last['delta'] or 0):,.2f}{' 个百分点' if last['unit'] == '%' else ''}。"
+        if _VERSION.get() == 'f1-step-compare-v1':
+            mag = f"{abs(last['delta'] or 0):,.2f}{' 个百分点' if last['unit'] == '%' else ''}"
+        elif last['unit'] == '%':
+            mag = f"{_num(abs(d_val))} 个百分点" if d_val is not None else '—'
+        else:
+            mag = _with_unit(abs(d_val) if d_val is not None else None, last['unit'])
+        txt = f"同口径下，{labels[1]}与{labels[0]}逐年对比如下；最近一年 {last['label']} {labels[1]}比{labels[0]}{rel}约 {mag}。"
     return items, txt
 
 
@@ -359,8 +380,12 @@ _HANDLERS = {
 }
 
 
-def compare_steps(parent: dict, child: dict) -> dict | None:
-    """Compare a follow-up execution with its parent. Returns None if not comparable."""
+def compare_steps(parent: dict, child: dict, *, version: str | None = None) -> dict | None:
+    """Compare a follow-up execution with its parent. Returns None if not comparable.
+
+    ``version`` reproduces an older comparison format during offline replay.
+    """
+    version = version if version in SUPPORTED_VERSIONS else COMPARE_VERSION
     task = (child.get('plan') or {}).get('task')
     if task != (parent.get('plan') or {}).get('task') or task not in _HANDLERS:
         return None
@@ -372,6 +397,16 @@ def compare_steps(parent: dict, child: dict) -> dict | None:
     if 'year' in fields and 'company_code' not in fields:
         if int(child['plan']['year']) < int(parent['plan']['year']):
             base, target = child, parent
+    token = _CURRENCY.set('元' if version == 'f1-step-compare-v1' else currency_for_plan(child.get('plan')))
+    vtoken = _VERSION.set(version)
+    try:
+        return _compare_steps_inner(parent, child, task, fields, base, target)
+    finally:
+        _VERSION.reset(vtoken)
+        _CURRENCY.reset(token)
+
+
+def _compare_steps_inner(parent: dict, child: dict, task: str, fields: set[str], base: dict, target: dict) -> dict | None:
     names = _names(parent['result'] or {}, child['result'] or {})
     labels = (_side_label(base['plan'], fields, names), _side_label(target['plan'], fields, names))
     if labels[0] == labels[1] or '本步' in labels:
@@ -384,7 +419,7 @@ def compare_steps(parent: dict, child: dict) -> dict | None:
         return None
     items, summary = out
     return {
-        'version': COMPARE_VERSION,
+        'version': _VERSION.get(),
         'task': task,
         'changed_fields': sorted(fields),
         'base_label': labels[0],

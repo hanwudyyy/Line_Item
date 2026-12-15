@@ -11,6 +11,7 @@ from fractions import Fraction
 from pathlib import Path
 
 from .core import EXPECTED_HEADER, FIELDS, decode_csv_bytes, run as run_v01
+from .schema import normalize_stock_code
 from .dictionary import canonical_metric_id, get_metric
 from .import_csv import _detect_csv_layout
 from .intent import validate_plan
@@ -142,7 +143,8 @@ def _load_panel_from_blob(
         if None in row or None in row.values() or not all(row[k].strip() for k in FIELDS[:4]):
             raise ValueError(f'第 {n} 行标识或列数有误')
         row_count += 1
-        code = row['code'].strip()
+        # 与导入时一致的代码规范化（如 SH600519 → 600519，TSLA.US → TSLA），否则复算找不到企业。
+        code = normalize_stock_code(row['code'])[1]
         label = row['name'].strip()
         sector = row['industry'].strip()
         try:

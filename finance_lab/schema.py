@@ -1,11 +1,12 @@
-"""Canonical 23-field registry, amount normalization, and mapping checks."""
+"""Canonical 40-field registry, amount normalization, and mapping checks."""
 from __future__ import annotations
 
 from copy import deepcopy
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 STANDARD_FIELDS = ('ar', 'revenue', 'assets', 'profit')
-UNIT_MULTIPLIERS = {'元': Decimal('1'), '万元': Decimal('10000')}
+# 金额单位。USD 为美股样本的原币单位，不做汇率换算；币种记录在快照元数据中。
+UNIT_MULTIPLIERS = {'元': Decimal('1'), '万元': Decimal('10000'), 'USD': Decimal('1')}
 ALLOWED_SCOPES = ('合并',)
 _MARKETS = ('SH', 'SZ', 'BJ')
 RESERVED_FIELDS = ('reserved_industry_field',)
@@ -293,6 +294,195 @@ FIELD_REGISTRY: dict[str, dict] = {
         missing_rule='留空不填零',
         is_core=True,
     ),
+    # G1-B：美国公司常把销售与管理费用合并披露为 SG&A。单列合计字段，避免拆分。
+    'sga_expense': _spec(
+        'sga_expense',
+        '销售及管理费用合计',
+        statement='利润表',
+        timing='年度期间值',
+        api_endpoint='edgar_companyfacts',
+        api_col='SGA_EXPENSE',
+        sign_rule='正数计费用',
+        missing_rule='留空不填零',
+        is_core=False,
+    ),
+    # G1-A 扩充：税费、折旧摊销、商誉无形、有息负债、股东回报，以及银行专用科目
+    'pretax_income': _spec(
+        'pretax_income',
+        '利润总额（税前利润）',
+        statement='利润表',
+        timing='年度期间值',
+        api_endpoint='edgar_companyfacts',
+        api_col='PRETAX_INCOME',
+        sign_rule='亏损为负',
+        missing_rule='留空不填零',
+        is_core=False,
+    ),
+    'income_tax': _spec(
+        'income_tax',
+        '所得税费用',
+        statement='利润表',
+        timing='年度期间值',
+        api_endpoint='edgar_companyfacts',
+        api_col='INCOME_TAX',
+        sign_rule='费用为正，税收收益为负',
+        missing_rule='留空不填零',
+        is_core=False,
+    ),
+    'depreciation_amortization': _spec(
+        'depreciation_amortization',
+        '折旧与摊销',
+        statement='现金流量表',
+        timing='年度期间值',
+        api_endpoint='edgar_companyfacts',
+        api_col='DEPRECIATION_AMORTIZATION',
+        sign_rule='正数计',
+        missing_rule='留空不填零',
+        is_core=False,
+    ),
+    'goodwill': _spec(
+        'goodwill',
+        '商誉',
+        statement='资产负债表',
+        timing='期末时点值',
+        api_endpoint='edgar_companyfacts',
+        api_col='GOODWILL',
+        sign_rule='正数计',
+        missing_rule='留空不填零',
+        is_core=False,
+    ),
+    'intangible_assets': _spec(
+        'intangible_assets',
+        '无形资产（不含商誉）',
+        statement='资产负债表',
+        timing='期末时点值',
+        api_endpoint='edgar_companyfacts',
+        api_col='INTANGIBLE_ASSETS',
+        sign_rule='正数计',
+        missing_rule='留空不填零',
+        is_core=False,
+    ),
+    'short_term_debt': _spec(
+        'short_term_debt',
+        '短期借款及一年内到期的长期借款',
+        statement='资产负债表',
+        timing='期末时点值',
+        api_endpoint='edgar_companyfacts',
+        api_col='SHORT_TERM_DEBT',
+        sign_rule='正数计',
+        missing_rule='留空不填零',
+        is_core=False,
+    ),
+    'long_term_debt': _spec(
+        'long_term_debt',
+        '长期借款（非流动部分）',
+        statement='资产负债表',
+        timing='期末时点值',
+        api_endpoint='edgar_companyfacts',
+        api_col='LONG_TERM_DEBT',
+        sign_rule='正数计',
+        missing_rule='留空不填零',
+        is_core=False,
+    ),
+    'dividends_paid': _spec(
+        'dividends_paid',
+        '分配股利支付的现金',
+        statement='现金流量表',
+        timing='年度期间值',
+        api_endpoint='edgar_companyfacts',
+        api_col='DIVIDENDS_PAID',
+        sign_rule='正数计现金流出',
+        missing_rule='留空不填零',
+        is_core=False,
+    ),
+    'share_repurchase': _spec(
+        'share_repurchase',
+        '回购股份支付的现金',
+        statement='现金流量表',
+        timing='年度期间值',
+        api_endpoint='edgar_companyfacts',
+        api_col='SHARE_REPURCHASE',
+        sign_rule='正数计现金流出',
+        missing_rule='留空不填零',
+        is_core=False,
+    ),
+    'retained_earnings': _spec(
+        'retained_earnings',
+        '未分配利润（留存收益）',
+        statement='资产负债表',
+        timing='期末时点值',
+        api_endpoint='edgar_companyfacts',
+        api_col='RETAINED_EARNINGS',
+        sign_rule='累计亏损为负',
+        missing_rule='留空不填零',
+        is_core=False,
+    ),
+    'deposits': _spec(
+        'deposits',
+        '吸收存款',
+        statement='资产负债表',
+        timing='期末时点值',
+        api_endpoint='edgar_companyfacts',
+        api_col='DEPOSITS',
+        sign_rule='正数计',
+        missing_rule='留空不填零',
+        is_core=False,
+    ),
+    'loans': _spec(
+        'loans',
+        '发放贷款及垫款净额',
+        statement='资产负债表',
+        timing='期末时点值',
+        api_endpoint='edgar_companyfacts',
+        api_col='LOANS',
+        sign_rule='正数计',
+        missing_rule='留空不填零',
+        is_core=False,
+    ),
+    'net_interest_income': _spec(
+        'net_interest_income',
+        '净利息收入',
+        statement='利润表',
+        timing='年度期间值',
+        api_endpoint='edgar_companyfacts',
+        api_col='NET_INTEREST_INCOME',
+        sign_rule='净收入为正',
+        missing_rule='留空不填零',
+        is_core=False,
+    ),
+    'credit_loss_provision': _spec(
+        'credit_loss_provision',
+        '信用减值损失（贷款拨备计提）',
+        statement='利润表',
+        timing='年度期间值',
+        api_endpoint='edgar_companyfacts',
+        api_col='CREDIT_LOSS_PROVISION',
+        sign_rule='计提为正，转回为负',
+        missing_rule='留空不填零',
+        is_core=False,
+    ),
+    'noninterest_expense': _spec(
+        'noninterest_expense',
+        '非利息支出',
+        statement='利润表',
+        timing='年度期间值',
+        api_endpoint='edgar_companyfacts',
+        api_col='NONINTEREST_EXPENSE',
+        sign_rule='正数计',
+        missing_rule='留空不填零',
+        is_core=False,
+    ),
+    'noninterest_income': _spec(
+        'noninterest_income',
+        '非利息收入',
+        statement='利润表',
+        timing='年度期间值',
+        api_endpoint='edgar_companyfacts',
+        api_col='NONINTEREST_INCOME',
+        sign_rule='净收入为正',
+        missing_rule='留空不填零',
+        is_core=False,
+    ),
 }
 
 ALL_REGISTERED_FIELDS = tuple(FIELD_REGISTRY.keys())
@@ -348,6 +538,10 @@ def normalize_stock_code(code: str, market: str | None = None) -> tuple[str, str
     if len(upper) > 2 and upper[:2] in _MARKETS and upper[2:].isdigit():
         detected_market = detected_market or upper[:2]
         raw = raw[2:]
+    elif upper.endswith('.US') and len(upper) > 3:
+        # 美股：交易代码 + '.US'，例如 LLY.US、BRK-B.US
+        detected_market = detected_market or 'US'
+        raw = raw[:-3]
     elif '.' in upper:
         head, tail = upper.split('.', 1)
         if tail in _MARKETS and head.isdigit():

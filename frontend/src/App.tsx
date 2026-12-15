@@ -5,14 +5,17 @@ import { ExportPanel } from './components/ExportPanel';
 import { HelpDrawer } from './components/HelpDrawer';
 import { ModelSettingsModal } from './components/ModelSettingsModal';
 import { PlanReview } from './components/PlanReview';
+import { ResearchPending, ResearchView } from './components/ResearchView';
 import { RobustnessPanel } from './components/RobustnessPanel';
 import { ResultView, followUps } from './components/results/ResultView';
 import { Sidebar } from './components/Sidebar';
 import { Welcome } from './components/Welcome';
 import { Callout, Spinner } from './components/ui';
 import { CatalogProvider } from './lib/catalog';
+import { setCurrency } from './lib/format';
+import { IndustryImport } from './components/IndustryImport';
 import { type HistoryItem, loadHistory, removeHistory, upsertHistory } from './lib/history';
-import type { AgentRun, Catalog, Execution, ExportResponse, MandatoryBatch, ModelConfigStatus, ParseResponse, SampleInfo, Workspace } from './types';
+import type { AgentRun, Catalog, Execution, ExportResponse, MandatoryBatch, ModelConfigStatus, ParseResponse, ResearchRecord, ResearchRunItem, SampleInfo, Workspace } from './types';
 
 const errMsg = (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback);
 
@@ -38,6 +41,12 @@ export default function App() {
   const [history, setHistory] = useState<HistoryItem[]>(() => loadHistory());
   const [slowBoot, setSlowBoot] = useState(false);
   const [mode, setMode] = useState<'rule' | 'model'>('rule');
+  const [depth, setDepth] = useState<'quick' | 'research'>('quick');
+  const [autoResearch, setAutoResearch] = useState(false);
+  const [research, setResearch] = useState<ResearchRecord | null>(null);
+  const [researching, setResearching] = useState(false);
+  const [researchRuns, setResearchRuns] = useState<ResearchRunItem[]>([]);
+  const [researchStarted, setResearchStarted] = useState<number | null>(null);
   const [parsed, setParsed] = useState<ParseResponse | null>(null);
   const [parsedQuestion, setParsedQuestion] = useState('');
   const [stale, setStale] = useState<string | null>(null);
@@ -54,6 +63,7 @@ export default function App() {
   const [notice, setNotice] = useState<string | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [modelConfig, setModelConfig] = useState<ModelConfigStatus | null>(null);
 
   const composerRef = useRef<HTMLTextAreaElement>(null);
@@ -64,7 +74,7 @@ export default function App() {
   const selectedNo = selected ? steps.indexOf(selected) + 1 : 0;
   const parent = steps[steps.length - 1] || null;
   const checkedIds = useMemo(() => new Set(batches.map((b) => b.primary_result_id)), [batches]);
-  const busy = parsing || confirming || runningChecks || runningAgent || exporting;
+  const busy = parsing || confirming || runningChecks || runningAgent || exporting || researching;
   const fresh = Boolean(exported) && JSON.stringify(exported?.export_sig) === JSON.stringify(exportSig);
 
   const applyWorkspace = useCallback((ws: Workspace) => {
@@ -107,6 +117,7 @@ export default function App() {
         api.modelConfig().catch(() => null),
       ]);
       setSample(next);
+      setCurrency(cat.coverage?.unit);
       setCatalog(cat);
       if (mcfg) setModelConfig(mcfg);
       applyWorkspace(ws);
@@ -151,6 +162,27 @@ export default function App() {
     if (pollRef.current) window.clearInterval(pollRef.current);
   }, []);
 
+  const loadResearchRuns = useCallback(async () => {
+    try {
+      setResearchRuns((await api.researchList(sample)).runs);
+    } catch {
+      /* 历史列表失败不影响主流程 */
+    }
+  }, [sample]);
+  useEffect(() => {
+    if (!booting) void loadResearchRuns();
+  }, [booting, loadResearchRuns]);
+
+  const openResearch = async (runId: string) => {
+    setError(null);
+    try {
+      setResearch(await api.researchGet(runId));
+      scrollToId('research');
+    } catch (e) {
+      setError(errMsg(e, '打开研究记录失败'));
+    }
+  };
+
   const changeSample = async (next: string) => {
     if (next === sample) return;
     setError(null);
@@ -171,6 +203,54 @@ export default function App() {
       composerRef.current?.focus();
     } catch (e) {
       setError(errMsg(e, '新建研究失败'));
+    }
+  };
+
+  // ---- G1-D 深入研究 ----
+  const startResearch = async (text?: string, engineOverride?: 'auto' | 'rule') => {
+    const q = (text ?? question).trim();
+    if (!q) return;
+    setResearching(true);
+    setResearchStarted(Date.now());
+    setError(null);
+    setParsed(null);
+    setResearch(null);
+    try {
+      const rec = await api.researchStart({ sample, question: q, mode: autoResearch ? 'auto' : 'confirm', engine: engineOverride || (mode === 'model' ? 'auto' : 'rule') });
+      setResearch(rec);
+      setQuestion('');
+      scrollToId('research');
+      void loadResearchRuns();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setResearching(false);
+      setResearchStarted(null);
+    }
+  };
+
+  const actResearch = async (kind: 'confirm' | 'decline') => {
+    if (!research) return;
+    setResearching(true);
+    setResearchStarted(Date.now());
+    setError(null);
+    try {
+      const rec =
+        kind === 'confirm'
+          ? await api.researchConfirm(research.run_id, research.revision)
+          : await api.researchDecline(research.run_id, research.revision);
+      setResearch(rec);
+      void loadResearchRuns();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      try {
+        setResearch(await api.researchGet(research.run_id));
+      } catch {
+        /* keep current */
+      }
+    } finally {
+      setResearching(false);
+      setResearchStarted(null);
     }
   };
 
@@ -377,13 +457,17 @@ export default function App() {
                     setQuestion(v);
                     if (parsed) setParsed(null);
                   }}
-                  onSubmit={() => parse()}
+                  onSubmit={() => (depth === 'research' && (intent === 'new' || steps.length === 0) ? startResearch() : parse())}
+                  depth={depth}
+                  onDepthChange={setDepth}
+                  autoResearch={autoResearch}
+                  onAutoResearchChange={setAutoResearch}
                   mode={mode}
                   onModeChange={setMode}
                   modelConfigured={activeModelConfigured}
                   modelName={activeModelName}
                   onOpenModelSettings={() => setModelOpen(true)}
-                  parsing={parsing}
+                  parsing={parsing || researching}
                   parent={parent}
                   parentStep={steps.length}
                   intent={intent}
@@ -457,9 +541,12 @@ export default function App() {
               scrollToId('result');
             }}
             onSampleChange={changeSample}
+            onImportIndustry={() => setImportOpen(true)}
             onNewStudy={newStudy}
             history={history.filter((h) => h.study_id !== studyId)}
             onOpenHistory={openHistory}
+            researchRuns={researchRuns.filter((r) => r.run_id !== research?.run_id)}
+            onOpenResearch={(id) => void openResearch(id)}
             busy={busy}
           />
 
@@ -497,12 +584,41 @@ export default function App() {
                   </Callout>
                 )}
 
-                {steps.length === 0 ? (
+                {researching && !research && (
+                  <div id="research">
+                    <ResearchPending startedAt={researchStarted} engine={mode === 'model' ? 'model' : 'rule'} auto={autoResearch} />
+                  </div>
+                )}
+                {research && (
+                  <div id="research">
+                    <ResearchView
+                      record={research}
+                      busy={researching}
+                      startedAt={researchStarted}
+                      onConfirm={() => void actResearch('confirm')}
+                      onDecline={() => void actResearch('decline')}
+                      onAnswer={(opt) => void startResearch(`${research.question}（${opt}）`)}
+                      onClose={() => setResearch(null)}
+                      onOpenModelSettings={() => setModelOpen(true)}
+                    />
+                  </div>
+                )}
+
+                {research && steps.length === 0 ? (
+                  composerEl(true)
+                ) : steps.length === 0 ? (
                   <>
                     <Welcome
                       composer={composerEl(false)}
                       showExamples={!parsed && !stale}
                       onPick={pickExample}
+                      modelConfigured={activeModelConfigured}
+                      onPickResearch={(q) => {
+                        setDepth('research');
+                        setQuestion(q);
+                        if (activeModelConfigured) setMode('model');
+                        void startResearch(q, activeModelConfigured ? 'auto' : 'rule');
+                      }}
                       onHelp={() => setHelpOpen(true)}
                     />
                     {planEl}
@@ -546,6 +662,25 @@ export default function App() {
           </main>
         </div>
         <HelpDrawer open={helpOpen} onClose={() => setHelpOpen(false)} modelConfig={modelConfig} />
+        <IndustryImport
+          open={importOpen}
+          onClose={() => setImportOpen(false)}
+          currentSample={sample}
+          onOpenSample={async (key) => {
+            const s = await api.samples();
+            setSamples(s.samples);
+            setImportOpen(false);
+            await changeSample(key);
+          }}
+          onChanged={async (deletedKey) => {
+            const s = await api.samples();
+            setSamples(s.samples);
+            if (deletedKey && deletedKey === sample) {
+              setResearch(null);
+              await loadSample(s.default_sample, null);
+            }
+          }}
+        />
         <ModelSettingsModal
           open={modelOpen}
           config={modelConfig}

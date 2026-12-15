@@ -323,7 +323,7 @@ def test_a1b_model_intent_backend_with_fake_transport():
     assert res['model_labels']['raw_status'] == 'executable'
     assert res['mode'] == 'model'
     assert res['model_version'] == 'test-model'
-    assert res['prompt_version'] == 'a1-intent-v2'
+    assert res['prompt_version'] == 'a1-intent-v3'
     assert res['requires_confirmation'] is True and res['confirmed'] is False
     assert res['plan'] == P01_PLAN
 

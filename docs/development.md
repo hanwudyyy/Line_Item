@@ -2,7 +2,21 @@
 
 [返回项目首页](../README.md) · [研究示例](walkthrough.md)
 
-## 模块与数据流
+## 深入研究
+
+客户端通过 `POST /api/v1/research/start` 提交问题和样本。默认先展示计划，确认或拒绝时带上当前修订号。自动模式在预算内继续研究。研究历史按会话保存，可从 `GET /api/v1/research/{run_id}/export.zip` 下载。
+
+| 模块 | 职责 |
+|---|---|
+| [sources](../finance_lab/sources) · [samples.py](../finance_lab/samples.py) | 采集、缓存、字段出处和样本发现 |
+| [semantics.py](../finance_lab/semantics.py) | 口语表达、财务维度、模板适用性和默认排序 |
+| [research.py](../finance_lab/research.py) · [ops](../finance_lab/ops) | 拆解问题，校验和执行步骤，依据缺失、样本量及时间覆盖决定是否补充分析 |
+| [conclusion.py](../finance_lab/conclusion.py) | 按结果编号核对事实，记录未通过核对的声明 |
+| [research_store.py](../finance_lab/research_store.py) | 保存研究，打包研究记录、样本和清单，离线重算 |
+
+深入研究 ZIP 包含 `research.json`、`panel.csv`、`panel.json` 和 `manifest.json`。复算入口会识别包类型，无需调用模型。分享前检查研究问题和完整样本。复算通过仅表明记录与包内数据一致。
+
+## 快速回答的数据流
 
 ```mermaid
 flowchart TD
@@ -43,10 +57,19 @@ flowchart TD
 
 基础地址可含服务商指定的版本前缀。项目使用 Chat Completions 接口。连接测试要求收到布尔值为真的 JSON 对象 `{"ok":true}`，模型是否理解财务口径仍需单独评测。服务进程未实现闲置会话密钥的定时清理。建议单用户本机使用，勿把服务端口直接暴露到公网。
 
+## 联网取数
+
+随仓库提供的样本可直接使用。每份新面板保存在 `samples/edgar/` 或 `samples/cn/` 的独立子目录，`provenance.json` 用于追溯数据来源。导入和删除会修改本机样本目录。提交前检查自选组合与新增文件，清理缓存前先确认是否还需要离线重建。
+
+- **美股**　在根目录的 `.env` 中填写 `SEC_USER_AGENT`，包含应用名称和有效联系邮箱，重启 API。在「数据集管理」中按 SIC 选择行业。设置进程环境变量 `FINANCE_LAB_EDGAR_OFFLINE=1` 可限制为只读缓存。
+- **A 股**　在「数据集管理」中填写组合名称和股票代码。网页取数由 API 进程直接调用 AKShare 读取东方财富年报。若使用默认的 `make api`，需先在该环境执行 `.isolated/bin/python -m pip install "akshare==1.20.78"` 并重启服务。此操作会增加锁文件外的可选依赖。`make setup-source` 只安装独立取数环境。设置进程环境变量 `FINANCE_LAB_CN_OFFLINE=1` 可限制为只读缓存。
+
 ## 回归与数据
 
 ```bash
 make test
+# 仅检查 G1 模块时可单独运行下一行
+.isolated/bin/python -m pytest -q tests/test_g1_*.py
 make web-build
 .isolated/bin/python scripts/eval_intent_model.py --suite all --mode rule --out reports/rule.json
 .isolated/bin/python -m finance_lab.replay docs/examples/peer-comparison.zip
@@ -54,7 +77,7 @@ make web-build
 
 常规回归使用本地样本和模拟模型。线上评测需显式改为 `--mode model`，会向配置的服务发送数据并可能产生费用。请先核实数据使用范围。
 
-- [C15](../samples/c15_2021_2024) 为仓库默认面板，按 2024 年末行业划分，使用 2021–2024 年合并报表。选择与抽核过程见[数据说明](d2_3_release_report.md)。原始取数缓存和年报 PDF 未随仓库发布。
+- [C15](../samples/c15_2021_2024) 为排名演示面板，按 2024 年末行业划分，使用 2021–2024 年合并报表。选择与抽核过程见[数据说明](d2_3_release_report.md)。原始取数缓存和年报 PDF 未随仓库发布。
 - [两家公司样本](../samples/annual_reports) 用于历史兼容。模拟企业见 [demo.csv](../tests/fixtures/demo.csv)。使用自备数据时按 [demo.json](../tests/fixtures/demo.json) 声明口径，代码按文本保存，财务数值使用统一单位，缺失留空。
 - `make app` 运行旧版 Streamlit 界面，默认端口 8513。命令行导入示例为 `.isolated/bin/python -m finance_lab.import_csv tests/fixtures/demo.csv tests/fixtures/demo.json 2023 制造业`。
 - 可选取数环境通过 `make setup-source` 单独安装。两套环境都安装后可运行 `make check`。仅在需要联网取数时使用 `make probe`，不要将本地取数目录或个人研究结果加入提交。

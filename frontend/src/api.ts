@@ -6,7 +6,12 @@ import type {
   MandatoryBatch,
   ModelConfigStatus,
   ModelTestResponse,
+  BuildJob,
+  DatasetStorage,
+  IndustryOption,
   ParseResponse,
+  ResearchRecord,
+  ResearchRunItem,
   SampleInfo,
   Workspace,
 } from './types';
@@ -91,6 +96,23 @@ export const api = {
 
   exportStudy: (p: { sample: string; study_id: string }) => post<ExportResponse>('/api/v1/export', p),
 
+  industries: () => request<{ industries: IndustryOption[]; job: BuildJob | null }>('/api/v1/industries'),
+
+  buildIndustry: (sic: string) => post<{ job: BuildJob }>('/api/v1/industries/build', { sic }),
+
+  buildCn: (name: string, codes: string) => post<{ job: BuildJob }>('/api/v1/cn/build', { name, codes }),
+
+  datasets: () =>
+    request<{ items: DatasetStorage[]; total_cache_bytes: Record<string, number>; unreferenced_cache_bytes: number; note: string }>('/api/v1/datasets'),
+
+  deleteDataset: (key: string, purgeCache = true) =>
+    request<{ key: string; freed_sample_bytes: number; freed_cache_bytes: number }>(
+      `/api/v1/datasets/${encodeURIComponent(key)}?purge_cache=${purgeCache ? 'true' : 'false'}`,
+      { method: 'DELETE' },
+    ),
+
+  cleanupCache: () => post<{ freed_bytes: number; files_removed: number }>('/api/v1/datasets/cache/cleanup', {}),
+
   modelConfig: () => request<ModelConfigStatus>('/api/v1/model-config'),
 
   testModelConfig: (p: { base_url: string; model: string; api_key: string }) =>
@@ -98,4 +120,20 @@ export const api = {
 
   saveModelConfig: (p: { source: 'env' | 'custom'; base_url: string; model: string; api_key: string }) =>
     request<ModelConfigStatus>('/api/v1/model-config', { method: 'PUT', body: JSON.stringify(p) }),
+
+  researchStart: (body: { sample: string; question: string; mode: 'confirm' | 'auto'; engine: 'auto' | 'rule' }) =>
+    post<ResearchRecord>('/api/v1/research/start', body),
+
+  researchList: (sample: string) =>
+    request<{ runs: ResearchRunItem[] }>(`/api/v1/research?sample=${encodeURIComponent(sample)}`),
+
+  researchGet: (runId: string) => request<ResearchRecord>(`/api/v1/research/${encodeURIComponent(runId)}`),
+
+  researchConfirm: (runId: string, revision: number) =>
+    post<ResearchRecord>(`/api/v1/research/${encodeURIComponent(runId)}/confirm`, { expected_revision: revision }),
+
+  researchDecline: (runId: string, revision: number) =>
+    post<ResearchRecord>(`/api/v1/research/${encodeURIComponent(runId)}/decline`, { expected_revision: revision }),
+
+  researchExportUrl: (runId: string) => `/api/v1/research/${encodeURIComponent(runId)}/export.zip`,
 };

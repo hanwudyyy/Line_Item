@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import Counter
 import inspect
+from contextvars import ContextVar
 import math
 import re
 from copy import deepcopy
@@ -11,6 +12,7 @@ from typing import Any, Protocol
 
 from .company_resolver import extract_mentioned_metrics, resolve_company_mentions
 from .dictionary import INDICATOR_DICTIONARY, canonical_metric_id, check_metric_availability, get_metric
+from . import semantics as _sem
 from .intent_model import (
     _FLAT_CHANGE_NESTED_PARENTS,
     _HARMLESS_TOP_KEYS,
@@ -282,6 +284,22 @@ _UNIT_TOKEN_RE = rf'(?:{_FOREIGN_CCY_RE}|{_RMB_CCY_RE}|个百分点|百分点|pp
 _SORT_TAIL_RE = r'([，,。]?\s*(?:按.+?(?:排序|从高到低|从低到高|升序|降序)|(?:取|排名前|前)\s*(?:\d+|[一二两三四五六七八九十]+)\s*(?:名|家)).*)$'
 
 
+# G1-F：数据集币种（美股样本为 USD）。由 interpret_question 按上下文设置，金额门槛据此换算与显示。
+_DATASET_CURRENCY: ContextVar[str] = ContextVar('_DATASET_CURRENCY', default='CNY')
+
+
+def _money_units(currency: str) -> dict[str, int]:
+    if currency == 'USD':
+        units = {'': 1, '美元': 1, 'usd': 1, '亿美元': 10**8, '万美元': 10**4, '千美元': 10**3,
+                 '亿': 10**8, '万': 10**4, '千': 10**3}
+        units.update({'百万美元': 10**6, '十亿美元': 10**9})
+        return units
+    return {'': 1, '元': 1, '人民币': 1, 'rmb': 1, 'cny': 1,
+            '亿元': 10**8, '亿': 10**8, '亿人民币': 10**8, '亿rmb': 10**8, '亿cny': 10**8,
+            '万元': 10**4, '万': 10**4, '万人民币': 10**4, '万rmb': 10**4, '万cny': 10**4,
+            '千元': 10**3, '千': 10**3, '千人民币': 10**3, '千rmb': 10**3, '千cny': 10**3}
+
+
 def _extract_threshold_with_unit(clause: str, metric_id: str) -> dict[str, Any]:
     """Extract threshold number and convert compatible units to the metric's canonical unit."""
     cleaned = re.sub(r'(?<!\d)(?:19|20)\d{2}(?!\d)\s*年?', ' ', clause)
@@ -328,22 +346,17 @@ def _extract_threshold_with_unit(clause: str, metric_id: str) -> dict[str, Any]:
     u_low = re.sub(r'\s+', '', (raw_unit or '').lower())
 
     if m_unit == '元':
-        if u_low in ('', '元', '人民币', 'rmb', 'cny'):
-            val_frac = Fraction(str(raw_val))
-        elif u_low in ('亿元', '亿', '亿人民币', '亿rmb', '亿cny'):
-            val_frac = Fraction(str(raw_val)) * 10**8
-        elif u_low in ('万元', '万', '万人民币', '万rmb', '万cny'):
-            val_frac = Fraction(str(raw_val)) * 10**4
-        elif u_low in ('千元', '千', '千人民币', '千rmb', '千cny'):
-            val_frac = Fraction(str(raw_val)) * 10**3
-        else:
-            return {
-                'ok': False,
-                'kind': 'unit_mismatch',
-                'reason': f'“{m_name}”的计量单位为元（支持元/万元/亿元换算），暂不支持“{raw_unit}”。请改用人民币金额单位。',
-            }
+        currency = _DATASET_CURRENCY.get()
+        units = _money_units(currency)
+        if u_low not in units:
+            if currency == 'USD':
+                reason = f'当前数据集金额单位为美元（支持美元/万美元/亿美元换算），暂不支持“{raw_unit}”。请改用美元金额。'
+            else:
+                reason = f'“{m_name}”的计量单位为元（支持元/万元/亿元换算），暂不支持“{raw_unit}”。请改用人民币金额单位。'
+            return {'ok': False, 'kind': 'unit_mismatch', 'reason': reason}
+        val_frac = Fraction(str(raw_val)) * units[u_low]
         val: int | float = int(val_frac) if val_frac.denominator == 1 else float(val_frac)
-        return {'ok': True, 'value': val, 'raw_value': raw_val, 'raw_unit': raw_unit or '元'}
+        return {'ok': True, 'value': val, 'raw_value': raw_val, 'raw_unit': raw_unit or ('美元' if currency == 'USD' else '元')}
 
     if m_unit == '%':
         if u_low in ('', '%'):
@@ -385,6 +398,14 @@ def _extract_threshold_with_unit(clause: str, metric_id: str) -> dict[str, Any]:
 
 
 def _format_threshold_zh(val: int | float, unit: str) -> str:
+    if unit == '元' and _DATASET_CURRENCY.get() == 'USD':
+        fval = Fraction(str(val))
+        for base, label in ((10**8, '亿美元'), (10**4, '万美元')):
+            if abs(fval) >= base:
+                q = fval / base
+                q_str = str(int(q)) if q.denominator == 1 else f'{float(q):g}'
+                return f'{q_str} {label}（{val:,.0f} 美元）'
+        return f'{val:,.0f} 美元'
     if unit == '元':
         fval = Fraction(str(val))
         if abs(fval) >= 10**8:
@@ -1433,8 +1454,14 @@ class RuleIntentBackend:
                 peer_year = latest_ctx_year
                 p_defaults.append(f'默认使用快照最新完整年度 {peer_year}')
             p_metrics = extract_mentioned_metrics(norm_text, include_raw=True)
-            p_metric = p_metrics[0] if p_metrics else 'roa'
-            if not p_metrics:
+            p_dim = None if p_metrics else _sem.resolve_dimension(norm_text, context.get('statement_template'))
+            if p_metrics:
+                p_metric = p_metrics[0]
+            elif p_dim is not None:
+                p_metric = p_dim['metrics'][0]
+                p_defaults.append(p_dim['primary_note'])
+            else:
+                p_metric = 'roa'
                 p_defaults.append('未指明具体指标，默认按总资产收益率（ROA）同业对比')
             ord_val, ord_conflict = _extract_rank_order(norm_text, strict_only=False)
             if ord_conflict:
@@ -1447,7 +1474,9 @@ class RuleIntentBackend:
                     None,
                     self.mode,
                 )
-            p_order = ord_val or 'desc'
+            p_order = ord_val or _sem.default_rank_order(p_metric)
+            if ord_val is None and _sem.default_rank_note(p_metric):
+                p_defaults.append(_sem.default_rank_note(p_metric))
             year_industries = _get_industries_for_year(context, peer_year)
             industry = comp.get('industry') or (year_industries[0] if year_industries else '制造业')
             if any(tok in norm_text for tok in ('白酒', '茅台', '汾酒')) and 'annual' in (context.get('allowed_samples') or ()):
@@ -1480,8 +1509,13 @@ class RuleIntentBackend:
         )
         metrics = extract_mentioned_metrics(main_q, include_raw=True)
         if not metrics:
-            metrics = ['roa']
-            defaults_used.append('未指明具体指标，默认查询总资产收益率（ROA）')
+            dim = _sem.resolve_dimension(main_q, context.get('statement_template'))
+            if dim is not None:
+                metrics = list(dim['metrics'][:3])
+                defaults_used.append(dim['note'])
+            else:
+                metrics = ['roa']
+                defaults_used.append('未指明具体指标，默认查询总资产收益率（ROA）')
 
         year_industries = _get_industries_for_year(context, base_year)
         industry = comp.get('industry') or (year_industries[0] if year_industries else '制造业')
@@ -1877,6 +1911,12 @@ class RuleIntentBackend:
             )
         if ord_val is not None and ord_val != parent_plan.get('order', 'desc'):
             changes['order'] = ord_val
+        elif ord_val is None and 'metric' in changes:
+            # 父计划沿用的是默认方向时，换指标后按新指标的方向重新取默认值
+            parent_default = _sem.default_rank_order(str(parent_plan.get('metric') or ''))
+            new_default = _sem.default_rank_order(changes['metric'])
+            if parent_plan.get('order', 'desc') == parent_default and new_default != parent_default:
+                changes['order'] = new_default
 
         if not changes:
             return _clarify_result(
@@ -3453,6 +3493,29 @@ def interpret_question(
     pending_clarification: dict | None = None,
 ) -> dict:
     """Unified A1a validation entrypoint across all intent backends."""
+    token = _DATASET_CURRENCY.set('USD' if str(context.get('currency') or context.get('unit') or '').upper() in ('USD', '美元') else 'CNY')
+    try:
+        return _interpret_question_inner(
+            question,
+            context,
+            parent_plan=parent_plan,
+            parent_plan_id=parent_plan_id,
+            backend=backend,
+            pending_clarification=pending_clarification,
+        )
+    finally:
+        _DATASET_CURRENCY.reset(token)
+
+
+def _interpret_question_inner(
+    question: str,
+    context: dict,
+    *,
+    parent_plan: dict | None = None,
+    parent_plan_id: str | None = None,
+    backend: IntentBackend | None = None,
+    pending_clarification: dict | None = None,
+) -> dict:
     active_backend: IntentBackend = backend or RuleIntentBackend()
     mode = getattr(active_backend, 'mode', 'custom')
     parent_copy = deepcopy(parent_plan) if parent_plan is not None else None
@@ -3589,11 +3652,115 @@ def interpret_question(
                 pending_clarification=pending_clarification,
             )
             retried['retry'] = 1
-            return retried
+            return _guard_unanchored(_apply_template_applicability(retried, context), context, question, mode, parent_copy, pending_clarification)
         except Exception:
             pass
 
-    return result
+    return _guard_unanchored(_apply_template_applicability(result, context), context, question, mode, parent_copy, pending_clarification)
+
+
+_ANCHOR_CUES = (
+    '筛选', '排名', '排第', '分位', '中位数', '杜邦', '分组', '比较', '对比', '哪些', '哪家', '行业', '同业',
+    '公司', '企业', '应收', '营收', '收入', '利润', '盈利', '增速', '增长', '下降', '上升', '负债', '资产',
+    '现金', '费用', '毛利', '净利', 'roe', 'roa', '财报', '年报',
+)
+
+
+def _guard_unanchored(
+    result: dict, context: dict, question: str, mode: str, parent_plan: dict | None, pending_clarification: dict | None = None
+) -> dict:
+    """G1-F：规则通道不得把与财报无关的问题悄悄换成默认任务（B-02 类）。
+
+    首问在规则通道得到“含默认设置”的方案，但问题里既没有指标、维度说法、公司，
+    也没有任何任务线索词时，改为请求澄清，而不是套用默认任务。
+    """
+    if mode != 'rule' or parent_plan is not None or pending_clarification or result.get('status') != 'executable_with_defaults':
+        return result
+    norm = _normalize_text(question)
+    low = norm.lower()
+    if extract_mentioned_metrics(norm, include_raw=True) or _sem.resolve_dimension(norm) is not None:
+        return result
+    if any(cue in low for cue in _ANCHOR_CUES):
+        return result
+    if resolve_company_mentions(norm, context.get('companies'))['status'] != 'none':
+        return result
+    reason = '没有从问题中识别出财报指标、公司或研究任务，未套用默认分析。请写明公司、指标或年份，或配置模型后用模型理解问题。'
+    out = dict(result)
+    out.update({
+        'status': 'clarify', 'summary_zh': reason, 'plan': None, 'changes': None, 'diff': [], 'same_universe': None,
+        'clarification': {'kind': 'unrecognized_question', 'question': reason,
+                          'options': ['查询某家公司某年的指标', '在同业中排名', '按条件筛选公司']},
+        'missing': None, 'rejection': None, 'requires_confirmation': False, 'confirmed': False,
+        'validation': {'ok': False, 'status': 'clarify'},
+    })
+    out['explanation'] = {}
+    return out
+
+
+def _apply_template_applicability(result: dict, context: dict) -> dict:
+    """G1-B：按样本报表模板（一般企业 / 银行 / 保险）拦截不适用指标，给出原因与替代指标。"""
+    template = _sem.normalize_template(context.get('statement_template'))
+    if not isinstance(result, dict):
+        return result
+    status = result.get('status')
+    checks: list[dict] = []
+    if status in ('executable', 'executable_with_defaults'):
+        for mid in _sem.plan_metric_ids(result.get('plan')):
+            chk = _sem.applicability(mid, template)
+            if not chk['ok']:
+                checks.append(chk)
+    elif status == 'missing_data':
+        miss = result.get('missing') if isinstance(result.get('missing'), dict) else {}
+        mid = miss.get('metric_id')
+        if isinstance(mid, str) and mid in INDICATOR_DICTIONARY:
+            chk = _sem.applicability(mid, template)
+            if not chk['ok']:
+                checks.append(chk)
+    if not checks:
+        return result
+
+    messages = [_sem.not_applicable_message(c) for c in checks]
+    plan = result.get('plan')
+    if isinstance(plan, dict):
+        others = [m for m in _sem.plan_metric_ids(plan) if m not in {c['metric_id'] for c in checks}]
+        if plan.get('task') == 'company_lookup' and others:
+            names = '、'.join(get_metric(m)['zh_name'] for m in others)
+            messages.append(f'其余指标（{names}）可去掉不适用的指标后再查询。')
+    summary = ''.join(messages)
+    alternatives = list(dict.fromkeys(a for c in checks for a in c['alternatives']))
+    first = checks[0]
+    missing = {
+        'kind': 'not_applicable',
+        'metric_id': first['metric_id'],
+        'zh_name': first['zh_name'],
+        'template': template,
+        'template_zh': first['template_zh'],
+        'not_applicable': [
+            {'metric_id': c['metric_id'], 'zh_name': c['zh_name'], 'reason': c['reason']} for c in checks
+        ],
+        'missing_fields': [],
+        'missing_years': [],
+        'alternatives': alternatives,
+        'alternatives_zh': [get_metric(a)['zh_name'] for a in alternatives],
+        'reason': summary,
+    }
+    out = dict(result)
+    out.update(
+        {
+            'status': 'missing_data',
+            'summary_zh': summary,
+            'plan': None,
+            'clarification': None,
+            'missing': missing,
+            'rejection': None,
+            'error': summary,
+            'requires_confirmation': False,
+            'confirmed': False,
+            'validation': {'ok': False, 'status': 'missing_data', 'error': summary},
+        }
+    )
+    out['explanation'] = {}
+    return out
 
 
 def score_intent_case(case: dict, result: dict) -> tuple[bool, list[str], dict[str, dict[str, Any]]]:

@@ -53,13 +53,28 @@ export function fmtSigned(v: unknown, digits = 2): string {
   return v > 0 ? `+${s}` : `−${s}`;
 }
 
-export function fmtMoney(v: unknown, unit = '元'): string {
+/* 金额币种：指标字典里的“元”表示“金额”，实际币种由当前数据集决定（A 股为人民币，美股为美元）。 */
+let currencyName = '元';
+
+export function setCurrency(datasetUnit?: string | null): void {
+  currencyName = datasetUnit === 'USD' ? '美元' : '元';
+}
+
+export function currencyLabel(): string {
+  return currencyName;
+}
+
+export function isMoneyUnit(unit?: string | null): boolean {
+  return unit === '元' || unit === '万元' || unit === 'USD';
+}
+
+export function fmtMoney(v: unknown, unit: string | null = '元'): string {
   if (!isNum(v)) return '—';
-  const yuan = unit === '万元' ? v * 1e4 : v;
-  const abs = Math.abs(yuan);
-  if (abs >= 1e8) return `${fmtNum(yuan / 1e8, 2)} 亿元`;
-  if (abs >= 1e4) return `${fmtNum(yuan / 1e4, 2)} 万元`;
-  return `${fmtNum(yuan, 0)} 元`;
+  const base = unit === '万元' ? v * 1e4 : v;
+  const abs = Math.abs(base);
+  if (abs >= 1e8) return `${fmtNum(base / 1e8, 2)} 亿${currencyName}`;
+  if (abs >= 1e4) return `${fmtNum(base / 1e4, 2)} 万${currencyName}`;
+  return `${fmtNum(base, 0)} ${currencyName}`;
 }
 
 /** Format a metric value with its dictionary unit. */
@@ -78,6 +93,7 @@ export function fmtValue(v: unknown, unit?: string | null, digits = 2): string {
       return fmtNum(v, digits);
     case '元':
     case '万元':
+    case 'USD':
       return fmtMoney(v, unit);
     default:
       return fmtNum(v, digits);
@@ -86,7 +102,8 @@ export function fmtValue(v: unknown, unit?: string | null, digits = 2): string {
 
 export function fmtDelta(v: unknown, unit?: string | null, digits = 2): string {
   if (!isNum(v)) return '—';
-  if (unit === '%' || unit === 'percentage_point') return `${fmtSigned(v, digits)} pp`;
+  if (unit === '%' || unit === 'percentage_point') return `${fmtSigned(v, digits)} 个百分点`;
+  if (isMoneyUnit(unit)) return `${v > 0 ? '+' : v < 0 ? '−' : ''}${fmtMoney(Math.abs(v), unit)}`;
   return fmtSigned(v, unit === '次' ? 3 : digits);
 }
 

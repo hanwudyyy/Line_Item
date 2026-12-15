@@ -20,6 +20,13 @@ from pydantic import BaseModel, Field
 
 from .core import decode_csv_bytes
 from .dictionary import list_metrics
+from . import ops
+from . import semantics as _sem
+from .ops.compile import compile_task_plan
+from .research import ResearchEngine, ResearchError
+from .research_store import ResearchConflict, ResearchStore, build_research_bundle
+from .sources.cn.build import parse_codes
+from .sources.storage_info import cleanup_orphan_cache, delete_sample, storage_report
 from .intent import ModelIntentBackend, _summarize_plan_zh
 from .step_compare import compare_steps
 from .tasks import get_task
@@ -32,7 +39,9 @@ from .llm_client import (
     test_llm_connection,
     validate_custom_base_url,
 )
-from .samples import load_sample
+from .samples import SAMPLES, load_sample
+from .sources.base import SourceError
+from .sources.edgar import web as edgar_web
 from .schema import STANDARD_FIELDS
 from .storage import DEFAULT_DB, get_snapshot_coverage, import_snapshot
 from .study_service import DuckDBStudyStore, StaleCandidateError, StudyService
@@ -147,22 +156,29 @@ def _model_status() -> dict[str, Any]:
     return {'configured': True, 'model': cfg.model}
 
 
-def _metric_catalog(available_fields: set[str]) -> list[dict[str, Any]]:
+def _metric_catalog(available_fields: set[str], template: str = 'general') -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for m in list_metrics():
         if m.get('kind') == 'raw':
             continue
         deps = [str(d) for d in (m.get('depends_on') or [])]
         missing = [d for d in deps if d not in available_fields]
+        sem = _sem.metric_semantics(m['metric_id'])
+        app = _sem.applicability(m['metric_id'], template)
         out.append(
             {
+                'direction': sem['direction'],
+                'dimension': sem['dimension'],
+                'dimension_zh': sem['dimension_zh'],
+                'applicable': app['ok'],
+                'not_applicable_reason': None if app['ok'] else app['reason'],
                 'metric_id': m['metric_id'],
                 'zh_name': m.get('zh_name'),
                 'unit': m.get('unit'),
                 'category': m.get('category'),
                 'formula': m.get('formula'),
                 'kind': m.get('kind'),
-                'available': not missing,
+                'available': not missing and app['ok'],
                 'missing_fields': missing,
             }
         )
@@ -241,7 +257,12 @@ def _build_sample_context(
     sample: str,
     session_id: str,
 ) -> tuple[str, str, dict[str, Any], bytes, dict[str, Any]]:
-    cache_key = (str(db_path.resolve()), sample)
+    # 样本文件被重建后（修改时间变化）不再使用旧缓存
+    try:
+        mtime = SAMPLES[sample][1].stat().st_mtime_ns
+    except (KeyError, OSError):
+        mtime = 0
+    cache_key = (str(db_path.resolve()), sample, mtime)
     with _SAMPLE_CACHE_LOCK:
         cached = _SAMPLE_CACHE.get(cache_key)
     if cached is not None:
@@ -268,11 +289,49 @@ def _build_sample_context(
         'industries_by_year': inds_by_year,
         'available_fields': list(STANDARD_FIELDS),
         **cov,
+        # G1-B：报表模板决定指标适用性（银行、保险不适用毛利率、流动比率等）
+        'statement_template': _sem.normalize_template((meta or {}).get('statement_template')),
     }
     with _SAMPLE_CACHE_LOCK:
         _SAMPLE_CACHE[cache_key] = (sid, dataset_key, deepcopy(base_ctx), blob, meta)
     ctx = {**deepcopy(base_ctx), 'session_id': session_id}
     return sid, dataset_key, ctx, blob, meta
+
+
+class _BuildReq(BaseModel):
+    sic: str = Field(pattern=r'^\d{4}$')
+
+
+class _CnBuildReq(BaseModel):
+    name: str = Field(default='自选组合', max_length=30)
+    codes: str = Field(min_length=6, max_length=2000)
+
+
+class _OpsReq(BaseModel):
+    sample: str = 'c15'
+    program: dict[str, Any]
+
+
+class _OpsCompileReq(BaseModel):
+    sample: str = 'c15'
+    plan: dict[str, Any]
+
+
+class _OpsReplayReq(BaseModel):
+    sample: str = 'c15'
+    recorded: dict[str, Any]
+
+
+class _ResearchStartReq(BaseModel):
+    sample: str = 'c15'
+    question: str = Field(min_length=1, max_length=500)
+    mode: str = Field(default='confirm', pattern=r'^(confirm|auto)$')
+    engine: str = Field(default='auto', pattern=r'^(auto|rule)$')
+    budget: dict[str, int] | None = None
+
+
+class _ResearchActReq(BaseModel):
+    expected_revision: int
 
 
 class _WorkspaceResetReq(BaseModel):
@@ -365,6 +424,7 @@ def create_app(
     )
 
     state_lock = threading.RLock()
+    build_manager = edgar_web.BuildManager()
     agent_controls: dict[tuple[str, str], dict[str, Any]] = {}
     session_llm_configs: dict[str, LLMConfig] = {}
     verified_drafts: dict[str, str] = {}
@@ -443,10 +503,232 @@ def create_app(
             return HTTPException(status_code=404, detail={'code': 'not_found', 'message': str(exc)})
         return HTTPException(status_code=400, detail={'code': 'bad_request', 'message': str(exc)})
 
+    def _all_samples() -> list[dict[str, Any]]:
+        us = [edgar_web.catalog_entry(k) for k in SAMPLES if edgar_web.is_edgar_sample(k)]
+        cn = [{**x, 'market': 'cn'} for x in deepcopy(_SAMPLE_CATALOG)]
+        return us + cn
+
+    def _sample_info(sample: str) -> dict[str, Any]:
+        return next((x for x in _all_samples() if x['key'] == sample), {'key': sample, 'title': sample, 'description': ''})
+
     @app.get('/api/v1/samples')
     def list_samples(request: Request, response: Response) -> dict[str, Any]:
         _get_or_issue_session(request, response)
-        return {'default_sample': 'c15', 'samples': deepcopy(_SAMPLE_CATALOG)}
+        samples = _all_samples()
+        us = [x['key'] for x in samples if x.get('market') == 'us']
+        default = 'us_sic2834' if 'us_sic2834' in us else (us[0] if us else 'c15')
+        return {'default_sample': default, 'samples': samples}
+
+    # ---------------- G1-C 受控操作集 ----------------
+    _ops_panels: dict[str, tuple[str, Any, str]] = {}
+
+    def _ops_panel(sample: str) -> tuple[Any, str]:
+        if sample not in SAMPLES:
+            raise HTTPException(status_code=404, detail={'code': 'not_found', 'message': f'未知数据集 {sample}'})
+        blob, _, meta = load_sample(sample)
+        sha = hashlib.sha256(blob).hexdigest()
+        cached = _ops_panels.get(sample)
+        if cached is None or cached[0] != sha:
+            cached = (sha, ops.Panel.from_blob(blob), _sem.normalize_template((meta or {}).get('statement_template')))
+            _ops_panels[sample] = cached
+        return cached[1], cached[2]
+
+    @app.get('/api/v1/ops/catalog')
+    def ops_catalog(request: Request, response: Response) -> dict[str, Any]:
+        _get_or_issue_session(request, response)
+        return ops.op_catalog()
+
+    @app.post('/api/v1/ops/validate')
+    def ops_validate(req: _OpsReq, request: Request, response: Response) -> dict[str, Any]:
+        _get_or_issue_session(request, response)
+        panel, template = _ops_panel(req.sample)
+        errors = ops.validate_program(req.program, panel, template=template)
+        return {'ok': not errors, 'errors': errors}
+
+    @app.post('/api/v1/ops/run')
+    def ops_run(req: _OpsReq, request: Request, response: Response) -> dict[str, Any]:
+        _get_or_issue_session(request, response)
+        panel, template = _ops_panel(req.sample)
+        try:
+            return ops.run_program(req.program, panel, template=template)
+        except ops.OpsValidationError as exc:
+            raise HTTPException(status_code=422, detail=exc.to_dict()) from exc
+
+    @app.post('/api/v1/ops/compile')
+    def ops_compile(req: _OpsCompileReq, request: Request, response: Response) -> dict[str, Any]:
+        _get_or_issue_session(request, response)
+        try:
+            return {'program': compile_task_plan(req.plan)}
+        except (KeyError, ValueError, TypeError) as exc:
+            raise HTTPException(status_code=400, detail={'code': 'bad_plan', 'message': f'无法编译该方案：{exc}'}) from exc
+
+    @app.post('/api/v1/ops/replay')
+    def ops_replay(req: _OpsReplayReq, request: Request, response: Response) -> dict[str, Any]:
+        _get_or_issue_session(request, response)
+        blob, _, _ = load_sample(req.sample)
+        try:
+            return ops.replay_program(req.recorded, blob)
+        except (ops.OpsValidationError, KeyError, ValueError, TypeError) as exc:
+            return {'ok': False, 'mismatches': [{'field': 'program', 'message': str(exc)}]}
+
+    # ---------------- G1-D 研究循环 ----------------
+    def _research_store() -> ResearchStore:
+        return ResearchStore(_resolve_db_path())
+
+    def _research_engine(session_id: str, sample: str, engine_kind: str) -> tuple[ResearchEngine, dict]:
+        _, _, ctx, blob, meta = _build_sample_context(_resolve_db_path(), sample=sample, session_id=session_id)
+        client = None
+        if engine_kind == 'auto':
+            _, cfg = _resolve_session_llm(session_id)
+            if cfg is not None:
+                client = _make_llm_client(cfg)
+        cur = str((meta or {}).get('currency') or ctx.get('unit') or '').upper()
+        eng = ResearchEngine(ops.Panel.from_blob(blob), template=(meta or {}).get('statement_template') or 'general',
+                             currency='USD' if cur in ('USD', '美元') else 'CNY', client=client)
+        return eng, ctx
+
+    def _research_public(record: dict) -> dict[str, Any]:
+        out = deepcopy(record)
+        for call in out.get('model_calls') or []:
+            call.pop('raw_text', None)
+        return _sanitize_public_payload(out)
+
+    def _research_error(exc: Exception) -> HTTPException:
+        if isinstance(exc, ops.OpsValidationError):
+            return HTTPException(status_code=422, detail=exc.to_dict())
+        if isinstance(exc, ResearchConflict):
+            return HTTPException(status_code=409, detail={'code': 'stale_research', 'message': str(exc)})
+        if isinstance(exc, ResearchError):
+            return HTTPException(status_code=409 if exc.code == 'not_pending' else 400, detail={'code': exc.code, 'message': str(exc)})
+        return _map_domain_error(exc)
+
+    @app.post('/api/v1/research/start')
+    def research_start(req: _ResearchStartReq, request: Request, response: Response) -> dict[str, Any]:
+        session_id = _get_or_issue_session(request, response)
+        try:
+            eng, ctx = _research_engine(session_id, req.sample, req.engine)
+            rec = eng.new_record(req.question.strip(), req.sample, req.mode, req.budget)
+            rec['engine'] = 'model' if eng.client is not None else 'rule'
+            eng.plan(rec, ctx)
+            if req.mode == 'auto' and rec['status'] == 'awaiting_confirmation':
+                # 自动研究：用户在发起时已授权预算，计划直接执行
+                rec['actions'].append({'actor': 'user', 'action': 'authorize_budget', 'round': 0, 'at': rec['created_at'],
+                                       'reason': f'用户授权自动研究，预算：{rec["budget"]}'})
+                eng.confirm(rec)
+            rec['updated_at'] = rec['created_at'] if not rec['actions'] else rec['actions'][-1]['at']
+            _research_store().save(session_id, rec)
+        except Exception as exc:
+            raise _research_error(exc) from exc
+        return _research_public(rec)
+
+    @app.get('/api/v1/research')
+    def research_list(request: Request, response: Response, sample: str | None = Query(default=None)) -> dict[str, Any]:
+        session_id = _get_or_issue_session(request, response)
+        return {'runs': _research_store().list(session_id, sample)}
+
+    @app.get('/api/v1/research/{run_id}')
+    def research_get(run_id: str, request: Request, response: Response) -> dict[str, Any]:
+        session_id = _get_or_issue_session(request, response)
+        try:
+            return _research_public(_research_store().load(session_id, run_id))
+        except Exception as exc:
+            raise _research_error(exc) from exc
+
+    def _research_act(run_id: str, req: _ResearchActReq, request: Request, response: Response, action: str) -> dict[str, Any]:
+        session_id = _get_or_issue_session(request, response)
+        store = _research_store()
+        try:
+            rec = store.load(session_id, run_id)
+            if rec.get('revision') != req.expected_revision:
+                raise ResearchConflict('研究记录已被更新，请刷新后再操作')
+            eng, _ = _research_engine(session_id, rec['sample'], 'auto' if rec.get('engine') == 'model' else 'rule')
+            if eng.panel.dataset_sha256 != rec['dataset']:
+                raise ResearchError('dataset_changed', '数据集已重新导入，与研究记录不一致，请重新发起研究')
+            if action == 'confirm':
+                eng.confirm(rec)
+            else:
+                eng.decline(rec)
+            rec['updated_at'] = rec['actions'][-1]['at']
+            store.save(session_id, rec, expected_revision=req.expected_revision)
+        except Exception as exc:
+            raise _research_error(exc) from exc
+        return _research_public(rec)
+
+    @app.post('/api/v1/research/{run_id}/confirm')
+    def research_confirm(run_id: str, req: _ResearchActReq, request: Request, response: Response) -> dict[str, Any]:
+        return _research_act(run_id, req, request, response, 'confirm')
+
+    @app.post('/api/v1/research/{run_id}/decline')
+    def research_decline(run_id: str, req: _ResearchActReq, request: Request, response: Response) -> dict[str, Any]:
+        return _research_act(run_id, req, request, response, 'decline')
+
+    @app.get('/api/v1/research/{run_id}/export.zip')
+    def research_export(run_id: str, request: Request, response: Response) -> Response:
+        session_id = _get_or_issue_session(request, response)
+        try:
+            rec = _research_store().load(session_id, run_id)
+            blob, _, meta = load_sample(rec['sample'])
+            data = build_research_bundle(rec, blob, meta)
+        except Exception as exc:
+            raise _research_error(exc) from exc
+        return Response(content=data, media_type='application/zip',
+                        headers={'Content-Disposition': f'attachment; filename="research_{run_id}.zip"'})
+
+    # ---------------- 数据集管理：占用空间、删除、A 股自选组合 ----------------
+    @app.get('/api/v1/datasets')
+    def datasets(request: Request, response: Response) -> dict[str, Any]:
+        _get_or_issue_session(request, response)
+        rep = storage_report()
+        info = {x['key']: x for x in _all_samples()}
+        for it in rep['items']:
+            it.update({k: info.get(it['key'], {}).get(k) for k in ('title', 'market', 'built_at')})
+        return rep
+
+    @app.delete('/api/v1/datasets/{key}')
+    def delete_dataset(key: str, request: Request, response: Response, purge_cache: bool = Query(default=True)) -> dict[str, Any]:
+        _get_or_issue_session(request, response)
+        job = build_manager.status()
+        if job and job.get('state') == 'running' and job.get('sample') == key:
+            raise HTTPException(status_code=409, detail={'code': 'build_busy', 'message': '该数据集正在导入，不能删除'})
+        try:
+            res = delete_sample(key, purge_cache=purge_cache)
+        except SourceError as exc:
+            code = 404 if exc.code == 'not_found' else 400
+            raise HTTPException(status_code=code, detail=exc.to_dict()) from exc
+        _ops_panels.pop(key, None)
+        with _SAMPLE_CACHE_LOCK:
+            for ck in [ck for ck in _SAMPLE_CACHE if ck[1] == key]:
+                _SAMPLE_CACHE.pop(ck, None)
+        return res
+
+    @app.post('/api/v1/datasets/cache/cleanup')
+    def cleanup_cache(request: Request, response: Response) -> dict[str, Any]:
+        _get_or_issue_session(request, response)
+        return cleanup_orphan_cache()
+
+    @app.post('/api/v1/cn/build')
+    def build_cn(req: _CnBuildReq, request: Request, response: Response) -> dict[str, Any]:
+        _get_or_issue_session(request, response)
+        try:
+            codes = parse_codes(req.codes)
+            job = build_manager.start_cn(req.name, codes)
+        except SourceError as exc:
+            raise HTTPException(status_code=409 if exc.code == 'build_busy' else 400, detail=exc.to_dict()) from exc
+        return {'job': job}
+
+    @app.get('/api/v1/industries')
+    def list_industries(request: Request, response: Response) -> dict[str, Any]:
+        _get_or_issue_session(request, response)
+        return {'industries': edgar_web.industry_options(), 'job': build_manager.status()}
+
+    @app.post('/api/v1/industries/build')
+    def build_industry(req: _BuildReq, request: Request, response: Response) -> dict[str, Any]:
+        _get_or_issue_session(request, response)
+        try:
+            job = build_manager.start(req.sic)
+        except SourceError as exc:
+            raise HTTPException(status_code=409, detail=exc.to_dict()) from exc
+        return {'job': job}
 
     @app.get('/api/v1/catalog')
     def get_catalog(request: Request, response: Response, sample: str = Query(default='c15')) -> dict[str, Any]:
@@ -456,7 +738,7 @@ def create_app(
         except Exception as exc:
             raise _map_domain_error(exc) from exc
         fields = set(ctx.get('available_fields') or [])
-        info = next((x for x in _SAMPLE_CATALOG if x['key'] == sample), {'key': sample, 'title': sample, 'description': ''})
+        info = _sample_info(sample)
         tasks = [
             {**{k: v for k, v in t.items() if k != 'requires'}, 'available': all(f in fields for f in t['requires'])}
             for t in _TASK_CATALOG
@@ -481,10 +763,14 @@ def create_app(
                 {'code': c.get('code'), 'name': c.get('name'), 'sub_industry': c.get('sub_industry'), 'years': c.get('years') or []}
                 for c in (ctx.get('companies') or [])
             ],
-            'metrics': _metric_catalog(fields),
+            'metrics': _metric_catalog(fields, ctx.get('statement_template') or 'general'),
+            'statement_template': ctx.get('statement_template') or 'general',
             'fields': {m['metric_id']: m.get('zh_name') for m in list_metrics() if m.get('kind') == 'raw'},
             'tasks': tasks,
-            'examples': deepcopy(_EXAMPLES.get(sample, [])),
+            'examples': (
+                edgar_web.examples_for(sample) if edgar_web.is_edgar_sample(sample) else deepcopy(_EXAMPLES.get(sample, []))
+            ),
+            'market': info.get('market') or 'cn',
             'boundaries': list(_BOUNDARIES),
             'model': {
                 'configured': _model_config_status(session_id)['configured'],

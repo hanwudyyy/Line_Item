@@ -12,7 +12,7 @@ def main() -> None:
     with TemporaryDirectory() as work, TestClient(create_app(Path(work) / 'demo.duckdb')) as client:
         client.get('/api/v1/workspace', params={'sample': 'c15'}).raise_for_status()
         study_id = None
-        for question in ('2024年山西汾酒的资产负债率在同业中排第几', '换成2023年'):
+        for question in ('2024年山西汾酒的资产负债率在同业中从高到低排第几', '换成2023年'):
             response = client.post('/api/v1/parse', json={
                 'sample': 'c15', 'question': question, 'mode': 'rule', 'study_id': study_id,
             })

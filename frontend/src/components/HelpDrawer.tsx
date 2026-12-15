@@ -62,12 +62,12 @@ export function HelpDrawer({
             <div className="prose">
               <h3>它解决什么问题</h3>
               <p>
-                研究财报时，常见的问题是“我想看的东西要手工整理很多表”“算出来的数别人没法核对”。这个工具把常见的财报分析（同业排名、条件筛选、杜邦分解、分组比较、单公司趋势）做成标准方法，你只需用中文提问。
+                研究财报时，常见的问题是“我想看的东西要手工整理很多表”“算出来的数别人没法核对”。这个工具把常见的财报分析（同业排名、条件筛选、杜邦分解、分组比较、单公司趋势、利润与费用拆解）做成标准方法，你只需用中文提问；也可以让它像研究员一样拆解问题、补齐参照，再给出逐条核对过的结论。
               </p>
               <h3>一次研究怎么走</h3>
               <ol>
                 <li>
-                  <b>提问</b>：写清年份、公司、指标会更准确，例如“2024 年贵州茅台的毛利率在同业中排第几”。
+                  <b>提问</b>：写清年份、公司、指标会更准确，例如“2025 年特斯拉的毛利率在同业中排第几”。美股公司可以用中文名、英文名或股票代码。
                 </li>
                 <li>
                   <b>核对方案</b>：系统把问题翻译成方案。标为<Badge tone="amber">系统默认</Badge>的项是你没说、系统替你补的，务必看一眼。
@@ -85,6 +85,22 @@ export function HelpDrawer({
                   <b>导出</b>：报告和复算包可以分享，对方能离线重算并逐项核对。
                 </li>
               </ol>
+              <h3>快速回答和深入研究</h3>
+              <ul>
+                <li>
+                  <b>快速回答</b>：把问题解析成一个计算方案，确认后直接给出结果，适合目标明确的问题。
+                </li>
+                <li>
+                  <b>深入研究</b>：先把问题拆成几个子问题并列出要做的分析（每步写明理由），确认后执行；结果只有一个年份时会自动补往年和同业参照，模型还会审视结果、提议追加分析。最后给出结论：
+                  <b>事实</b>的每个数字都与计算结果逐项核对，<Badge tone="blue">解读</Badge>只能基于已核对的事实，再附一段“大白话”和一句话总结。勾选“自动研究”则在预算内不再逐步确认。
+                </li>
+              </ul>
+              <h3>数据从哪里来</h3>
+              <ul>
+                <li>美股：SEC EDGAR 的 10-K 年报原始披露值，按行业（SIC）导入，每个数字都能查到科目和申报编号。</li>
+                <li>A 股：可以输入股票代码组成“自选组合”，数据来自东方财富数据中心的年报三大表；另有内置的 A 股对照样本。</li>
+                <li>在数据集下拉框选“导入或管理数据集”，可以导入新数据、查看每个数据集占用的空间（样本和原始缓存），也可以删除不用的数据集。</li>
+              </ul>
               <h3>规则解析和模型解析</h3>
               <p>
                 规则解析离线运行、速度快，适合常见问法；模型解析能理解更自由的表达，需要配置模型（当前：
@@ -118,10 +134,19 @@ export function HelpDrawer({
                     <div key={m.metric_id} className={`glossary-item ${m.available ? '' : 'na'}`}>
                       <div className="gi-head">
                         <b>{m.zh_name}</b>
-                        {!m.available && <Badge tone="gray">当前数据集不可用</Badge>}
+                        {m.applicable === false ? (
+                          <Badge tone="gray">不适用于本行业</Badge>
+                        ) : (
+                          !m.available && <Badge tone="gray">当前数据集不可用</Badge>
+                        )}
+                        {m.direction === 'lower_better' && <span className="muted small">越低越好</span>}
+                        {m.direction === 'higher_better' && <span className="muted small">越高越好</span>}
                       </div>
                       <div className="gi-formula">{cat.prettyFormula(m.formula)}</div>
-                      {!m.available && m.missing_fields.length > 0 && (
+                      {m.applicable === false && m.not_applicable_reason && (
+                        <div className="muted small">{m.not_applicable_reason}</div>
+                      )}
+                      {m.applicable !== false && !m.available && m.missing_fields.length > 0 && (
                         <div className="muted small">缺少：{m.missing_fields.map((f) => c?.fields?.[f] || f).join('、')}</div>
                       )}
                     </div>

@@ -985,6 +985,8 @@ def _verify_evidence_against_recomputed(
         )
 
     has_sc_version = bool((manifest or {}).get('step_comparisons_version'))
+    # 按导出时记录的对比格式版本重新生成，旧版导出包仍可核验。
+    sc_version = str((manifest or {}).get('step_comparisons_version') or '') or None
     report_has_sc = bool(report_md and '追问步骤对比' in report_md)
     if has_sc_version or 'step_comparisons' in evidence_data or report_has_sc:
         expected_step_comparisons: list[dict] = []
@@ -1023,6 +1025,7 @@ def _verify_evidence_against_recomputed(
                         'snapshot_id': snapshot_id,
                         'e1': {'result_id': t_rid},
                     },
+                    version=sc_version,
                 )
                 if exp_sc is not None:
                     expected_step_comparisons.append(exp_sc)
@@ -1422,6 +1425,15 @@ def _verify_mandatory_checks_archive(
 
 def verify_bundle(bundle_path: Path | str, *, csv_path: Path | str | None = None) -> dict:
     """Offline recompute and verify an entire R1 bundle (directory or .zip), pinpointing any tampering."""
+    bp = Path(bundle_path)
+    if bp.is_file() and zipfile.is_zipfile(bp):
+        with zipfile.ZipFile(bp) as _zf:
+            is_research = 'research.json' in _zf.namelist()
+        if is_research:
+            # G1-D 研究记录导出包：按操作程序复算
+            from .research_store import verify_research_bundle
+
+            return verify_research_bundle(bp)
     with _BundleReader(Path(bundle_path)) as reader:
         manifest = reader.read_json('manifest.json')
         plans_data = reader.read_json('plans.json')

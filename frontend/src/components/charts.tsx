@@ -8,12 +8,23 @@ const W = 720;
 function niceExtent(values: number[], padRatio = 0.08): [number, number] {
   let lo = Math.min(...values);
   let hi = Math.max(...values);
-  if (lo === hi) {
-    lo -= 1;
-    hi += 1;
+  // 数值几乎不变时，按数值量级留出余量，避免 100 亿量级的数据按 1 元分格。
+  const minSpan = Math.max(Math.abs(hi), Math.abs(lo)) * 0.1 || 2;
+  if (hi - lo < minSpan) {
+    const mid = (hi + lo) / 2;
+    lo = mid - minSpan / 2;
+    hi = mid + minSpan / 2;
   }
   const pad = (hi - lo) * padRatio;
   return [lo - pad, hi + pad];
+}
+
+/** 刻度小数位：跨度越大位数越少，大数取整。 */
+function tickDigits(lo: number, hi: number): number {
+  const span = Math.abs(hi - lo);
+  if (span >= 30) return 0;
+  if (span >= 3) return 1;
+  return 2;
 }
 
 function ticks(lo: number, hi: number, count = 5): number[] {
@@ -288,7 +299,7 @@ export function LineChart({
           <g key={t}>
             <line x1={left} x2={right} y1={y(t)} y2={y(t)} className="c-grid" />
             <text x={left - 8} y={y(t) + 4} className="c-tick" textAnchor="end">
-              {fmtNum(t, Math.abs(hi - lo) < 3 ? 2 : 1)}
+              {fmtNum(t, tickDigits(lo, hi))}
             </text>
           </g>
         ))}

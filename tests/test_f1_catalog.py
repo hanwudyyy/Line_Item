@@ -105,7 +105,7 @@ def test_follow_up_steps_carry_exact_comparison_bound_to_both_results(tmp_path: 
     assert Fraction(debt['delta_fraction']) == Fraction(debt['target_fraction']) - Fraction(debt['base_fraction'])
     assert round(debt['base'], 2) == 35.88 and round(debt['target'], 2) == 34.19
     assert by_label['行业排名']['delta'] == 0
-    assert '下降约 1.69 个百分点' in cmp['summary_zh'] and '保持第 13 位' in cmp['summary_zh']
+    assert '下降约 1.69 个百分点' in cmp['summary_zh'] and '保持第 24 位' in cmp['summary_zh']  # G1-B：资产负债率默认从低到高排（原从高到低第 13 位）
 
     ws = client.get('/api/v1/workspace', params={'sample': 'c15', 'study_id': first['study_id']}).json()
     restored = [e for e in ws['executions'] if e['origin'] == 'user'][-1]

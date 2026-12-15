@@ -5,6 +5,7 @@ import re
 from typing import Any
 
 from .dictionary import INDICATOR_DICTIONARY, canonical_metric_id
+from .sources.edgar.names import US_ZH_ALIASES, aliases_for
 
 _GENERIC_INDUSTRY_AND_UI_STOPWORDS = frozenset(
     {
@@ -101,6 +102,11 @@ _STEP3_EXCLUDED_PREFIXES = frozenset(
 )
 
 
+def _is_ticker(code: str) -> bool:
+    """US ticker codes are letters (optionally with '-'), A-share codes are digits."""
+    return bool(re.fullmatch(r'[A-Z][A-Z\-]{0,5}', code or ''))
+
+
 def resolve_company_mentions(text: str, companies: list[dict] | None) -> dict[str, Any]:
     """Deterministically resolve stock code / full name / unique short name against snapshot companies."""
     comp_list = [dict(c) for c in (companies or []) if isinstance(c, dict) and c.get('code')]
@@ -111,9 +117,15 @@ def resolve_company_mentions(text: str, companies: list[dict] | None) -> dict[st
     by_code: dict[str, dict] = {str(c['code']).strip(): c for c in comp_list}
 
     # 1. Exact stock code matches (avoid matching 4-digit years; snapshot codes are 3 or 6 chars).
+    #    US tickers: one- or two-letter tickers (F, C, GM) must appear in upper case in the original text.
     code_hits: list[tuple[str, str]] = []
+    raw_text = text or ''
     for code in sorted(by_code):
-        if re.search(rf'(?<![\da-z]){re.escape(code.lower())}(?![\da-z])', norm_lower):
+        if _is_ticker(code) and len(code) <= 2:
+            hit = re.search(rf'(?<![A-Za-z0-9]){re.escape(code)}(?![A-Za-z0-9])', raw_text)
+        else:
+            hit = re.search(rf'(?<![\da-z]){re.escape(code.lower())}(?![\da-z])', norm_lower)
+        if hit:
             code_hits.append((code, code))
 
     if len(code_hits) == 1:
@@ -130,7 +142,14 @@ def resolve_company_mentions(text: str, companies: list[dict] | None) -> dict[st
         cand_terms: list[str] = []
         if name:
             cand_terms.extend(_strip_suffix_stems(name))
+            # “福特汽车（Ford Motor）”：中文名与英文名分别可识别
+            m_paren = re.match(r'^(.+?)（(.+)）$', name)
+            if m_paren:
+                cand_terms.extend([m_paren.group(1), m_paren.group(2)])
         cand_terms.extend(KNOWN_COMPANY_ALIASES.get(code, ()))
+        if _is_ticker(code):
+            en = re.match(r'^.+?（(.+)）$', name)
+            cand_terms.extend(aliases_for(code, en.group(1) if en else name))
         for term in cand_terms:
             t_low = term.strip().lower()
             if len(t_low) < 2 or t_low in _GENERIC_INDUSTRY_AND_UI_STOPWORDS:
@@ -184,6 +203,12 @@ def resolve_company_mentions(text: str, companies: list[dict] | None) -> dict[st
         return {'status': 'ambiguous', 'company': None, 'candidates': cands, 'matched_term': amb_term}
 
     # 4. Check known companies outside the active snapshot (prevents silently rewriting single-company queries!).
+    for us_code, us_aliases in US_ZH_ALIASES.items():
+        if us_code in by_code:
+            continue
+        for alias in us_aliases:
+            if len(alias) >= 2 and not alias.isascii() and alias in (text or ''):
+                return {'status': 'not_in_snapshot', 'company': None, 'candidates': [], 'matched_term': alias, 'target_code': us_code}
     for known_code, aliases in KNOWN_COMPANY_ALIASES.items():
         if known_code in by_code:
             continue
@@ -220,6 +245,13 @@ def extract_mentioned_metrics(text: str, *, include_raw: bool = True) -> list[st
             if not al:
                 continue
             candidates.append((al.lower(), canonical_metric_id(mid)))
+
+    # G1-B 口语说法（如“回款”“利润含金量”）与正式别名一起按长度竞争
+    from .semantics import COLLOQUIAL_METRIC_PHRASES
+
+    for phrase, mid in COLLOQUIAL_METRIC_PHRASES.items():
+        if include_raw or INDICATOR_DICTIONARY[mid].get('kind') != 'raw':
+            candidates.append((phrase.lower(), canonical_metric_id(mid)))
 
     # Longest phrase first; prefer derived metrics over raw fields on equal length.
     candidates.sort(

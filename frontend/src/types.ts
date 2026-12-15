@@ -6,6 +6,42 @@ export interface SampleInfo {
   key: string;
   title: string;
   description: string;
+  market?: 'us' | 'cn';
+  built_at?: string;
+  custom?: boolean;
+}
+
+export interface DatasetStorage {
+  key: string;
+  title?: string;
+  market?: 'us' | 'cn';
+  built_at?: string;
+  sample_bytes: number;
+  cache_bytes: number;
+  exclusive_cache_bytes: number;
+}
+
+export interface IndustryOption {
+  sic: string;
+  label: string;
+  zh: string;
+  template: 'general' | 'bank' | 'insurance';
+  storage?: DatasetStorage | null;
+  sample: string;
+  built: boolean;
+}
+
+export interface BuildJob {
+  sic: string;
+  sample: string;
+  label: string;
+  state: 'running' | 'done' | 'failed';
+  stage: string;
+  done: number;
+  total: number;
+  message: string;
+  error: { code: string; message: string } | null;
+  result: { members: number; rows: number } | null;
 }
 
 export interface MetricInfo {
@@ -17,6 +53,11 @@ export interface MetricInfo {
   kind: string;
   available: boolean;
   missing_fields: string[];
+  direction?: 'higher_better' | 'lower_better' | 'neutral';
+  dimension?: string;
+  dimension_zh?: string;
+  applicable?: boolean;
+  not_applicable_reason?: string | null;
 }
 
 export interface TaskInfo {
@@ -55,6 +96,8 @@ export interface Catalog {
   tasks: TaskInfo[];
   examples: Array<{ task: TaskId; question: string }>;
   boundaries: string[];
+  market?: 'us' | 'cn';
+  statement_template?: 'general' | 'bank' | 'insurance';
   model: { configured: boolean; model: string | null; source?: 'env' | 'custom' };
 }
 
@@ -125,7 +168,16 @@ export interface Candidate {
   plan?: Dict | null;
   diff?: DiffItem[];
   clarification?: ClarificationInfo | null;
-  missing?: { reason: string; missing_fields?: string[]; missing_years?: number[]; available_years?: number[] } | null;
+  missing?: {
+    reason: string;
+    kind?: 'not_applicable';
+    template_zh?: string;
+    alternatives_zh?: string[];
+    not_applicable?: Array<{ metric_id: string; zh_name: string; reason: string }>;
+    missing_fields?: string[];
+    missing_years?: number[];
+    available_years?: number[];
+  } | null;
   rejection?: { code?: string; reason: string } | null;
   error?: string;
   requires_confirmation: boolean;
@@ -283,4 +335,105 @@ export interface StepComparison {
   summary_zh: string;
   items: ComparisonItem[];
   method: string;
+}
+
+// ---------------- G1-D 研究循环 ----------------
+export interface ResearchStep {
+  op: string;
+  args: Record<string, unknown>;
+  reason?: string;
+  actor: 'rule' | 'model' | 'guard' | 'user';
+  round: number;
+  sub_question?: string | null;
+}
+
+export interface ResearchSignal {
+  code: string;
+  message: string;
+  metric?: string;
+}
+
+export interface ResearchResult {
+  result_id: string;
+  op: string;
+  args: Record<string, unknown>;
+  reason?: string | null;
+  output: Record<string, unknown>;
+  signals: ResearchSignal[];
+  digest: string;
+  summary: string[];
+}
+
+export interface ResearchAction {
+  actor: string;
+  action: string;
+  round: number;
+  at: string;
+  reason: string;
+  steps?: string[];
+  notes?: string[];
+  clarification?: { question?: string; options?: string[] } | null;
+}
+
+export interface ResearchRecord {
+  run_id: string;
+  version: string;
+  question: string;
+  sample: string;
+  mode: 'confirm' | 'auto';
+  engine: 'rule' | 'model';
+  status:
+    | 'awaiting_confirmation'
+    | 'done'
+    | 'budget_exhausted'
+    | 'needs_clarification'
+    | 'needs_model'
+    | 'missing_data'
+    | 'rejected'
+    | 'failed'
+    | 'new';
+  revision: number;
+  budget: { model_calls: number; op_steps: number; review_rounds: number };
+  usage: { model_calls: number };
+  understanding: {
+    source?: string;
+    intent?: string;
+    reason?: string | null;
+    rule_confidence?: string;
+    defaults_used?: string[];
+    clarification?: { question?: string; options?: string[] } | null;
+    model_error?: string;
+    model_notes?: string[];
+    errors?: string[];
+  } | null;
+  sub_questions: Array<{ id: string; text: string; why?: string }>;
+  steps: ResearchStep[];
+  results: ResearchResult[];
+  pending: { kind: 'plan' | 'review'; steps: ResearchStep[]; reason?: string } | null;
+  actions: ResearchAction[];
+  limitations: Array<{ result_id: string; code: string; text: string; addressed?: boolean; addressed_by?: string; also?: string[] }>;
+  unfinished: string[];
+  guards: Array<{ step: string; covers: string; reason: string }>;
+  conclusion?: ResearchConclusion | null;
+}
+
+export interface ResearchConclusion {
+  version: string;
+  source: 'model' | 'rule';
+  facts: Array<{ id: string; text: string; refs: string[]; values?: Record<string, string> }>;
+  interpretations: Array<{ id: string; text: string; based_on: string[] }>;
+  answers: Array<{ sub_question: string; facts: string[]; interpretations: string[]; plain?: { text: string; based_on: string[] } }>;
+  plain?: Record<string, { text: string; based_on: string[] }>;
+  takeaway?: { text: string; based_on: string[] } | null;
+  dropped: Array<{ id: string; text?: string; errors: string[]; layer: string }>;
+  attempts: Array<{ attempt: number; facts: number; interpretations: number }>;
+  model_error?: string;
+}
+
+export interface ResearchRunItem {
+  run_id: string;
+  sample: string;
+  question: string;
+  status: string;
+  updated_at: string;
 }

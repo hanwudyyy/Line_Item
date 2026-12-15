@@ -60,6 +60,24 @@ def _full_year_row(scale: int = 1) -> dict[str, Fraction | None]:
         'parent_profit': Fraction(280 * scale),
         'operating_cash_flow': Fraction(360 * scale),
         'cash_for_long_term_assets': Fraction(60 * scale),
+        'sga_expense': Fraction(150 * scale),
+        # G1 扩充字段
+        'pretax_income': Fraction(400 * scale),
+        'income_tax': Fraction(100 * scale),
+        'depreciation_amortization': Fraction(50 * scale),
+        'goodwill': Fraction(80 * scale),
+        'intangible_assets': Fraction(40 * scale),
+        'short_term_debt': Fraction(100 * scale),
+        'long_term_debt': Fraction(300 * scale),
+        'dividends_paid': Fraction(120 * scale),
+        'share_repurchase': Fraction(30 * scale),
+        'retained_earnings': Fraction(700 * scale),
+        'deposits': Fraction(900 * scale),
+        'loans': Fraction(600 * scale),
+        'net_interest_income': Fraction(70 * scale),
+        'credit_loss_provision': Fraction(6 * scale),
+        'noninterest_expense': Fraction(200 * scale),
+        'noninterest_income': Fraction(90 * scale),
     }
 
 
@@ -99,10 +117,10 @@ def _make_v2_csv_and_meta() -> tuple[bytes, dict]:
 
 
 def test_registry_23_fields_and_v2_csv_parsing():
-    assert len(ALL_REGISTERED_FIELDS) == 23
+    assert len(ALL_REGISTERED_FIELDS) == 40  # G1-B 新增 sga_expense；G1 数据扩充新增 16 个字段
     assert len(CORE_FIELDS) == 15
-    assert len(OPTIONAL_FIELDS) == 8
-    assert len(FIELD_REGISTRY) == 23
+    assert len(OPTIONAL_FIELDS) == 25
+    assert len(FIELD_REGISTRY) == 40
     assert set(CORE_FIELDS) | set(OPTIONAL_FIELDS) == set(ALL_REGISTERED_FIELDS)
     assert set(CORE_FIELDS).isdisjoint(set(OPTIONAL_FIELDS))
     assert RULE_VERSION == '0.1'
@@ -243,7 +261,7 @@ def test_all_26_derived_metrics_exact_and_abnormal_cases():
     derived_ids = [
         mid for mid, spec in INDICATOR_DICTIONARY.items() if spec.get('kind') != 'raw' and spec.get('expr_spec')
     ]
-    assert len(derived_ids) == 26
+    assert len(derived_ids) == 44  # G1-B 新增 sga_ratio_pct；G1 数据扩充新增 17 个指标
 
     # Exact multi-year panel: scale 100 in 2020, 120 in 2021, 150 in 2022, 200 in 2023, 250 in 2024
     ymap = {
@@ -267,6 +285,25 @@ def test_all_26_derived_metrics_exact_and_abnormal_cases():
         100 * (20000 + 10000 + 6000 - 2000), 180000
     )
     assert evaluate_metric('rd_expense_ratio_pct', ymap, 2023)[0] == Fraction(100 * 6000, 180000)
+    assert evaluate_metric('sga_ratio_pct', ymap, 2023)[0] == Fraction(100 * 30000, 180000)
+    # G1 扩充指标（2023 年 scale=200，营业收入被改为 180000，总资产 400000）
+    assert evaluate_metric('pretax_margin_pct', ymap, 2023)[0] == Fraction(100 * 80000, 180000)
+    assert evaluate_metric('effective_tax_rate_pct', ymap, 2023)[0] == Fraction(25)
+    assert evaluate_metric('interest_coverage', ymap, 2023)[0] is None  # 财务费用为负（净利息收入）时排除
+    assert evaluate_metric('ebitda_margin_pct', ymap, 2023)[0] == Fraction(100 * (80000 - 2000 + 10000), 180000)
+    assert evaluate_metric('interest_bearing_debt_ratio_pct', ymap, 2023)[0] == Fraction(100 * 80000, 400000)
+    assert evaluate_metric('debt_to_equity', ymap, 2023)[0] == Fraction(80000, 240000)
+    assert evaluate_metric('goodwill_to_equity_pct', ymap, 2023)[0] == Fraction(100 * 16000, 200000)
+    assert evaluate_metric('dividend_payout_pct', ymap, 2023)[0] == Fraction(100 * 24000, 56000)
+    assert evaluate_metric('shareholder_return_pct', ymap, 2023)[0] == Fraction(100 * 30000, 56000)
+    assert evaluate_metric('capex_intensity_pct', ymap, 2023)[0] == Fraction(100 * 12000, 180000)
+    assert evaluate_metric('net_interest_margin_pct', ymap, 2023)[0] == Fraction(200 * 14000, 300000 + 400000)
+    assert evaluate_metric('loan_to_deposit_pct', ymap, 2023)[0] == Fraction(100 * 120000, 180000)
+    assert evaluate_metric('cost_income_ratio_pct', ymap, 2023)[0] == Fraction(100 * 40000, 180000)
+    assert evaluate_metric('credit_cost_pct', ymap, 2023)[0] == Fraction(100 * 1200, 120000)
+    assert evaluate_metric('deposits_growth_pct', ymap, 2023)[0] == Fraction(100 * (180000 - 135000), 135000)
+    assert evaluate_metric('noninterest_income_share_pct', ymap, 2023)[0] == Fraction(100 * 18000, 180000)
+    assert evaluate_metric('loans_growth_pct', ymap, 2023)[0] == Fraction(100 * (120000 - 90000), 90000)
     assert evaluate_metric('roa', ymap, 2023)[0] == Fraction(200 * 60000, 300000 + 400000)
     assert evaluate_metric('roe', ymap, 2023)[0] == Fraction(200 * 56000, 150000 + 200000)
 
@@ -431,7 +468,7 @@ def test_v2_snapshot_storage_tools_and_query_integration(tmp_path):
     suite = ToolRunner(db, study_id=study_id, session_id=sess_id, snapshot_id=snap_owned['snapshot_id'])
     ins = suite.call('inspect_dataset', {})
     assert set(ins['field_missing_rates']) == set(ALL_REGISTERED_FIELDS)
-    assert len(ins['available_metrics']) == 26
+    assert len(ins['available_metrics']) == 44
 
     qres = suite.call(
         'query_data',

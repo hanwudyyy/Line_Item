@@ -71,7 +71,12 @@ export function CatalogProvider({ catalog, children }: { catalog: Catalog | null
         .replace(/\b(\d{6})\b/g, (m: string) => companies.get(m) || m);
     const metric: CatalogApi['metric'] = (id) => {
       const key = String(id || '');
-      return metrics.get(key) || DUPONT_FACTORS[key] || { zh_name: key || '—', unit: '', formula: '' };
+      // 原始报表字段（如 parent_profit）不在指标表里，用字段表兜底，避免界面露出内部字段名。
+      return (
+        metrics.get(key) ||
+        DUPONT_FACTORS[key] ||
+        (fields[key] ? { zh_name: fields[key], unit: '元', formula: '' } : { zh_name: key || '—', unit: '', formula: '' })
+      );
     };
     return {
       catalog,

@@ -49,7 +49,7 @@ def validate_metadata(metadata):
         for field in ('source', 'unit', 'scope', 'industry_version', 'as_of'):
             if not metadata.get(field):
                 raise ValueError('缺少元数据 ' + field)
-        if metadata['scope'] != '合并' or metadata['unit'] not in ['元', '万元']:
+        if metadata['scope'] != '合并' or metadata['unit'] not in UNIT_MULTIPLIERS:
             raise ValueError('检查单位与合并口径')
         validated = dict(metadata)
         kind = metadata.get('kind') or 'eastmoney'
@@ -58,7 +58,7 @@ def validate_metadata(metadata):
         if 'columns' in metadata and metadata['columns']:
             if kind == 'eastmoney':
                 validate_mapping(metadata['columns'])
-            elif kind != 'manual' or not isinstance(metadata['columns'], dict):
+            elif kind not in ('manual', 'edgar', 'akshare_em') or not isinstance(metadata['columns'], dict):
                 raise ValueError('未知来源类型')
         elif fields_list is not None:
             validated['columns'] = {f: FIELD_REGISTRY[f]['api_col'] for f in fields_list}

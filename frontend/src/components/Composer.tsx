@@ -9,6 +9,10 @@ interface Props {
   value: string;
   onChange: (v: string) => void;
   onSubmit: () => void;
+  depth: 'quick' | 'research';
+  onDepthChange: (d: 'quick' | 'research') => void;
+  autoResearch: boolean;
+  onAutoResearchChange: (v: boolean) => void;
   mode: 'rule' | 'model';
   onModeChange: (m: 'rule' | 'model') => void;
   modelConfigured: boolean;
@@ -25,7 +29,7 @@ interface Props {
 const isNarrow = () => typeof window !== 'undefined' && window.matchMedia('(max-width: 640px)').matches;
 
 export const Composer = forwardRef<HTMLTextAreaElement, Props>(function Composer(
-  { value, onChange, onSubmit, mode, onModeChange, modelConfigured, modelName, onOpenModelSettings, parsing, parent, parentStep, intent, onIntentChange, docked },
+  { value, onChange, onSubmit, depth, onDepthChange, autoResearch, onAutoResearchChange, mode, onModeChange, modelConfigured, modelName, onOpenModelSettings, parsing, parent, parentStep, intent, onIntentChange, docked },
   ref,
 ) {
   const readable = useReadableSummary();
@@ -39,6 +43,7 @@ export const Composer = forwardRef<HTMLTextAreaElement, Props>(function Composer
       if (el && !el.contains(document.activeElement)) setCompact(true);
     }, 200);
   };
+  const researchOn = depth === 'research' && (!parent || intent === 'new');
   const submit = () => {
     if (value.trim() && !parsing) onSubmit();
   };
@@ -108,11 +113,43 @@ export const Composer = forwardRef<HTMLTextAreaElement, Props>(function Composer
                 : '提一个新问题…'
               : parent && intent === 'followup'
               ? '只说要改的地方，例如：换成2023年、把阈值改成10个百分点'
-              : '例如：2024年贵州茅台的毛利率在同业中处于什么分位？'
+              : `例如：${cat.catalog?.examples?.find((e) => e.task === 'peer_compare')?.question || '2024年贵州茅台的毛利率在同业中处于什么分位'}？`
           }
           onChange={(e) => onChange(e.target.value)}
           onKeyDown={onKey}
         />
+        {(!parent || intent === 'new') && (
+          <div className="composer-depth">
+            <div className="seg" role="radiogroup" aria-label="回答方式">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={depth === 'quick'}
+                className={clsx('seg-btn', depth === 'quick' && 'on')}
+                onClick={() => onDepthChange('quick')}
+                title="解析成一个计算方案，确认后直接算出结果"
+              >
+                快速回答
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={depth === 'research'}
+                className={clsx('seg-btn', depth === 'research' && 'on')}
+                onClick={() => onDepthChange('research')}
+                title="拆成子问题，自动补往年与同业参照，每一步都写明理由"
+              >
+                深入研究
+              </button>
+            </div>
+            {depth === 'research' && (
+              <label className="check small">
+                <input type="checkbox" checked={autoResearch} onChange={(e) => onAutoResearchChange(e.target.checked)} />
+                自动研究（授权预算内不再逐步确认）
+              </label>
+            )}
+          </div>
+        )}
         <div className="composer-bar">
           <div className="seg" role="radiogroup" aria-label="解析方式">
             <button
@@ -146,7 +183,13 @@ export const Composer = forwardRef<HTMLTextAreaElement, Props>(function Composer
             {mode === 'model' ? '模型只负责理解问题，计算全部由程序完成' : 'Enter 提交 · Shift+Enter 换行'}
           </span>
           <button type="button" className="btn btn-primary" onClick={submit} disabled={!value.trim() || parsing}>
-            {parsing ? <Spinner label={mode === 'model' ? '模型理解中…' : '解析中…'} /> : '解析问题'}
+            {parsing ? (
+              <Spinner label={researchOn ? (mode === 'model' ? '模型规划中…' : '规划中…') : mode === 'model' ? '模型理解中…' : '解析中…'} />
+            ) : researchOn ? (
+              '开始研究'
+            ) : (
+              '解析问题'
+            )}
           </button>
         </div>
       </div>

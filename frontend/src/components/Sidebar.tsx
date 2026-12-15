@@ -3,7 +3,7 @@ import { useCatalog, useReadableSummary } from '../lib/catalog';
 import { shortTitle } from '../lib/plan';
 import { TASK_LABEL, clsx } from '../lib/format';
 import type { HistoryItem } from '../lib/history';
-import type { Catalog, Execution, SampleInfo, TaskId } from '../types';
+import type { Catalog, Execution, ResearchRunItem, SampleInfo, TaskId } from '../types';
 
 interface Props {
   samples: SampleInfo[];
@@ -14,11 +14,26 @@ interface Props {
   checkedIds: Set<string>;
   onSelect: (resultId: string) => void;
   onSampleChange: (s: string) => void;
+  onImportIndustry: () => void;
   onNewStudy: () => void;
   history: HistoryItem[];
   onOpenHistory: (h: HistoryItem) => void;
+  researchRuns?: ResearchRunItem[];
+  onOpenResearch?: (runId: string) => void;
   busy: boolean;
 }
+
+const IMPORT_VALUE = '__import__';
+const RUN_STATUS: Record<string, string> = {
+  done: '已完成',
+  budget_exhausted: '部分完成',
+  awaiting_confirmation: '待确认',
+  needs_clarification: '待补充',
+  needs_model: '需要模型',
+  rejected: '超出范围',
+  missing_data: '数据不足',
+  failed: '未完成',
+};
 
 export function Sidebar({
   samples,
@@ -29,27 +44,60 @@ export function Sidebar({
   checkedIds,
   onSelect,
   onSampleChange,
+  onImportIndustry,
   onNewStudy,
   history,
   onOpenHistory,
+  researchRuns = [],
+  onOpenResearch,
   busy,
 }: Props) {
   const sampleTitle = (k: string) => samples.find((x) => x.key === k)?.title.replace(/（.*$/, '') || k;
   const readable = useReadableSummary();
   const cat = useCatalog();
   const cov = catalog?.coverage;
+  const us = samples.filter((s) => s.market === 'us');
+  const cnCustom = samples.filter((s) => s.market !== 'us' && s.custom);
+  const cn = samples.filter((s) => s.market !== 'us' && !s.custom);
   return (
     <aside className="sidebar" aria-label="数据集与研究记录">
       <div className="side-block">
         <label className="side-label" htmlFor="sample-select">
           数据集
         </label>
-        <select id="sample-select" className="select" value={sample} onChange={(e) => onSampleChange(e.target.value)} disabled={busy}>
-          {samples.map((s) => (
-            <option key={s.key} value={s.key}>
-              {s.title.replace(/（.*$/, '')}
-            </option>
-          ))}
+        <select
+          id="sample-select"
+          className="select"
+          value={sample}
+          onChange={(e) => (e.target.value === IMPORT_VALUE ? onImportIndustry() : onSampleChange(e.target.value))}
+          disabled={busy}
+        >
+          {us.length > 0 && (
+            <optgroup label="美股（SEC EDGAR）">
+              {us.map((s) => (
+                <option key={s.key} value={s.key}>
+                  {s.title.replace(/^美股·/, '').replace(/）.*$/, '）')}
+                </option>
+              ))}
+            </optgroup>
+          )}
+          {cnCustom.length > 0 && (
+            <optgroup label="A 股（自选组合）">
+              {cnCustom.map((s) => (
+                <option key={s.key} value={s.key}>
+                  {s.title.replace(/^A股·/, '').replace(/ \d{4}–\d{4}$/, '')}
+                </option>
+              ))}
+            </optgroup>
+          )}
+          <optgroup label="A 股对照样本">
+            {cn.map((s) => (
+              <option key={s.key} value={s.key}>
+                {s.title.replace(/（.*$/, '')}
+              </option>
+            ))}
+          </optgroup>
+          <option value={IMPORT_VALUE}>＋ 导入或管理数据集…</option>
         </select>
         {cov && (
           <p className="ds-meta">
@@ -57,7 +105,7 @@ export function Sidebar({
               `${cov.company_count} 家`,
               `${cov.years[0]}–${cov.years[cov.years.length - 1]}`,
               `${cov.field_count} 个字段`,
-              cov.unit ? `单位：${cov.unit}` : null,
+              cov.unit ? `单位：${cov.unit === 'USD' ? '美元' : cov.unit}` : null,
             ]
               .filter(Boolean)
               .map((t, i) => (
@@ -114,6 +162,26 @@ export function Sidebar({
       </div>
       ) : (
         <div className="side-block grow" />
+      )}
+
+      {researchRuns.length > 0 && (
+        <div className="side-block">
+          <span className="side-label">深入研究</span>
+          <ul className="history">
+            {researchRuns.slice(0, 6).map((r) => (
+              <li key={r.run_id}>
+                <button type="button" className="hist-item" onClick={() => onOpenResearch?.(r.run_id)} disabled={busy}>
+                  <span className="tl-sum" title={r.question}>
+                    {r.question}
+                  </span>
+                  <span className="hist-meta">
+                    {RUN_STATUS[r.status] || r.status} · {new Date(r.updated_at).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' })}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
 
       {history.length > 0 && (
