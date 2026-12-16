@@ -3,10 +3,11 @@ import { useCatalog } from '../../lib/catalog';
 import { OP_ZH, fmtNum, fmtValue, unitSuffix } from '../../lib/format';
 import type { Dict, Execution } from '../../types';
 import { Disclosure } from '../ui';
-import { Excluded, Headline, TableWrap } from './common';
+import { Headline, TableWrap } from './common';
 
-export function ScreenSummary({ ex }: { ex: Execution }) {
-  const cat = useCatalog();
+type P = { ex: Execution };
+
+function useScreen(ex: Execution) {
   const res = ex.result || {};
   const g: Dict = res.groups?.[0] || {};
   const funnel: Dict[] = g.funnel || [];
@@ -14,9 +15,12 @@ export function ScreenSummary({ ex }: { ex: Execution }) {
   const total = funnel[0]?.input_count ?? records.length;
   const matched: Dict[] = records.filter((r) => r.matched).sort((a, b) => (a.rank ?? 1e9) - (b.rank ?? 1e9));
   const nCond = g.condition_count ?? funnel.length;
+  return { g, funnel, total, matched, nCond };
+}
 
+export function ScreenHeadline({ ex }: P) {
+  const { g, total, matched, nCond } = useScreen(ex);
   return (
-    <div className="result-body">
       <Headline>
         {ex.plan.year} 年 {total} 家公司中，<b className="txt-accent">{g.matched ?? matched.length}</b> 家
         {nCond > 1 ? `同时满足全部 ${nCond} 个条件` : '满足条件'}
@@ -31,7 +35,14 @@ export function ScreenSummary({ ex }: { ex: Execution }) {
         )}
         。
       </Headline>
+  );
+}
 
+/** 筛选漏斗：读取筛选结果的逐条件人数、贴近门槛的公司和被筛掉的公司。 */
+export function ScreenFunnel({ ex }: P) {
+  const cat = useCatalog();
+  const { funnel, total } = useScreen(ex);
+  return (
       <div className="funnel">
         <div className="funnel-step start">
           <div className="funnel-bar" style={{ width: '100%' }}>
@@ -73,12 +84,15 @@ export function ScreenSummary({ ex }: { ex: Execution }) {
           );
         })}
       </div>
-      {g.top_n && <p className="footnote">只保留排序后的前 {g.top_n} 家{g.cutoff_tie_extended ? '（因并列而多保留）' : ''}。</p>}
-    </div>
   );
 }
 
-export function ScreenDetail({ ex }: { ex: Execution }) {
+export function ScreenNotes({ ex }: P) {
+  const { g } = useScreen(ex);
+  return g.top_n ? <p className="footnote">只保留排序后的前 {g.top_n} 家{g.cutoff_tie_extended ? '（因并列而多保留）' : ''}。</p> : null;
+}
+
+export function ScreenTable({ ex }: P) {
   const cat = useCatalog();
   const res = ex.result || {};
   const plan = ex.plan;
@@ -90,7 +104,7 @@ export function ScreenDetail({ ex }: { ex: Execution }) {
     .filter((r) => showAll || r.matched)
     .sort((a, b) => (a.matched === b.matched ? (a.rank ?? 1e9) - (b.rank ?? 1e9) : a.matched ? -1 : 1));
   return (
-    <div className="result-body">
+    <>
       <label className="check-inline">
         <input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} />
         同时显示未通过筛选的公司
@@ -136,7 +150,6 @@ export function ScreenDetail({ ex }: { ex: Execution }) {
           )}
         </tbody>
       </TableWrap>
-      <Excluded excluded={res.excluded} />
-    </div>
+    </>
   );
 }

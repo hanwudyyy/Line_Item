@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useCatalog, useReadableSummary } from '../../lib/catalog';
 import { TASK_LABEL } from '../../lib/format';
 import { diffText, planRows } from '../../lib/plan';
@@ -6,19 +6,8 @@ import type { Dict, Execution, TaskId } from '../../types';
 import { Tabs } from '../ui';
 import { QuickEvidence } from '../ResearchEvidence';
 import { Comparison, ComparisonTrace } from './Comparison';
-import { CompareDetail, CompareSummary } from './CompareResult';
-import { DupontDetail, DupontSummary } from './DupontResult';
-import { LookupDetail, LookupSummary } from './LookupResult';
-import { PeerDetail, PeerSummary } from './PeerResult';
-import { ScreenDetail, ScreenSummary } from './ScreenResult';
-
-const VIEWS: Record<TaskId, { Summary: (p: { ex: Execution }) => ReactNode; Detail: (p: { ex: Execution }) => ReactNode }> = {
-  compare: { Summary: CompareSummary, Detail: CompareDetail },
-  peer_compare: { Summary: PeerSummary, Detail: PeerDetail },
-  screen: { Summary: ScreenSummary, Detail: ScreenDetail },
-  dupont: { Summary: DupontSummary, Detail: DupontDetail },
-  company_lookup: { Summary: LookupSummary, Detail: LookupDetail },
-};
+import { defaultViews } from './defaultViews';
+import { ViewList } from './registry';
 
 type Tab = 'summary' | 'detail' | 'trace';
 
@@ -96,7 +85,8 @@ export function ResultView({
   const [tab, setTab] = useState<Tab>('summary');
   useEffect(() => setTab('summary'), [ex.e1?.result_id]);
   const task = ex.plan.task as TaskId;
-  const View = VIEWS[task];
+  // 展示方案：阶段 0 使用每种任务的默认方案，页面与重构前一致。
+  const views = useMemo(() => defaultViews(ex), [ex]);
   const diffs = (ex.diff || []).map((d) => diffText(d, cat));
   const parentIdx = ex.parent_plan_id && steps ? steps.findIndex((s) => s.e1?.plan_id === ex.parent_plan_id) : -1;
   const parentStep = parentIdx >= 0 ? parentIdx + 1 : Math.max(1, stepNo - 1);
@@ -123,16 +113,16 @@ export function ResultView({
         ]}
       />
 
-      {View ? (
+      {views ? (
         tab === 'summary' ? (
           <>
             {ex.step_comparison && (
               <Comparison cmp={ex.step_comparison} parentStep={parentStep} onShowTrace={() => setTab('trace')} />
             )}
-            <View.Summary ex={ex} />
+            <ViewList ex={ex} views={views.summary} />
           </>
         ) : tab === 'detail' ? (
-          <View.Detail ex={ex} />
+          <ViewList ex={ex} views={views.detail} />
         ) : (
           <div className="result-body">
             <dl className="plan-grid compact">

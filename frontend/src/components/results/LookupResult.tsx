@@ -30,23 +30,41 @@ function available(m: Dict): Dict[] {
   return (m.series || []).filter((p: Dict) => p.available && p.value != null);
 }
 
-export function LookupSummary({ ex }: { ex: Execution }) {
+type P = { ex: Execution };
+type LineP = { ex: Execution; metric?: string; size?: 'half' | 'full' };
+
+function lookupMetrics(ex: Execution): Dict[] {
+  const rec: Dict = ex.result?.records?.[0] || {};
+  return Object.values(rec.metrics || {});
+}
+
+/** 有两个及以上年份可画走势的指标，按结果中的顺序。 */
+export function trendMetricIds(ex: Execution): string[] {
+  return lookupMetrics(ex)
+    .filter((m) => available(m).length > 1)
+    .map((m) => m.metric_id);
+}
+
+export const lookupHasMetrics = (ex: Execution) => lookupMetrics(ex).length > 0;
+
+function useLookup(ex: Execution) {
   const cat = useCatalog();
   const rec: Dict = ex.result?.records?.[0] || {};
-  const metrics: Dict[] = Object.values(rec.metrics || {});
+  const metrics = lookupMetrics(ex);
   const name = rec.name || cat.companyName(ex.plan.company_code);
-  if (!metrics.length) {
-    return (
-      <div className="result-body">
-        <Callout tone="warn" title="没有可展示的指标数据" />
-      </div>
-    );
-  }
   const single = metrics.filter((m) => available(m).length <= 1);
   const multi = metrics.filter((m) => available(m).length > 1);
   const singleYears = new Set(single.map((m) => available(m)[0]?.year).filter(Boolean));
   const sameYear = singleYears.size === 1 ? [...singleYears][0] : null;
+  return { metrics, name, single, multi, sameYear };
+}
 
+export function LookupMissing() {
+  return <Callout tone="warn" title="没有可展示的指标数据" />;
+}
+
+export function LookupHeadline({ ex }: P) {
+  const { name, single, multi, sameYear } = useLookup(ex);
   const level = (m: Dict) => {
     const p = available(m)[0];
     if (!p) return `${m.zh_name}暂无数据`;
@@ -61,78 +79,78 @@ export function LookupSummary({ ex }: { ex: Execution }) {
     return `${m.zh_name} ${t.start_year}→${t.end_year} 年${DIR_ZH[t.direction] || '变化'} ${mag}`;
   };
   const parts = [...single.map(level), ...multi.map(trend)];
-
   return (
-    <div className="result-body">
-      <Headline>
-        <b>{name}</b>
-        {sameYear && multi.length === 0 ? ` ${sameYear} 年：` : ' '}
-        {parts.join('；')}。
-      </Headline>
+    <Headline>
+      <b>{name}</b>
+      {sameYear && multi.length === 0 ? ` ${sameYear} 年：` : ' '}
+      {parts.join('；')}。
+    </Headline>
+  );
+}
 
-      {single.length > 0 && (
-        <>
-          <div className="stat-row">
-            {single.map((m) => {
-              const p = available(m)[0];
-              return (
-                <Stat
-                  key={m.metric_id}
-                  label={m.zh_name}
-                  value={p ? fmtValue(p.value, m.unit) : '—'}
-                  sub={p ? `${p.year} 年` : '缺失'}
-                />
-              );
-            })}
-          </div>
-          {multi.length === 0 && (
-            <p className="footnote">只有一个年份的数据，看不出变化方向；可以追问更多年份，或和同行比较。</p>
-          )}
-        </>
+/** 只有一个年份的指标用数字卡展示。 */
+export function LookupStats({ ex }: P) {
+  const { single, multi } = useLookup(ex);
+  if (!single.length) return null;
+  return (
+    <>
+      <div className="stat-row">
+        {single.map((m) => {
+          const p = available(m)[0];
+          return (
+            <Stat
+              key={m.metric_id}
+              label={m.zh_name}
+              value={p ? fmtValue(p.value, m.unit) : '—'}
+              sub={p ? `${p.year} 年` : '缺失'}
+            />
+          );
+        })}
+      </div>
+      {multi.length === 0 && (
+        <p className="footnote">只有一个年份的数据，看不出变化方向；可以追问更多年份，或和同行比较。</p>
       )}
+    </>
+  );
+}
 
-      {multi.length > 0 && (
-        <div className={`lookup-grid ${multi.length > 1 ? 'two' : ''}`}>
-          {multi.map((m) => {
-            const missing = (m.series || []).filter((p: Dict) => !p.available);
-            const vals = available(m).map((p) => Number(p.value));
-            const sc = isMoney(m.unit) ? moneyScale(vals, m.unit) : null;
-            return (
-              <div key={m.metric_id} className="mini-card">
-                <div className="mini-head">
-                  <b>{m.zh_name}</b>
-                  <span className="muted small">{sc ? `单位：${sc.label}` : unitLabel(m.unit)}</span>
-                </div>
-                <LineChart
-                  label={`${m.zh_name}逐年走势`}
-                  width={multi.length > 1 ? 440 : 720}
-                  unit={sc ? '' : unitSuffix(m.unit)}
-                  points={(m.series || []).map((p: Dict) => ({
-                    year: p.year,
-                    value: p.available && p.value != null ? (sc ? Number(p.value) / sc.div : p.value) : null,
-                  }))}
-                />
-                {missing.length > 0 && (
-                  <p className="footnote">
-                    {missing.map((p: Dict) => `${p.year} 年缺失：${p.reason || '数据不全'}`).join('；')}
-                  </p>
-                )}
-              </div>
-            );
-          })}
-        </div>
+/** 折线图：读取单家公司某个指标的逐年序列。 */
+export function LookupLine({ ex, metric, size = 'full' }: LineP) {
+  const m = lookupMetrics(ex).find((x) => x.metric_id === metric);
+  if (!m) return null;
+  const missing = (m.series || []).filter((p: Dict) => !p.available);
+  const vals = available(m).map((p) => Number(p.value));
+  const sc = isMoney(m.unit) ? moneyScale(vals, m.unit) : null;
+  return (
+    <div className="mini-card">
+      <div className="mini-head">
+        <b>{m.zh_name}</b>
+        <span className="muted small">{sc ? `单位：${sc.label}` : unitLabel(m.unit)}</span>
+      </div>
+      <LineChart
+        label={`${m.zh_name}逐年走势`}
+        width={size === 'half' ? 440 : 720}
+        unit={sc ? '' : unitSuffix(m.unit)}
+        points={(m.series || []).map((p: Dict) => ({
+          year: p.year,
+          value: p.available && p.value != null ? (sc ? Number(p.value) / sc.div : p.value) : null,
+        }))}
+      />
+      {missing.length > 0 && (
+        <p className="footnote">
+          {missing.map((p: Dict) => `${p.year} 年缺失：${p.reason || '数据不全'}`).join('；')}
+        </p>
       )}
     </div>
   );
 }
 
-export function LookupDetail({ ex }: { ex: Execution }) {
+export function LookupTable({ ex }: P) {
   const cat = useCatalog();
   const rec: Dict = ex.result?.records?.[0] || {};
   const metrics: Dict[] = Object.values(rec.metrics || {});
   const years: number[] = ex.plan.years || [ex.plan.year];
   return (
-    <div className="result-body">
       <TableWrap caption="单公司指标逐年明细">
         <thead>
           <tr>
@@ -171,6 +189,5 @@ export function LookupDetail({ ex }: { ex: Execution }) {
           ))}
         </tbody>
       </TableWrap>
-    </div>
   );
 }
