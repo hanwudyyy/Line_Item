@@ -352,6 +352,7 @@ export function LineChart({
           </g>
         ))}
       </svg>
+      {(lo > 0 || hi < 0) && <figcaption className="c-axis-note">纵轴未从 0 开始</figcaption>}
     </figure>
   );
 }
@@ -365,7 +366,20 @@ export interface LineSeries {
   highlight?: boolean;
 }
 
-export function MultiLine({ series, unit = '', label, years }: { series: LineSeries[]; unit?: string; label: string; years: number[] }) {
+export function MultiLine({
+  series,
+  unit = '',
+  label,
+  years,
+  band,
+}: {
+  series: LineSeries[];
+  unit?: string;
+  label: string;
+  years: number[];
+  /** 在两条序列之间画浅色差距带（两者都有值的年份）。 */
+  band?: { from: string; to: string };
+}) {
   const all = series.flatMap((s) => s.points.map((p) => p.value)).filter(isNum) as number[];
   if (!all.length) return <div className="empty-chart">所选年份均无可用数据</div>;
   const H = 230;
@@ -386,10 +400,27 @@ export function MultiLine({ series, unit = '', label, years }: { series: LineSer
     })
     .filter(Boolean) as Array<{ i: number; s: LineSeries; yr: number; v: number; ly: number }>;
   ends.sort((a, b) => a.ly - b.ly);
+  // 差距带：只连续画两条序列都有值的年份
+  let bandPath = '';
+  if (band) {
+    const A = series.find((s) => s.key === band.from);
+    const B = series.find((s) => s.key === band.to);
+    if (A && B) {
+      const both = years
+        .map((yr) => ({ yr, a: A.points.find((p) => p.year === yr)?.value, b: B.points.find((p) => p.year === yr)?.value }))
+        .filter((r) => isNum(r.a) && isNum(r.b)) as Array<{ yr: number; a: number; b: number }>;
+      if (both.length > 1) {
+        const top = both.map((r) => `${x(r.yr)},${y(r.a)}`);
+        const bot = [...both].reverse().map((r) => `${x(r.yr)},${y(r.b)}`);
+        bandPath = `M${top.join('L')}L${bot.join('L')}Z`;
+      }
+    }
+  }
   for (let k = 1; k < ends.length; k++) ends[k].ly = Math.max(ends[k].ly, ends[k - 1].ly + 15);
   return (
     <figure className="chart chart-wide">
       <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label}>
+        {bandPath && <path d={bandPath} className="c-gap" />}
         {ticks(lo, hi, 4).map((t) => (
           <g key={t}>
             <line x1={left} x2={right} y1={y(t)} y2={y(t)} className="c-grid" />
@@ -436,6 +467,7 @@ export function MultiLine({ series, unit = '', label, years }: { series: LineSer
           </g>
         ))}
       </svg>
+      {(lo > 0 || hi < 0) && <figcaption className="c-axis-note">纵轴未从 0 开始</figcaption>}
     </figure>
   );
 }

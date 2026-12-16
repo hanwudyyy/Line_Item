@@ -330,6 +330,7 @@ function PeerGap({ out }: OpProps) {
         label={`${out.name}${out.zh_name}与同行中位数逐年对比`}
         unit={sc.suffix}
         years={years}
+        band={{ from: 'target', to: 'median' }}
         series={[
           { key: 'target', name: out.name, highlight: true, points: years.map((y, i) => ({ year: y, value: div(t[i]) })) },
           { key: 'median', name: '同行中位数', points: years.map((y, i) => ({ year: y, value: div(med[i]) })) },

@@ -989,3 +989,5 @@ body { font-family: var(--sans); font-size: 14.5px; line-height: 1.6; letter-spa
 .rs-figure { margin: 14px 0 4px; }
 .rs-figure-src { font-size: 12px; color: var(--muted); margin-top: 2px; }
 .rs-figure-src .rs-ref { margin-left: 4px; }
+.c-gap { fill: var(--accent-soft); opacity: 0.7; }
+.chart figcaption.c-axis-note { display: block; min-height: 0; font-size: 11px; color: var(--faint); text-align: right; margin-top: -2px; }
