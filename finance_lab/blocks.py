@@ -37,6 +37,7 @@ _OP_FIGURE: dict[str, str | None] = {
 }
 # 直接回答“为什么 / 在哪”的结果优先作图（与前端 ANSWER_OPS 一致）
 _ANSWER_OPS = {'dupont_gap', 'decompose', 'metric_pair', 'threshold_sweep', 'peer_persistence', 'cash_quality'}
+_LEAD_FINDINGS = {'turning_point', 'contribution', 'peer_gap', 'pair_gap', 'divergence', 'persistence'}
 _COMMON_LIMIT = '这是财报数字的变化，不说明经营上的原因'  # 与 findings.LIMIT_ACCOUNTING 相同
 
 
@@ -202,7 +203,12 @@ def compose_blocks(conclusion: dict, record: dict) -> dict[str, Any]:
     lead: dict[str, Any] | None = None
     tk = conclusion.get('takeaway')
     # 程序生成的结论：总结只是解读的拼接，开头改用程序找出的发现（草稿已把发现排在最前）
-    found_first = next((f for g in groups for x in g['facts'] for f in [facts[x]] if f.get('finding')), None)
+    # 异常值、区间高低点、门槛敏感性、反证是背景信息，不作开头（G2-13 A5：快速回答“排第几”时开头曾是异常值）
+    found_first = next((f for g in groups for x in g['facts'] for f in [facts[x]]
+                        if (findings.get(f.get('finding') or '') or {}).get('type') in _LEAD_FINDINGS), None)
+    if conclusion.get('source') == 'rule' and found_first is None:
+        # 没有可作开头的发现时，用第一条直接给出数值的事实（如“排第 5 位”），比解读拼成的总结更直接
+        found_first = next((f for g in groups for x in g['facts'] for f in [facts[x]] if not f.get('finding')), None)
     if conclusion.get('source') == 'rule' and found_first is not None:
         lead = {'type': 'answer', 'source': 'fact', 'text': found_first['text'], 'based_on': [found_first['id']]}
     elif tk and tk.get('text'):
@@ -309,7 +315,7 @@ def compose_blocks(conclusion: dict, record: dict) -> dict[str, Any]:
                 lim.append({'text': t, 'finding': fid})
     for t in unanswered:
         lim.append({'text': f'现有结果不足以回答：{t}', 'kind': 'unanswered'})
-    if common:
+    if common and not any('不说明经营上的原因' in x['text'] for x in lim):  # 已有同义的限制时不再重复
         lim.append({'text': '文中描述的是财报数字的变化，不说明经营上的原因', 'kind': 'accounting'})
     if lim:
         add({'type': 'limits', 'items': lim})

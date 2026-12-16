@@ -4,6 +4,9 @@
 在同一份原始数据上运行，记录完整的运行结果（``ops.json``），并核对两条路径给出相同的数字。
 离线复核时重新编译、重新运行并重新核对，这样两类研究包都能按操作程序复算。
 旧研究包没有 ``ops.json``，仍按任务插件复算（版本适配）。
+
+G2-13 A5：可复算的方案再按深入研究的程序结论流程（发现 → 程序草稿 → 逐条核对 → 内容块）生成一句话回答
+（``answer``），页面、报告与研究包读同一份；不调用模型。复核时重新生成并逐项比对；旧记录没有 ``answer``，跳过。
 """
 from __future__ import annotations
 
@@ -107,6 +110,50 @@ def verify_entry(entry: dict, plan: dict, exclude_codes: list[str] | None, task_
     return []
 
 
+QUICK_ANSWER_VERSION = 'g2-13-quick-answer-v1'
+_ANSWER_KEYS = ('version', 'source', 'facts', 'interpretations', 'answers', 'plain', 'takeaway', 'findings', 'blocks')
+
+
+def currency_of(meta: dict | None) -> str:
+    cur = str((meta or {}).get('currency') or (meta or {}).get('unit') or '').upper()
+    return 'USD' if cur in ('USD', '美元') else 'CNY'
+
+
+def quick_answer(entry: dict, panel: Panel, currency: str) -> dict[str, Any] | None:
+    """按已核对一致的操作程序结果生成已核验的程序结论（含一句话回答与内容块）；不可复算时返回 None。"""
+    if entry.get('status') != 'replayable':
+        return None
+    from ..conclusion import write_conclusion
+    from ..research import company_names, summarize_result
+
+    results = [{**r, 'summary': summarize_result(r, currency)} for r in entry['record']['results']]
+    rec = {'question': '', 'sub_questions': [], 'results': results, 'currency': currency, 'limitations': []}
+    c = write_conclusion(rec, None, company_names(panel))
+    out = {'format': QUICK_ANSWER_VERSION, 'currency': currency, **{k: c[k] for k in _ANSWER_KEYS if k in c}}
+    return json.loads(json.dumps(out, ensure_ascii=False, default=str))  # 与写入 ops.json 后读回的形式一致，便于逐项比对
+
+
+def answer_lead(answer: dict | None) -> str | None:
+    """一句话回答：内容块中的开头一句。"""
+    for b in ((answer or {}).get('blocks') or {}).get('items') or []:
+        if b.get('type') == 'answer':
+            return b.get('text')
+    return None
+
+
+def lead_adds_to_page(answer: dict | None, entry: dict | None = None) -> bool:
+    """一句话回答是否比快速回答页面原有的标题多出信息。
+
+    快速回答的标题视图已直接写出单值、排名与中位数、筛选名单；只有开头来自程序找出的发现
+    （拐点、贡献和抵消、持续性等）时才有新信息，此时页面在标题上方显示这句回答。导出报告始终写这句回答。
+    """
+    lead = next((b for b in ((answer or {}).get('blocks') or {}).get('items') or [] if b.get('type') == 'answer'), None)
+    if lead is None:
+        return False
+    facts = {f['id']: f for f in (answer or {}).get('facts') or []}
+    return bool((facts.get((lead.get('based_on') or [''])[0]) or {}).get('finding'))
+
+
 def build_ops_file(plans: list[dict], results: list[dict], blob: bytes, meta: dict | None, template: str) -> dict[str, Any]:
     """研究包里的 ``ops.json``：按结果逐个记录编译后的操作程序与运行结果。"""
     panel = Panel.from_blob(blob, meta)
@@ -117,7 +164,8 @@ def build_ops_file(plans: list[dict], results: list[dict], blob: bytes, meta: di
         if p is None:
             continue
         e = build_entry(p.get('params') or {}, r.get('exclude_codes'), r.get('result') or {}, panel, template)
-        entries.append({'result_id': r['result_id'], 'plan_id': r['plan_id'], **e})
+        ans = quick_answer(e, panel, currency_of(meta))
+        entries.append({'result_id': r['result_id'], 'plan_id': r['plan_id'], **e, **({'answer': ans} if ans else {})})
     return {'format': QUICK_OPS_FORMAT, 'ops_version': OPS_VERSION, 'template': template,
             'meta_sha256': meta_digest(meta), 'entries': entries}
 
@@ -148,8 +196,13 @@ def verify_ops_file(ops_file: Any, plans: list[dict], results: list[dict], blob:
         if e.get('status') == 'not_compiled':
             stats['not_compiled'] += 1
             continue
-        for msg in verify_entry(e, by_plan[pid].get('params') or {}, r.get('exclude_codes'), r.get('result') or {}, blob, meta):
+        msgs = verify_entry(e, by_plan[pid].get('params') or {}, r.get('exclude_codes'), r.get('result') or {}, blob, meta)
+        for msg in msgs:
             add(rid, pid, 'record', msg)
+        if 'answer' in e and not msgs:  # G2-13 A5 起：一句话回答须能按操作程序结果重新生成
+            again = quick_answer(e, Panel.from_blob(blob, meta), (e['answer'] or {}).get('currency') or currency_of(meta))
+            if again != e['answer']:
+                add(rid, pid, 'answer', '一句话回答或内容块与按操作程序结果重新生成的不一致')
         stats['replayed'] += 1
     return bad, stats
 

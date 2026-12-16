@@ -609,3 +609,13 @@ export interface SearchResult {
   companies: Array<{ code: string; name: string; ticker: string | null; sample: string; sample_title: string; years: number[] }>;
   samples: Array<{ sample: string; title: string }>;
 }
+
+/** G2-13 A5：快速回答的已核验回答（来自 /studies/{id}/answer/{rid}） */
+export interface QuickAnswer {
+  status: 'replayable' | 'not_compiled' | 'not_equivalent' | 'unchecked' | string;
+  reason?: string | null;
+  lead: string | null;
+  /** 一句话回答比页面原有标题多出信息（开头来自拐点、拆解等发现）；只是复述单值、排名或筛选名单时为 false */
+  adds_to_page: boolean;
+  answer: (Pick<ResearchConclusion, 'facts' | 'interpretations' | 'blocks'> & { format: string; currency: string }) | null;
+}

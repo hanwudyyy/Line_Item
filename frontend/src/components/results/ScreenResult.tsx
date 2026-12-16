@@ -19,11 +19,22 @@ function useScreen(ex: Execution) {
 }
 
 export function ScreenHeadline({ ex }: P) {
-  const { g, total, matched, nCond } = useScreen(ex);
+  const cat = useCatalog();
+  const { g, funnel, total, matched, nCond } = useScreen(ex);
+  const kept: number = g.matched ?? matched.length;
+  // 带“取前 N 名”时，满足条件的家数（漏斗最后一步）多于保留的家数，两者分开写
+  const passed: number = funnel.length ? funnel[funnel.length - 1].passed_count ?? kept : kept;
+  const truncated = passed > kept;
   return (
       <Headline>
-        {ex.plan.year} 年 {total} 家公司中，<b className="txt-accent">{g.matched ?? matched.length}</b> 家
+        {ex.plan.year} 年 {total} 家公司中，<b className="txt-accent">{truncated ? passed : kept}</b> 家
         {nCond > 1 ? `同时满足全部 ${nCond} 个条件` : '满足条件'}
+        {truncated && (
+          <>
+            ，按{g.sort_by?.metric ? cat.metricName(g.sort_by.metric) : '排序指标'}
+            {g.sort_by?.order === 'asc' ? '从低到高' : '从高到低'}保留前 <b className="txt-accent">{kept}</b> 家
+          </>
+        )}
         {matched.length > 0 && (
           <>
             ：{matched

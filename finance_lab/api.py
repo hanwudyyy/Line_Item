@@ -844,6 +844,20 @@ def create_app(
         return Response(content=data, media_type='application/zip',
                         headers={'Content-Disposition': f'attachment; filename="research_{run_id}{"_audit" if variant == "audit" else ""}.zip"'})
 
+    @app.get('/api/v1/research/{run_id}/report.md')
+    def research_report(run_id: str, request: Request, response: Response) -> Response:
+        """G2-13 A5：可读报告（与导出包中的 report.md 相同，按分享版记录生成，不调用模型）。"""
+        from .content_report import render_report
+        from .research_store import share_record
+
+        session_id = _get_or_issue_session(request, response)
+        try:
+            rec = _research_store().load(session_id, run_id)
+        except Exception as exc:
+            raise _research_error(exc) from exc
+        return Response(content=render_report(share_record(rec)).encode('utf-8'), media_type='text/markdown; charset=utf-8',
+                        headers={'Content-Disposition': f'attachment; filename="report_{run_id}.md"'})
+
     # ---------------- 数据集管理：占用空间、删除、A 股自选组合 ----------------
     @app.get('/api/v1/datasets')
     def datasets(request: Request, response: Response) -> dict[str, Any]:
@@ -1397,6 +1411,28 @@ def create_app(
                                   currency='USD' if cur in ('USD', '美元') else 'CNY', snapshot_id=res.get('snapshot_id'))
         except Exception as exc:
             raise _map_domain_error(exc) from exc
+
+    @app.get('/api/v1/studies/{study_id}/answer/{result_id}')
+    def study_answer(study_id: str, result_id: str, request: Request, sample: str = Query(default='c15')) -> dict[str, Any]:
+        """G2-13 A5：快速回答的一句话回答与内容块，按编译后的操作程序结果生成并逐条核对（与导出包 ops.json 同源）。"""
+        from . import semantics as _sem
+        from .ops import Panel as _Panel
+        from .ops.quick_record import answer_lead, build_entry, currency_of, lead_adds_to_page, quick_answer
+
+        session_id = _require_session(request)
+        try:
+            res = _service().store.get_result_record(session_id, result_id=result_id)
+            if res.get('study_id') != study_id:
+                raise KeyError(f'结果 {result_id} 不属于研究 {study_id}')
+            _, _, ctx, blob, meta = _build_sample_context(_resolve_db_path(), sample=sample, session_id=session_id)
+            panel = _Panel.from_blob(blob, meta)
+            entry = build_entry(res['params'], (res.get('assumptions') or {}).get('exclude_codes'), res['summary'], panel,
+                                _sem.normalize_template((meta or {}).get('statement_template') or ctx.get('statement_template')))
+            ans = quick_answer(entry, panel, currency_of(meta))
+        except Exception as exc:
+            raise _map_domain_error(exc) from exc
+        return {'status': entry['status'], 'reason': entry.get('reason'), 'lead': answer_lead(ans), 'answer': ans,
+                'adds_to_page': lead_adds_to_page(ans, entry)}
 
     @app.get('/api/v1/studies/{study_id}/export.zip')
     def download_export_zip(study_id: str, request: Request, sample: str = Query(default='c15')) -> Response:

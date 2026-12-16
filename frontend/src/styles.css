@@ -2223,3 +2223,6 @@ html { scroll-padding-bottom: 180px; }
 .rs-block-limits { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line); }
 .c-yearmark-line { stroke: var(--accent); stroke-width: 1.2; stroke-dasharray: 3 3; opacity: .7; }
 .c-yearmark-note { font-size: 11px; fill: var(--accent-ink, var(--accent)); font-weight: 600; }
+/* G2-13 A5：快速回答先用一句话回答（与深入研究的开头同样式） */
+.quick-answer { margin: 12px 20px 4px; padding: 10px 12px; border-left: 3px solid var(--accent); background: var(--surface); border-radius: var(--radius-sm); }
+.quick-answer p { margin: 0; font-size: 1.02rem; line-height: 1.6; }

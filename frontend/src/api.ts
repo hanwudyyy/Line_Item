@@ -1,4 +1,4 @@
-import type {
+import type { QuickAnswer,
   SearchResult,
   QuestionLogItem,
   ScopeAdvice,
@@ -130,6 +130,8 @@ export const api = {
 
   researchProgress: (token: string) => request<ResearchProgress>(`/api/v1/research/progress/${token}`),
   researchCancel: (token: string) => post<ResearchProgress>(`/api/v1/research/progress/${token}/cancel`, {}),
+  /** G2-13 A5：快速回答的一句话回答（按操作程序结果生成并核对，与导出报告同源） */
+  studyAnswer: (study: string, rid: string, sample: string) => request<QuickAnswer>(`/api/v1/studies/${encodeURIComponent(study)}/answer/${encodeURIComponent(rid)}?sample=${encodeURIComponent(sample)}`),
   studyEvidence: (study: string, rid: string, sample: string) => request<EvidenceDetail>(`/api/v1/studies/${encodeURIComponent(study)}/evidence/${encodeURIComponent(rid)}?sample=${encodeURIComponent(sample)}`),
   researchEvidence: (run: string, rid: string) => request<EvidenceDetail>(`/api/v1/research/${encodeURIComponent(run)}/evidence/${encodeURIComponent(rid)}`),
   researchStart: (body: { token: string; parent_run_id?: string; sample: string; question: string; mode: 'confirm' | 'auto'; engine: 'auto' | 'rule' }) =>

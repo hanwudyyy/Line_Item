@@ -38,7 +38,8 @@ from .hypotheses import STATUS_ZH as HYP_STATUS_ZH, evaluate as evaluate_hypothe
 RESEARCH_VERSION = 'g2-research-v2'
 PLANNER_PROMPT_VERSION = 'g2-planner-v3'
 REVIEWER_PROMPT_VERSION = 'g2-reviewer-v2'
-DEFAULT_BUDGET = {'model_calls': 4, 'op_steps': 20, 'review_rounds': 3}
+# 默认 5 次模型调用：规划 1 + 审视 2 + 写结论 1 + 重写被拒条目 1（G2-13 盲读排查：默认 4 次时重写几乎没有额度）
+DEFAULT_BUDGET = {'model_calls': 5, 'op_steps': 20, 'review_rounds': 3}
 BUDGET_LIMITS = {'model_calls': (1, 10), 'op_steps': (4, 24), 'review_rounds': (0, 5)}
 
 
@@ -668,8 +669,10 @@ class ResearchEngine:
         return ModelGateway(self.client, record) if self.client is not None else None
 
     def _reserve(self, record: dict) -> int:
-        """为结论撰写预留的模型调用次数（授权不少于 2 次时预留 1 次）。"""
-        return 1 if record['budget']['model_calls'] >= 2 else 0
+        """为结论撰写预留的模型调用次数：授权不少于 5 次时预留 2 次（撰写 + 重写被拒条目一次），
+        不少于 2 次时预留 1 次，否则不预留。"""
+        n = record['budget']['model_calls']
+        return 2 if n >= 5 else 1 if n >= 2 else 0
 
     def _call_model(self, record: dict, system: str, payload: dict, prompt_version: str, role: str = 'planner') -> dict:
         gw = self.gateway(record)
@@ -862,7 +865,7 @@ class ResearchEngine:
                 _finish(record, self.panel)
                 return record
             if self.gateway(record).remaining() <= self._reserve(record):
-                record['unfinished'].append('模型调用预算已用完（为撰写结论预留 1 次），未再审视是否需要补充分析')
+                record['unfinished'].append(f'模型调用预算已用完（为撰写结论预留 {self._reserve(record)} 次），未再审视是否需要补充分析')
                 _finish(record, self.panel, 'budget_exhausted')
                 return record
             payload = {

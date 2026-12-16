@@ -270,3 +270,24 @@ def test_enumerated_years_in_a_span_are_checked_against_middle_years() -> None:
     assert check_text(wrong, keys, cat, names)
     # “→”只是两端比较，不包含中间年份
     assert check_text(f'2022→2024 年 ROE 之差为 {vals[1]}。', keys, cat, names)
+
+
+def test_operating_profit_synonym_is_checked_as_operating_profit() -> None:
+    """盲读排查 W05：“经营利润”（美股 operating income 的常见译法）曾被拆成“利润”，按净利润核对而误删。"""
+    from finance_lab.company_resolver import extract_mentioned_metrics
+    from finance_lab.ops import Panel, run_program
+    from finance_lab.research import company_names
+    from finance_lab.samples import load_sample
+
+    assert extract_mentioned_metrics('特斯拉经营利润', include_raw=True) == ['operating_profit']
+    assert extract_mentioned_metrics('经营利润率', include_raw=True) == ['operating_margin_pct']
+    assert extract_mentioned_metrics('经营现金流', include_raw=True) == ['operating_cash_flow']
+    blob, _, meta = load_sample('us_sic3711')
+    panel = Panel.from_blob(blob, meta)
+    code = next(c for c in panel.codes if 'TSLA' in c or 'Tesla' in panel.name(c))
+    res = run_program({'steps': [{'id': 'R1', 'op': 'series', 'args': {'company': code, 'metrics': ['operating_profit'],
+                                                                         'years': [2021, 2022, 2023, 2024, 2025]}}]}, panel)['results']
+    cat = build_catalog(res, 'USD')
+    refs = [f'R1:metrics[0].points[{i}].value' for i in range(5)]
+    vals = '、'.join(f'{y} 年 {cat[r]["display"]}' for y, r in zip(range(2021, 2026), refs))
+    assert verify_fact({'id': 'F1', 'text': f'特斯拉经营利润 {vals}。', 'refs': refs}, cat, res, company_names(panel))['ok']

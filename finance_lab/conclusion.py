@@ -271,6 +271,8 @@ def build_catalog(results: list[dict], currency: str = 'CNY') -> dict[str, dict[
             yr = [o['year']]
             put(rid, 'eligible_n', o['eligible_n'], 'int', f'{o["year"]} 年参与筛选家数', years=yr)
             put(rid, 'matched_n', o['matched_n'], 'int', f'{o["year"]} 年入选家数', years=yr)
+            if o.get('funnel'):  # 满足全部条件的家数；带“取前 N 名”时多于入选家数
+                put(rid, 'passed_n', o['funnel'][-1]['passed_count'], 'int', f'{o["year"]} 年满足全部条件家数', years=yr)
             for i, m in enumerate(o['matched'][:10]):
                 for mid, v in m['values'].items():
                     put(rid, f'matched[{i}].values.{mid}', v, get_metric(mid)['unit'], f'{m["name"]} {o["year"]} 年{get_metric(mid)["zh_name"]}',
@@ -825,8 +827,20 @@ def rule_draft(record: dict, cat: dict[str, dict[str, Any]], findings: list[dict
         elif op == 'screen':
             names = '、'.join(m['name'] for m in o['matched'][:8])
             name_refs = [f'{rid}:matched[{i}].values.{next(iter(m["values"]))}' for i, m in enumerate(o['matched'][:8]) if m['values']]
-            facts.append({'id': f'F{len(facts) + 1}', 'refs': [f'{rid}:eligible_n', f'{rid}:matched_n', *name_refs],
-                          'text': f'{o["year"]} 年 {o["eligible_n"]} 家参与筛选，{o["matched_n"]} 家满足全部条件' + (f'：{names}。' if names else '。')})
+            passed = o['funnel'][-1]['passed_count'] if o.get('funnel') else o['matched_n']
+            if passed > o['matched_n']:
+                # 带“取前 N 名”时，满足条件的家数多于保留的家数，两者须分开写（G2-13 盲读 W18/W19 发现：曾把保留数写成满足数）
+                sm = (o.get('sort_by') or {}).get('metric')
+                order = '从低到高' if (o.get('sort_by') or {}).get('order') == 'asc' else '从高到低'
+                head = (f'{o["year"]} 年 {o["eligible_n"]} 家参与筛选，{passed} 家满足全部条件，'
+                        f'按{get_metric(sm)["zh_name"] if sm else "排序指标"}{order}保留前 {o["matched_n"]} 家')
+                refs = [f'{rid}:eligible_n', f'{rid}:passed_n', f'{rid}:matched_n', *name_refs]
+            else:
+                head = f'{o["year"]} 年 {o["eligible_n"]} 家参与筛选，{o["matched_n"]} 家满足全部条件'
+                refs = [f'{rid}:eligible_n', f'{rid}:matched_n', *name_refs]
+            facts.append({'id': f'F{len(facts) + 1}', 'refs': refs,
+                          # 名单超过 8 家时只列前 8 家，须写“等”，否则读起来像只有这几家（G2-13 A5 页面检查发现）
+                          'text': head + (f'：{names}{"等" if len(o["matched"]) > 8 else ""}。' if names else '。')})
         elif op == 'company_compare':
             from . import semantics as _sem
             for i, m in enumerate(o['metrics']):

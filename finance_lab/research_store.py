@@ -142,7 +142,8 @@ _SHARE_RESULT = ('result_id', 'op', 'args', 'output', 'signals', 'digest', 'summ
 _SHARE_ACTION = ('actor', 'action', 'round', 'at', 'reason', 'steps', 'notes')
 _SHARE_CALL = ('role', 'prompt_version', 'model', 'ok', 'latency_ms', 'usage', 'at')
 _SHARE_CONCLUSION = ('version', 'source', 'facts', 'interpretations', 'answers', 'plain', 'takeaway', 'budget_note',
-                     'findings', 'blocks')  # findings、blocks：G2-13 起，结论引用的发现与内容块须随包复算
+                     'findings', 'blocks', 'writer')  # findings、blocks：G2-13 起，结论引用的发现与内容块须随包复算；
+                                                     # writer：撰写的提示词与指南版本、请求数和用量（不含模型原文）
 
 
 def _pick(d: Any, keys: tuple[str, ...]) -> dict:
@@ -182,8 +183,12 @@ def build_research_bundle(record: dict, blob: bytes, metadata: dict | None, *, v
     if variant not in ('share', 'audit'):
         raise ValueError('variant 只能是 share 或 audit')
     body = share_record(record) if variant == 'share' else _public_record(record)
+    from .content_report import REPORT_VERSION, render_report
+
     files: dict[str, bytes] = {
         'research.json': json.dumps(body, ensure_ascii=False, indent=1, sort_keys=True).encode('utf-8'),
+        # G2-13 A5：可读报告与页面同源（结论内容块、已核对事实、结果摘要），导出时不调用模型
+        'report.md': render_report(body).encode('utf-8'),
         'data/panel.csv': blob,
         'data/panel.json': json.dumps(metadata or {}, ensure_ascii=False, indent=1, sort_keys=True).encode('utf-8'),
     }
@@ -196,6 +201,8 @@ def build_research_bundle(record: dict, blob: bytes, metadata: dict | None, *, v
         'dataset_sha256': record['dataset'],
         'record_digest': record_digest(record),
         'variant': variant,
+        'report_version': REPORT_VERSION,
+        'content_versions': content_versions(record),
         'contains': {'sample_data': True, 'question': True, 'model_raw_outputs': variant == 'audit',
                      'failed_drafts': variant == 'audit'},
         'files_sha256': {k: _sha(v) for k, v in sorted(files.items())},
@@ -208,6 +215,16 @@ def build_research_bundle(record: dict, blob: bytes, metadata: dict | None, *, v
             zi.compress_type = zipfile.ZIP_DEFLATED
             zf.writestr(zi, files[name])
     return buf.getvalue()
+
+
+def content_versions(record: dict) -> dict[str, Any]:
+    """导出包记录的内容版本：结论、发现、内容块、撰写提示词与写作指南。"""
+    c = record.get('conclusion') or {}
+    w = c.get('writer') or {}
+    out = {'conclusion': c.get('version'), 'findings': (c.get('findings') or {}).get('version'),
+           'blocks': (c.get('blocks') or {}).get('version'), 'writer_prompt': w.get('prompt_version'),
+           'writing_guide': w.get('guide_version'), 'ops': record.get('ops_version'), 'dataset_sha256': record.get('dataset')}
+    return {k: v for k, v in out.items() if v}
 
 
 def verify_research_bundle(path_or_bytes: Path | str | bytes) -> dict[str, Any]:
@@ -226,6 +243,11 @@ def verify_research_bundle(path_or_bytes: Path | str | bytes) -> dict[str, Any]:
     record = json.loads(files['research.json'])
     if record_digest(record) != manifest.get('record_digest'):
         mismatches.append({'file': 'research.json', 'field': 'record_digest', 'message': '研究记录摘要与清单不一致'})
+    if 'report.md' in files:  # G2-13 A5 起：报告须能由研究记录逐字重新生成（旧包没有报告，按原版本核验）
+        from .content_report import render_report
+
+        if files['report.md'].decode('utf-8') != render_report(record):
+            mismatches.append({'file': 'report.md', 'field': 'report', 'message': '报告与按研究记录重新生成的不一致，可能已被删改'})
     blob = files['data/panel.csv']
     if _sha(blob) != record.get('dataset'):
         mismatches.append({'file': 'data/panel.csv', 'field': 'dataset', 'message': '样本与研究记录的数据集摘要不一致'})

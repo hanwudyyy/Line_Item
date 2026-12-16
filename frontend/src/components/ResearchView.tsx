@@ -924,10 +924,15 @@ export function ResearchView({ record, busy, onFollow, onParent, onConfirm, onCo
 
       {(ended || (record.status === 'cancelled' && record.results.length > 0)) && (
         <div className="rs-actions rs-export">
+          {record.conclusion && (
+            <a className="btn btn-secondary btn-sm" href={`/api/v1/research/${record.run_id}/report.md`}>
+              下载报告
+            </a>
+          )}
           <a className="btn btn-secondary btn-sm" href={`/api/v1/research/${record.run_id}/export.zip`}>
             下载复算包
           </a>
-          <span className="muted small">含数据和你的问题，可离线重算每个数字。</span>
+          <span className="muted small">报告与页面内容相同；复算包含数据和你的问题，可离线重算每个数字。</span>
         </div>
       )}
 

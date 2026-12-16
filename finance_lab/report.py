@@ -1120,6 +1120,24 @@ def generate_study_report(
     model_version = study_row[5] or (research_session or {}).get('model_version')
     prompt_version = study_row[6] or AGENT_PROMPT_VERSION
 
+    # G2-7：编译后的操作程序及其运行结果，复核时按操作程序再算一遍并与任务结果核对。
+    # G2-13 A5：在渲染报告之前生成，报告开头的一句话回答与 ops.json 中的 answer 同源（页面也读同一份）。
+    quick_ops_format: str | None = None
+    ops_file: dict | None = None
+    ops_blob, ops_meta = _resolve_shareable_dataset(
+        sample_key=snapshot_info.get('sample_key'),
+        dataset_sha256=snapshot_info['dataset_sha256'],
+        raw_csv_blob=raw_csv_blob,
+        raw_metadata=raw_metadata,
+    )
+    if ops_blob is not None:
+        from . import semantics as _sem
+        from .ops.quick_record import QUICK_OPS_FORMAT, build_ops_file
+
+        ops_file = build_ops_file(plans_payload, results_payload, ops_blob, ops_meta,
+                                  _sem.normalize_template((ops_meta or {}).get('statement_template')))
+        quick_ops_format = QUICK_OPS_FORMAT
+
     # Render report.md strictly separating verified facts from unverified narrative
     report_md = _render_report_markdown(
         study_id=study_id,
@@ -1143,6 +1161,7 @@ def generate_study_report(
         research_session=research_session,
         narrative=narrative,
         charts_manifest=charts_manifest,
+        quick_answers=[(e['result_id'], e['answer']) for e in (ops_file or {}).get('entries') or [] if e.get('answer')],
     )
 
     # Assemble package files (bytes)
@@ -1226,22 +1245,8 @@ def generate_study_report(
         ),
     }
 
-    # G2-7：编译后的操作程序及其运行结果，复核时按操作程序再算一遍并与任务结果核对
-    quick_ops_format: str | None = None
-    ops_blob, ops_meta = _resolve_shareable_dataset(
-        sample_key=snapshot_info.get('sample_key'),
-        dataset_sha256=snapshot_info['dataset_sha256'],
-        raw_csv_blob=raw_csv_blob,
-        raw_metadata=raw_metadata,
-    )
-    if ops_blob is not None:
-        from . import semantics as _sem
-        from .ops.quick_record import QUICK_OPS_FORMAT, build_ops_file
-
-        ops_file = build_ops_file(plans_payload, results_payload, ops_blob, ops_meta,
-                                  _sem.normalize_template((ops_meta or {}).get('statement_template')))
+    if ops_file is not None:
         files_bytes['ops.json'] = _canonical_json(ops_file).encode('utf-8')
-        quick_ops_format = QUICK_OPS_FORMAT
 
     files_sha256 = {
         rel_path: _sha256_bytes(blob)
@@ -1349,12 +1354,22 @@ def _render_report_markdown(
     research_session: dict | None,
     narrative: str | None,
     charts_manifest: list[dict],
+    quick_answers: list[tuple[str, dict]] | None = None,
 ) -> str:
     lines: list[str] = []
     lines.append(f'# 财报研究可核验报告 · {study_id}')
     lines.append('')
     lines.append('> 本报告正文中的所有指标数值、样本名单、分子分母与组间差均由程序从只读 E1 结果与成员表重算回填；未经程序核验的解释与后续线索集中在文末人工审阅区。')
     lines.append('')
+    if quick_answers:  # G2-13 A5：与页面相同的一句话回答（按操作程序结果生成并逐条核对，见 ops.json 的 answer）
+        from .ops.quick_record import answer_lead
+
+        lines.append('## 回答')
+        for rid, ans in quick_answers:
+            lead = answer_lead(ans)
+            if lead:
+                lines.append(f'- {lead}（结果 `{rid}`）' if len(quick_answers) > 1 else lead)
+        lines.append('')
 
     lines.append('## 1. 研究元数据与数据口径')
     lines.append(f'- **研究问题**：{question}')

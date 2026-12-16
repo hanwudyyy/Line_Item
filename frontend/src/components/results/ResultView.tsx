@@ -2,9 +2,10 @@ import { useEffect, useMemo, useState } from 'react';
 import { useCatalog, useReadableSummary } from '../../lib/catalog';
 import { TASK_LABEL, taskLabelOf } from '../../lib/format';
 import { diffText, planRows } from '../../lib/plan';
-import type { Dict, Execution, TaskId } from '../../types';
+import type { Dict, Execution, QuickAnswer as QuickAnswerResp, TaskId } from '../../types';
 import { Tabs } from '../ui';
 import { QuickEvidence } from '../ResearchEvidence';
+import { api } from '../../api';
 import { Comparison, ComparisonTrace } from './Comparison';
 import { defaultViews } from './defaultViews';
 import { shortName } from './opViews';
@@ -75,6 +76,25 @@ export function followUps(ex: Execution, years: number[], adjacent: number[], co
   return out;
 }
 
+/** G2-13 A5：先用一句话回答（程序按同一结果生成并逐条核对，导出报告开头是同一句）；取不到时不显示。 */
+function QuickAnswer({ ex }: { ex: Execution }) {
+  const [ans, setAns] = useState<QuickAnswerResp>();
+  const study = ex.e1?.study_id, rid = ex.e1?.result_id, sample = String(ex.plan?.sample || '');
+  useEffect(() => {
+    if (!study || !rid || !sample) return;
+    let alive = true;
+    setAns(undefined);
+    api.studyAnswer(study, rid, sample).then((d) => { if (alive) setAns(d); }).catch(() => { if (alive) setAns(undefined); });
+    return () => { alive = false; };
+  }, [study, rid, sample]);
+  if (!ans?.lead || !ans.adds_to_page) return null; // 只是复述标题时不重复显示（导出报告里仍有这句回答）
+  return (
+    <div className="quick-answer">
+      <p>{ans.lead}</p>
+    </div>
+  );
+}
+
 export function ResultView({
   ex,
   stepNo,
@@ -129,6 +149,7 @@ export function ResultView({
             {ex.step_comparison && (
               <Comparison cmp={ex.step_comparison} parentStep={parentStep} onShowTrace={() => setTab('trace')} />
             )}
+            <QuickAnswer ex={ex} />
             <ViewList ex={ex} views={views.summary} />
           </>
         ) : tab === 'detail' ? (

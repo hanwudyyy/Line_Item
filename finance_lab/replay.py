@@ -2114,6 +2114,17 @@ def verify_bundle(bundle_path: Path | str, *, csv_path: Path | str | None = None
                 for m in ops_bad:
                     semantic_mismatches.append({'snapshot_id': snapshot_id, 'call_id': None, 'tool_name': None,
                                                 'claim_id': None, 'expected': None, 'actual': None, **m})
+                # G2-13 A5：报告开头的一句话回答须与 ops.json 中已核验的回答一致（旧包没有 answer，跳过）
+                from .ops.quick_record import answer_lead
+
+                report_text = reader.read_bytes('report.md').decode('utf-8', errors='replace') if reader.exists('report.md') else ''
+                for e in (reader.read_json('ops.json') or {}).get('entries') or []:
+                    lead = answer_lead(e.get('answer')) if isinstance(e, dict) else None
+                    if lead and lead not in report_text:
+                        semantic_mismatches.append({'snapshot_id': snapshot_id, 'plan_id': e.get('plan_id'), 'call_id': None,
+                                                    'tool_name': None, 'result_id': e.get('result_id'), 'claim_id': None,
+                                                    'file': 'report.md', 'field': 'answer', 'expected': lead, 'actual': None,
+                                                    'message': '报告中的回答与操作程序记录里已核验的回答不一致'})
 
         all_mismatches = semantic_mismatches + hash_mismatches
         return {

@@ -96,3 +96,26 @@ def test_unknown_tokens_marked(done_record) -> None:
     rec = _record(done_record, used=0, limit=1, status='done')
     ModelGateway(NoUsage([]), rec).call('writer', 's', {}, 'v')
     assert rec['usage']['tokens_known'] is False
+
+
+def test_default_budget_leaves_room_for_writer_and_one_rewrite(done_record) -> None:
+    """G2-13 盲读排查：默认 5 次 = 规划 1 + 审视 2 + 撰写 1 + 重写 1；审视两轮后仍为写结论留出 2 次。"""
+    from finance_lab.research import DEFAULT_BUDGET, normalize_budget
+
+    assert DEFAULT_BUDGET['model_calls'] == 5 and normalize_budget(None)['model_calls'] == 5
+    eng = ResearchEngine(done_record['panel'], template='general', currency='CNY', client=CountingClient([]))
+    rec = _record(done_record, used=3, limit=5, status='done')  # 规划 1 + 审视 2 已用
+    assert eng._reserve(rec) == 2
+    assert ModelGateway(CountingClient([]), rec).remaining() <= eng._reserve(rec)  # 不再审视，留给写结论
+    # 撰写一次被拒、重写一次通过：两次请求都在额度内
+    cat = build_catalog(done_record['results'])
+    good_ref = next(k for k in cat if k.startswith('R1:target'))
+    good = {'facts': [{'id': 'F1', 'text': f'贵州茅台 2024 年 ROE 为 {cat[good_ref]["display"]}。', 'refs': [good_ref]}]}
+    bad = {'facts': [{'id': 'F1', 'text': '贵州茅台 ROE 为 99.99%。', 'refs': [good_ref]}]}
+    client = CountingClient([bad, good])
+    out = write_conclusion(rec, ModelGateway(client, rec), company_names(done_record['panel']))
+    assert client.requests == 2 and rec['usage']['model_calls'] == 5
+    assert out['source'] == 'model' and len(out['attempts']) == 2
+    # 授权少于 5 次时仍只预留 1 次（与原行为一致）
+    assert eng._reserve(_record(done_record, used=0, limit=4)) == 1
+    assert eng._reserve(_record(done_record, used=0, limit=1)) == 0

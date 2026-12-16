@@ -32,7 +32,7 @@ _RAW_EXTRA_ALIASES: dict[str, list[str]] = {
     'admin_expense': ['管理费用', 'MANAGE_EXPENSE'],
     'rd_expense': ['研发费用', 'RESEARCH_EXPENSE'],
     'finance_expense': ['财务费用', 'FINANCE_EXPENSE'],
-    'operating_profit': ['营业利润', 'OPERATE_PROFIT'],
+    'operating_profit': ['营业利润', '经营利润', 'OPERATE_PROFIT'],  # 美股 operating income 常译作“经营利润”
     'profit': ['合并净利润', '净利润', '利润', '净利', 'NETPROFIT'],
     'parent_profit': ['归母净利润', '归属于母公司股东的净利润', 'PARENT_NETPROFIT'],
     'operating_cash_flow': ['经营活动现金流净额', '经营现金流', '现金流', '经营性现金流', 'NETCASH_OPERATE'],
@@ -146,7 +146,7 @@ INDICATOR_DICTIONARY: dict[str, dict] = {
     'operating_margin_pct': _derived(
         'operating_margin_pct',
         zh_name='营业利润率',
-        aliases=['营业利润率'],
+        aliases=['营业利润率', '经营利润率'],
         category='盈利能力',
         formula='100 * operating_profit[t] / revenue[t]',
         depends_on=['operating_profit', 'revenue'],
