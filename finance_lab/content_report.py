@@ -91,6 +91,26 @@ def _fallback_body(c: dict) -> list[str]:
     return lines
 
 
+def _continuation_lines(cont: dict) -> list[str]:
+    """G2-13 A6：与页面相同的延续说明——沿用与改变的条件，总结的跨轮来源与只作历史记录的轮次。"""
+    if not cont:
+        return []
+    chain = cont.get('chain') or []
+    head = f'> 总结研究链（共 {len(chain)} 轮）' if cont.get('kind') == 'summary' else f'> 接着第 {len(chain)} 轮（上一轮研究 `{chain[-1]}`）' if chain else '> 追问'
+    kept = [f'{x["item"]} {x["after"]}' for x in cont.get('changes') or [] if x['status'] == 'kept']
+    out = [head + ('。沿用：' + '；'.join(kept) if kept else '')]
+    for x in cont.get('changes') or []:
+        if x['status'] != 'kept':
+            out.append(f'> {"换看" if x["status"] == "switched" else "已改"}{x["item"]}：{x["before"]} → {x["after"]}')
+    for src in cont.get('sources') or []:
+        sa = src.get('same_as')
+        out.append(f'> {src["result_id"]} ' + (f'同第 {sa["round"]} 轮研究 `{sa["run_id"]}` 的 {sa["result_id"]}（{"复算一致" if src.get("matches") else "复算不一致"}）'
+                                                if sa else '按当前条件新算'))
+    for h in cont.get('history') or []:
+        out.append(f'> 第 {h["round"]} 轮研究 `{h["run_id"]}`：{h["reason"]}')
+    return ['\n'.join(o + '  ' if i < len(out) - 1 else o for i, o in enumerate(out)), '']
+
+
 def render_report(record: dict) -> str:
     """由研究记录（完整记录或分享包里的 research.json）生成报告正文。"""
     from .conclusion import build_catalog
@@ -108,6 +128,7 @@ def render_report(record: dict) -> str:
     snap = record.get('snapshot') or {}
     lines += [f'研究编号 `{record.get("run_id")}` · 数据 `{record.get("sample")}` · 样本摘要 `{str(record.get("dataset") or "")[:16]}`'
               + (f' · 快照 `{snap.get("id")}`' if snap.get('id') else ''), '']
+    lines += _continuation_lines(record.get('continuation') or {})
 
     blocks = (c.get('blocks') or {}).get('items') or []
     if not c:

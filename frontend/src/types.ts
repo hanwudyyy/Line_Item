@@ -460,6 +460,8 @@ export interface ResearchRecord {
   parent_run_id?: string;
   followup?: string;
   reused?: Array<{result_id: string; parent_result_id: string}>;
+  /** G2-13 A6：连续研究的上下文；沿用 / 改变的条件，总结的跨轮来源与只作历史记录的轮次 */
+  continuation?: Continuation;
   filing_evidence?: { version: string; reports: FilingReport[] };
   run_id: string;
   version: string;
@@ -618,4 +620,15 @@ export interface QuickAnswer {
   /** 一句话回答比页面原有标题多出信息（开头来自拐点、拆解等发现）；只是复述单值、排名或筛选名单时为 false */
   adds_to_page: boolean;
   answer: (Pick<ResearchConclusion, 'facts' | 'interpretations' | 'blocks'> & { format: string; currency: string }) | null;
+}
+
+export interface Continuation {
+  version: string;
+  kind: 'condition' | 'followup' | 'summary';
+  state: { companies: string[]; years: number[]; metrics: string[] };
+  changes: Array<{ item: string; key: string; before: string; after: string; status: 'kept' | 'changed' | 'switched' }>;
+  chain: string[];
+  sources?: Array<{ result_id: string; digest: string; matches?: boolean;
+    same_as?: { run_id: string; round: number; result_id: string; digest: string } }>;
+  history?: Array<{ run_id: string; round: number; reason: string }>;
 }

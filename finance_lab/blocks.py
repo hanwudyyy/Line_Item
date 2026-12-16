@@ -38,6 +38,8 @@ _OP_FIGURE: dict[str, str | None] = {
 # 直接回答“为什么 / 在哪”的结果优先作图（与前端 ANSWER_OPS 一致）
 _ANSWER_OPS = {'dupont_gap', 'decompose', 'metric_pair', 'threshold_sweep', 'peer_persistence', 'cash_quality'}
 _LEAD_FINDINGS = {'turning_point', 'contribution', 'peer_gap', 'pair_gap', 'divergence', 'persistence'}
+# 直接回答“谁更高 / 差在哪 / 为什么”的发现优先作开头；单家公司的拐点、持续性次之（G2-13 A6：比较两家公司时开头曾是一家的小拐点）
+_LEAD_FIRST = {'pair_gap', 'peer_gap', 'divergence', 'contribution'}
 _COMMON_LIMIT = '这是财报数字的变化，不说明经营上的原因'  # 与 findings.LIMIT_ACCOUNTING 相同
 
 
@@ -185,6 +187,23 @@ def compose_blocks(conclusion: dict, record: dict) -> dict[str, Any]:
                        'interps': [x for x in a.get('interpretations') or [] if x in interps],
                        'plain': a.get('plain') or plain_by_q.get(a.get('sub_question')),
                        'figure_choice': a.get('figure') if isinstance(a.get('figure'), str) else None})
+    if not groups and len(subq) > 1:
+        # 程序写的结论没有按子问题分组：按事实引用的结果（或发现的来源结果）归到该结果所属的子问题（G2-13 A6：总结按指标分节）
+        step_q = {f'R{i + 1}': st.get('sub_question') for i, st in enumerate(record.get('steps') or [])}
+
+        def q_of(f: dict) -> str | None:
+            rids = [r.split(':')[0] for r in f.get('refs') or []]
+            rids = [(findings.get(r) or {}).get('source') if r.startswith('X') else r for r in rids]
+            qs = {step_q.get(r) for r in rids if r} - {None}
+            return qs.pop() if len(qs) == 1 else None
+
+        for qid, text in subq.items():
+            fs = [x for x, f in facts.items() if q_of(f) == qid]
+            if not fs:
+                continue
+            ins = [x for x, i in interps.items() if i.get('based_on') and set(i['based_on']) <= set(fs)]
+            groups.append({'sub_question': qid, 'title': text, 'facts': fs, 'interps': ins,
+                           'plain': plain_by_q.get(qid), 'figure_choice': None})
     used = {x for g in groups for x in g['facts'] + g['interps']}
     rest_f = [x for x in facts if x not in used]
     rest_i = [x for x in interps if x not in used]
@@ -204,8 +223,12 @@ def compose_blocks(conclusion: dict, record: dict) -> dict[str, Any]:
     tk = conclusion.get('takeaway')
     # 程序生成的结论：总结只是解读的拼接，开头改用程序找出的发现（草稿已把发现排在最前）
     # 异常值、区间高低点、门槛敏感性、反证是背景信息，不作开头（G2-13 A5：快速回答“排第几”时开头曾是异常值）
-    found_first = next((f for g in groups for x in g['facts'] for f in [facts[x]]
-                        if (findings.get(f.get('finding') or '') or {}).get('type') in _LEAD_FINDINGS), None)
+    found_first = None
+    for kinds in (_LEAD_FIRST, _LEAD_FINDINGS):
+        found_first = next((f for g in groups for x in g['facts'] for f in [facts[x]]
+                            if (findings.get(f.get('finding') or '') or {}).get('type') in kinds), None)
+        if found_first is not None:
+            break
     if conclusion.get('source') == 'rule' and found_first is None:
         # 没有可作开头的发现时，用第一条直接给出数值的事实（如“排第 5 位”），比解读拼成的总结更直接
         found_first = next((f for g in groups for x in g['facts'] for f in [facts[x]] if not f.get('finding')), None)

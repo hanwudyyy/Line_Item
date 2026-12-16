@@ -719,7 +719,8 @@ def rule_draft(record: dict, cat: dict[str, dict[str, Any]], findings: list[dict
             if key in seen_tracks:
                 continue
             seen_tracks.add(key)
-        elif fd['type'] not in ('divergence', 'outlier'):  # 拆解、同行差距、门槛扫描已按结果逐项写，不重复
+        elif fd['type'] not in ('divergence', 'outlier', 'pair_gap'):  # 拆解、同行差距、门槛扫描已按结果逐项写，不重复
+            # 两家逐年差距（谁每年领先、差距扩大还是缩小）按结果逐项写时只有首尾两年，须单独写（G2-13 A6）
             continue
         if all(r in cat for r in fd['refs']):
             facts.append({'id': f'F{len(facts) + 1}', 'refs': list(fd['refs']), 'text': fd['text'], 'finding': fd['id']})

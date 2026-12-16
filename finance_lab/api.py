@@ -717,16 +717,22 @@ def create_app(
         from .filing_evidence import VERSION, collect
         from .research import _now
         store = _research_store()
+        chain = []
         if rec.get('parent_run_id'):
+            from .continuation import chain_of
             parent = store.load(session_id, rec['parent_run_id'])
             if parent['snapshot']['id'] != rec['snapshot']['id']:
                 raise ResearchConflict('父研究的快照不一致')
             if parent['ops_version'] == rec['ops_version']:
                 eng.panel.prior_results = parent['results']
+            chain = chain_of(lambda rid: store.load(session_id, rid), rec)  # 只读取同一会话的研究
         with progress.track(session_id, token):
             try:
                 checkpoint('正在准备分析方案')
                 action()
+                if chain:
+                    from .continuation import link_sources
+                    link_sources(rec, chain)
                 checkpoint('正在保存研究')
             except Cancelled:
                 rec.update(status='cancelled', pending=None, conclusion=None, hypotheses=[], limitations=[])
@@ -765,7 +771,10 @@ def create_app(
 
             def start():
                 if parent:
-                    plan_branch(eng, rec, parent)
+                    from .continuation import chain_of, record_state
+                    store = _research_store()
+                    plan_branch(eng, rec, parent, chain_of(lambda rid: store.load(session_id, rid), rec))
+                    record_state(eng.panel, rec, parent)
                 else:
                     eng.plan(rec, ctx)
                 if req.mode == 'auto' and rec['status'] == 'awaiting_confirmation':

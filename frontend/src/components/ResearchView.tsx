@@ -1,7 +1,7 @@
 import { Brand } from './Brand';
 import { FeaturedChart, StepCharts, pickFeatured, resolveFigure, type FeaturedSpec } from './results/opViews';
 import { api } from '../api';
-import type { ResearchProgress } from '../types';
+import type { Continuation, ResearchProgress } from '../types';
 import { ResearchEvidence } from './ResearchEvidence';
 import { FilingEvidence } from './FilingEvidence';
 import { useEffect, useState } from 'react';
@@ -696,6 +696,49 @@ interface Props {
   sampleTitle?: string;
 }
 
+/** G2-13 A6：本轮沿用了哪些条件、改了哪些；总结时每个结果来自第几轮，哪些轮次只作历史记录。 */
+function ContinuationNote({ c, busy, onOpen }: { c: Continuation; busy: boolean; onOpen: (id: string) => void }) {
+  const kept = c.changes.filter((x) => x.status === 'kept');
+  const moved = c.changes.filter((x) => x.status !== 'kept');
+  const round = (id: string) => c.chain.indexOf(id) + 1;
+  const go = (id: string, label: string) => (
+    <button type="button" className="link-btn small" disabled={busy} onClick={() => onOpen(id)}>{label}</button>
+  );
+  return (
+    <div className="continuation" aria-label="与上一轮的关系">
+      <p className="small">
+        {c.kind === 'summary' ? <b>总结研究链（共 {c.chain.length} 轮）</b> : <b>接着第 {c.chain.length} 轮</b>}
+        {kept.length > 0 && <>　沿用：{kept.map((x) => `${x.item} ${x.after}`).join('；')}</>}
+      </p>
+      {moved.length > 0 && (
+        <ul className="plain-list small">
+          {moved.map((x) => (
+            <li key={x.key}>
+              <span className="cont-changed">{x.status === 'switched' ? '换看' : '已改'}</span>
+              {x.item}：{x.before} → <b>{x.after}</b>
+            </li>
+          ))}
+        </ul>
+      )}
+      {c.kind === 'summary' && !!c.sources?.length && (
+        <ul className="plain-list small muted">
+          {c.sources.map((s) => (
+            <li key={s.result_id}>
+              {s.result_id}{' '}
+              {s.same_as ? (
+                <>同第 {s.same_as.round} 轮 {s.same_as.result_id}（{s.matches ? '复算一致' : '复算不一致'}）· {go(s.same_as.run_id, `回看第 ${s.same_as.round} 轮`)}</>
+              ) : '按当前条件新算'}
+            </li>
+          ))}
+          {(c.history || []).map((h) => (
+            <li key={h.run_id}>第 {round(h.run_id) || h.round} 轮：{h.reason} · {go(h.run_id, `回看第 ${h.round} 轮`)}</li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 export function ResearchView({ record, busy, onFollow, onParent, onConfirm, onConfirmAll, onDecline, onAnswer, onClose, onOpenModelSettings, onSwitchSample, onAsk, onImport, sampleTitle }: Props) {
   const [advice, setAdvice] = useState<ScopeAdviceData | null>(record.scope_advice || null);
   const failedish = ['rejected', 'missing_data', 'failed', 'needs_clarification', 'needs_model'].includes(record.status);
@@ -746,6 +789,7 @@ export function ResearchView({ record, busy, onFollow, onParent, onConfirm, onCo
 
       {record.parent_run_id && <button type="button" disabled={busy} className="link-btn small"
         onClick={() => onParent(record.parent_run_id!)}>← 回到上一步研究</button>}
+      {record.continuation && <ContinuationNote c={record.continuation} busy={busy} onOpen={onParent} />}
       {record.status === 'cancelled' && <p>已停止研究，保留 {record.results.length} 项计算结果，未生成完整结论。</p>}
       {!!record.reused?.length && <p className="muted small">沿用上一步计算：{record.reused.map(x => x.parent_result_id + ' → ' + x.result_id).join('、')}</p>}
       {u.intent && !ended && !planPending && !hasAdvice && <p className="rs-intent">{human(u.intent)}</p>}

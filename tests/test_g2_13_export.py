@@ -76,10 +76,11 @@ def test_report_follows_blocks_and_uses_only_verified_content(research) -> None:
                 assert next(f['text'] for f in c['facts'] if f['id'] == fid) in md
     # 图在报告里写成数值表，数值与页面图表同源（同一结果的可引用数值清单）
     cat = build_catalog(research['results'], 'CNY')
-    fig = next(b for b in blocks if b['type'] == 'figure')
+    figs = [b for b in blocks if b['type'] == 'figure']  # 多个子问题时每节一张图（G2-13 A6）
+    assert figs
     rows = re.findall(r'^\| (.+?) \| (.+?) \|$', md, flags=re.M)
     shown = {(lab, val) for lab, val in rows if lab not in ('项目', '---')}
-    from_fig = {(e['label'], e['display']) for k, e in cat.items() if k.startswith(fig['result'] + ':')}
+    from_fig = {(e['label'], e['display']) for k, e in cat.items() for f in figs if k.startswith(f['result'] + ':')}
     assert shown and shown <= {(lab.replace('\\|', '|'), val) for lab, val in from_fig} | {(l, v) for l, v in shown if '其余' in l}
     # 附录写明版本与审计信息；分享版与完整版生成同一份报告
     assert REPORT_VERSION in md and c['version'] in md and research['dataset'] in md

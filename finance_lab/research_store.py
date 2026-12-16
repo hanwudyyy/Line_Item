@@ -135,7 +135,8 @@ def _sha(b: bytes) -> str:
 
 _SHARE_TOP = ('run_id', 'version', 'ops_version', 'question', 'sample', 'dataset', 'template', 'currency', 'mode', 'engine',
               'budget', 'usage', 'status', 'round', 'sub_questions', 'program_run', 'guards', 'limitations', 'unfinished',
-              'snapshot', 'parent_run_id', 'followup', 'reused', 'hypotheses', 'filing_evidence', 'created_at', 'updated_at')
+              'snapshot', 'parent_run_id', 'followup', 'reused', 'hypotheses', 'filing_evidence', 'created_at', 'updated_at',
+              'continuation')
 _SHARE_UNDERSTANDING = ('source', 'rule_status', 'rule_confidence', 'intent', 'defaults_used', 'reason', 'clarification', 'topic')
 _SHARE_STEP = ('op', 'args', 'reason', 'actor', 'round', 'sub_question')
 _SHARE_RESULT = ('result_id', 'op', 'args', 'output', 'signals', 'digest', 'summary', 'reason')
@@ -278,6 +279,10 @@ def verify_research_bundle(path_or_bytes: Path | str | bytes) -> dict[str, Any]:
                                        'message': '结果摘要文字与重算不一致'})
         if record.get('status') in ('done', 'budget_exhausted') and build_limitations(record) != record.get('limitations'):
             mismatches.append({'file': 'research.json', 'field': 'limitations', 'message': '局限说明与按信号重新生成的不一致'})
+        if (record.get('continuation') or {}).get('sources'):  # G2-13 A6：总结的跨轮引用须与复算结果一致
+            from .continuation import verify_sources
+            for msg in verify_sources(record):
+                mismatches.append({'file': 'research.json', 'field': 'continuation', 'message': msg})
         if rep['ok'] and (record.get('version') == RESEARCH_VERSION or 'filing_evidence' in record
                           or manifest.get('research_version') == RESEARCH_VERSION):
             from .filing_evidence import VERSION, collect

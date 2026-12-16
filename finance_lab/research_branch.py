@@ -2,18 +2,30 @@
 import re
 from .company_resolver import extract_mentioned_metrics
 from .conclusion import build_catalog
+from .continuation import plan_continuation, state_of
 from .dictionary import get_metric
 from .intent import _detect_out_of_bounds, _normalize_text
 from .topics import resolve_companies
 
 
-def plan_branch(eng, rec, parent):
+def plan_branch(eng, rec, parent, chain=None):
     panel = eng.panel
     q = rec['question']
     if _detect_out_of_bounds(_normalize_text(q)):
         return eng.plan(rec, {})
+    if parent['status'] != 'needs_clarification':
+        # G2-13 A6：去掉年份、总结刚才的发现
+        planned = plan_continuation(eng, rec, parent, chain if chain is not None else [])
+        if planned is not None:
+            return planned
     args = next((s['args'] for s in parent['steps'] if any(s['args'].get(k)
                  for k in ('companies', 'company', 'target'))), {})
+    st = state_of(parent)
+    if st and not args.get('target'):
+        # 沿用上一轮的上下文（年份取各步骤的并集），而不是第一步的参数（第一步可能只算了最近一年）
+        args = {**args, 'years': st['years'], 'metrics': st['metrics']}
+        args.pop('metric', None)
+        args.pop('year', None)
     codes = args.get('companies') or [args.get('company') or args.get('target')]
     matched = resolve_companies(q, panel)
     if matched['ambiguous'] or matched['outside']:
