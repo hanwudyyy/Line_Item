@@ -63,10 +63,18 @@ export function RankStrip({
 }) {
   const [hover, setHover] = useState<StripPoint | null>(null);
   if (!points.length) return null;
-  const [lo, hi] = niceExtent(points.map((p) => p.value));
+  // 极端值离群太远时（超出四分位区间 3 倍），坐标轴只覆盖主体，离群点贴在两端并注明家数，
+  // 避免主体被压成一根柱子。
+  const iqr = isNum(q1) && isNum(q3) ? q3 - q1 : 0;
+  const fenceLo = iqr > 0 ? (q1 as number) - 3 * iqr : -Infinity;
+  const fenceHi = iqr > 0 ? (q3 as number) + 3 * iqr : Infinity;
+  const inside = points.filter((p) => (p.value >= fenceLo && p.value <= fenceHi) || p.highlight).map((p) => p.value);
+  const [lo, hi] = niceExtent(inside.length ? inside : points.map((p) => p.value));
+  const nLow = points.filter((p) => p.value < lo).length;
+  const nHigh = points.filter((p) => p.value > hi).length;
   const left = 24;
   const right = W - 24;
-  const x = (v: number) => left + ((v - lo) / (hi - lo)) * (right - left);
+  const x = (v: number) => left + ((Math.min(Math.max(v, lo), hi) - lo) / (hi - lo)) * (right - left);
   const R = 6;
   const lanes: number[][] = [];
   const placed = [...points]
@@ -105,6 +113,18 @@ export function RankStrip({
           </>
         )}
         <line x1={left} x2={right} y1={baseY} y2={baseY} className="c-axis" />
+        {nLow > 0 && (
+          <text x={left} y={top - 18} className="c-note" textAnchor="start">
+            ◂ 另有 {nLow} 家低于 {fmtNum(lo)}
+            {unit}
+          </text>
+        )}
+        {nHigh > 0 && (
+          <text x={right} y={top - 18} className="c-note" textAnchor="end">
+            另有 {nHigh} 家高于 {fmtNum(hi)}
+            {unit} ▸
+          </text>
+        )}
         {ticks(lo, hi).map((t) => (
           <g key={t}>
             <line x1={x(t)} x2={x(t)} y1={baseY} y2={baseY + 4} className="c-axis" />
@@ -332,6 +352,210 @@ export function LineChart({
           </g>
         ))}
       </svg>
+    </figure>
+  );
+}
+
+/* ---------- Multi-series line chart: names at line ends, no legend lookup ---------- */
+
+export interface LineSeries {
+  key: string;
+  name: string;
+  points: Array<{ year: number; value: number | null }>;
+  highlight?: boolean;
+}
+
+export function MultiLine({ series, unit = '', label, years }: { series: LineSeries[]; unit?: string; label: string; years: number[] }) {
+  const all = series.flatMap((s) => s.points.map((p) => p.value)).filter(isNum) as number[];
+  if (!all.length) return <div className="empty-chart">所选年份均无可用数据</div>;
+  const H = 230;
+  const left = 56;
+  const right = W - 150;
+  const top = 24;
+  const bottom = H - 34;
+  const [lo, hi] = niceExtent(all, 0.15);
+  const inset = 24;
+  const x = (yr: number) =>
+    years.length === 1 ? (left + right) / 2 : left + inset + ((yr - years[0]) / (years[years.length - 1] - years[0])) * (right - left - inset * 2);
+  const y = (v: number) => bottom - ((v - lo) / (hi - lo)) * (bottom - top);
+  // 线尾标签：按纵坐标排序后至少间隔 15px，避免重叠
+  const ends = series
+    .map((s, i) => {
+      const last = [...s.points].reverse().find((p) => isNum(p.value));
+      return last ? { i, s, yr: last.year, v: last.value as number, ly: y(last.value as number) } : null;
+    })
+    .filter(Boolean) as Array<{ i: number; s: LineSeries; yr: number; v: number; ly: number }>;
+  ends.sort((a, b) => a.ly - b.ly);
+  for (let k = 1; k < ends.length; k++) ends[k].ly = Math.max(ends[k].ly, ends[k - 1].ly + 15);
+  return (
+    <figure className="chart chart-wide">
+      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label}>
+        {ticks(lo, hi, 4).map((t) => (
+          <g key={t}>
+            <line x1={left} x2={right} y1={y(t)} y2={y(t)} className="c-grid" />
+            <text x={left - 8} y={y(t) + 4} className="c-tick" textAnchor="end">
+              {fmtNum(t, tickDigits(lo, hi))}
+            </text>
+          </g>
+        ))}
+        {years.map((yr) => (
+          <text key={yr} x={x(yr)} y={H - 10} className="c-label" textAnchor="middle">
+            {yr}
+          </text>
+        ))}
+        {series.map((s, i) => {
+          const segs: string[] = [];
+          let cur: string[] = [];
+          for (const p of s.points) {
+            if (isNum(p.value)) cur.push(`${x(p.year)},${y(p.value)}`);
+            else if (cur.length) {
+              segs.push(cur.join(' '));
+              cur = [];
+            }
+          }
+          if (cur.length) segs.push(cur.join(' '));
+          const cls = `c-s${(i % 5) + 1}${s.highlight ? ' c-s-hi' : ''}`;
+          return (
+            <g key={s.key} className={cls}>
+              {segs.map((sg) => (
+                <polyline key={sg} points={sg} className="c-mline" />
+              ))}
+              {s.points.filter((p) => isNum(p.value)).map((p) => (
+                <circle key={p.year} cx={x(p.year)} cy={y(p.value as number)} r={s.highlight ? 4.5 : 3.5} className="c-mdot" />
+              ))}
+            </g>
+          );
+        })}
+        {ends.map((e) => (
+          <g key={e.s.key} className={`c-s${(e.i % 5) + 1}`}>
+            <line x1={right + 8} x2={right + 22} y1={e.ly} y2={e.ly} className="c-end-sw" />
+            <text x={right + 28} y={e.ly + 4} className={`c-end${e.s.highlight || series.length === 1 ? ' hi' : ''}`}>
+              <tspan className="c-end-name">{e.s.name}</tspan> {fmtNum(e.v)}
+              {unit}
+            </text>
+          </g>
+        ))}
+      </svg>
+    </figure>
+  );
+}
+
+/* ---------- Grouped bars: axis always includes 0, missing shown as 缺失 ---------- */
+
+export function PairedBars({
+  categories,
+  series,
+  unit = '',
+  label,
+  mark,
+  markLabel,
+}: {
+  categories: string[];
+  series: Array<{ name: string; values: Array<number | null> }>;
+  unit?: string;
+  label: string;
+  /** 需要标注的类别（例如背离年份），画浅色底。 */
+  mark?: Set<string>;
+  /** 浅色底上方的短标注，例如“背离”。 */
+  markLabel?: string;
+}) {
+  const all = series.flatMap((s) => s.values).filter(isNum) as number[];
+  if (!all.length) return <div className="empty-chart">没有可用数据</div>;
+  const H = 240;
+  const left = 56;
+  const right = W - 16;
+  const top = 26;
+  const bottom = H - 40;
+  const lo = Math.min(0, ...all);
+  const hi = Math.max(0, ...all);
+  const pad = (hi - lo) * 0.12 || 1;
+  const yl = lo < 0 ? lo - pad : 0;
+  const yh = hi > 0 ? hi + pad : 0;
+  const y = (v: number) => bottom - ((v - yl) / (yh - yl || 1)) * (bottom - top);
+  const slot = (right - left) / categories.length;
+  const bw = Math.min(28, (slot * 0.56) / series.length);
+  return (
+    <figure className="chart chart-wide">
+      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label}>
+        {ticks(yl, yh, 4).map((t) => (
+          <g key={t}>
+            <line x1={left} x2={right} y1={y(t)} y2={y(t)} className={t === 0 ? 'c-axis' : 'c-grid'} />
+            <text x={left - 8} y={y(t) + 4} className="c-tick" textAnchor="end">
+              {fmtNum(t, tickDigits(yl, yh))}
+            </text>
+          </g>
+        ))}
+        {categories.map((c, ci) => {
+          const cx = left + slot * ci + slot / 2;
+          const x0 = cx - (bw * series.length) / 2;
+          // 同一类别相邻柱的数值标签离得太近时，把较高的那个往上错开
+          const labelY = series.map((s) => {
+            const v = s.values[ci];
+            return isNum(v) ? (v >= 0 ? y(Math.max(0, v)) - 5 : y(Math.min(0, v)) + 13) : NaN;
+          });
+          for (let k = 1; k < labelY.length; k++) {
+            const prev = labelY[k - 1];
+            if (Number.isNaN(prev) || Number.isNaN(labelY[k])) continue;
+            if (Math.abs(labelY[k] - prev) < 13) {
+              if (labelY[k] <= prev) labelY[k] = prev - 13;
+              else labelY[k - 1] = labelY[k] - 13;
+            }
+          }
+          return (
+            <g key={c}>
+              {mark?.has(c) && (
+                <>
+                  <rect x={left + slot * ci + 4} y={top - 10} width={slot - 8} height={bottom - top + 10} className="c-mark" rx={4} />
+                  {markLabel && (
+                    <text x={cx} y={top + 2} className="c-mark-note" textAnchor="middle">
+                      {markLabel}
+                    </text>
+                  )}
+                </>
+              )}
+              {series.map((s, si) => {
+                const v = s.values[ci];
+                const bx = x0 + bw * si;
+                if (!isNum(v)) {
+                  return (
+                    <text key={s.name} x={bx + bw / 2} y={y(0) - 6} className="c-note" textAnchor="middle">
+                      缺失
+                    </text>
+                  );
+                }
+                const y1 = y(Math.max(0, v));
+                const y2 = y(Math.min(0, v));
+                return (
+                  <g key={s.name} className={`c-s${(si % 5) + 1}`}>
+                    <rect x={bx + 1} y={y1} width={bw - 2} height={Math.max(1.5, y2 - y1)} className="c-bar" rx={2} />
+                    {series.length * categories.length <= 12 && (
+                      <text x={bx + bw / 2} y={labelY[si]} className="c-val-sm" textAnchor="middle">
+                        {fmtNum(v)}
+                        {unit}
+                      </text>
+                    )}
+                  </g>
+                );
+              })}
+              <text x={cx} y={bottom + 20} className="c-label" textAnchor="middle">
+                {c}
+              </text>
+            </g>
+          );
+        })}
+      </svg>
+      {series.length > 1 && (
+        <figcaption>
+          <span className="legend">
+            {series.map((s, si) => (
+              <span key={s.name} className="legend">
+                <i className={`lg-sw c-s${(si % 5) + 1}`} />
+                {s.name}
+              </span>
+            ))}
+          </span>
+        </figcaption>
+      )}
     </figure>
   );
 }

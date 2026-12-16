@@ -21,7 +21,7 @@ type ViewProps = { ex: Execution; spec: ViewSpec };
  * 组件登记表：组件名 → 渲染函数。
  * 每个组件只从 ex.result（程序算好的结果）读取数字，spec 只提供结构参数。
  */
-const COMPONENTS: Record<ViewId, (p: ViewProps) => ReactNode> = {
+const COMPONENTS: Partial<Record<ViewId, (p: ViewProps) => ReactNode>> = {
   excluded: ({ ex }) => <Excluded excluded={ex.result?.excluded} />,
   grid: ({ ex, spec }) => (
     <div className={`lookup-grid ${(spec.children?.length || 0) > 1 ? 'two' : ''}`}>

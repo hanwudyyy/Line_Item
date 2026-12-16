@@ -1,4 +1,5 @@
 import { Brand } from './Brand';
+import { FeaturedChart, StepCharts, pickFeatured, type FeaturedSpec } from './results/opViews';
 import { api } from '../api';
 import type { ResearchProgress } from '../types';
 import { ResearchEvidence } from './ResearchEvidence';
@@ -289,6 +290,7 @@ function StepCard({ id, step, result }: { id: string; step: ResearchStep; result
               <li key={i}>{human(line.replace(/^R\d+\s*/, ''))}</li>
             ))}
           </ul>
+          <StepCharts result={result} />
           {result.signals.length > 0 && (
             <div className="rs-signals">
               {result.signals.map((s, i) => (
@@ -325,7 +327,7 @@ function ActionLog({ actions }: { actions: ResearchAction[] }) {
   );
 }
 
-function Conclusion({ c, subq, run }: { run: string; c: ResearchConclusion; subq: ResearchRecord['sub_questions'] }) {
+function Conclusion({ c, subq, run, results, viewPlan }: { run: string; c: ResearchConclusion; subq: ResearchRecord['sub_questions']; results: ResearchResult[]; viewPlan?: ResearchRecord['view_plan'] }) {
   const human = useHuman();
   const [expanded, setExpanded] = useState<Record<number, boolean>>({});
   const [proof,setProof] = useState<{id: string; refs: string[]}>();
@@ -345,6 +347,28 @@ function Conclusion({ c, subq, run }: { run: string; c: ResearchConclusion; subq
   const used = new Set(groups.flatMap((g) => [...g.facts.map((f) => f.id), ...g.interps.map((i) => i.id)]));
   const rest = { facts: c.facts.filter((f) => !used.has(f.id)), interps: c.interpretations.filter((i) => !used.has(i.id)) };
   if (rest.facts.length || rest.interps.length) groups.push({ title: '其他', id: '', plain: undefined, facts: rest.facts, interps: rest.interps });
+  // 每组答案最多一张关键图：模型给出的选择优先，否则按该组事实引用最多的步骤挑选
+  const featured = pickFeatured(
+    groups.map((g) => ({ id: g.id, refs: g.facts.flatMap((f) => f.refs) })),
+    results,
+    (viewPlan?.featured || null) as FeaturedSpec[] | null,
+  );
+  const figureFor = (gi: number) => {
+    const list = featured.filter((x) => x.group === gi);
+    if (!list.length) return null;
+    return list.map((f) => figureOne(f, gi));
+  };
+  const figureOne = (f: (typeof featured)[number], gi: number) => {
+    const rid = f.result.result_id;
+    const fact = groups[gi].facts.find((x) => x.refs.some((r) => r.split(':')[0] === rid));
+    return (
+      <FeaturedChart
+        key={rid}
+        f={f}
+        onSource={fact ? () => setProof({ id: fact.id, refs: fact.refs.filter((r) => r.split(':')[0] === rid) }) : undefined}
+      />
+    );
+  };
   const factText = (f: ResearchConclusion['facts'][number]) => {
     // Only link exact display tokens. Equal rounded values can refer to different evidence.
     return human(f.text).split(/([+−-]?\d[\d,]*(?:\.\d+)?(?:%|个百分点|亿元|万元|美元|元|倍)?)/g).map((token, i) => {
@@ -412,6 +436,7 @@ function Conclusion({ c, subq, run }: { run: string; c: ResearchConclusion; subq
               ))}
             </ul>
           )}
+          {figureFor(gi)}
           {g.plain && (
             <div className="rs-plain">
               <span className="rs-plain-label">大白话</span> {human(g.plain.text)}
@@ -674,7 +699,7 @@ export function ResearchView({ record, busy, onFollow, onParent, onConfirm, onCo
         </div>
       )}
 
-      {ended && record.conclusion && <Conclusion run={record.run_id} c={record.conclusion} subq={record.sub_questions} />}
+      {ended && record.conclusion && <Conclusion run={record.run_id} c={record.conclusion} subq={record.sub_questions} results={record.results} viewPlan={record.view_plan} />}
 
       {record.sub_questions.length > 0 && !(ended && record.conclusion) && !planPending && !hasAdvice && (
         <div className="rs-subq">

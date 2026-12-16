@@ -504,6 +504,8 @@ export interface ResearchRecord {
   unfinished: string[];
   guards: Array<{ step: string; covers: string; reason: string }>;
   conclusion?: ResearchConclusion | null;
+  /** 模型选出的关键图（G2-12）。后端尚未提供；缺省时前端按结论引用自动挑选。 */
+  view_plan?: { featured?: Array<{ data: string; component?: string; metric?: string; sub_question?: string }> } | null;
 }
 
 export interface ResearchConclusion {

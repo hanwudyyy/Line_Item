@@ -20,6 +20,12 @@ export type ViewId =
   | 'funnel'
   | 'group_bars'
   | 'line'
+  // 阶段 1：研究步骤按操作结果形状选用
+  | 'multi_line'
+  | 'multi_bar'
+  | 'cash_vs_profit'
+  | 'peer_gap'
+  | 'share_bars'
   // 同业排名
   | 'peer_missing'
   | 'peer_headline'
@@ -50,8 +56,8 @@ export type ViewId =
 
 export interface ViewSpec {
   component: ViewId;
-  /** 引用的结果。阶段 0 每个回答只有一个结果，固定为 'result'。 */
-  data?: 'result';
+  /** 引用的结果：快速回答为 'result'；研究步骤为操作结果编号（如 'R3'）。 */
+  data?: string;
   /** 指标编号，例如折线图画哪个指标。 */
   metric?: string;
   /** 'half' 用于并排的小图，'full' 占满一行。 */

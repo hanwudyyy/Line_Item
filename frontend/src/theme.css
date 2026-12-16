@@ -954,3 +954,38 @@ body { font-family: var(--sans); font-size: 14.5px; line-height: 1.6; letter-spa
 .clarify-input { display: flex; gap: 8px; margin-top: 10px; }
 .clarify-input .text-input { flex: 1; min-width: 0; }
 .clarify-input .btn { flex: none; }
+
+/* ---------- G2-12 研究图表：主序列 Iris，其余中性；轻坐标、轻图例 ---------- */
+/* 序列 1 = Iris（主序列/目标公司）；其余依次 Slate、Neutral、Teal、Ochre，并配不同线型以便区分 */
+.c-s1 { --s: var(--chart-1); --dash: none; }
+.c-s2 { --s: var(--chart-2); --dash: none; }
+.c-s3 { --s: var(--chart-5); --dash: 5 4; }
+.c-s4 { --s: var(--chart-3); --dash: 2 3; }
+.c-s5 { --s: var(--chart-4); --dash: 8 3 2 3; }
+.c-mline { fill: none; stroke: var(--s); stroke-width: 1.75; stroke-dasharray: var(--dash); stroke-linejoin: round; stroke-linecap: round; }
+.c-s-hi .c-mline { stroke-width: 2.5; }
+.c-mdot { fill: var(--surface); stroke: var(--s); stroke-width: 1.5; }
+.c-s-hi .c-mdot { fill: var(--s); }
+.c-end { font: 400 11.5px/1 var(--mono); fill: var(--muted); font-variant-numeric: tabular-nums; }
+.c-end.hi { fill: var(--ink); font-weight: 500; }
+.c-end-name { font-family: var(--sans); }
+.c-end-sw { stroke: var(--s); stroke-width: 2; stroke-dasharray: var(--dash); }
+.c-bar { fill: var(--s); }
+.c-s2 .c-bar { opacity: 0.72; }
+.c-val-sm { font: 400 11px/1 var(--mono); fill: var(--ink-2); font-variant-numeric: tabular-nums; }
+.c-mark { fill: var(--surface-2); }
+.c-mark-note { font-size: 10.5px; fill: var(--muted); }
+.lg-sw { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--s); margin-left: 8px; }
+.c-s2 .lg-sw, .lg-sw.c-s2 { opacity: 0.72; }
+
+/* 研究步骤与结论里的图：细横线分隔，不再套卡片 */
+.rs-charts { display: grid; gap: 14px; margin-top: 8px; }
+.rs-chart { border-top: 1px solid var(--line); padding-top: 10px; min-width: 0; }
+.lookup-grid .rs-chart { border-top: 0; padding-top: 0; }
+.rs-chart-title { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 4px; }
+.rs-chart-title b { font-size: 13px; font-weight: 500; color: var(--ink); }
+.rs-chart-title .muted { font-size: 12px; text-align: right; }
+.rs-step .disclosure { margin-top: 6px; }
+.rs-figure { margin: 14px 0 4px; }
+.rs-figure-src { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.rs-figure-src .rs-ref { margin-left: 4px; }

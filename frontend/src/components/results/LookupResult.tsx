@@ -10,7 +10,7 @@ const DIR_ZH: Record<string, string> = { increase: '上升', decrease: '下降',
 const isMoney = (unit?: string) => isMoneyUnit(unit);
 
 /** 金额按量级换算成亿元或万元，图表刻度才有意义。 */
-function moneyScale(values: number[], unit: string): { div: number; label: string } {
+export function moneyScale(values: number[], unit: string): { div: number; label: string } {
   const toYuan = unit === '万元' ? 1e4 : 1;
   const max = Math.max(...values.map((v) => Math.abs(v * toYuan)), 0);
   const cur = currencyLabel();
@@ -19,7 +19,7 @@ function moneyScale(values: number[], unit: string): { div: number; label: strin
   return { div: 1 / toYuan, label: cur };
 }
 
-function unitLabel(unit?: string): string {
+export function unitLabel(unit?: string): string {
   if (unit === '%') return '单位：%';
   if (isMoneyUnit(unit)) return `单位：${currencyLabel()}`;
   if (unit && unit !== 'ratio') return `单位：${unit}`;
