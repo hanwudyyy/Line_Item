@@ -52,7 +52,10 @@ export type ViewId =
   | 'lookup_missing'
   | 'lookup_headline'
   | 'lookup_stats'
-  | 'lookup_table';
+  | 'lookup_table'
+  // 多家公司对比（company_lookup 带 company_codes；图表复用 multi_line / multi_bar）
+  | 'cmp_headline'
+  | 'cmp_table';
 
 export interface ViewSpec {
   component: ViewId;

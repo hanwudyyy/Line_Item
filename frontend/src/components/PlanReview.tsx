@@ -1,5 +1,5 @@
 import { useCatalog, useFriendlyText, useReadableSummary } from '../lib/catalog';
-import { SOURCE_LABEL, STATUS_META, TASK_LABEL, optionText, splitOptions } from '../lib/format';
+import { SOURCE_LABEL, STATUS_META, TASK_LABEL, optionText, splitOptions, taskLabelOf } from '../lib/format';
 import { diffText, formulaList, planRows } from '../lib/plan';
 import type { ParseResponse, TaskId } from '../types';
 import { Badge, Callout, ClarifyInput, Disclosure, Spinner } from './ui';
@@ -79,7 +79,7 @@ export function PlanReview({ parsed, question, stale, confirming, busy = false, 
           <p className="card-desc question-echo" title={question}>“{question}”</p>
         </div>
         <div className="card-aside">
-          {task && !advice && <Badge tone="ink">{TASK_LABEL[task] || task}</Badge>}
+          {task && !advice && <Badge tone="ink">{taskLabelOf(cand.plan) || task}</Badge>}
           <Badge tone={advice ? 'red' : meta.tone}>{advice ? '超出数据范围' : meta.text}</Badge>
         </div>
       </header>

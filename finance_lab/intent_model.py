@@ -15,7 +15,7 @@ _SYSTEM_PROMPT_A1B = """你是财报研究助手的 A 端意图理解模块，�
 - plan: 首问可执行方案对象，允许 task 为 "compare" | "screen" | "company_lookup" | "peer_compare" | "dupont"：
   * compare: sample, year(int), industry, group_by({metric, op, threshold_pp}), outcome({metric, horizon, event}), summary("event_rate"|"mean_diff")；mean_diff 可选 permutation_seed(int, 默认42), n_permutations(int, 默认2000), perm_algorithm("perm_mean_diff_v1")
   * screen: sample, year(int), industry；无排序且无前N名的旧指标（ar_minus_revenue_growth_pp, revenue_growth_pct, ar_growth_pct, net_margin, roa）单条件使用 group_by({metric, op, threshold_pp})；多条件交集、带 sort_by/top_n 或其他指标使用 conditions([{metric, op, threshold}, ...] 最多3个，仅支持“且”)、可选 sort_by({metric, order}) 与 top_n(int)（不能包含 outcome 和 summary）
-  * company_lookup: sample, year(int，作为主/最近基准年), industry, company_code(必须来自 context_summary.companies 中的精确 code，严禁编造或跨快照猜测), metrics(指标ID数组，如 ["ar_minus_revenue_growth_pp"] 或 ["gross_margin_pct"]), years(可选整数年份升序数组，如 [2022, 2023, 2024]), outcome(可选，仅当用户同时问次年/第二年结果时填写 {"metric", "horizon": 1, "event"})。
+  * company_lookup: sample, year(int，作为主/最近基准年), industry, company_code(必须来自 context_summary.companies 中的精确 code，严禁编造或跨快照猜测), metrics(指标ID数组，如 ["ar_minus_revenue_growth_pp"] 或 ["gross_margin_pct"]), years(可选整数年份升序数组，如 [2022, 2023, 2024]), outcome(可选，仅当用户同时问次年/第二年结果时填写 {"metric", "horizon": 1, "event"})。用户点名 2–5 家公司比较（如“福特和特斯拉哪个厉害”“茅台、五粮液谁的毛利率高”）时仍用 company_lookup，另填 company_codes(按提及顺序的 code 数组，company_code 等于第一家)，不填 outcome；未指定年份时 years 取最近三年。
   * peer_compare: sample, year(int，未指明时取 context_summary.default_years_by_task.peer_compare), industry, company_code(来自 context_summary.companies), metric(单个指标ID), order("desc"|"asc")：用户未指明方向时按 dictionary_summary 中该指标的 direction 取默认值，lower_better（如资产负债率、应收账款周转天数）用 "asc" 并在 defaults_used 中说明“越低越好，默认从低到高排名”，其余用 "desc"。
   * dupont: sample, year(int，目标年度), base_year(int，可选默认 year-1), industry, company_code(来自 context_summary.companies), chain_order(可选，默认 ["net_profit_margin_parent","asset_turnover","equity_multiplier"])。
   * 指标可用性规则：必须严格依据 dictionary_summary 中每个指标的 available_in_snapshot 与 available_years 判断当前快照是否支持该指标，禁止仅因历史版本限制而误判为 missing_data。
@@ -33,6 +33,7 @@ _SYSTEM_PROMPT_A1B = """你是财报研究助手的 A 端意图理解模块，�
    * 查询企业自身指标数值或多年趋势（如“茅台 2023 年应收比营收多涨了多少”“汾酒近三年毛利率怎么变的”）→ 若企业在 context_summary.companies 中唯一存在，使用 task="company_lookup"；
    * 查询企业在同业中的排名、第几名、分位数或与行业中位数对比（如“汾酒毛利率在行业里排第几”“茅台净利率处于同业什么分位”）→ 使用 task="peer_compare"（单年度、明确 order 为 "desc" 或 "asc"，若同时含多年份则返回 clarify）；
    * 查询企业 ROE 杜邦三因子连环替代拆解或变动原因分解（如“对茅台做 2023 到 2024 年杜邦分解”）→ 使用 task="dupont"。
+   * 点名 2–5 家公司互相比较 → task="company_lookup" 并填 company_codes；用户没说比什么（如“哪个厉害”“谁更好”）时返回 status="clarify"（kind="compare_dimension"），options 给出盈利能力、成长能力、偿债能力、现金流质量、规模等维度，不要追问“选哪一家”。
    若简称有歧义（对应多家公司），返回 status="clarify"（kind="ambiguous_company"）；若企业不在当前快照中，返回 status="missing_data"。严禁将单公司问题改写成分组比较。
 3. 若问题涉及口径/概念替换（如用“应收增速减营收增速”近似替代“应收账款周转天数变长”），必须返回 status="clarify"，向用户说明差异并请求明确同意替换后才可执行，禁止直接以 executable_with_defaults 跳过确认。
 4. clarification.options 一律使用通俗中文描述（如“按百分点计算（至少快 20 个百分点）”），严禁出现 threshold_pp=20、op=ge、ar_minus_revenue_growth_pp 等内部参数或字段名。
@@ -96,7 +97,7 @@ class ModelIntentBackend:
     """Real LLM intent adapter (A1b). Receives only schema/coverage summaries, never raw data."""
 
     mode = 'model'
-    prompt_version = 'a1-intent-v3'
+    prompt_version = 'a1-intent-v4'
     supports_validation_retry = True
 
     def __init__(self, client: LLMClient):

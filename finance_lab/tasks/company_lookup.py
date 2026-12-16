@@ -53,12 +53,29 @@ def _extract_raw_fractions(
     return {k: v for k, v in out.items() if v is not None}
 
 
+MAX_COMPANIES = 5
+
+
+def plan_company_codes(plan: dict) -> list[str]:
+    """G2-12：方案涉及的公司（1–5 家）。多公司时 company_codes 优先，company_code 为第一家。"""
+    raw = plan.get('company_codes')
+    if isinstance(raw, list) and raw:
+        out: list[str] = []
+        for c in raw:
+            c = str(c).strip()
+            if c and c not in out:
+                out.append(c)
+        return out
+    cc = plan.get('company_code')
+    return [str(cc).strip()] if cc is not None and str(cc).strip() else []
+
+
 class CompanyLookupTask(TaskPlugin):
     task_id = 'company_lookup'
     task_version = '0.1.0'
     tool_name = 'group_compare'
     allowed_plan_keys = frozenset(
-        {'task', 'sample', 'year', 'industry', 'company_code', 'metrics', 'years', 'outcome'}
+        {'task', 'sample', 'year', 'industry', 'company_code', 'company_codes', 'metrics', 'years', 'outcome'}
     )
     allowed_change_keys = allowed_plan_keys
 
@@ -80,27 +97,42 @@ class CompanyLookupTask(TaskPlugin):
         available_fields: set[str],
         available_years: set[int],
     ) -> dict | None:
-        company_code = plan.get('company_code')
-        if not isinstance(company_code, str) or not company_code.strip():
-            return {'ok': False, 'status': 'invalid_plan', 'error': 'company_lookup 必须提供非空 company_code'}
-        code_norm = company_code.strip()
+        raw_codes = plan.get('company_codes')
+        if raw_codes is not None:
+            if not isinstance(raw_codes, list) or not all(isinstance(c, str) and c.strip() for c in raw_codes):
+                return {'ok': False, 'status': 'invalid_plan', 'error': 'company_codes 必须为非空字符串组成的列表'}
+            codes = plan_company_codes(plan)
+            if not (2 <= len(codes) <= MAX_COMPANIES):
+                return {'ok': False, 'status': 'invalid_plan', 'error': f'company_codes 须为 2–{MAX_COMPANIES} 家不同公司'}
+            if plan.get('company_code') is not None and str(plan['company_code']).strip() != codes[0]:
+                return {'ok': False, 'status': 'invalid_plan', 'error': 'company_code 必须等于 company_codes 的第一家'}
+            if plan.get('outcome') is not None:
+                return {'ok': False, 'status': 'invalid_plan', 'error': '多家公司对比不支持次年结果检验（outcome）'}
+        else:
+            company_code = plan.get('company_code')
+            if not isinstance(company_code, str) or not company_code.strip():
+                return {'ok': False, 'status': 'invalid_plan', 'error': 'company_lookup 必须提供非空 company_code'}
+            codes = [company_code.strip()]
+        multi = len(codes) > 1
+        code_norm = codes[0]
 
         ctx_companies = context.get('companies')
+        comp_years_by_code: dict[str, set[int]] = {}
         if isinstance(ctx_companies, list) and ctx_companies:
-            matched_comp = next((c for c in ctx_companies if str(c.get('code')) == code_norm), None)
-            if matched_comp is None:
-                return {
-                    'ok': False,
-                    'status': 'missing_data',
-                    'missing': {
-                        'reason': f'当前快照中未找到企业代码 {code_norm}',
-                        'company_code': code_norm,
-                    },
-                    'alternatives': [f"{c['name']}({c['code']})" for c in ctx_companies[:5]],
-                }
-            comp_years = set(int(y) for y in (matched_comp.get('years') or []))
-        else:
-            comp_years = set(available_years)
+            for code_i in codes:
+                matched_comp = next((c for c in ctx_companies if str(c.get('code')) == code_i), None)
+                if matched_comp is None:
+                    return {
+                        'ok': False,
+                        'status': 'missing_data',
+                        'missing': {
+                            'reason': f'当前快照中未找到企业代码 {code_i}',
+                            'company_code': code_i,
+                        },
+                        'alternatives': [f"{c['name']}({c['code']})" for c in ctx_companies[:5]],
+                    }
+                comp_years_by_code[code_i] = set(int(y) for y in (matched_comp.get('years') or []))
+        comp_years = comp_years_by_code.get(code_norm) or set(available_years)
 
         raw_metrics = plan.get('metrics')
         if not isinstance(raw_metrics, list) or not (1 <= len(raw_metrics) <= 6):
@@ -137,7 +169,23 @@ class CompanyLookupTask(TaskPlugin):
                 },
                 'alternatives': sorted(available_years),
             }
-        comp_missing_yrs = [y for y in eval_years if comp_years and y not in comp_years]
+        if multi:
+            for code_i, yrs_i in comp_years_by_code.items():
+                if yrs_i and not any(y in yrs_i for y in eval_years):
+                    return {
+                        'ok': False,
+                        'status': 'missing_data',
+                        'missing': {
+                            'reason': f'企业 {code_i} 在所选年份 {eval_years} 都没有财报数据',
+                            'company_code': code_i,
+                            'missing_years': eval_years,
+                            'available_years': sorted(yrs_i),
+                        },
+                        'alternatives': sorted(yrs_i),
+                    }
+            comp_missing_yrs: list[int] = []  # 多家对比：个别公司缺某年时该点记为缺失并注明原因
+        else:
+            comp_missing_yrs = [y for y in eval_years if comp_years and y not in comp_years]
         if comp_missing_yrs:
             return {
                 'ok': False,
@@ -220,6 +268,10 @@ class CompanyLookupTask(TaskPlugin):
             return base_err
         if 'company_code' in changes and (not isinstance(changes['company_code'], str) or not changes['company_code'].strip()):
             return '追问 changes.company_code 必须为非空字符串'
+        if 'company_codes' in changes:
+            cs = changes['company_codes']
+            if cs is not None and (not isinstance(cs, list) or not all(isinstance(x, str) and x.strip() for x in cs)):
+                return '追问 changes.company_codes 必须为非空字符串列表'
         if 'metrics' in changes:
             ms = changes['metrics']
             if not isinstance(ms, list) or not ms or not all(isinstance(x, str) and x.strip() for x in ms):
@@ -234,9 +286,14 @@ class CompanyLookupTask(TaskPlugin):
         view = super().canonical_params_view(params)
         extra = dict(view.get('_extra') or {})
         raw_cc = extra.pop('company_code', params.get('company_code'))
+        raw_codes = extra.pop('company_codes', params.get('company_codes'))
         raw_metrics = extra.pop('metrics', params.get('metrics')) or []
         raw_years = extra.pop('years', params.get('years'))
         view['company_code'] = str(raw_cc).strip() if raw_cc is not None else None
+        # 只有多公司方案才带 company_codes，单公司方案的规范形式（及方案编号）保持不变
+        if isinstance(raw_codes, list) and raw_codes:
+            view['company_codes'] = plan_company_codes({'company_codes': raw_codes})
+            view['company_code'] = view['company_codes'][0]
         view['metrics'] = [canonical_metric_id(str(m)) for m in raw_metrics]
         if raw_years is not None:
             view['years'] = sorted({int(y) for y in raw_years})
@@ -276,174 +333,177 @@ class CompanyLookupTask(TaskPlugin):
         compute_metric,
         rule_version: str,
     ) -> dict:
-        company_code = str(plan['company_code']).strip()
+        codes = plan_company_codes(plan)
+        company_code = codes[0]
         base_year = int(plan['year'])
         eval_years = sorted({int(y) for y in (plan.get('years') or [base_year])})
         metrics = [canonical_metric_id(str(m)) for m in plan['metrics']]
         outcome = plan.get('outcome')
 
-        # Scope strictly to the requested single company (never leak peer industry exclusions).
+        # Scope strictly to the requested companies (never leak peer industry exclusions).
         excluded.clear()
-        target_entry = next((item for item in selected if item[0] == company_code), None)
         records: list[dict] = []
         avail_pts = 0
-        total_pts = len(metrics) * len(eval_years)
+        total_pts = len(metrics) * len(eval_years) * len(codes)
 
-        if company_code in exclude_set:
-            excluded[company_code] = '已按指定条件移除'
-        elif target_entry is None:
-            excluded[company_code] = f'基准年 {base_year} 未找到企业 {company_code}'
-        else:
-            code, name, ymap = target_entry
-            metrics_data: dict[str, dict] = {}
-            primary_val: float | None = None
-            primary_frac: str | None = None
+        for company_code in codes:
+            target_entry = next((item for item in selected if item[0] == company_code), None)
+            if company_code in exclude_set:
+                excluded[company_code] = '已按指定条件移除'
+            elif target_entry is None:
+                excluded[company_code] = f'基准年 {base_year} 未找到企业 {company_code}'
+            else:
+                code, name, ymap = target_entry
+                metrics_data: dict[str, dict] = {}
+                primary_val: float | None = None
+                primary_frac: str | None = None
 
-            metric_of = legacy_metric_of([target_entry], compute_metric)
-            for mid in metrics:
-                spec = get_metric(mid)
-                series: list[dict] = []
-                valid_pairs: list[tuple[int, Fraction]] = []
+                metric_of = legacy_metric_of([target_entry], compute_metric)
+                for mid in metrics:
+                    spec = get_metric(mid)
+                    series: list[dict] = []
+                    valid_pairs: list[tuple[int, Fraction]] = []
 
-                # G2-7：逐年取值与相对上一个有值年份的变化由统一内核计算（与深入研究的 series 同一实现）
-                for k in K.series_points(metric_of, code, mid, eval_years):
-                    yr, val_frac, err_msg = k['year'], k['value'], k['reason']
-                    raw_fracs = _extract_raw_fractions(ymap, mid, yr)
-                    is_avail = val_frac is not None
-                    delta_frac: Fraction | None = k['delta']
-                    dir_str: str | None = k['direction']
-                    if is_avail:
-                        avail_pts += 1
-                        valid_pairs.append((yr, val_frac))
+                    # G2-7：逐年取值与相对上一个有值年份的变化由统一内核计算（与深入研究的 series 同一实现）
+                    for k in K.series_points(metric_of, code, mid, eval_years):
+                        yr, val_frac, err_msg = k['year'], k['value'], k['reason']
+                        raw_fracs = _extract_raw_fractions(ymap, mid, yr)
+                        is_avail = val_frac is not None
+                        delta_frac: Fraction | None = k['delta']
+                        dir_str: str | None = k['direction']
+                        if is_avail:
+                            avail_pts += 1
+                            valid_pairs.append((yr, val_frac))
 
-                    pt = {
-                        'year': yr,
-                        'available': is_avail,
-                        'value': float(val_frac) if val_frac is not None else None,
-                        'value_fraction': fraction_str(val_frac),
-                        'reason': err_msg,
-                        'raw_fractions': raw_fracs,
-                        'delta_from_prev': float(delta_frac) if delta_frac is not None else None,
-                        'delta_from_prev_fraction': fraction_str(delta_frac),
-                        'direction': dir_str,
+                        pt = {
+                            'year': yr,
+                            'available': is_avail,
+                            'value': float(val_frac) if val_frac is not None else None,
+                            'value_fraction': fraction_str(val_frac),
+                            'reason': err_msg,
+                            'raw_fractions': raw_fracs,
+                            'delta_from_prev': float(delta_frac) if delta_frac is not None else None,
+                            'delta_from_prev_fraction': fraction_str(delta_frac),
+                            'direction': dir_str,
+                        }
+                        series.append(pt)
+
+                        if mid == metrics[0] and is_avail and val_frac is not None:
+                            if yr == base_year or primary_frac is None:
+                                primary_val = float(val_frac)
+                                primary_frac = fraction_str(val_frac)
+
+                    overall_trend = None
+                    if len(valid_pairs) >= 2:
+                        y0, f0 = valid_pairs[0]
+                        y1, f1 = valid_pairs[-1]
+                        ov_delta = f1 - f0
+                        ov_dir = 'increase' if ov_delta > 0 else ('decrease' if ov_delta < 0 else 'flat')
+                        overall_trend = {
+                            'start_year': y0,
+                            'end_year': y1,
+                            'change': float(ov_delta),
+                            'change_fraction': fraction_str(ov_delta),
+                            'direction': ov_dir,
+                        }
+
+                    metrics_data[mid] = {
+                        'metric_id': mid,
+                        'zh_name': spec['zh_name'],
+                        'formula': spec['formula'],
+                        'unit': spec['unit'],
+                        'depends_on': list(spec['depends_on']),
+                        'series': series,
+                        'trend': overall_trend,
                     }
-                    series.append(pt)
 
-                    if mid == metrics[0] and is_avail and val_frac is not None:
-                        if yr == base_year or primary_frac is None:
-                            primary_val = float(val_frac)
-                            primary_frac = fraction_str(val_frac)
-
-                overall_trend = None
-                if len(valid_pairs) >= 2:
-                    y0, f0 = valid_pairs[0]
-                    y1, f1 = valid_pairs[-1]
-                    ov_delta = f1 - f0
-                    ov_dir = 'increase' if ov_delta > 0 else ('decrease' if ov_delta < 0 else 'flat')
-                    overall_trend = {
-                        'start_year': y0,
-                        'end_year': y1,
-                        'change': float(ov_delta),
-                        'change_fraction': fraction_str(ov_delta),
-                        'direction': ov_dir,
-                    }
-
-                metrics_data[mid] = {
-                    'metric_id': mid,
-                    'zh_name': spec['zh_name'],
-                    'formula': spec['formula'],
-                    'unit': spec['unit'],
-                    'depends_on': list(spec['depends_on']),
-                    'series': series,
-                    'trend': overall_trend,
-                }
-
-            outcome_check = None
-            next_outcome_pct = None
-            if isinstance(outcome, dict) and outcome.get('metric'):
-                o_metric = canonical_metric_id(str(outcome['metric']))
-                o_horizon = int(outcome['horizon'])
-                o_event = str(outcome['event'])
-                o_spec = get_metric(o_metric)
-                next_yr = base_year + o_horizon
-                b_val, b_err = compute_metric(o_metric, ymap, base_year)
-                n_val, n_err = compute_metric(o_metric, ymap, next_yr)
-                if b_err is None and n_err is None and b_val is not None and n_val is not None:
-                    d_val = n_val - b_val
-                    is_down = n_val < b_val
-                    if o_event == 'decrease':
-                        ev_hit = n_val < b_val
-                    elif o_event == 'increase':
-                        ev_hit = n_val > b_val
+                outcome_check = None
+                next_outcome_pct = None
+                if isinstance(outcome, dict) and outcome.get('metric'):
+                    o_metric = canonical_metric_id(str(outcome['metric']))
+                    o_horizon = int(outcome['horizon'])
+                    o_event = str(outcome['event'])
+                    o_spec = get_metric(o_metric)
+                    next_yr = base_year + o_horizon
+                    b_val, b_err = compute_metric(o_metric, ymap, base_year)
+                    n_val, n_err = compute_metric(o_metric, ymap, next_yr)
+                    if b_err is None and n_err is None and b_val is not None and n_val is not None:
+                        d_val = n_val - b_val
+                        is_down = n_val < b_val
+                        if o_event == 'decrease':
+                            ev_hit = n_val < b_val
+                        elif o_event == 'increase':
+                            ev_hit = n_val > b_val
+                        else:
+                            ev_hit = True
+                        outcome_check = {
+                            'metric': o_metric,
+                            'zh_name': o_spec['zh_name'],
+                            'unit': o_spec['unit'],
+                            'base_year': base_year,
+                            'next_year': next_yr,
+                            'horizon': o_horizon,
+                            'event': o_event,
+                            'available': True,
+                            'base_value': float(b_val),
+                            'base_fraction': fraction_str(b_val),
+                            'next_value': float(n_val),
+                            'next_fraction': fraction_str(n_val),
+                            'delta_value': float(d_val),
+                            'delta_fraction': fraction_str(d_val),
+                            'down': is_down,
+                            'event_hit': ev_hit,
+                            'reason': None,
+                        }
+                        next_outcome_pct = float(n_val)
                     else:
-                        ev_hit = True
-                    outcome_check = {
-                        'metric': o_metric,
-                        'zh_name': o_spec['zh_name'],
-                        'unit': o_spec['unit'],
-                        'base_year': base_year,
-                        'next_year': next_yr,
-                        'horizon': o_horizon,
-                        'event': o_event,
-                        'available': True,
-                        'base_value': float(b_val),
-                        'base_fraction': fraction_str(b_val),
-                        'next_value': float(n_val),
-                        'next_fraction': fraction_str(n_val),
-                        'delta_value': float(d_val),
-                        'delta_fraction': fraction_str(d_val),
-                        'down': is_down,
-                        'event_hit': ev_hit,
-                        'reason': None,
-                    }
-                    next_outcome_pct = float(n_val)
-                else:
-                    outcome_check = {
-                        'metric': o_metric,
-                        'zh_name': o_spec['zh_name'],
-                        'unit': o_spec['unit'],
-                        'base_year': base_year,
-                        'next_year': next_yr,
-                        'horizon': o_horizon,
-                        'event': o_event,
-                        'available': False,
-                        'base_value': None,
-                        'base_fraction': None,
-                        'next_value': None,
-                        'next_fraction': None,
-                        'delta_value': None,
-                        'delta_fraction': None,
-                        'down': None,
-                        'event_hit': None,
-                        'reason': b_err or n_err or '缺失次年或基准年结果指标数据',
-                    }
+                        outcome_check = {
+                            'metric': o_metric,
+                            'zh_name': o_spec['zh_name'],
+                            'unit': o_spec['unit'],
+                            'base_year': base_year,
+                            'next_year': next_yr,
+                            'horizon': o_horizon,
+                            'event': o_event,
+                            'available': False,
+                            'base_value': None,
+                            'base_fraction': None,
+                            'next_value': None,
+                            'next_fraction': None,
+                            'delta_value': None,
+                            'delta_fraction': None,
+                            'down': None,
+                            'event_hit': None,
+                            'reason': b_err or n_err or '缺失次年或基准年结果指标数据',
+                        }
 
-            rec_obj: dict[str, Any] = {
-                'code': code,
-                'name': name,
-                'observed': True,
-                'metric_value': primary_val,
-                'metric_fraction': primary_frac,
-                'metrics': metrics_data,
-                'outcome_check': outcome_check,
-            }
-            if next_outcome_pct is not None:
-                rec_obj['next_outcome_pct'] = next_outcome_pct
-            if isinstance(outcome_check, dict) and outcome_check.get('available'):
-                rec_obj['event_hit'] = bool(outcome_check['event_hit'])
-            records.append(rec_obj)
+                rec_obj: dict[str, Any] = {
+                    'code': code,
+                    'name': name,
+                    'observed': True,
+                    'metric_value': primary_val,
+                    'metric_fraction': primary_frac,
+                    'metrics': metrics_data,
+                    'outcome_check': outcome_check,
+                }
+                if next_outcome_pct is not None:
+                    rec_obj['next_outcome_pct'] = next_outcome_pct
+                if isinstance(outcome_check, dict) and outcome_check.get('available'):
+                    rec_obj['event_hit'] = bool(outcome_check['event_hit'])
+                records.append(rec_obj)
 
-        groups = [
-            {
-                'company_code': company_code,
+        group0: dict[str, Any] = {
+                'company_code': codes[0],
                 'n': len(records),
                 'metrics_count': len(metrics),
                 'years_count': len(eval_years),
                 'available_points': avail_pts,
                 'missing_points': total_pts - avail_pts,
                 'rate': float(Fraction(avail_pts, total_pts)) if total_pts else None,
-            }
-        ]
+        }
+        if len(codes) > 1:
+            group0['company_codes'] = codes
+        groups = [group0]
 
         result = {
             'version': rule_version,
@@ -654,7 +714,7 @@ class CompanyLookupTask(TaskPlugin):
             add_mismatch('groups', len(exp_groups), len(act_groups), 'company_lookup groups 长度不一致')
             return
         eg, ag = exp_groups[0], act_groups[0]
-        for k in ('company_code', 'n', 'metrics_count', 'years_count', 'available_points', 'missing_points'):
+        for k in ('company_code', 'company_codes', 'n', 'metrics_count', 'years_count', 'available_points', 'missing_points'):
             if ag.get(k) != eg.get(k):
                 add_mismatch(k, eg.get(k), ag.get(k), f'groups[0].{k} 与重算不一致')
 
@@ -668,51 +728,51 @@ class CompanyLookupTask(TaskPlugin):
         recs = p_sum.get('records') or []
         if not recs:
             return []
-        rec = recs[0]
-        code = rec['code']
         claims: list[dict] = []
         idx = 1
+        for rec in recs:
+            code = rec['code']
 
-        for mid, m_info in (rec.get('metrics') or {}).items():
-            for pt in m_info.get('series') or []:
-                if not pt.get('available'):
-                    continue
+            for mid, m_info in (rec.get('metrics') or {}).items():
+                for pt in m_info.get('series') or []:
+                    if not pt.get('available'):
+                        continue
+                    claims.append(
+                        {
+                            'claim_id': make_scoped_claim_id(study_id, f'K{idx:02d}'),
+                            'kind': 'task_claim',
+                            'subtype': 'company_metric',
+                            'result_id': primary['result_id'],
+                            'company_code': code,
+                            'metric_id': mid,
+                            'year': int(pt['year']),
+                            'value_fraction': pt['value_fraction'],
+                            '_auto_generated': True,
+                        }
+                    )
+                    idx += 1
+
+            oc = rec.get('outcome_check')
+            if isinstance(oc, dict) and oc.get('available'):
                 claims.append(
                     {
                         'claim_id': make_scoped_claim_id(study_id, f'K{idx:02d}'),
                         'kind': 'task_claim',
-                        'subtype': 'company_metric',
+                        'subtype': 'company_outcome',
                         'result_id': primary['result_id'],
                         'company_code': code,
-                        'metric_id': mid,
-                        'year': int(pt['year']),
-                        'value_fraction': pt['value_fraction'],
+                        'metric_id': oc['metric'],
+                        'base_year': int(oc['base_year']),
+                        'next_year': int(oc['next_year']),
+                        'base_fraction': oc['base_fraction'],
+                        'next_fraction': oc['next_fraction'],
+                        'delta_fraction': oc['delta_fraction'],
+                        'down': bool(oc['down']),
+                        'event': oc['event'],
+                        'event_hit': bool(oc['event_hit']),
                         '_auto_generated': True,
                     }
                 )
-                idx += 1
-
-        oc = rec.get('outcome_check')
-        if isinstance(oc, dict) and oc.get('available'):
-            claims.append(
-                {
-                    'claim_id': make_scoped_claim_id(study_id, f'K{idx:02d}'),
-                    'kind': 'task_claim',
-                    'subtype': 'company_outcome',
-                    'result_id': primary['result_id'],
-                    'company_code': code,
-                    'metric_id': oc['metric'],
-                    'base_year': int(oc['base_year']),
-                    'next_year': int(oc['next_year']),
-                    'base_fraction': oc['base_fraction'],
-                    'next_fraction': oc['next_fraction'],
-                    'delta_fraction': oc['delta_fraction'],
-                    'down': bool(oc['down']),
-                    'event': oc['event'],
-                    'event_hit': bool(oc['event_hit']),
-                    '_auto_generated': True,
-                }
-            )
         return claims
 
     def verify_task_claim(self, claim: dict, *, stats: dict, result: dict) -> dict[str, Any]:
@@ -724,17 +784,17 @@ class CompanyLookupTask(TaskPlugin):
                 'failed_fields': ['company_code'],
                 'reason': '目标企业无合格结果记录',
             }
-        rec = recs[0]
         subtype = claim.get('subtype') or 'company_metric'
         code = str(claim.get('company_code') or '')
-        if code != rec['code']:
+        rec = next((r for r in recs if r['code'] == code), None)
+        if rec is None:
             return {
                 'ok': False,
                 'error_code': 'company_mismatch',
                 'failed_fields': ['company_code'],
-                'expected': rec['code'],
+                'expected': [r['code'] for r in recs] if len(recs) > 1 else recs[0]['code'],
                 'actual': code,
-                'reason': f"声明企业 {code} 与结果企业 {rec['code']} 不符",
+                'reason': f"声明企业 {code} 不在结果企业 {'、'.join(r['code'] for r in recs)} 中",
             }
 
         if subtype == 'company_outcome':
@@ -836,11 +896,12 @@ class CompanyLookupTask(TaskPlugin):
         ]
 
     def format_condition(self, plan: dict, *, metric_labels: dict[str, str], op_symbols: dict[str, str], exclude_codes: list[str] | None = None) -> str:
-        code = plan.get('company_code') or '-'
+        codes = plan_company_codes(plan)
+        code = '`、`'.join(codes) if codes else '-'
         yrs = plan.get('years') or ([plan.get('year')] if plan.get('year') is not None else [])
         yr_txt = f"{yrs[0]}" if len(yrs) == 1 else f"{yrs[0]}–{yrs[-1]}"
         ms = [get_metric(canonical_metric_id(m))['zh_name'] for m in (plan.get('metrics') or [])]
-        out = f"单公司 `{code}`（{yr_txt} 年：{'、'.join(ms)}）"
+        out = f"{'多家公司' if len(codes) > 1 else '单公司'} `{code}`（{yr_txt} 年：{'、'.join(ms)}）"
         if isinstance(plan.get('outcome'), dict):
             om = get_metric(canonical_metric_id(plan['outcome']['metric']))['zh_name']
             out += f" + 次年{om}检查"
@@ -861,48 +922,49 @@ class CompanyLookupTask(TaskPlugin):
         recs = summary.get('records') or []
         if not recs:
             return ['- **单公司查询结果**：目标企业当前不可用。']
-        rec = recs[0]
-        lines = [
-            f"- **查询对象**：`{rec['name']}({rec['code']})`",
-        ]
-        m_map = rec.get('metrics') or {}
-        for mid, m_info in m_map.items():
-            u_lbl = _UNIT_LABELS.get(m_info.get('unit', ''), '')
-            d_lbl = _delta_unit_label(m_info.get('unit', ''))
-            lines.append(f"- **指标口径（`{mid}` · {m_info['zh_name']}）**：`{m_info['formula']}`（单位：{m_info['unit']}）")
-            lines.append('')
-            lines.append('| 年度 | 指标值 | 精确分数 | 较前点变化 | 方向 | 计算原值（元 / 期间值） | 状态/说明 |')
-            lines.append('|---:|---:|---|---:|---|---|---|')
-            for pt in m_info.get('series') or []:
-                if pt.get('available'):
-                    val_s = f"{pt['value']:.2f}{u_lbl}"
-                    vf_s = f"`{pt['value_fraction']}`"
-                    d_s = f"{pt['delta_from_prev']:+.2f}{d_lbl}" if pt.get('delta_from_prev') is not None else '-'
-                    dir_s = _DIRECTION_ZH.get(pt.get('direction') or '', '-')
-                    raw_s = '；'.join(f"`{k}`={v}" for k, v in sorted((pt.get('raw_fractions') or {}).items())) or '-'
-                    note_s = '正常（原文/自动校验状态见第 6 节）'
+        lines: list[str] = []
+        for rec in recs:
+            lines += [
+                f"- **查询对象**：`{rec['name']}({rec['code']})`",
+            ]
+            m_map = rec.get('metrics') or {}
+            for mid, m_info in m_map.items():
+                u_lbl = _UNIT_LABELS.get(m_info.get('unit', ''), '')
+                d_lbl = _delta_unit_label(m_info.get('unit', ''))
+                lines.append(f"- **指标口径（`{mid}` · {m_info['zh_name']}）**：`{m_info['formula']}`（单位：{m_info['unit']}）")
+                lines.append('')
+                lines.append('| 年度 | 指标值 | 精确分数 | 较前点变化 | 方向 | 计算原值（元 / 期间值） | 状态/说明 |')
+                lines.append('|---:|---:|---|---:|---|---|---|')
+                for pt in m_info.get('series') or []:
+                    if pt.get('available'):
+                        val_s = f"{pt['value']:.2f}{u_lbl}"
+                        vf_s = f"`{pt['value_fraction']}`"
+                        d_s = f"{pt['delta_from_prev']:+.2f}{d_lbl}" if pt.get('delta_from_prev') is not None else '-'
+                        dir_s = _DIRECTION_ZH.get(pt.get('direction') or '', '-')
+                        raw_s = '；'.join(f"`{k}`={v}" for k, v in sorted((pt.get('raw_fractions') or {}).items())) or '-'
+                        note_s = '正常（原文/自动校验状态见第 6 节）'
+                    else:
+                        val_s, vf_s, d_s, dir_s = '-', '-', '-', '-'
+                        raw_s = '；'.join(f"`{k}`={v}" for k, v in sorted((pt.get('raw_fractions') or {}).items())) or '-'
+                        note_s = f"缺失/排除：{pt.get('reason') or '缺必要字段'}"
+                    lines.append(f"| {pt['year']} | {val_s} | {vf_s} | {d_s} | {dir_s} | {raw_s} | {note_s} |")
+                tr = m_info.get('trend')
+                if isinstance(tr, dict):
+                    lines.append(
+                        f"- **区间总体变化（{tr['start_year']}→{tr['end_year']}）**：{_DIRECTION_ZH.get(tr['direction'], tr['direction'])} "
+                        f"`{tr['change']:+.2f}{d_lbl}`（精确分数 `{tr['change_fraction']}`）。"
+                    )
+            oc = rec.get('outcome_check')
+            if isinstance(oc, dict):
+                if oc.get('available'):
+                    u_lbl = _UNIT_LABELS.get(oc.get('unit', ''), '')
+                    d_lbl = _delta_unit_label(oc.get('unit', ''))
+                    dir_zh = '下降' if oc['down'] else ('上升' if Fraction(oc['delta_fraction']) > 0 else '持平')
+                    lines.append(
+                        f"- **后续年度检验（{oc['zh_name']}）**：{oc['base_year']} 年 `{oc['base_value']:.2f}{u_lbl}` → "
+                        f"{oc['next_year']} 年 `{oc['next_value']:.2f}{u_lbl}`，**{dir_zh}** `{abs(oc['delta_value']):.2f}{d_lbl}`"
+                        f"（精确变化 `{oc['delta_fraction']}`）。"
+                    )
                 else:
-                    val_s, vf_s, d_s, dir_s = '-', '-', '-', '-'
-                    raw_s = '；'.join(f"`{k}`={v}" for k, v in sorted((pt.get('raw_fractions') or {}).items())) or '-'
-                    note_s = f"缺失/排除：{pt.get('reason') or '缺必要字段'}"
-                lines.append(f"| {pt['year']} | {val_s} | {vf_s} | {d_s} | {dir_s} | {raw_s} | {note_s} |")
-            tr = m_info.get('trend')
-            if isinstance(tr, dict):
-                lines.append(
-                    f"- **区间总体变化（{tr['start_year']}→{tr['end_year']}）**：{_DIRECTION_ZH.get(tr['direction'], tr['direction'])} "
-                    f"`{tr['change']:+.2f}{d_lbl}`（精确分数 `{tr['change_fraction']}`）。"
-                )
-        oc = rec.get('outcome_check')
-        if isinstance(oc, dict):
-            if oc.get('available'):
-                u_lbl = _UNIT_LABELS.get(oc.get('unit', ''), '')
-                d_lbl = _delta_unit_label(oc.get('unit', ''))
-                dir_zh = '下降' if oc['down'] else ('上升' if Fraction(oc['delta_fraction']) > 0 else '持平')
-                lines.append(
-                    f"- **后续年度检验（{oc['zh_name']}）**：{oc['base_year']} 年 `{oc['base_value']:.2f}{u_lbl}` → "
-                    f"{oc['next_year']} 年 `{oc['next_value']:.2f}{u_lbl}`，**{dir_zh}** `{abs(oc['delta_value']):.2f}{d_lbl}`"
-                    f"（精确变化 `{oc['delta_fraction']}`）。"
-                )
-            else:
-                lines.append(f"- **后续年度检验（{oc['zh_name']}）**：不可用（{oc.get('reason')}）。")
+                    lines.append(f"- **后续年度检验（{oc['zh_name']}）**：不可用（{oc.get('reason')}）。")
         return lines

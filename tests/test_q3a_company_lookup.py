@@ -76,7 +76,7 @@ def test_q3a_contract_and_company_resolver():
     assert contract['task'] == 'company_lookup'
     assert contract['task_version'] == '0.1.0'
     assert set(contract['allowed_plan_keys']) == {
-        'task', 'sample', 'year', 'industry', 'company_code', 'metrics', 'years', 'outcome'
+        'task', 'sample', 'year', 'industry', 'company_code', 'company_codes', 'metrics', 'years', 'outcome'
     }
 
     c15_companies = [

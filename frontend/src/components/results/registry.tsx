@@ -11,7 +11,9 @@ import {
   CompareTable,
 } from './CompareResult';
 import { DupontHeadline, DupontMissing, DupontNotes, DupontStats, DupontTable, DupontWaterfall } from './DupontResult';
+import { LookupCompareHeadline, LookupCompareTable, useLookupCompare } from './LookupCompare';
 import { LookupHeadline, LookupLine, LookupMissing, LookupStats, LookupTable } from './LookupResult';
+import { CompanyBars, CompanyMultiLine } from './opViews';
 import { PeerHeadline, PeerMissing, PeerNotes, PeerRankStrip, PeerStats, PeerTable } from './PeerResult';
 import { ScreenFunnel, ScreenHeadline, ScreenNotes, ScreenTable } from './ScreenResult';
 
@@ -61,7 +63,18 @@ const COMPONENTS: Partial<Record<ViewId, (p: ViewProps) => ReactNode>> = {
   lookup_headline: ({ ex }) => <LookupHeadline ex={ex} />,
   lookup_stats: ({ ex }) => <LookupStats ex={ex} />,
   lookup_table: ({ ex }) => <LookupTable ex={ex} />,
+
+  cmp_headline: ({ ex }) => <LookupCompareHeadline ex={ex} />,
+  cmp_table: ({ ex }) => <LookupCompareTable ex={ex} />,
+  multi_line: ({ ex, spec }) => <CmpChart ex={ex} spec={spec} kind="line" />,
+  multi_bar: ({ ex, spec }) => <CmpChart ex={ex} spec={spec} kind="bar" />,
 };
+
+/** 多家公司对比的图：把任务结果换成 company_compare 的形状后交给研究图表组件。 */
+function CmpChart({ ex, spec, kind }: ViewProps & { kind: 'line' | 'bar' }) {
+  const out = useLookupCompare(ex);
+  return kind === 'line' ? <CompanyMultiLine out={out} spec={spec} /> : <CompanyBars out={out} spec={spec} />;
+}
 
 export const isKnownView = (id: string): id is ViewId => Object.prototype.hasOwnProperty.call(COMPONENTS, id);
 

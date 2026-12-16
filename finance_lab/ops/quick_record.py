@@ -31,7 +31,8 @@ def compile_quick_plan(plan: dict, exclude_codes: list[str] | None, panel: Panel
     prog = compile_task_plan(plan)
     excl = {str(c) for c in exclude_codes or []}
     if excl:
-        if plan['task'] in _TARGET_TASKS and str(plan.get('company_code')) in excl:
+        targets = {str(c) for c in (plan.get('company_codes') or [plan.get('company_code')])}
+        if plan['task'] in _TARGET_TASKS and targets & excl:
             raise ValueError('目标公司已被移除，没有可对应的操作程序')
         for st in prog['steps']:
             if st['op'] == 'peer_set':

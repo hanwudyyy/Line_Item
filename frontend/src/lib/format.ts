@@ -8,6 +8,14 @@ export const TASK_LABEL: Record<TaskId, string> = {
   company_lookup: '单公司查询',
 };
 
+/** 任务名称；同一个 company_lookup 方案点名多家时叫“多家公司对比”。 */
+export function taskLabelOf(plan: { task?: string; company_codes?: unknown } | null | undefined): string {
+  const t = plan?.task as TaskId | undefined;
+  if (!t) return '';
+  if (t === 'company_lookup' && Array.isArray(plan?.company_codes) && plan.company_codes.length > 1) return '多家公司对比';
+  return TASK_LABEL[t] || t;
+}
+
 export const TASK_ICON: Record<TaskId, string> = {
   compare: '⇄',
   peer_compare: '≣',

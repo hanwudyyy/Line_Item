@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useCatalog, useReadableSummary } from '../../lib/catalog';
-import { TASK_LABEL } from '../../lib/format';
+import { TASK_LABEL, taskLabelOf } from '../../lib/format';
 import { diffText, planRows } from '../../lib/plan';
 import type { Dict, Execution, TaskId } from '../../types';
 import { Tabs } from '../ui';
 import { QuickEvidence } from '../ResearchEvidence';
 import { Comparison, ComparisonTrace } from './Comparison';
 import { defaultViews } from './defaultViews';
+import { shortName } from './opViews';
 import { ViewList } from './registry';
 
 type Tab = 'summary' | 'detail' | 'trace';
@@ -57,6 +58,15 @@ export function followUps(ex: Execution, years: number[], adjacent: number[], co
     }
     case 'company_lookup': {
       if (!(p.metrics || []).includes('roe')) out.push('再加上ROE');
+      const codes: string[] = Array.isArray(p.company_codes) ? p.company_codes : [];
+      if (codes.length > 1) {
+        // 多家公司对比：追加一家（最多 5 家），或收回到第一家
+        const more = companies.find((c) => !codes.includes(c.code));
+        if (more && codes.length < 5 && sample !== 'demo') out.push(`再加上${shortName(more.name)}`);
+        const first = companies.find((c) => c.code === codes[0]);
+        if (first) out.push(`只看${shortName(first.name)}`);
+        break;
+      }
       const other = companies.find((c) => c.code !== p.company_code);
       if (other && sample !== 'demo') out.push(`换成${other.name}`);
       break;
@@ -95,7 +105,7 @@ export function ResultView({
     <section className={`result${ex.step_comparison ? ' has-compare' : ''}`} id="result" aria-labelledby="result-title">
       <div className="result-meta">
         <h2 className="task-tag" id="result-title">
-          {TASK_LABEL[task] || task}
+          {taskLabelOf(ex.plan) || task}
         </h2>
         <span>第 {stepNo} 步{!isLatest && ' · 回看'}</span>
         <span>{ex.mode === 'model' ? 'AI 模型理解' : '内置规则理解'}</span>

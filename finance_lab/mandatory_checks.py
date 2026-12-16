@@ -55,14 +55,19 @@ def summarize_company_provenance(
     primary_plan: dict,
     primary_result: dict,
     prov_rows: list[dict[str, Any]],
+    code: str | None = None,
 ) -> dict[str, Any]:
-    """Deterministically summarize provenance rows for a company_lookup result."""
+    """Deterministically summarize provenance rows for a company_lookup result.
+
+    G2-12：多家公司对比时用 ``code`` 指定公司（默认第一家，单公司行为不变）。
+    """
     g0 = (primary_result.get('groups') or [{}])[0]
     records = primary_result.get('records') or []
-    company_code = str(primary_plan.get('company_code') or g0.get('company_code') or '').strip()
+    company_code = code or str(primary_plan.get('company_code') or g0.get('company_code') or '').strip()
+    rec0 = next((r for r in records if isinstance(r, dict) and str(r.get('code')) == company_code), None) if code else (records[0] if records else None)
     metrics_dict: dict[str, dict[str, Any]] = (
-        records[0].get('metrics')
-        if records and isinstance(records[0], dict) and isinstance(records[0].get('metrics'), dict)
+        rec0.get('metrics')
+        if isinstance(rec0, dict) and isinstance(rec0.get('metrics'), dict)
         else {}
     )
     target_field_years: set[tuple[str, int]] = set()
@@ -957,31 +962,34 @@ def _run_company_lookup_mandatory(
             ),
         ]
 
-    metrics_dict: dict[str, dict[str, Any]] = records[0]['metrics']
+    multi = len(records) > 1
     total_cells = 0
     missing_cells = 0
     missing_details: list[dict[str, Any]] = []
 
-    for m_id, m_obj in metrics_dict.items():
-        if not isinstance(m_obj, dict):
-            continue
-        series = m_obj.get('series')
-        if not isinstance(series, list):
-            continue
-        for pt in series:
-            if not isinstance(pt, dict):
+    for rec in records:
+        metrics_dict: dict[str, dict[str, Any]] = rec.get('metrics') if isinstance(rec, dict) and isinstance(rec.get('metrics'), dict) else {}
+        for m_id, m_obj in metrics_dict.items():
+            if not isinstance(m_obj, dict):
                 continue
-            yr = int(pt['year'])
-            total_cells += 1
-            if not bool(pt.get('available')):
-                missing_cells += 1
-                missing_details.append(
-                    {
+            series = m_obj.get('series')
+            if not isinstance(series, list):
+                continue
+            for pt in series:
+                if not isinstance(pt, dict):
+                    continue
+                yr = int(pt['year'])
+                total_cells += 1
+                if not bool(pt.get('available')):
+                    missing_cells += 1
+                    item = {
                         'year': yr,
                         'metric_id': m_id,
                         'reason': str(pt.get('reason') or '数据缺失'),
                     }
-                )
+                    if multi:
+                        item['company_code'] = str(rec.get('code'))
+                    missing_details.append(item)
 
     c1 = _check_entry(
         check_id='company_lookup_completeness',
@@ -992,21 +1000,59 @@ def _run_company_lookup_mandatory(
         plan_id=primary_plan_id,
         result_id=primary_result_id,
         reason_code='completeness_checked',
-        reason='单公司查询不做敏感性分析，仅核对年度与指标完整性',
+        reason=('多家公司对比' if multi else '单公司查询') + '不做敏感性分析，仅核对年度与指标完整性',
         summary_zh=(
             f'数据完整性核对：共 {total_cells} 个单元格，可用 {total_cells - missing_cells} 个，'
             f'缺失 {missing_cells} 个（按规则跳过敏感性分析）。'
         ),
         details={
-            'company_code': company_code,
+            **({'company_codes': [str(r.get('code')) for r in records]} if multi else {'company_code': company_code}),
             'total_cells': total_cells,
             'available_cells': total_cells - missing_cells,
             'missing_cells': missing_cells,
             'missing_details': missing_details,
             'sensitivity_skipped': True,
-            'sensitivity_skip_reason': '单公司查询不做敏感性分析，只检查数据完整性与核验状态',
+            'sensitivity_skip_reason': ('多家公司对比' if multi else '单公司查询') + '不做敏感性分析，只检查数据完整性与核验状态',
         },
     )
+
+    if multi:
+        # G2-12：多家公司对比——逐家汇总字段出处
+        per_company: dict[str, Any] = {}
+        status_counts: dict[str, int] = {}
+        api_missing_count = 0
+        n_fields = 0
+        n_rows = 0
+        for rec in records:
+            code_i = str(rec.get('code'))
+            rows_i = get_field_provenance(db_path, snapshot_id, code=code_i, session_id=session_id)
+            sm = summarize_company_provenance(primary_plan, primary_result, rows_i, code=code_i)
+            per_company[code_i] = sm
+            for k, v in sm['verify_status_counts'].items():
+                status_counts[k] = status_counts.get(k, 0) + v
+            api_missing_count += sm['api_missing_count']
+            n_fields += len(sm['requested_field_sources'])
+            n_rows += len(rows_i)
+        _status_zh = {'auto_verified': '程序核验', 'verified': '人工核验', 'declared': '接口申报', 'missing': '缺失'}
+        status_zh_str = '、'.join(f'{_status_zh.get(k, k)} {v} 条' for k, v in status_counts.items()) or '无'
+        c2 = _check_entry(
+            check_id='company_lookup_provenance_audit',
+            task_id='company_lookup',
+            check_type='mandatory_provenance_audit',
+            status='completed',
+            ref_result_id=primary_result_id,
+            plan_id=primary_plan_id,
+            result_id=primary_result_id,
+            reason_code='provenance_audited',
+            reason='逐家核对本次对比指标对应底层字段及各公司覆盖来源状态',
+            summary_zh=(
+                f'来源核验状态：{len(records)} 家公司共涉及 {n_fields} 个底层字段年度组合（各公司合计 {n_rows} 条），'
+                f'状态分布：{status_zh_str}'
+                + (f'（其中接口缺失 {api_missing_count} 条）' if api_missing_count else '')
+            ),
+            details={'company_codes': [str(r.get('code')) for r in records], 'per_company': per_company},
+        )
+        return [c1, c2]
 
     prov_rows = get_field_provenance(db_path, snapshot_id, code=company_code, session_id=session_id)
     prov_summary = summarize_company_provenance(primary_plan, primary_result, prov_rows)

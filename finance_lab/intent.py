@@ -51,7 +51,7 @@ _ALLOWED_OUTCOME_KEYS = {'metric', 'horizon', 'event'}
 
 _UNIVERSE_FIELDS = (
     'sample', 'year', 'industry', 'task', 'outcome.metric', 'outcome.horizon',
-    'company_code', 'years', 'sub_industry',
+    'company_code', 'company_codes', 'years', 'sub_industry',
 )
 
 _CN_DIGITS = {
@@ -504,6 +504,11 @@ def apply_plan_changes(parent_plan: dict, changes: dict) -> tuple[dict, list[dic
                 dst[k] = deepcopy(v)
 
     _merge(merged, changes)
+    if merged.get('task') == 'company_lookup':
+        # G2-12：值为 None 表示去掉该项（多家对比 ↔ 单公司）
+        for pk in ('company_codes', 'outcome'):
+            if pk in changes and changes[pk] is None:
+                merged.pop(pk, None)
     if merged.get('task') == 'compare':
         if merged.get('summary') == 'event_rate':
             for pk in ('permutation_seed', 'n_permutations', 'perm_algorithm'):
@@ -917,6 +922,10 @@ def _summarize_plan_zh(plan: dict) -> str:
         yrs = plan.get('years') or [plan['year']]
         yr_txt = f"{yrs[0]} 年" if len(yrs) == 1 else f"{yrs[0]}–{yrs[-1]} 年"
         m_names = '、'.join(get_metric(canonical_metric_id(str(m)))['zh_name'] for m in (plan.get('metrics') or []))
+        codes = plan.get('company_codes') or []
+        if isinstance(codes, list) and len(codes) > 1:
+            who = '、'.join(f'`{c}`' for c in codes)
+            return f"对比 {len(codes)} 家企业 {who} 在 {yr_txt}的{m_names}。"
         base = f"查询企业 `{plan['company_code']}` 在 {yr_txt}的{m_names}。"
         if isinstance(plan.get('outcome'), dict) and plan['outcome'].get('metric'):
             om_name = get_metric(canonical_metric_id(str(plan['outcome']['metric'])))['zh_name']
@@ -968,6 +977,9 @@ def _summarize_plan_zh(plan: dict) -> str:
         seed = plan.get('permutation_seed', 42)
         base_s += f"（置换检验：{n_perm} 次，随机种子 {seed}）"
     return base_s
+
+
+MAX_COMPARE_COMPANIES = 5
 
 
 def _clarify_result(clarification: dict, parent_plan_id: str | None, mode: str) -> dict:
@@ -1063,6 +1075,8 @@ def _combine_clarification_question(
     if kind in ('unrecognized_condition_metric', 'missing_condition_threshold'):
         if extract_mentioned_metrics(ans, include_raw=True) and _extract_threshold_number(ans) is not None:
             return ans
+    if kind == 'compare_dimension':
+        return f'{orig_q} {ans}'.strip()
     if kind == 'conflicting_order':
         if any(tok in ans for tok in ('升序', '从低到高', '由低到高', '从小到大')):
             cleaned_q = re.sub(r'(?:降序|从高到低|由高到低|从大到小|由大到小|最高|最多|最大)', '', orig_q)
@@ -1274,6 +1288,12 @@ class RuleIntentBackend:
             outcome = {'metric': o_metric, 'horizon': 1, 'event': o_event}
 
         sorted_ctx = sorted({int(y) for y in ctx_years}) or [default_year]
+        # B-18：“21年到25年”这类两位年份区间（两端都带“年”）按 20xx 年理解
+        main_q = re.sub(
+            r'(?<![\d.])([0-4]\d)\s*年\s*(?:-|—|到|至|~|～)\s*([0-4]\d)\s*年',
+            lambda m: f'20{m.group(1)}年到20{m.group(2)}年',
+            main_q,
+        )
         range_match = re.search(
             r'(?<!\d)((?:19|20)\d{2})\s*年?\s*(?:-|—|到|至|~|～)\s*((?:19|20)\d{2})(?!\d)\s*年?',
             main_q,
@@ -1338,6 +1358,8 @@ class RuleIntentBackend:
         comp_res = resolve_company_mentions(norm_text, companies)
         if comp_res['status'] == 'none':
             return None
+        if comp_res.get('multiple'):
+            return self._parse_multi_company(norm_text, context, comp_res['companies'], default_year=default_year)
         if comp_res['status'] == 'ambiguous':
             cands = comp_res['candidates']
             opts = [f"{c['name']}（{c['code']}）" for c in cands]
@@ -1566,6 +1588,95 @@ class RuleIntentBackend:
             'rejection': None,
         }
 
+    def _parse_multi_company(
+        self,
+        norm_text: str,
+        context: dict,
+        comps: list[dict],
+        *,
+        default_year: int,
+    ) -> dict:
+        """G2-12：问句里提到 2–5 家公司 → 多家公司对比（company_lookup 带 company_codes）。
+
+        不再追问“选哪一家”；没说比什么时只追问比较维度。
+        """
+        sample = context.get('sample') or context.get('sample_key') or 'demo'
+        names = '、'.join(str(c.get('name') or c['code']) for c in comps)
+        if len(comps) > MAX_COMPARE_COMPANIES:
+            return _clarify_result(
+                {
+                    'kind': 'too_many_companies',
+                    'question': f'一次最多对比 {MAX_COMPARE_COMPANIES} 家公司，检测到 {len(comps)} 家（{names}），请删减后再问。',
+                    'options': [],
+                },
+                None,
+                self.mode,
+            )
+        ctx_years = [int(y) for y in (context.get('years') or [default_year])]
+        main_q, eval_years, base_year, outcome, defaults_used = self._extract_lookup_years_and_outcome(
+            norm_text, ctx_years, default_year=default_year
+        )
+        if outcome is not None:
+            defaults_used.append('多家公司对比不做次年结果检验，只比较所选年份的指标')
+        default_note = f'默认使用最近基准年 {default_year}'
+        if default_note in defaults_used:
+            # 对比时默认看近三年，单年数字容易被偶然因素左右
+            recent = [y for y in sorted(set(ctx_years)) if y <= default_year][-3:] or [default_year]
+            eval_years, base_year = recent, recent[-1]
+            defaults_used[defaults_used.index(default_note)] = (
+                f'未指定年份，默认比较近 {len(recent)} 年（{recent[0]}–{recent[-1]}）' if len(recent) > 1 else default_note
+            )
+        tmpl = context.get('statement_template')
+        metrics = extract_mentioned_metrics(main_q, include_raw=True)
+        if not metrics:
+            dim = _sem.resolve_dimension(main_q, tmpl)
+            if dim is not None:
+                metrics = list(dim['metrics'][:3])
+                defaults_used.append(dim['note'])
+        if not metrics:
+            opts: list[str] = []
+            for phrase in ('盈利能力', '成长能力', '偿债能力', '现金流质量', '规模'):
+                d = _sem.resolve_dimension(phrase, tmpl)
+                if d is not None:
+                    zh = '、'.join(_sem.SEMANTICS[m]['zh_name'] for m in d['metrics'][:3])
+                    opts.append(f'比{phrase}（{zh}）')
+            return _clarify_result(
+                {
+                    'kind': 'compare_dimension',
+                    'question': f'要从哪个方面比较{names}？',
+                    'options': opts,
+                },
+                None,
+                self.mode,
+            )
+        industry = comps[0].get('industry')
+        if not industry:
+            year_industries = _get_industries_for_year(context, base_year)
+            industry = year_industries[0] if year_industries else '制造业'
+        plan: dict[str, Any] = {
+            'task': 'company_lookup',
+            'sample': sample,
+            'year': base_year,
+            'industry': industry,
+            'company_code': comps[0]['code'],
+            'company_codes': [c['code'] for c in comps],
+            'metrics': metrics[:6],
+            'years': eval_years,
+        }
+        return {
+            'status': 'executable_with_defaults' if defaults_used else 'executable',
+            'mode': self.mode,
+            'defaults_used': defaults_used,
+            'plan': plan,
+            'parent_plan_id': None,
+            'changes': None,
+            'diff': [],
+            'same_universe': None,
+            'clarification': None,
+            'missing': None,
+            'rejection': None,
+        }
+
     def _parse_company_lookup_followup(
         self,
         norm_text: str,
@@ -1577,7 +1688,27 @@ class RuleIntentBackend:
         defaults_used: list[str] = []
         companies = context.get('companies')
         comp_res = resolve_company_mentions(norm_text, companies)
-        if comp_res['status'] == 'ambiguous':
+        parent_codes = parent_plan.get('company_codes') or None
+        if comp_res.get('multiple'):
+            # G2-12：追问里点名多家 → 改为（或更换）多家公司对比
+            new_codes = [c['code'] for c in comp_res['companies']]
+            if len(new_codes) > MAX_COMPARE_COMPANIES:
+                return _clarify_result(
+                    {
+                        'kind': 'too_many_companies',
+                        'question': f'一次最多对比 {MAX_COMPARE_COMPANIES} 家公司，检测到 {len(new_codes)} 家，请删减后再问。',
+                        'options': [],
+                    },
+                    parent_plan_id,
+                    self.mode,
+                )
+            if new_codes != parent_codes:
+                changes['company_codes'] = new_codes
+                changes['company_code'] = new_codes[0]
+                if parent_plan.get('outcome') is not None:
+                    changes['outcome'] = None
+                    defaults_used.append('多家公司对比不做次年结果检验，已去掉该项')
+        elif comp_res['status'] == 'ambiguous':
             opts = [f"{c['name']}（{c['code']}）" for c in comp_res['candidates']]
             return _clarify_result(
                 {
@@ -1604,9 +1735,31 @@ class RuleIntentBackend:
                 'missing': miss,
                 'rejection': None,
             }
-        if comp_res['status'] == 'resolved' and comp_res['company']['code'] != parent_plan.get('company_code'):
+        is_add_company = any(tok in norm_text for tok in ('再加上', '加上', '再加', '加入', '增加', '也比较', '也比一比', '一起比'))
+        if comp_res['status'] == 'resolved' and is_add_company:
+            # “再加上泸州老窖”：在原有公司之上追加，变为多家对比
+            base_codes = list(parent_codes or [parent_plan.get('company_code')])
+            add_code = comp_res['company']['code']
+            if add_code not in base_codes:
+                if len(base_codes) >= MAX_COMPARE_COMPANIES:
+                    return _clarify_result(
+                        {
+                            'kind': 'too_many_companies',
+                            'question': f'一次最多对比 {MAX_COMPARE_COMPANIES} 家公司，请先去掉一家再追加。',
+                            'options': [],
+                        },
+                        parent_plan_id,
+                        self.mode,
+                    )
+                changes['company_codes'] = base_codes + [add_code]
+                if parent_plan.get('outcome') is not None:
+                    changes['outcome'] = None
+                    defaults_used.append('多家公司对比不做次年结果检验，已去掉该项')
+        elif comp_res['status'] == 'resolved' and (parent_codes or comp_res['company']['code'] != parent_plan.get('company_code')):
             new_comp = comp_res['company']
             changes['company_code'] = new_comp['code']
+            if parent_codes:
+                changes['company_codes'] = None  # 从多家对比收回到单公司
             if new_comp.get('industry') and new_comp['industry'] != parent_plan.get('industry'):
                 changes['industry'] = new_comp['industry']
 
@@ -3151,7 +3304,7 @@ def _finalize_candidate_output(
                         'raw_response': raw_response,
                     }
                 comp_res_m = resolve_company_mentions(comp_q, context.get('companies'))
-                if comp_res_m['status'] == 'ambiguous':
+                if comp_res_m['status'] == 'ambiguous' and not comp_res_m.get('multiple'):
                     return {
                         **_clarify_result(
                             {
@@ -3270,11 +3423,29 @@ def _finalize_candidate_output(
 
         if raw_res['plan'].get('task') in ('company_lookup', 'peer_compare', 'dupont'):
             comp_res = resolve_company_mentions(comp_q, context.get('companies'))
-            if comp_res['status'] == 'ambiguous':
+            multi_ok = (
+                comp_res.get('multiple')
+                and raw_res['plan'].get('task') == 'company_lookup'
+                and len(comp_res['companies']) <= MAX_COMPARE_COMPANIES
+            )
+            if multi_ok:
+                # G2-12：公司清单以程序识别为准，模型只决定比较什么指标与年份
+                codes_m = [c['code'] for c in comp_res['companies']]
+                raw_res['plan']['company_codes'] = codes_m
+                raw_res['plan']['company_code'] = codes_m[0]
+                raw_res['plan'].pop('outcome', None)
+                if comp_res['companies'][0].get('industry'):
+                    raw_res['plan']['industry'] = comp_res['companies'][0]['industry']
+            elif comp_res['status'] == 'ambiguous':
                 cands = comp_res['candidates']
+                task_zh = {'peer_compare': '同业排名', 'dupont': '杜邦分解'}.get(str(raw_res['plan'].get('task')))
                 clar = {
                     'kind': 'ambiguous_company',
-                    'question': f"“{comp_res['matched_term']}”匹配到多家企业，请明确指定哪一家：",
+                    'question': (
+                        f"{task_zh}一次只看一家公司，请选择要看哪一家："
+                        if comp_res.get('multiple') and task_zh
+                        else f"“{comp_res['matched_term']}”匹配到多家企业，请明确指定哪一家："
+                    ),
                     'options': [f"{c['name']}（{c['code']}）" for c in cands],
                 }
                 out_amb = {
@@ -3313,6 +3484,7 @@ def _finalize_candidate_output(
                 }
             if comp_res['status'] == 'resolved' and comp_res.get('company'):
                 raw_res['plan']['company_code'] = comp_res['company']['code']
+                raw_res['plan'].pop('company_codes', None)
                 if comp_res['company'].get('industry'):
                     raw_res['plan']['industry'] = comp_res['company']['industry']
 

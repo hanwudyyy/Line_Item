@@ -107,7 +107,12 @@ export function planRows(plan: Dict | null | undefined, cat: CatalogApi, fs?: Re
     });
   } else if (task === 'company_lookup') {
     const yrs = (plan.years || [plan.year]) as number[];
-    rows.push({ label: '目标公司', value: cat.companyLabel(plan.company_code), source: src(fs, 'company_code') });
+    const codes = (plan.company_codes || []) as string[];
+    if (codes.length > 1) {
+      rows.push({ label: '对比公司', value: codes.map((c) => cat.companyLabel(c)).join('、'), source: src(fs, 'company_codes', 'company_code') });
+    } else {
+      rows.push({ label: '目标公司', value: cat.companyLabel(plan.company_code), source: src(fs, 'company_code') });
+    }
     rows.push({
       label: '年份',
       value: yrs.length > 1 ? `${yrs[0]}–${yrs[yrs.length - 1]} 年` : `${yrs[0]} 年`,
@@ -129,6 +134,7 @@ const FIELD_ZH: Record<string, string> = {
   base_year: '起始年',
   industry: '行业',
   company_code: '公司',
+  company_codes: '对比公司',
   metric: '指标',
   metrics: '指标',
   years: '年份',
@@ -205,7 +211,7 @@ export function diffText(d: { field: string; old: unknown; new: unknown }, cat: 
     }
     const s = String(v);
     if (VALUE_ZH[s]) return VALUE_ZH[s];
-    if (key === 'company_code') return cat.companyLabel(s);
+    if (key === 'company_code' || key === 'company_codes') return cat.companyLabel(s);
     if (/metric|chain_order|metrics/.test(key)) return cat.metricName(s);
     if (/(^|\.)op$/.test(key)) return OP_ZH[s] || s;
     if (key.includes('event')) return EVENT_ZH[s] || s;
@@ -230,7 +236,9 @@ export function shortTitle(plan: Dict | null | undefined, cat: CatalogApi): stri
       const span = yrs.length > 1 ? `${yrs[0]}–${yrs[yrs.length - 1]}` : `${yrs[0]}`;
       const ms = ((plan.metrics || []) as string[]).map((m) => cat.metricName(m));
       const what = ms.length > 2 ? `${ms.slice(0, 2).join('、')} 等 ${ms.length} 项` : ms.join('、');
-      return [co, what, span].filter(Boolean).join(' · ');
+      const codes = (plan.company_codes || []) as string[];
+      const who = codes.length > 1 ? codes.map((c) => cat.companyName(c)).join(' vs ') : co;
+      return [who, what, span].filter(Boolean).join(' · ');
     }
     case 'dupont':
       return [co, 'ROE 杜邦拆解', `${plan.base_year ?? Number(plan.year) - 1}→${plan.year}`].filter(Boolean).join(' · ');

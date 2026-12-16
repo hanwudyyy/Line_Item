@@ -49,6 +49,9 @@ function Titled({ title, note, children }: { title: string; note?: string; child
   );
 }
 
+/** 图上用的短名：去掉美股公司名后的英文括注（“福特汽车（Ford Motor）”→“福特汽车”），避免末端标签被截断。 */
+export const shortName = (name: unknown): string => String(name ?? '').replace(/（[^（）]*）$/, '') || String(name ?? '');
+
 const DIR_NOTE: Record<string, string> = { lower_better: '越低越好', higher_better: '越高越好' };
 
 /* ---------- 单公司逐年：series（按 metric）与 trend ---------- */
@@ -91,7 +94,7 @@ function CrossSectionStrip({ out }: OpProps) {
   const st: Dict = out.stats || {};
   const t: Dict = out.target || {};
   const pts = (out.members || [])
-    .map((m: Dict) => ({ code: m.code, name: m.name, value: n(m.value), highlight: m.code === t.code }))
+    .map((m: Dict) => ({ code: m.code, name: shortName(m.name), value: n(m.value), highlight: m.code === t.code }))
     .filter((p: Dict) => isNum(p.value));
   if (!pts.length) return null;
   const note = [
@@ -243,7 +246,7 @@ function useCompanyMetric(out: Dict, metric?: string) {
   return { m, companies, years, value };
 }
 
-function CompanyMultiLine({ out, spec }: OpProps) {
+export function CompanyMultiLine({ out, spec }: OpProps) {
   const { m, companies, years, value } = useCompanyMetric(out, spec.metric);
   if (!m) return null;
   const raw = companies.map((c) => years.map((y) => value(c.code, y)));
@@ -256,7 +259,7 @@ function CompanyMultiLine({ out, spec }: OpProps) {
         years={years}
         series={companies.map((c, i) => ({
           key: c.code,
-          name: c.name,
+          name: shortName(c.name),
           points: years.map((y, k) => ({ year: y, value: isNum(raw[i][k]) ? (raw[i][k] as number) / sc.div : null })),
         }))}
       />
@@ -264,7 +267,7 @@ function CompanyMultiLine({ out, spec }: OpProps) {
   );
 }
 
-function CompanyBars({ out, spec }: OpProps) {
+export function CompanyBars({ out, spec }: OpProps) {
   const { m, companies, years, value } = useCompanyMetric(out, spec.metric);
   if (!m) return null;
   const y = years[years.length - 1];
@@ -278,7 +281,7 @@ function CompanyBars({ out, spec }: OpProps) {
       <PairedBars
         label={`${y}年${m.zh_name}对比`}
         unit={sc.suffix}
-        categories={order.map((o) => o.c.name)}
+        categories={order.map((o) => shortName(o.c.name))}
         series={[{ name: m.zh_name, values: order.map((o) => (isNum(o.v) ? (o.v as number) / sc.div : null)) }]}
       />
     </Titled>
@@ -332,7 +335,7 @@ function PeerGap({ out }: OpProps) {
         years={years}
         band={{ from: 'target', to: 'median' }}
         series={[
-          { key: 'target', name: out.name, highlight: true, points: years.map((y, i) => ({ year: y, value: div(t[i]) })) },
+          { key: 'target', name: shortName(out.name), highlight: true, points: years.map((y, i) => ({ year: y, value: div(t[i]) })) },
           { key: 'median', name: '同行中位数', points: years.map((y, i) => ({ year: y, value: div(med[i]) })) },
         ]}
       />

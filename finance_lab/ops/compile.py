@@ -12,14 +12,27 @@ from typing import Any
 from ..dictionary import canonical_metric_id
 
 
+def _lookup_codes(plan: dict) -> list[str]:
+    raw = plan.get('company_codes')
+    if isinstance(raw, list) and raw:
+        return list(dict.fromkeys(str(c).strip() for c in raw if str(c).strip()))
+    return [str(plan['company_code']).strip()]
+
+
 def compile_task_plan(plan: dict) -> dict:
     task = plan['task']
     year = int(plan['year'])
     industry = plan.get('industry')
     if task == 'company_lookup':
         years = list(plan.get('years') or [year])
+        metrics = [canonical_metric_id(m) for m in plan['metrics']]
+        codes = _lookup_codes(plan)
+        if len(codes) > 1:
+            # G2-12：多家公司 = 每家一个 series 步骤（与任务结果逐家比对）
+            return {'steps': [{'id': f'R{i + 1}', 'op': 'series', 'args': {'company': c, 'metrics': metrics, 'years': years}}
+                              for i, c in enumerate(codes)]}
         steps = [{'id': 'R1', 'op': 'series', 'args': {
-            'company': plan['company_code'], 'metrics': [canonical_metric_id(m) for m in plan['metrics']], 'years': years}}]
+            'company': plan['company_code'], 'metrics': metrics, 'years': years}}]
         out = plan.get('outcome')
         if out:
             steps.append({'id': 'R2', 'op': 'series', 'args': {
@@ -92,14 +105,22 @@ def check_equivalence(plan: dict, task_result: dict, ops_result: dict) -> list[s
             bad.append(f'{label}：任务 {a!r} ≠ 操作 {b!r}')
 
     if task == 'company_lookup':
-        rec = task_result['records'][0]
-        ser = {m['metric_id']: {p['year']: p for p in m['points']} for m in res['R1']['metrics']}
-        for mid, m in rec['metrics'].items():
-            for p in m['series']:
-                op_p = ser[canonical_metric_id(mid)][p['year']]
-                eq(f'{mid}@{p["year"]}', _f(p.get('value_fraction')) if p.get('available') else None, _f(op_p['value']))
-                if p.get('delta_from_prev_fraction') is not None:
-                    eq(f'{mid}@{p["year"]} 变化', _f(p['delta_from_prev_fraction']), _f(op_p.get('delta_from_prev')))
+        by_company = {o.get('company'): o for o in res.values() if isinstance(o, dict) and 'metrics' in o}
+        eq('公司', [r['code'] for r in task_result['records']],
+           [c for c in _lookup_codes(plan) if c in {r['code'] for r in task_result['records']}])
+        for rec in task_result['records']:
+            out = by_company.get(rec['code']) if len(task_result['records']) > 1 else res['R1']
+            if out is None:
+                bad.append(f'{rec["code"]}：操作程序中没有该公司的取值')
+                continue
+            ser = {m['metric_id']: {p['year']: p for p in m['points']} for m in out['metrics']}
+            pre = f'{rec["code"]} ' if len(task_result['records']) > 1 else ''
+            for mid, m in rec['metrics'].items():
+                for p in m['series']:
+                    op_p = ser[canonical_metric_id(mid)][p['year']]
+                    eq(f'{pre}{mid}@{p["year"]}', _f(p.get('value_fraction')) if p.get('available') else None, _f(op_p['value']))
+                    if p.get('delta_from_prev_fraction') is not None:
+                        eq(f'{pre}{mid}@{p["year"]} 变化', _f(p['delta_from_prev_fraction']), _f(op_p.get('delta_from_prev')))
         return bad
     if task == 'peer_compare':
         g = task_result['groups'][0]

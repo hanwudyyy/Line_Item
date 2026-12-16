@@ -59,22 +59,10 @@ def resolve_companies(question: str, panel: Panel) -> dict[str, Any]:
         return {'codes': [], 'ambiguous': None, 'outside': res.get('matched_term')}
     if st != 'ambiguous':
         return {'codes': [], 'ambiguous': None, 'outside': None}
-    term = res.get('matched_term') or ''
-    terms = [t for t in re.split(r'[、,]', term) if t]
-    codes: list[str] = []
-    for t in terms:
-        if any(t == c['code'] for c in comps):
-            hit = t
-        else:
-            sub = resolve_company_mentions(t, comps)
-            if sub['status'] != 'resolved':
-                return {'codes': [], 'ambiguous': res['candidates'], 'outside': None}
-            hit = sub['company']['code']
-        if hit not in codes:
-            codes.append(hit)
-    if len(codes) < 2:
-        return {'codes': [], 'ambiguous': res['candidates'], 'outside': None}
-    return {'codes': codes, 'ambiguous': None, 'outside': None}
+    # G2-12：多公司与真歧义的区分已统一到 resolve_company_mentions（快速回答与深入研究共用）
+    if res.get('multiple'):
+        return {'codes': [c['code'] for c in res['companies']], 'ambiguous': None, 'outside': None}
+    return {'codes': [], 'ambiguous': res['candidates'], 'outside': None}
 
 
 def _years_asked(question: str, panel: Panel) -> tuple[list[int], int | None]:

@@ -2,6 +2,7 @@ import type { ViewSet, ViewSpec } from '../../lib/views';
 import type { Execution, TaskId } from '../../types';
 import { compareEmpty } from './CompareResult';
 import { dupontAvailable } from './DupontResult';
+import { compareMetricIds, isMultiCompany } from './LookupCompare';
 import { lookupHasMetrics, trendMetricIds } from './LookupResult';
 import { peerTargetAvailable } from './PeerResult';
 import { isKnownView } from './registry';
@@ -40,6 +41,17 @@ const DEFAULTS: Record<TaskId, (ex: Execution) => ViewSet> = {
     detail: [v('compare_table'), v('excluded')],
   }),
   company_lookup: (ex) => {
+    if (isMultiCompany(ex)) {
+      // 多家公司对比：每个指标一张图，多年画折线、单年画条形；两张以上并排
+      const ids = compareMetricIds(ex);
+      const multiYear = (ex.plan.years || [ex.plan.year]).length > 1;
+      const size = ids.length > 1 ? 'half' : 'full';
+      const charts = ids.map((metric) => v(multiYear ? 'multi_line' : 'multi_bar', { metric, size }));
+      return {
+        summary: ids.length ? [v('cmp_headline'), v('grid', { children: charts })] : [v('lookup_missing')],
+        detail: [v('cmp_table'), v('excluded')],
+      };
+    }
     if (!lookupHasMetrics(ex)) return { summary: [v('lookup_missing')], detail: [v('lookup_table')] };
     const trends = trendMetricIds(ex);
     const size = trends.length > 1 ? 'half' : 'full';

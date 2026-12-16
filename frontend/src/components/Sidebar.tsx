@@ -2,7 +2,7 @@ import { Brand } from './Brand';
 import { DataPanel } from './DataPanel';
 import { useCatalog, useFriendlyText, useReadableSummary } from '../lib/catalog';
 import { shortTitle } from '../lib/plan';
-import { TASK_LABEL, clsx } from '../lib/format';
+import { TASK_LABEL, clsx, taskLabelOf } from '../lib/format';
 import type { Catalog, Execution, QuestionLogItem, SampleInfo, TaskId } from '../types';
 import { Q_STATUS } from './QuestionLog';
 
@@ -117,7 +117,7 @@ export function Sidebar({
                     </span>
                     <span className="tl-body">
                       <span className="tl-title">
-                        {TASK_LABEL[task] || task}
+                        {taskLabelOf(ex.plan) || task}
                         {checkedIds.has(rid) && <span className="tl-check" title="已做稳健性检查">✓</span>}
                       </span>
                       <span className="tl-sum" title={readable(ex.summary_zh)}>

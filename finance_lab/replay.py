@@ -1347,38 +1347,49 @@ def _verify_mandatory_checks_archive(
 
             if cid == 'company_lookup_completeness' and c_status == 'completed':
                 recs = exp_primary.get('records') or []
-                metrics_obj = recs[0].get('metrics') if recs and isinstance(recs[0], dict) else None
-                if isinstance(metrics_obj, dict):
-                    tot = sum(len(m.get('series') or []) for m in metrics_obj.values() if isinstance(m, dict))
-                    avail = sum(1 for m in metrics_obj.values() if isinstance(m, dict) for pt in (m.get('series') or []) if isinstance(pt, dict) and pt.get('available'))
+                metrics_objs = [r.get('metrics') for r in recs if isinstance(r, dict) and isinstance(r.get('metrics'), dict)]
+                if metrics_objs:
+                    tot = sum(len(m.get('series') or []) for mo in metrics_objs for m in mo.values() if isinstance(m, dict))
+                    avail = sum(1 for mo in metrics_objs for m in mo.values() if isinstance(m, dict) for pt in (m.get('series') or []) if isinstance(pt, dict) and pt.get('available'))
                     miss = tot - avail
                     for k_cell, v_cell in (('total_cells', tot), ('available_cells', avail), ('missing_cells', miss)):
                         if c_det.get(k_cell) != v_cell:
                             _add(f'runs[{r_idx}].checks[{c_idx}].details.{k_cell}', v_cell, c_det.get(k_cell), f'单公司完整性 {k_cell} 与重算不一致', rid=p_rid, pid=p_pid)
 
             elif cid == 'company_lookup_provenance_audit' and c_status == 'completed':
-                comp_code = str(p_plan.get('company_code') or ((exp_primary.get('groups') or [{}])[0]).get('company_code') or '').strip()
                 companies_prov = provenance_data.get('companies') if isinstance(provenance_data, dict) else None
-                comp_prov_entry = companies_prov.get(comp_code) if isinstance(companies_prov, dict) else None
-                field_prov_rows = comp_prov_entry.get('field_provenance') if isinstance(comp_prov_entry, dict) else None
-                if not isinstance(field_prov_rows, list):
-                    _add(
-                        f'runs[{r_idx}].checks[{c_idx}].details.sources',
-                        'provenance.json field_provenance list',
-                        None,
-                        f'缺少 provenance.json 中 {comp_code} 的字段出处证据，无法核验来源清单',
-                        rid=p_rid,
-                        pid=p_pid,
-                    )
+                per_company_det = c_det.get('per_company') if isinstance(c_det.get('per_company'), dict) else None
+                if per_company_det is not None:
+                    # G2-12：多家公司对比——逐家核对
+                    audit_targets = [(str(cc), per_company_det.get(str(cc)) or {}, str(cc)) for cc in (c_det.get('company_codes') or [])]
+                    exp_codes = [str(r.get('code')) for r in (exp_primary.get('records') or []) if isinstance(r, dict)]
+                    if [t[0] for t in audit_targets] != exp_codes:
+                        _add(f'runs[{r_idx}].checks[{c_idx}].details.company_codes', exp_codes, c_det.get('company_codes'),
+                             '多公司来源核验的公司清单与重算结果不一致', rid=p_rid, pid=p_pid)
                 else:
-                    exp_prov = summarize_company_provenance(p_plan, exp_primary, field_prov_rows)
+                    comp_code = str(p_plan.get('company_code') or ((exp_primary.get('groups') or [{}])[0]).get('company_code') or '').strip()
+                    audit_targets = [(comp_code, c_det, None)]
+                for comp_code, det_i, code_arg in audit_targets:
+                    comp_prov_entry = companies_prov.get(comp_code) if isinstance(companies_prov, dict) else None
+                    field_prov_rows = comp_prov_entry.get('field_provenance') if isinstance(comp_prov_entry, dict) else None
+                    if not isinstance(field_prov_rows, list):
+                        _add(
+                            f'runs[{r_idx}].checks[{c_idx}].details.sources',
+                            'provenance.json field_provenance list',
+                            None,
+                            f'缺少 provenance.json 中 {comp_code} 的字段出处证据，无法核验来源清单',
+                            rid=p_rid,
+                            pid=p_pid,
+                        )
+                        continue
+                    exp_prov = summarize_company_provenance(p_plan, exp_primary, field_prov_rows, code=code_arg)
                     for pk in ('sources', 'total_provenance_rows', 'verify_status_counts', 'api_missing_count', 'requested_field_sources', 'company_coverage'):
-                        if c_det.get(pk) != exp_prov.get(pk):
+                        if det_i.get(pk) != exp_prov.get(pk):
                             _add(
                                 f'runs[{r_idx}].checks[{c_idx}].details.{pk}',
                                 exp_prov.get(pk),
-                                c_det.get(pk),
-                                f'单公司来源核验 {pk} 与包内 provenance.json 不一致',
+                                det_i.get(pk),
+                                f'公司 {comp_code} 来源核验 {pk} 与包内 provenance.json 不一致',
                                 rid=p_rid,
                                 pid=p_pid,
                             )

@@ -107,12 +107,29 @@ def _is_ticker(code: str) -> bool:
     return bool(re.fullmatch(r'[A-Z][A-Z\-]{0,5}', code or ''))
 
 
+def _with_lists(res: dict[str, Any], *, companies: list[dict] | None = None,
+                ambiguous_terms: list[str] | None = None) -> dict[str, Any]:
+    """G2-12：在原有 status 之外给出统一的多公司结果。
+
+    - ``companies``：问句中提到的、各自唯一确定的公司（按出现顺序）。单家时为 [该公司]。
+    - ``ambiguous_terms``：对应多家公司的名称（真歧义）。
+    - ``multiple``：提到了 2 家及以上、且没有歧义名称。此时 status 仍为 'ambiguous'（兼容旧调用方），
+      调用方据此走多公司对比，而不是追问“选哪一家”。
+    """
+    if companies is None:
+        companies = [res['company']] if res.get('status') == 'resolved' and res.get('company') else []
+    res['companies'] = companies
+    res['ambiguous_terms'] = ambiguous_terms or []
+    res['multiple'] = len(companies) >= 2 and not res['ambiguous_terms']
+    return res
+
+
 def resolve_company_mentions(text: str, companies: list[dict] | None) -> dict[str, Any]:
     """Deterministically resolve stock code / full name / unique short name against snapshot companies."""
     comp_list = [dict(c) for c in (companies or []) if isinstance(c, dict) and c.get('code')]
     norm_lower = (text or '').strip().lower()
     if not norm_lower:
-        return {'status': 'none', 'company': None, 'candidates': [], 'matched_term': None}
+        return _with_lists({'status': 'none', 'company': None, 'candidates': [], 'matched_term': None})
 
     by_code: dict[str, dict] = {str(c['code']).strip(): c for c in comp_list}
 
@@ -130,10 +147,12 @@ def resolve_company_mentions(text: str, companies: list[dict] | None) -> dict[st
 
     if len(code_hits) == 1:
         hit_code, term = code_hits[0]
-        return {'status': 'resolved', 'company': by_code[hit_code], 'candidates': [by_code[hit_code]], 'matched_term': term}
+        return _with_lists({'status': 'resolved', 'company': by_code[hit_code], 'candidates': [by_code[hit_code]], 'matched_term': term})
     if len(code_hits) > 1:
+        # 直接写出的多个代码互不歧义：是“提到了多家公司”，不是“一个名称匹配多家”
         cands = [by_code[c] for c, _ in code_hits]
-        return {'status': 'ambiguous', 'company': None, 'candidates': cands, 'matched_term': ','.join(c for c, _ in code_hits)}
+        return _with_lists({'status': 'ambiguous', 'company': None, 'candidates': cands,
+                            'matched_term': ','.join(c for c, _ in code_hits)}, companies=cands)
 
     # 2. Build term -> set[code] index scoped to current snapshot's companies.
     term_to_codes: dict[str, set[str]] = {}
@@ -181,10 +200,19 @@ def resolve_company_mentions(text: str, companies: list[dict] | None) -> dict[st
 
     if len(matched_codes) == 1:
         c = by_code[matched_codes[0]]
-        return {'status': 'resolved', 'company': c, 'candidates': [c], 'matched_term': matched_terms[0]}
+        return _with_lists({'status': 'resolved', 'company': c, 'candidates': [c], 'matched_term': matched_terms[0]})
     if len(matched_codes) > 1:
         cands = [by_code[c] for c in matched_codes]
-        return {'status': 'ambiguous', 'company': None, 'candidates': cands, 'matched_term': '、'.join(matched_terms)}
+        # 区分两种情况：每个提到的名称都只对应一家（= 提到了多家公司），或某个名称对应多家（= 真歧义）
+        amb_terms = sorted({term_low for _, _, term_low, codes in matches if len(codes) > 1})
+        distinct: list[dict] = []
+        if not amb_terms:
+            for _, _, _term, codes in sorted(matches):
+                code = next(iter(codes))
+                if all(d['code'] != code for d in distinct):
+                    distinct.append(by_code[code])
+        return _with_lists({'status': 'ambiguous', 'company': None, 'candidates': cands, 'matched_term': '、'.join(matched_terms)},
+                           companies=distinct, ambiguous_terms=amb_terms)
 
     # 3. Check explicit ambiguous pattern in snapshot (e.g. "<partial_stem>公司/企业" matching >=2 companies).
     amb_hits: set[str] = set()
@@ -200,7 +228,8 @@ def resolve_company_mentions(text: str, companies: list[dict] | None) -> dict[st
             break
     if len(amb_hits) >= 2:
         cands = [by_code[c] for c in sorted(amb_hits)]
-        return {'status': 'ambiguous', 'company': None, 'candidates': cands, 'matched_term': amb_term}
+        return _with_lists({'status': 'ambiguous', 'company': None, 'candidates': cands, 'matched_term': amb_term},
+                           companies=[], ambiguous_terms=[amb_term] if amb_term else [])
 
     # 4. Check known companies outside the active snapshot (prevents silently rewriting single-company queries!).
     for us_code, us_aliases in US_ZH_ALIASES.items():
@@ -208,17 +237,17 @@ def resolve_company_mentions(text: str, companies: list[dict] | None) -> dict[st
             continue
         for alias in us_aliases:
             if len(alias) >= 2 and not alias.isascii() and alias in (text or ''):
-                return {'status': 'not_in_snapshot', 'company': None, 'candidates': [], 'matched_term': alias, 'target_code': us_code}
+                return _with_lists({'status': 'not_in_snapshot', 'company': None, 'candidates': [], 'matched_term': alias, 'target_code': us_code})
     for known_code, aliases in KNOWN_COMPANY_ALIASES.items():
         if known_code in by_code:
             continue
         if re.search(rf'(?<![\da-z]){re.escape(known_code)}(?![\da-z])', norm_lower):
-            return {'status': 'not_in_snapshot', 'company': None, 'candidates': [], 'matched_term': aliases[0], 'target_code': known_code}
+            return _with_lists({'status': 'not_in_snapshot', 'company': None, 'candidates': [], 'matched_term': aliases[0], 'target_code': known_code})
         for alias in aliases:
             if len(alias) >= 2 and alias.lower() in norm_lower:
-                return {'status': 'not_in_snapshot', 'company': None, 'candidates': [], 'matched_term': alias, 'target_code': known_code}
+                return _with_lists({'status': 'not_in_snapshot', 'company': None, 'candidates': [], 'matched_term': alias, 'target_code': known_code})
 
-    return {'status': 'none', 'company': None, 'candidates': [], 'matched_term': None}
+    return _with_lists({'status': 'none', 'company': None, 'candidates': [], 'matched_term': None})
 
 
 _EXTRA_COMPARE_METRIC_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
