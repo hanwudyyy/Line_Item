@@ -28,8 +28,8 @@ from .kernels import dupont_contributions
 from .hypotheses import STATUS_ZH as HYP_STATUS_ZH, guard_phrases, unproven_claim_errors
 from .llm_client import LLMClient, LLMServiceError
 
-CONCLUSION_VERSION = 'g1e-conclusion-v1'
-WRITER_PROMPT_VERSION = 'g2-writer-v2'
+CONCLUSION_VERSION = 'g2-13-conclusion-v2'  # v2：结论附带程序提取的发现（findings）
+WRITER_PROMPT_VERSION = 'g2-writer-v3'
 MAX_REWRITES = 2
 
 # ---------------------------------------------------------------- 措辞
@@ -575,9 +575,23 @@ def verify_plain(item: Any, facts_ok: dict[str, dict], interps_ok: dict[str, dic
 
 # ---------------------------------------------------------------- 程序生成（无模型时）
 
-def rule_draft(record: dict, cat: dict[str, dict[str, Any]]) -> dict[str, Any]:
+def rule_draft(record: dict, cat: dict[str, dict[str, Any]], findings: list[dict] | None = None) -> dict[str, Any]:
     facts: list[dict[str, Any]] = []
     interps: list[dict[str, Any]] = []
+    # G2-13 A2：先写程序找出的转折与背离（每个公司与指标只写最近一次转折），再按结果逐项写
+    seen_tracks: set[tuple] = set()
+    for fd in findings or []:
+        if len(facts) >= 4:
+            break
+        if fd['type'] == 'turning_point' and fd.get('latest'):
+            key = (fd['company'], fd['metric'])
+            if key in seen_tracks:
+                continue
+            seen_tracks.add(key)
+        elif fd['type'] != 'divergence':
+            continue
+        if all(r in cat for r in fd['refs']):
+            facts.append({'id': f'F{len(facts) + 1}', 'refs': list(fd['refs']), 'text': fd['text'], 'finding': fd['id']})
     cc_seen: dict[tuple, tuple[str, str | None]] = {}
     cc_interp: dict[tuple, int] = {}
     for r in record.get('results') or []:
@@ -880,7 +894,10 @@ _WRITER_SYSTEM = """你是财报研究助手的结论撰写模块。你只能根
 6. 事实总数不超过 20 条，挑最能回答问题的写；同一公司多年的数值可以合并成一条。每个子问题至少给一条事实；结果不足以回答的子问题，在 answers 中给出空 facts，程序会写入局限说明。
 7. 如果收到 rejected（上轮未通过核对的声明及原因），请改写这些声明，或删去无法支持的声明。
 8. 如果给了 hypotheses（程序判定的假设状态）：解释原因时只能把“支持”的假设写成数据支持的解释；“矛盾”的要说明与数据不符；
-   “证据不足”“超出数据范围”的只能写成“可能”“待验证”，并说明缺什么证据；forbidden_claims 中的说法不加“可能/待验证”会被程序拒绝。"""
+   “证据不足”“超出数据范围”的只能写成“可能”“待验证”，并说明缺什么证据；forbidden_claims 中的说法不加“可能/待验证”会被程序拒绝。
+9. findings 是程序从结果中找出的发现（拐点、区间高低点、背离），按重要性排序。问题问“从什么时候开始、有没有转折、是否背离”时，
+   先用相应发现回答；发现的数值编号（如 X1:turn、X1:change_after）可以像 R 编号一样写进 refs。区间最高点不等于趋势反转，
+   只有一期反转时不能写成“持续下降”；发现描述的是财报数字，不能写成经营上的原因（limits 中列出了每条发现的限制）。"""
 
 
 def _clean_items(items: Any, prefix: str) -> list[dict[str, Any]]:
@@ -908,19 +925,28 @@ def write_conclusion(record: dict, client: Any, company_names: list[str]) -> dic
     results = record.get('results') or []
     currency = record.get('currency') or 'CNY'
     cat = build_catalog(results, currency)
+    from .findings import FINDINGS_VERSION, extract_findings, findings_catalog, findings_for_model
+
+    findings = extract_findings(results, currency)
+    cat.update(findings_catalog(findings, currency))
     guards = guard_phrases(record.get('hypotheses') or [])
     out: dict[str, Any] = {'version': CONCLUSION_VERSION, 'source': 'rule', 'attempts': [], 'dropped': [],
-                           'facts': [], 'interpretations': [], 'answers': []}
+                           'facts': [], 'interpretations': [], 'answers': [],
+                           'findings': {'version': FINDINGS_VERSION, 'items': findings}}
     draft: dict[str, Any] | None = None
     rejected: list[dict[str, Any]] = []
     if gateway is not None and results and gateway.remaining() <= 0:
         out['budget_note'] = '模型调用额度已用完，结论由程序根据结果生成'
     if gateway is not None and results and gateway.remaining() > 0:
+        shown_findings = {f['id'] for f in findings_for_model(findings)}
         payload = {
             'question': record['question'],
             'sub_questions': record.get('sub_questions') or [],
             'results': [{'result_id': r['result_id'], 'summary': (r.get('summary') or [])[:3]} for r in results],
-            'citable_values': catalog_for_model(cat),
+            # 发现的数值只给出交给模型的那几条，避免清单过长
+            'citable_values': catalog_for_model({k: v for k, v in cat.items()
+                                                 if not k.startswith('X') or k.split(':')[0] in shown_findings}),
+            'findings': findings_for_model(findings),
             'limitations': [l['text'] for l in record.get('limitations') or [] if not l.get('addressed')],
         }
         if record.get('hypotheses'):
@@ -992,11 +1018,28 @@ def write_conclusion(record: dict, client: Any, company_names: list[str]) -> dic
             if not rejected:
                 break
         if kept_f:
+            # 后一轮改写可能沿用编号改写了某条事实，先前接受的解读、大白话和总结要按最终事实重新核对，
+            # 否则保存时通过、复算时不通过（G2-13 冻结基线时发现）
+            for iid, it in list(kept_i.items()):
+                chk = verify_interpretation(it, kept_f, cat, company_names, guards=guards)
+                if not chk['ok']:
+                    kept_i.pop(iid)
+                    rejected.append({'id': iid, 'text': it.get('text'), 'errors': chk['errors'], 'layer': 'interpretation'})
+            for sq, pl in list(kept_p.items()):
+                chk = verify_plain(pl, kept_f, kept_i, cat, company_names, guards=guards)
+                if not chk['ok']:
+                    kept_p.pop(sq)
+                    rejected.append({'id': f'P:{sq}', 'text': pl.get('text'), 'errors': chk['errors'], 'layer': 'plain'})
+            if kept_t is not None:
+                chk = verify_plain(kept_t, kept_f, kept_i, cat, company_names, guards=guards)
+                if not chk['ok']:
+                    rejected.append({'id': 'TAKEAWAY', 'text': kept_t.get('text'), 'errors': chk['errors'], 'layer': 'plain'})
+                    kept_t = None
             draft = {'facts': list(kept_f.values()), 'interpretations': list(kept_i.values()), 'plain': kept_p, 'takeaway': kept_t}
             out['source'] = 'model'
             out['dropped'] = rejected
     if draft is None:
-        draft = rule_draft(record, cat)
+        draft = rule_draft(record, cat, findings)
         draft['facts'] = [f for f in draft['facts'] if verify_fact(f, cat, results, company_names, guards=guards)['ok']]
         ok_ids = {f['id']: f for f in draft['facts']}
         draft['interpretations'] = [i for i in draft['interpretations'] if verify_interpretation(i, ok_ids, cat, company_names, guards=guards)['ok']]
@@ -1025,6 +1068,13 @@ def reverify_conclusion(conclusion: dict, record: dict, company_names: list[str]
     cat = build_catalog(record.get('results') or [], record.get('currency') or 'CNY')
     guards = guard_phrases(record.get('hypotheses') or [])
     errs = []
+    if conclusion.get('findings'):  # g2-13-conclusion-v2 起：发现及其数值也须能从结果重算
+        from .findings import findings_catalog, verify_findings
+
+        stored = conclusion['findings']
+        for e in verify_findings(stored, record.get('results') or [], record.get('currency') or 'CNY'):
+            errs.append({'id': 'FINDINGS', 'errors': [e]})
+        cat.update(findings_catalog(stored.get('items') or [], record.get('currency') or 'CNY'))
     ok_facts = {}
     for f in conclusion.get('facts') or []:
         chk = verify_fact(f, cat, record.get('results') or [], company_names, guards=guards)

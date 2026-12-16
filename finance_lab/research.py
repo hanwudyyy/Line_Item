@@ -998,4 +998,6 @@ def record_digest(record: dict) -> str:
     concl = record.get('conclusion') or {}
     keep['conclusion'] = {'facts': concl.get('facts') or [], 'interpretations': concl.get('interpretations') or [],
                           'plain': concl.get('plain') or {}, 'takeaway': concl.get('takeaway')}
+    if concl.get('findings'):  # G2-13 起才有；旧记录摘要不变
+        keep['conclusion']['findings'] = concl['findings']
     return hashlib.sha256(_canon(keep).encode('utf-8')).hexdigest()

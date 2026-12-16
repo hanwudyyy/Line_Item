@@ -84,6 +84,9 @@ def collect(results: list[dict], panel: Panel) -> list[dict]:
                 i, j, k = map(int, re.findall(r'\[(\d+)\]', ref))
                 code = out['metrics'][i]['by_year'][j]['rows'][k]['code']
             elif result['op'] == 'cross_section':
+                # 同业排名只关联目标公司的年报；没有目标公司的排名题（如“谁成长最快”）没有 target
+                if not (ref.split(':', 1)[1].startswith('target.') and out.get('target')):
+                    continue
                 code = out['target']['code']
             else:
                 code = out['company']

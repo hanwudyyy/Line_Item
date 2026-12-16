@@ -134,3 +134,16 @@ def test_sales_omit_cost_notes_and_unrelated_metrics(study):
     assert [g['code'] for g in sales] == ['TSLA']
     assert [p['kind'] for p in sales[0]['passages']] == ['management', 'segment']
     assert not reports_for('debt_to_assets')
+
+
+def test_ranking_without_target_does_not_crash() -> None:
+    """G2-13 冻结基线时发现：没有目标公司的同业排名（“谁成长最快”）曾因读取 target 而报错。"""
+    from finance_lab.filing_evidence import collect
+    from finance_lab.ops.engine import run_program
+    from finance_lab.ops.panel import Panel
+    from finance_lab.samples import load_sample
+
+    blob, _, meta = load_sample('us_sic3711')
+    p = Panel.from_blob(blob, meta)
+    rec = run_program({'steps': [{'id': 'R1', 'op': 'cross_section', 'args': {'metric': 'gross_margin_pct', 'year': 2024}}]}, p)
+    assert isinstance(collect(rec['results'], p), list)

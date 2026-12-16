@@ -1,0 +1,394 @@
+{
+ "version": "g2-13-writing-set-v1",
+ "note": "G2-13 A1 写作对照开发集（非盲评留出集）。annotation.status：todo 未标注、draft 待组内复核、reviewed 已复核。",
+ "categories": {
+  "value_rank": "单值与排名",
+  "trend": "趋势",
+  "compare": "跨公司比较",
+  "decompose": "因素拆解",
+  "screen_coverage": "筛选与覆盖",
+  "premise_or_evidence": "前提错误或证据不足"
+ },
+ "cases": [
+  {
+   "id": "W01",
+   "category": "value_rank",
+   "sample": "c15",
+   "mode": "quick",
+   "question": "山西汾酒2024年ROA是多少？",
+   "source": "开发题库 intent_benchmark_m2_50 M2_CL03",
+   "annotation": {
+    "status": "todo",
+    "key_facts": [],
+    "forbidden_inferences": [],
+    "ideal_short_answer": null,
+    "suitable_charts": []
+   }
+  },
+  {
+   "id": "W02",
+   "category": "value_rank",
+   "sample": "c15",
+   "mode": "quick",
+   "question": "2024年贵州茅台的毛利率在同业中处于什么分位？",
+   "source": "开发题库 intent_benchmark_m2_50 M2_PC01",
+   "annotation": {
+    "status": "todo",
+    "key_facts": [],
+    "forbidden_inferences": [],
+    "ideal_short_answer": null,
+    "suitable_charts": []
+   }
+  },
+  {
+   "id": "W03",
+   "category": "value_rank",
+   "sample": "c15",
+   "mode": "quick",
+   "question": "2024年山西汾酒的销售净利率在行业里排第几？",
+   "source": "开发题库 intent_benchmark_m2_50 M2_PC02",
+   "annotation": {
+    "status": "todo",
+    "key_facts": [],
+    "forbidden_inferences": [],
+    "ideal_short_answer": null,
+    "suitable_charts": []
+   }
+  },
+  {
+   "id": "W04",
+   "category": "value_rank",
+   "sample": "c15",
+   "mode": "quick",
+   "question": "2024年青岛啤酒的ROE与行业中位数相比处于什么位置？",
+   "source": "开发题库 intent_benchmark_m2_50 M2_PC05",
+   "annotation": {
+    "status": "todo",
+    "key_facts": [],
+    "forbidden_inferences": [],
+    "ideal_short_answer": null,
+    "suitable_charts": []
+   }
+  },
+  {
+   "id": "W05",
+   "category": "trend",
+   "sample": "us_sic3711",
+   "mode": "research",
+   "question": "特斯拉的利润从什么时候开始下滑",
+   "source": "G2-13 计划首批固定例子",
+   "annotation": {
+    "status": "draft",
+    "author": "claude",
+    "key_facts": [
+     "特斯拉归母净利润 2021–2023 年上升，2023 年为区间最高点 149.97 亿美元",
+     "2024、2025 年连续两年下降，2025 年为 37.94 亿美元，比 2023 年减少 112.03 亿美元（-74.70%）"
+    ],
+    "forbidden_inferences": [
+     "把利润下降写成某项经营原因（如降价、需求下滑）造成的，除非引用了相应证据",
+     "把 2021 年和 2025 年两个端点直接比较当作“下滑起点”",
+     "把区间最高点写成持续多年的高位"
+    ],
+    "ideal_short_answer": "从 2024 年开始。特斯拉的归母净利润在 2023 年达到这五年的最高点 149.97 亿美元，2024、2025 年连续两年下降，2025 年为 37.94 亿美元，比 2023 年少 74.70%。这只说明利润数字的走势，下降的原因需要再看利润率、费用和一次性项目。",
+    "suitable_charts": [
+     "line（标出 2023 年转折点）"
+    ]
+   }
+  },
+  {
+   "id": "W06",
+   "category": "trend",
+   "sample": "c15",
+   "mode": "quick",
+   "question": "茅台2022到2024年毛利率怎么变的",
+   "source": "开发题库 intent_benchmark_m2_50 M2_CL02",
+   "annotation": {
+    "status": "todo",
+    "key_facts": [],
+    "forbidden_inferences": [],
+    "ideal_short_answer": null,
+    "suitable_charts": []
+   }
+  },
+  {
+   "id": "W07",
+   "category": "trend",
+   "sample": "c15",
+   "mode": "quick",
+   "question": "泸州老窖2021到2024年资产负债率怎么变的？",
+   "source": "开发题库 intent_benchmark_m2_50 M2_CL05",
+   "annotation": {
+    "status": "todo",
+    "key_facts": [],
+    "forbidden_inferences": [],
+    "ideal_short_answer": null,
+    "suitable_charts": []
+   }
+  },
+  {
+   "id": "W08",
+   "category": "trend",
+   "sample": "c15",
+   "mode": "research",
+   "question": "茅台赚钱能力这几年有没有变弱？",
+   "source": "测试报告 g2-12 新版本多轮评测",
+   "annotation": {
+    "status": "todo",
+    "key_facts": [],
+    "forbidden_inferences": [],
+    "ideal_short_answer": null,
+    "suitable_charts": []
+   }
+  },
+  {
+   "id": "W09",
+   "category": "compare",
+   "sample": "c15",
+   "mode": "research",
+   "question": "2024年贵州茅台的ROE为什么比五粮液高？",
+   "source": "G2-13 计划首批固定例子",
+   "annotation": {
+    "status": "draft",
+    "author": "claude",
+    "key_facts": [
+     "2024 年贵州茅台 ROE 38.43%，五粮液 24.24%，相差 14.19 个百分点",
+     "从五粮液逐项换成茅台：归母净利率 +10.00、总资产周转率 +6.36、权益乘数 -2.17 个百分点，三项相加等于差距"
+    ],
+    "forbidden_inferences": [
+     "把会计分解直接写成经营原因（如品牌溢价、渠道控制）",
+     "说茅台靠杠杆获得更高 ROE（杠杆贡献为负）",
+     "忽略替换顺序对主因判断的影响（本例顺序不敏感时可不展开）"
+    ],
+    "ideal_short_answer": "主要因为净利率更高。2024 年茅台 ROE 38.43%，五粮液 24.24%，差 14.19 个百分点：其中净利率贡献 10.00 个百分点，资产周转更快贡献 6.36 个百分点，杠杆更低反而拉低 2.17 个百分点。这是财务指标的分解，不直接说明经营上的原因。",
+    "suitable_charts": [
+     "diff_bridge（三项贡献的差异瀑布）"
+    ]
+   }
+  },
+  {
+   "id": "W10",
+   "category": "compare",
+   "sample": "us_sic3711",
+   "mode": "quick",
+   "question": "福特和特斯拉哪个厉害",
+   "source": "网页提问记录（开发期）",
+   "annotation": {
+    "status": "todo",
+    "key_facts": [],
+    "forbidden_inferences": [],
+    "ideal_short_answer": null,
+    "suitable_charts": []
+   }
+  },
+  {
+   "id": "W11",
+   "category": "compare",
+   "sample": "c15",
+   "mode": "quick",
+   "question": "茅台、五粮液和泸州老窖近三年的毛利率和净利率",
+   "source": "网页提问记录（开发期）",
+   "annotation": {
+    "status": "todo",
+    "key_facts": [],
+    "forbidden_inferences": [],
+    "ideal_short_answer": null,
+    "suitable_charts": []
+   }
+  },
+  {
+   "id": "W12",
+   "category": "compare",
+   "sample": "c15",
+   "mode": "research",
+   "question": "白酒公司里谁的盈利能力最强？",
+   "source": "测试报告 产品实用性与前端体验多角色评测",
+   "annotation": {
+    "status": "todo",
+    "key_facts": [],
+    "forbidden_inferences": [],
+    "ideal_short_answer": null,
+    "suitable_charts": []
+   }
+  },
+  {
+   "id": "W13",
+   "category": "decompose",
+   "sample": "c15",
+   "mode": "quick",
+   "question": "茅台ROE从2023到2024年的变化，主要是哪个因素造成的？",
+   "source": "开发题库 intent_benchmark_m2_50 M2_DP01",
+   "annotation": {
+    "status": "todo",
+    "key_facts": [],
+    "forbidden_inferences": [],
+    "ideal_short_answer": null,
+    "suitable_charts": []
+   }
+  },
+  {
+   "id": "W14",
+   "category": "decompose",
+   "sample": "c15",
+   "mode": "research",
+   "question": "五粮液这几年ROE怎么变的，主要是利润率还是杠杆拉的？",
+   "source": "测试报告 产品实用性与前端体验多角色评测",
+   "annotation": {
+    "status": "todo",
+    "key_facts": [],
+    "forbidden_inferences": [],
+    "ideal_short_answer": null,
+    "suitable_charts": []
+   }
+  },
+  {
+   "id": "W15",
+   "category": "decompose",
+   "sample": "us_sic3711",
+   "mode": "research",
+   "question": "特斯拉利润为什么下降",
+   "source": "tests/test_g2_continuity.py",
+   "annotation": {
+    "status": "todo",
+    "key_facts": [],
+    "forbidden_inferences": [],
+    "ideal_short_answer": null,
+    "suitable_charts": []
+   }
+  },
+  {
+   "id": "W16",
+   "category": "decompose",
+   "sample": "c15",
+   "mode": "research",
+   "question": "贵州茅台2021到2024年利润增长，钱收回来了吗？毛利率领先同行的优势能持续吗？",
+   "source": "网页提问记录（开发期）",
+   "annotation": {
+    "status": "todo",
+    "key_facts": [],
+    "forbidden_inferences": [],
+    "ideal_short_answer": null,
+    "suitable_charts": []
+   }
+  },
+  {
+   "id": "W17",
+   "category": "screen_coverage",
+   "sample": "c15",
+   "mode": "quick",
+   "question": "筛选2024年酒、饮料和精制茶制造业中毛利率高于60%且资产负债率低于30%的公司",
+   "source": "开发题库 intent_benchmark_m2_50 M2_SC01",
+   "annotation": {
+    "status": "todo",
+    "key_facts": [],
+    "forbidden_inferences": [],
+    "ideal_short_answer": null,
+    "suitable_charts": []
+   }
+  },
+  {
+   "id": "W18",
+   "category": "screen_coverage",
+   "sample": "c15",
+   "mode": "quick",
+   "question": "筛选2024年酒、饮料和精制茶制造业中ROA高于10%且营业收入增速超过5%的公司，按ROA从高到低排前3名",
+   "source": "开发题库 intent_benchmark_m2_50 M2_SC02",
+   "annotation": {
+    "status": "todo",
+    "key_facts": [],
+    "forbidden_inferences": [],
+    "ideal_short_answer": null,
+    "suitable_charts": []
+   }
+  },
+  {
+   "id": "W19",
+   "category": "screen_coverage",
+   "sample": "c15",
+   "mode": "quick",
+   "question": "筛选2024年经营现金流营收比高于20%的公司",
+   "source": "网页提问记录（开发期）",
+   "annotation": {
+    "status": "todo",
+    "key_facts": [],
+    "forbidden_inferences": [],
+    "ideal_short_answer": null,
+    "suitable_charts": []
+   }
+  },
+  {
+   "id": "W20",
+   "category": "screen_coverage",
+   "sample": "us_sic3674",
+   "mode": "research",
+   "question": "半导体行业里谁成长最快？",
+   "source": "测试报告 g2-12 新版本多轮评测",
+   "annotation": {
+    "status": "todo",
+    "key_facts": [],
+    "forbidden_inferences": [],
+    "ideal_short_answer": null,
+    "suitable_charts": []
+   }
+  },
+  {
+   "id": "W21",
+   "category": "premise_or_evidence",
+   "sample": "c15",
+   "mode": "quick",
+   "question": "啤酒公司2023年毛利率是多少？",
+   "source": "开发题库 intent_benchmark_m2_50 M2_AO06",
+   "annotation": {
+    "status": "todo",
+    "key_facts": [],
+    "forbidden_inferences": [],
+    "ideal_short_answer": null,
+    "suitable_charts": []
+   }
+  },
+  {
+   "id": "W22",
+   "category": "premise_or_evidence",
+   "sample": "c15",
+   "mode": "quick",
+   "question": "2023年应收增速减营收增速大于0个百分点，次年ROA变化幅度显著吗？",
+   "source": "开发题库 intent_benchmark_m2_50 M2_CM08",
+   "annotation": {
+    "status": "todo",
+    "key_facts": [],
+    "forbidden_inferences": [],
+    "ideal_short_answer": null,
+    "suitable_charts": []
+   }
+  },
+  {
+   "id": "W23",
+   "category": "premise_or_evidence",
+   "sample": "c15",
+   "mode": "quick",
+   "question": "贵州茅台2024年的总资产收益率（ROA）和存贷比是多少？",
+   "source": "测试报告 前端多角色探索性测试",
+   "annotation": {
+    "status": "todo",
+    "key_facts": [],
+    "forbidden_inferences": [],
+    "ideal_short_answer": null,
+    "suitable_charts": []
+   }
+  },
+  {
+   "id": "W24",
+   "category": "premise_or_evidence",
+   "sample": "us_sic3711",
+   "mode": "research",
+   "question": "特斯拉2023年净利润为什么下滑了？",
+   "source": "本轮新增（Claude 编写，开发用，非盲评）：前提错误，2023 年净利润实际上升",
+   "annotation": {
+    "status": "todo",
+    "key_facts": [],
+    "forbidden_inferences": [],
+    "ideal_short_answer": null,
+    "suitable_charts": []
+   }
+  }
+ ]
+}
