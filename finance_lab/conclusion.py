@@ -8,7 +8,8 @@
   3. 方向词（高于/低于、上升/下降等）与引用值的大小关系或变化符号一致；
   4. 文本提到的公司确实出现在所引用的结果里；
   5. 不含越界措辞（显著性、因果断言、预测、估值与投资建议）。
-- 未通过的声明打回重写，最多重试 2 次；仍失败的删去并记录原因，不进入最终结论。
+- 未通过的声明打回重写（只重写被拒的条目，最多一次）；仍失败的删去并记录原因，不进入最终结论。
+- 模型写数字时可写成 ``{R3:target.value}`` 占位，由程序回填显示值并补进引用（G2-13 A4）。
 
 解读层
 - 每条解读必须引用至少一条已核对通过的事实；解读里的数字只能来自所引事实；
@@ -26,12 +27,13 @@ from typing import Any
 from .dictionary import get_metric
 from .kernels import dupont_contributions
 from .findings import robust_claim_errors
-from .hypotheses import STATUS_ZH as HYP_STATUS_ZH, guard_phrases, unproven_claim_errors
+from .hypotheses import HEDGE_WORDS, STATUS_ZH as HYP_STATUS_ZH, guard_phrases, unproven_claim_errors
 from .llm_client import LLMClient, LLMServiceError
+from .writing_guide import WRITING_GUIDE, WRITING_GUIDE_VERSION
 
-CONCLUSION_VERSION = 'g2-13-conclusion-v3'  # v2：结论附带程序提取的发现（findings）；v3：发现补齐六类，并拦截无门槛扫描依据的“稳健”说法
-WRITER_PROMPT_VERSION = 'g2-writer-v4'
-MAX_REWRITES = 2
+CONCLUSION_VERSION = 'g2-13-conclusion-v5'  # v5：写作指南与核验分开，数字可由程序回填，拦截把经营原因写成结论；v4：附带内容块（blocks）； v2：结论附带程序提取的发现（findings）；v3：发现补齐六类，并拦截无门槛扫描依据的“稳健”说法
+WRITER_PROMPT_VERSION = 'g2-writer-v5'
+MAX_REWRITES = 1  # G2-13 A4：只重写被拒的条目，最多一次，且服从剩余额度
 
 # ---------------------------------------------------------------- 措辞
 
@@ -54,6 +56,82 @@ def wording_hits(text: str, words: tuple[str, ...]) -> list[str]:
 
 
 # ---------------------------------------------------------------- 可引用数值
+
+# ---------------------------------------------------------------- 经营原因（G2-13 A4）
+# 财报数字只能说明“数字上来自哪一项”。品牌、提价、渠道、需求、管理等原因不在数据里，
+# 不加“可能 / 待验证”就写成解释时拦截。只在出现“原因”提示词的同一句里判断。
+CAUSE_CUES = ('得益', '受益', '归因', '归功', '源于', '来自', '由于', '因为', '导致', '造成', '引起', '驱动', '带动',
+              '推动', '拉动', '依靠', '依赖', '凭借', '靠', '说明', '反映', '体现', '表明', '证明', '原因')
+BUSINESS_CAUSES = ('品牌', '提价', '涨价', '降价', '价格战', '售价', '出厂价', '定价', '产品结构', '高端化', '渠道', '营销',
+                   '广告', '市场份额', '市占率', '护城河', '议价', '经销商', '直销', '宏观', '经济环境', '景气', '消费升级',
+                   '消费降级', '需求', '销量', '产能', '扩产', '战略', '管理层', '管理能力', '管理水平', '经营管理', '供应链',
+                   '原材料', '汇率', '疫情', '竞争', '政策', '技术', '规模效应')
+CAUSE_HEDGES = HEDGE_WORDS + ('核实', '未必', '不一定', '尚不清楚', '不能说明', '不说明', '无法说明', '不代表', '并非', '不在财报')
+_SENT_RE = re.compile(r'[。；;！!？?\n]')
+
+
+def cause_claim_errors(text: str) -> list[str]:
+    """把财报以外的经营原因写成结论（未加“可能 / 待验证”）时返回错误。
+
+    只看措辞：同一句里同时出现“原因”提示词（得益于、来自、说明……）和财报以外的经营因素（品牌、提价、需求……），
+    且没有“可能 / 待验证 / 需要核实”等限定时报错。“来自归母净利率”这类会计拆分不含经营因素，不受影响。
+    """
+    errs: list[str] = []
+    for sent in _SENT_RE.split(_strip_metric_names(text or '')):
+        if not sent or any(h in sent for h in CAUSE_HEDGES):
+            continue
+        cue = next((c for c in CAUSE_CUES if c in sent), None)
+        term = next((t for t in BUSINESS_CAUSES if t in sent), None)
+        if cue and term:
+            errs.append(f'把财报以外的经营原因写成了结论（“{term}”）：财报数字只能说明数字上来自哪一项，'
+                        f'经营原因须写成“可能……，需要年报或其他资料核实”')
+    return errs
+
+
+_PLACEHOLDER_RE = re.compile(r'\{\s*([A-Z]\d+:[^{}\s]+?)\s*\}')
+
+
+def fill_values(text: Any, cat: dict[str, dict[str, Any]]) -> tuple[Any, list[str]]:
+    """把文本中的 ``{编号}`` 换成该数值的显示值；返回 (新文本, 用到的编号)。
+
+    显示值已带单位，占位后紧跟的同一单位（如 ``{R1:x}亿元``）去掉，避免重复。未知编号原样保留，由核对报错。
+    """
+    if not isinstance(text, str) or '{' not in text:
+        return text, []
+    used: list[str] = []
+    parts: list[str] = []
+    pos = 0
+    for m in _PLACEHOLDER_RE.finditer(text):
+        ref = m.group(1)
+        if ref not in cat:
+            continue  # 未知编号原样保留
+        disp = cat[ref]['display']
+        parts.append(text[pos:m.start()] + disp)
+        pos = m.end()
+        unit = re.sub(r'^[-+\d.,]+\s*', '', disp)  # 显示值里的单位部分，如“亿美元”“%”“个百分点”
+        rest = text[pos:]
+        if unit and rest.lstrip().startswith(unit):
+            pos += len(rest) - len(rest.lstrip()) + len(unit)
+        if ref not in used:
+            used.append(ref)
+    parts.append(text[pos:])
+    return ''.join(parts), used
+
+
+_DOUBLE_NEG_RE = re.compile(r'(' + '|'.join(UP_WORDS + DOWN_WORDS) + r')(?:了)?\s*[-−]\s*\d')
+
+
+def double_negative_errors(text: Any) -> list[str]:
+    """方向词后直接跟负数（如“减少 -0.41 个百分点”）意思相反，要求写成绝对值。"""
+    m = _DOUBLE_NEG_RE.search(text) if isinstance(text, str) else None
+    return [f'“{m.group(1)}”后面跟了负数，意思会反过来：方向已由“{m.group(1)}”表达，数字请写绝对值，'
+            f'或改写成“变化为 -x”'] if m else []
+
+
+def placeholder_errors(text: Any) -> list[str]:
+    bad = _PLACEHOLDER_RE.findall(text) if isinstance(text, str) else []
+    return [f'引用不存在：{"、".join(bad)}'] if bad else []
+
 
 def _frac(v: Any) -> Fraction | None:
     if v is None or isinstance(v, bool):
@@ -399,6 +477,19 @@ def extract_years(text: str) -> set[int]:
     return {int(y) for y in _YEAR_RE.findall(text or '')}
 
 
+_YEAR_SPAN_RE = re.compile(r'((?:19|20)\d{2})\s*年?\s*[–\-—~至到]\s*((?:19|20)\d{2})')
+
+
+def _span_years(text: str) -> set[int]:
+    """“2022–2024 年”这类区间包含中间各年（“→”是两端比较，不算区间）。"""
+    out: set[int] = set()
+    for a, b in _YEAR_SPAN_RE.findall(text or ''):
+        a, b = int(a), int(b)
+        if a < b <= a + 15:
+            out |= set(range(a, b + 1))
+    return out
+
+
 def _unit_ok(num: dict[str, Any], entry: dict[str, Any]) -> bool:
     unit = entry['unit']
     if unit == '元':
@@ -435,7 +526,8 @@ def _clause_context(clause: str, company_names: list[str]) -> dict[str, Any]:
     metrics = set(extract_mentioned_metrics(clause, include_raw=True))
     if 'roe' in metrics:
         metrics.add('dupont_roe')
-    return {'companies': companies, 'years': extract_years(clause), 'metrics': metrics,
+    # 列举多年数值（“2022–2024 年……依次为 a、b、c”）时，中间年份的数值也属于这句话
+    return {'companies': companies, 'years': extract_years(clause) | _span_years(clause), 'metrics': metrics,
             'peer': any(c in clause for c in _PEER_CUES)}
 
 
@@ -500,7 +592,7 @@ def _strip_metric_names(text: str) -> str:
 
 
 def verify_fact(fact: Any, cat: dict[str, dict[str, Any]], results: list[dict], company_names: list[str],
-                guards: list[dict] | None = None, robust: bool = False) -> dict[str, Any]:
+                guards: list[dict] | None = None, robust: bool = False, causes: bool = False) -> dict[str, Any]:
     """核对一条事实声明；返回 {ok, errors[], numbers_checked}。"""
     errs: list[str] = []
     if not isinstance(fact, dict) or not isinstance(fact.get('text'), str) or not fact['text'].strip():
@@ -519,6 +611,8 @@ def verify_fact(fact: Any, cat: dict[str, dict[str, Any]], results: list[dict], 
     errs += unproven_claim_errors(text, guards)
     if robust:
         errs += robust_claim_errors(text, refs, cat)
+    if causes:
+        errs += placeholder_errors(text) + cause_claim_errors(text) + double_negative_errors(text)
     # 方向词（先去掉指标名称本身，如“营收连续三年增长”“营业收入同比增速”中的字样）
     cmp_ = fact.get('compare')
     dir_text = _strip_metric_names(text)
@@ -552,7 +646,7 @@ def verify_fact(fact: Any, cat: dict[str, dict[str, Any]], results: list[dict], 
 
 def verify_interpretation(item: Any, facts_ok: dict[str, dict], cat: dict[str, dict[str, Any]],
                           company_names: list[str] | None = None, guards: list[dict] | None = None,
-                          robust: bool = False) -> dict[str, Any]:
+                          robust: bool = False, causes: bool = False) -> dict[str, Any]:
     if not isinstance(item, dict) or not isinstance(item.get('text'), str) or not item['text'].strip():
         return {'ok': False, 'errors': ['解读缺少文本']}
     based = item.get('based_on')
@@ -570,12 +664,14 @@ def verify_interpretation(item: Any, facts_ok: dict[str, dict], cat: dict[str, d
     errs += unproven_claim_errors(item['text'], guards)
     if robust:
         errs += robust_claim_errors(item['text'], refs, cat)
+    if causes:
+        errs += placeholder_errors(item['text']) + cause_claim_errors(item['text']) + double_negative_errors(item['text'])
     return {'ok': not errs, 'errors': errs}
 
 
 def verify_plain(item: Any, facts_ok: dict[str, dict], interps_ok: dict[str, dict], cat: dict[str, dict[str, Any]],
                  company_names: list[str] | None = None, guards: list[dict] | None = None,
-                 robust: bool = False) -> dict[str, Any]:
+                 robust: bool = False, causes: bool = False) -> dict[str, Any]:
     """大白话总结：可以口语化，但只能依据已核对的事实或解读，数字只能来自所依据的事实。"""
     if not isinstance(item, dict) or not isinstance(item.get('text'), str) or not item['text'].strip():
         return {'ok': False, 'errors': ['大白话缺少文本']}
@@ -601,6 +697,8 @@ def verify_plain(item: Any, facts_ok: dict[str, dict], interps_ok: dict[str, dic
     errs += unproven_claim_errors(text, guards)
     if robust:
         errs += robust_claim_errors(text, refs, cat)
+    if causes:
+        errs += placeholder_errors(text) + cause_claim_errors(text) + double_negative_errors(text)
     return {'ok': not errs, 'errors': errs}
 
 
@@ -907,31 +1005,40 @@ def rule_draft(record: dict, cat: dict[str, dict[str, Any]], findings: list[dict
 
 # ---------------------------------------------------------------- 模型撰写
 
-_WRITER_SYSTEM = """你是财报研究助手的结论撰写模块。你只能根据程序给出的“可引用数值清单”写结论，不能计算新的数字。
+# G2-13 A4：撰写约定（输出格式 + 程序会核对的规则）与写作指南（选材和表达，见 writing_guide.py）分开维护。
+# 约定里每一条都有程序核对；指南只影响写得好不好，不影响能否通过。
+_WRITER_CONTRACT = """你是财报研究助手的结论撰写模块。你只能根据程序给出的“可引用数值清单”写结论，不能计算新的数字。
 只输出一个 JSON 对象：
-{"answers": [{"sub_question": "Q1", "facts": ["F1", "F2"], "interpretations": ["I1"], "plain": {"text": "大白话", "based_on": ["F1", "I1"]}}],
+{"answers": [{"sub_question": "Q1", "facts": ["F1", "F2"], "interpretations": ["I1"], "plain": {"text": "大白话", "based_on": ["F1", "I1"]},
+              "figure": "R3"}],
  "takeaway": {"text": "一句话总结", "based_on": ["I1"]},
- "facts": [{"id": "F1", "text": "事实陈述", "refs": ["R3:target.value", "R3:stats.median"],
+ "facts": [{"id": "F1", "text": "贵州茅台 2024 年 ROE 为 {R3:target.value}，高于同业中位数 {R3:stats.median}。", "refs": ["R3:target.value", "R3:stats.median"],
             "compare": {"left": "R3:target.value", "right": "R3:stats.median"}}],
  "interpretations": [{"id": "I1", "text": "基于事实的克制归纳", "based_on": ["F1"]}]}
-规则：
-1. 事实里出现的每个数字都必须来自 refs 所列编号的 display 值（可按显示精度原样写），年份除外；不要四舍五入成别的位数，不要自己相加相减。
-2. 写“高于/低于/超过/落后”等比较时必须给出 compare（left 是被描述的对象，right 是参照）；写“上升/下降/增长/减少”时，要么给 compare（left 为后一期，right 为前一期），要么引用变化值（如 change、delta、contributions）。
-3. 提到的公司必须出现在所引用的结果中。
+【撰写约定】（每条都由程序核对，不符合的条目会被退回或删去）
+1. 数字：请把每个数字都写成 {编号}（如 {R3:target.value}、{X1:turn}），程序会换成带单位的显示值并自动加入 refs，后面不要再写单位。
+   列举多年数值时尤其如此：“依次为 {X8:gap_2022}、{X8:gap_2023}、{X8:gap_2024}”，每个数都要有自己的编号。
+   自己手写数字时必须与 refs 所列编号的 display 值一致（按显示精度原样写，带上单位），年份除外；不要四舍五入成别的位数，不要自己相加相减；
+   百分比（%）与百分点不能混用；“减少、下降”等方向词后面写绝对值，不写负数。
+2. 比较与方向：写“高于/低于/超过/落后”等比较时必须给出 compare（left 是被描述的对象，right 是参照）；写“上升/下降/增长/减少”时，
+   要么给 compare（left 为后一期，right 为前一期），要么引用变化值（如 change、delta、contributions）。
+3. 主体：提到的公司必须出现在所引用的结果中；期间与指标以所引用的编号为准。
 4. 禁止：显著性措辞、因果断言（导致、引起、因为……所以）、预测（预计、将会、有望）、估值与投资建议（低估、买入、值得投资）。
-5. 解读必须基于至少一条事实（based_on），可以做“处于行业上游”“主要来自净利率变化”这类归纳，不能出现事实之外的数字，不能用“一定”“必然”。
-5b. 每个子问题再写一段“大白话”（answers[].plain = {"text": ..., "based_on": [事实或解读编号]}），给没有财务背景的人看：用日常语言讲清楚“这说明什么、该怎么理解”，可以打比方、可以说“这意味着”“换句话说”，不超过 120 字；只能复述所依据事实里的数字，不能预测、不能给投资建议。
-5c. 最后写一句整体的“一句话总结”（takeaway = {"text": ..., "based_on": [...]}），同样的约束。
-6. 事实总数不超过 20 条，挑最能回答问题的写；同一公司多年的数值可以合并成一条。每个子问题至少给一条事实；结果不足以回答的子问题，在 answers 中给出空 facts，程序会写入局限说明。
-7. 如果收到 rejected（上轮未通过核对的声明及原因），请改写这些声明，或删去无法支持的声明。
-8. 如果给了 hypotheses（程序判定的假设状态）：解释原因时只能把“支持”的假设写成数据支持的解释；“矛盾”的要说明与数据不符；
-   “证据不足”“超出数据范围”的只能写成“可能”“待验证”，并说明缺什么证据；forbidden_claims 中的说法不加“可能/待验证”会被程序拒绝。
-9. findings 是程序从结果中找出的发现，按重要性排序：拐点、贡献和抵消、同行差距、背离、门槛敏感性、异常值、反证、持续性、区间高低点。
-   问题问“从什么时候开始、有没有转折、是否背离、主要靠什么、差距为何变化、换个门槛会怎样”时，先用相应发现回答；
-   发现的数值编号（如 X1:turn、X2:c_asset_turnover）可以像 R 编号一样写进 refs。区间最高点不等于趋势反转，只有一期反转时
-   不能写成“持续下降”；同行差距要分清公司自身、同行整体与样本构成三部分；异常值保留在结果中，不要写成“已剔除”；
-   只有引用了门槛敏感性发现的数值，才能说结果“不受门槛影响”或“稳健”；反证（前提不成立、与数据不符）要直说，但它不是数字事实，按第 8 条写；
-   发现描述的是财报数字，不能写成经营上的原因（limits 中列出了每条发现的限制）。"""
+5. 经营原因：品牌、提价、渠道、需求、竞争、管理、政策等财报以外的因素，不能写成“得益于 / 来自 / 说明”的结论，
+   只能写成“可能……，需要年报或其他资料核实”。
+6. 证据归属：解读、大白话（answers[].plain）、一句话总结（takeaway）都要用 based_on 注明依据的事实或解读编号，
+   其中的数字只能来自所依据的事实；大白话不超过 120 字。每个子问题至少给一条事实；结果不足以回答的子问题给出空 facts，程序会写入局限说明。
+   事实总数不超过 20 条。
+7. 改写：如果收到 rejected（上轮未通过核对的条目及原因），只改写这些条目——用原编号返回改写后的条目（大白话按其子问题放在 answers 里，
+   总结放在 takeaway），无法支持的直接省略；accepted 中已通过的条目不要重复返回。
+8. 假设状态：如果给了 hypotheses，只有“支持”的假设能写成数据支持的解释；“矛盾”的要说明与数据不符；
+   “证据不足”“超出数据范围”的只能写成“可能”“待验证”并说明缺什么证据；forbidden_claims 中的说法不加“可能/待验证”会被拒绝。
+9. 发现：findings 是程序从结果中找出的发现（拐点、贡献和抵消、同行差距、背离、门槛敏感性、异常值、反证、持续性、区间高低点），
+   其数值编号（如 X1:turn）可以像 R 编号一样引用。只有引用了门槛敏感性发现的数值，才能说结果“不受门槛影响”或“稳健”；
+   反证不是数字事实，按第 8 条写。
+10. 图：answers[].figure 可指定该子问题配哪张图，填该子问题事实引用过的结果编号（R…）或发现编号（X…）；不合适的由程序忽略。"""
+
+_WRITER_SYSTEM = _WRITER_CONTRACT + '\n\n' + WRITING_GUIDE
 
 
 def _clean_items(items: Any, prefix: str) -> list[dict[str, Any]]:
@@ -965,6 +1072,8 @@ def write_conclusion(record: dict, client: Any, company_names: list[str]) -> dic
     cat.update(findings_catalog(findings, currency))
     guards = guard_phrases(record.get('hypotheses') or [])
     robust = True
+    causes = True  # G2-13 A4：拦截把经营原因写成结论
+    usage0 = dict((record.get('usage') or {}))
     out: dict[str, Any] = {'version': CONCLUSION_VERSION, 'source': 'rule', 'attempts': [], 'dropped': [],
                            'facts': [], 'interpretations': [], 'answers': [],
                            'findings': {'version': FINDINGS_VERSION, 'items': findings}}
@@ -992,10 +1101,14 @@ def write_conclusion(record: dict, client: Any, company_names: list[str]) -> dic
         kept_i: dict[str, dict] = {}
         kept_p: dict[str, dict] = {}
         kept_t: dict[str, Any] | None = None
+        answers_by_q: dict[str, dict] = {}
         for attempt in range(MAX_REWRITES + 1):
             if attempt:
+                # 只重写被拒的条目：已通过的条目作为上下文给出，不再要求重写
                 payload['rejected'] = rejected
-                payload['accepted_fact_ids'] = sorted(kept_f)
+                payload['accepted'] = {'facts': [{'id': f['id'], 'text': f['text']} for f in kept_f.values()],
+                                       'interpretations': [{'id': i['id'], 'text': i['text']} for i in kept_i.values()],
+                                       'plain': sorted(kept_p), 'takeaway': kept_t is not None}
             parsed = None
             for tries in range(2):  # 结论较长，放宽超时；临时网络错误重试一次（重试同样计入额度）
                 try:
@@ -1015,15 +1128,30 @@ def write_conclusion(record: dict, client: Any, company_names: list[str]) -> dic
                 parsed = {}
             facts = _clean_items(parsed.get('facts'), 'F')
             interps = _clean_items(parsed.get('interpretations'), 'I')
+            # 数字占位由程序回填（事实的引用自动补上用到的编号）
+            n_placeholders = len(_PLACEHOLDER_RE.findall(json.dumps(parsed, ensure_ascii=False)))
+            for f in facts:
+                f['text'], used = fill_values(f.get('text'), cat)
+                if used and isinstance(f.get('refs'), list):
+                    f['refs'] = list(f['refs']) + [r for r in used if r not in f['refs']]
+                elif used and f.get('refs') is None:
+                    f['refs'] = used
+            for it in interps:
+                it['text'] = fill_values(it.get('text'), cat)[0]
+            for a in parsed.get('answers') or []:
+                if isinstance(a, dict) and isinstance(a.get('plain'), dict):
+                    a['plain'] = {**a['plain'], 'text': fill_values(a['plain'].get('text'), cat)[0]}
+            if isinstance(parsed.get('takeaway'), dict):
+                parsed['takeaway'] = {**parsed['takeaway'], 'text': fill_values(parsed['takeaway'].get('text'), cat)[0]}
             rejected = []
             for f in facts:
-                chk = verify_fact(f, cat, results, company_names, guards=guards, robust=robust)
+                chk = verify_fact(f, cat, results, company_names, guards=guards, robust=robust, causes=causes)
                 if chk['ok']:
                     kept_f[f['id']] = {k: f[k] for k in ('id', 'text', 'refs', 'compare') if k in f}
                 else:
                     rejected.append({'id': f['id'], 'text': f.get('text'), 'errors': chk['errors'], 'layer': 'fact'})
             for it in interps:
-                chk = verify_interpretation(it, kept_f, cat, company_names, guards=guards, robust=robust)
+                chk = verify_interpretation(it, kept_f, cat, company_names, guards=guards, robust=robust, causes=causes)
                 if chk['ok']:
                     kept_i[it['id']] = {k: it[k] for k in ('id', 'text', 'based_on')}
                 else:
@@ -1031,7 +1159,7 @@ def write_conclusion(record: dict, client: Any, company_names: list[str]) -> dic
             plains: dict[str, dict] = {}
             for a in parsed.get('answers') or []:
                 if isinstance(a, dict) and isinstance(a.get('plain'), dict):
-                    chk = verify_plain(a['plain'], kept_f, kept_i, cat, company_names, guards=guards, robust=robust)
+                    chk = verify_plain(a['plain'], kept_f, kept_i, cat, company_names, guards=guards, robust=robust, causes=causes)
                     sq = str(a.get('sub_question') or '')
                     if chk['ok']:
                         plains[sq] = {'text': a['plain']['text'], 'based_on': a['plain']['based_on']}
@@ -1041,32 +1169,39 @@ def write_conclusion(record: dict, client: Any, company_names: list[str]) -> dic
                 kept_p.update(plains)
             tk = parsed.get('takeaway')
             if isinstance(tk, dict):
-                chk = verify_plain(tk, kept_f, kept_i, cat, company_names, guards=guards, robust=robust)
+                chk = verify_plain(tk, kept_f, kept_i, cat, company_names, guards=guards, robust=robust, causes=causes)
                 if chk['ok']:
                     kept_t = {'text': tk['text'], 'based_on': tk['based_on']}
                 else:
                     rejected.append({'id': 'TAKEAWAY', 'text': tk.get('text'), 'errors': chk['errors'], 'layer': 'plain'})
             out['attempts'].append({'attempt': attempt + 1, 'facts': len(facts), 'interpretations': len(interps),
+                                    'placeholders': n_placeholders,
                                     'rejected': [{'id': r['id'], 'errors': r['errors']} for r in rejected]})
             if isinstance(parsed.get('answers'), list):
-                out['answers'] = [a for a in parsed['answers'] if isinstance(a, dict)]
+                # 改写轮只返回部分子问题：按子问题合并，未提到的沿用上一轮
+                for a in parsed['answers']:
+                    if isinstance(a, dict):
+                        sq = str(a.get('sub_question') or '')
+                        prev = answers_by_q.get(sq, {})
+                        answers_by_q[sq] = {**prev, **{k: v for k, v in a.items() if v not in (None, [])}} if attempt else a
+                out['answers'] = list(answers_by_q.values())
             if not rejected:
                 break
         if kept_f:
             # 后一轮改写可能沿用编号改写了某条事实，先前接受的解读、大白话和总结要按最终事实重新核对，
             # 否则保存时通过、复算时不通过（G2-13 冻结基线时发现）
             for iid, it in list(kept_i.items()):
-                chk = verify_interpretation(it, kept_f, cat, company_names, guards=guards, robust=robust)
+                chk = verify_interpretation(it, kept_f, cat, company_names, guards=guards, robust=robust, causes=causes)
                 if not chk['ok']:
                     kept_i.pop(iid)
                     rejected.append({'id': iid, 'text': it.get('text'), 'errors': chk['errors'], 'layer': 'interpretation'})
             for sq, pl in list(kept_p.items()):
-                chk = verify_plain(pl, kept_f, kept_i, cat, company_names, guards=guards, robust=robust)
+                chk = verify_plain(pl, kept_f, kept_i, cat, company_names, guards=guards, robust=robust, causes=causes)
                 if not chk['ok']:
                     kept_p.pop(sq)
                     rejected.append({'id': f'P:{sq}', 'text': pl.get('text'), 'errors': chk['errors'], 'layer': 'plain'})
             if kept_t is not None:
-                chk = verify_plain(kept_t, kept_f, kept_i, cat, company_names, guards=guards, robust=robust)
+                chk = verify_plain(kept_t, kept_f, kept_i, cat, company_names, guards=guards, robust=robust, causes=causes)
                 if not chk['ok']:
                     rejected.append({'id': 'TAKEAWAY', 'text': kept_t.get('text'), 'errors': chk['errors'], 'layer': 'plain'})
                     kept_t = None
@@ -1075,11 +1210,11 @@ def write_conclusion(record: dict, client: Any, company_names: list[str]) -> dic
             out['dropped'] = rejected
     if draft is None:
         draft = rule_draft(record, cat, findings)
-        draft['facts'] = [f for f in draft['facts'] if verify_fact(f, cat, results, company_names, guards=guards, robust=robust)['ok']]
+        draft['facts'] = [f for f in draft['facts'] if verify_fact(f, cat, results, company_names, guards=guards, robust=robust, causes=causes)['ok']]
         ok_ids = {f['id']: f for f in draft['facts']}
-        draft['interpretations'] = [i for i in draft['interpretations'] if verify_interpretation(i, ok_ids, cat, company_names, guards=guards, robust=robust)['ok']]
+        draft['interpretations'] = [i for i in draft['interpretations'] if verify_interpretation(i, ok_ids, cat, company_names, guards=guards, robust=robust, causes=causes)['ok']]
         ok_i = {i['id']: i for i in draft['interpretations']}
-        if draft.get('takeaway') and not verify_plain(draft['takeaway'], ok_ids, ok_i, cat, company_names, guards=guards, robust=robust)['ok']:
+        if draft.get('takeaway') and not verify_plain(draft['takeaway'], ok_ids, ok_i, cat, company_names, guards=guards, robust=robust, causes=causes)['ok']:
             draft['takeaway'] = None
         out['answers'] = []
     out['facts'] = draft['facts']
@@ -1091,10 +1226,21 @@ def write_conclusion(record: dict, client: Any, company_names: list[str]) -> dic
     out['answers'] = [{'sub_question': str(a.get('sub_question') or ''),
                        'facts': [x for x in a.get('facts') or [] if x in fids],
                        'interpretations': [x for x in a.get('interpretations') or [] if x in iids],
-                       **({'plain': out['plain'][str(a.get('sub_question') or '')]} if str(a.get('sub_question') or '') in out['plain'] else {})}
+                       **({'plain': out['plain'][str(a.get('sub_question') or '')]} if str(a.get('sub_question') or '') in out['plain'] else {}),
+                       **({'figure': a['figure']} if isinstance(a.get('figure'), str) and a['figure'] else {})}
                       for a in out['answers']]
     for f in out['facts']:
         f['values'] = {r: cat[r]['display'] for r in f['refs'] if r in cat}
+    from .blocks import compose_blocks
+
+    out['blocks'] = compose_blocks(out, record)  # G2-13 A3：页面按内容块组织正文与图表
+    u1 = record.get('usage') or {}
+    if int(u1.get('model_calls') or 0) > int(usage0.get('model_calls') or 0):  # 发出过撰写请求（含失败）才记录
+        out['writer'] = {'prompt_version': WRITER_PROMPT_VERSION, 'guide_version': WRITING_GUIDE_VERSION,
+                         'calls': int(u1.get('model_calls') or 0) - int(usage0.get('model_calls') or 0),
+                         'latency_ms': round(float(u1.get('latency_ms') or 0) - float(usage0.get('latency_ms') or 0), 1),
+                         'prompt_tokens': int(u1.get('prompt_tokens') or 0) - int(usage0.get('prompt_tokens') or 0),
+                         'completion_tokens': int(u1.get('completion_tokens') or 0) - int(usage0.get('completion_tokens') or 0)}
     return out
 
 
@@ -1104,6 +1250,8 @@ def reverify_conclusion(conclusion: dict, record: dict, company_names: list[str]
     guards = guard_phrases(record.get('hypotheses') or [])
     errs = []
     robust = False
+    m = re.match(r'g2-13-conclusion-v(\d+)$', str(conclusion.get('version') or ''))
+    causes = bool(m) and int(m.group(1)) >= 5  # v5 起才拦截经营原因与未回填的占位
     if conclusion.get('findings'):  # g2-13-conclusion-v2 起：发现及其数值也须能从结果重算
         from .findings import FINDINGS_V1, findings_catalog, verify_findings
 
@@ -1113,9 +1261,14 @@ def reverify_conclusion(conclusion: dict, record: dict, company_names: list[str]
                                  record.get('hypotheses')):
             errs.append({'id': 'FINDINGS', 'errors': [e]})
         cat.update(findings_catalog(stored.get('items') or [], record.get('currency') or 'CNY'))
+    if conclusion.get('blocks'):  # G2-13 A3 起：内容块须能由结论重新生成
+        from .blocks import verify_blocks
+
+        for e in verify_blocks(conclusion['blocks'], conclusion, record):
+            errs.append({'id': 'BLOCKS', 'errors': [e]})
     ok_facts = {}
     for f in conclusion.get('facts') or []:
-        chk = verify_fact(f, cat, record.get('results') or [], company_names, guards=guards, robust=robust)
+        chk = verify_fact(f, cat, record.get('results') or [], company_names, guards=guards, robust=robust, causes=causes)
         if not chk['ok']:
             errs.append({'id': f.get('id'), 'errors': chk['errors']})
         else:
@@ -1125,17 +1278,17 @@ def reverify_conclusion(conclusion: dict, record: dict, company_names: list[str]
                 errs.append({'id': f.get('id'), 'errors': ['引用数值的显示值与重算不一致']})
     ok_interps = {}
     for it in conclusion.get('interpretations') or []:
-        chk = verify_interpretation(it, ok_facts, cat, company_names, guards=guards, robust=robust)
+        chk = verify_interpretation(it, ok_facts, cat, company_names, guards=guards, robust=robust, causes=causes)
         if not chk['ok']:
             errs.append({'id': it.get('id'), 'errors': chk['errors']})
         else:
             ok_interps[it['id']] = it
     for sq, pl in (conclusion.get('plain') or {}).items():
-        chk = verify_plain(pl, ok_facts, ok_interps, cat, company_names, guards=guards, robust=robust)
+        chk = verify_plain(pl, ok_facts, ok_interps, cat, company_names, guards=guards, robust=robust, causes=causes)
         if not chk['ok']:
             errs.append({'id': f'P:{sq}', 'errors': chk['errors']})
     if conclusion.get('takeaway'):
-        chk = verify_plain(conclusion['takeaway'], ok_facts, ok_interps, cat, company_names, guards=guards, robust=robust)
+        chk = verify_plain(conclusion['takeaway'], ok_facts, ok_interps, cat, company_names, guards=guards, robust=robust, causes=causes)
         if not chk['ok']:
             errs.append({'id': 'TAKEAWAY', 'errors': chk['errors']})
     return errs

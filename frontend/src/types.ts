@@ -513,13 +513,53 @@ export interface ResearchConclusion {
   source: 'model' | 'rule';
   facts: Array<{ id: string; text: string; refs: string[]; values?: Record<string, string> }>;
   interpretations: Array<{ id: string; text: string; based_on: string[] }>;
-  answers: Array<{ sub_question: string; facts: string[]; interpretations: string[]; plain?: { text: string; based_on: string[] } }>;
+  answers: Array<{ sub_question: string; facts: string[]; interpretations: string[]; plain?: { text: string; based_on: string[] };
+    /** G2-13 A4：模型为该子问题指定的图（结果或发现编号），由程序核对后采用 */
+    figure?: string }>;
   plain?: Record<string, { text: string; based_on: string[] }>;
   takeaway?: { text: string; based_on: string[] } | null;
   dropped: Array<{ id: string; text?: string; errors: string[]; layer: string }>;
   attempts: Array<{ attempt: number; facts: number; interpretations: number }>;
   model_error?: string;
+  /** G2-13 A3：由已核对结论排好的内容块；没有时按旧写法渲染。 */
+  blocks?: ContentBlocks;
+  /** G2-13 A4：撰写阶段的提示词与写作指南版本、请求数、耗时与用量 */
+  writer?: { prompt_version: string; guide_version: string; calls: number; latency_ms: number;
+    prompt_tokens: number; completion_tokens: number };
+  /** G2-13 A2：程序提取的发现；数值编号 Xk:名称 按公式可还原到计算结果。 */
+  findings?: { version: string; items: Array<{ id: string; values: Record<string, { formula: FindingFormula }> }> };
 }
+
+export type FindingFormula =
+  | { op: 'pick'; src: string; path: Array<string | number> }
+  | { op: string; args: string[] };
+
+/** 内容块协议（版本见 version）。块里只有编号与结构参数，数字来自已核对的事实与计算结果。 */
+export interface ContentBlocks {
+  version: string;
+  items: ContentBlock[];
+}
+
+export type ContentBlock =
+  | { id: string; type: 'answer'; source: 'takeaway' | 'plain' | 'fact'; text: string; based_on: string[]; sub_question?: string }
+  | { id: string; type: 'notice'; kind: string; text: string; finding?: string }
+  | { id: string; type: 'section'; sub_question: string | null; title: string }
+  | { id: string; type: 'paragraph'; kind: 'plain' | 'interpretation'; sub_question: string | null; text: string; based_on: string[] }
+  | {
+      id: string;
+      type: 'figure';
+      sub_question: string | null;
+      result: string;
+      component: string;
+      metric?: string;
+      /** 模型指定、程序核对通过的图 */
+      chosen_by?: 'model';
+      mark?: { years: number[]; label?: string };
+      finding?: string;
+      fact?: string | null;
+    }
+  | { id: string; type: 'evidence'; sub_question: string | null; facts: string[]; interpretations: string[] }
+  | { id: string; type: 'limits'; items: Array<{ text: string; finding?: string; kind?: string }> };
 
 export interface ResearchRunItem {
   run_id: string;

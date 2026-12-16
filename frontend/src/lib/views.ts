@@ -72,6 +72,8 @@ export interface ViewSpec {
   size?: 'half' | 'full';
   /** 布局组件（grid）的子组件。 */
   children?: ViewSpec[];
+  /** 折线图上要标出的年份（如拐点所在年份）与标注文字。 */
+  mark?: { years: number[]; label?: string };
 }
 
 export interface ViewSet {

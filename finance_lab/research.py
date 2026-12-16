@@ -1000,4 +1000,6 @@ def record_digest(record: dict) -> str:
                           'plain': concl.get('plain') or {}, 'takeaway': concl.get('takeaway')}
     if concl.get('findings'):  # G2-13 起才有；旧记录摘要不变
         keep['conclusion']['findings'] = concl['findings']
+    if concl.get('blocks'):  # G2-13 A3 起才有；旧记录摘要不变
+        keep['conclusion']['blocks'] = concl['blocks']
     return hashlib.sha256(_canon(keep).encode('utf-8')).hexdigest()

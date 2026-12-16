@@ -65,6 +65,7 @@ function SeriesLine({ out, spec }: OpProps) {
     <Titled title={`${out.name} · ${m.zh_name}`} note={sc.label}>
       <LineChart
         label={`${out.name}${m.zh_name}逐年走势`}
+        mark={spec.mark}
         width={spec.size === 'half' ? 440 : undefined}
         unit={sc.suffix}
         points={pts.map((p: Dict) => ({ year: p.year, value: isNum(p.value) ? p.value / sc.div : null }))}
@@ -73,7 +74,7 @@ function SeriesLine({ out, spec }: OpProps) {
   );
 }
 
-function TrendLine({ out }: OpProps) {
+function TrendLine({ out, spec }: OpProps) {
   const pts = (out.points || []).map((p: Dict) => ({ year: p.year, value: n(p.value) }));
   const sc = scaleFor(pts.map((p: Dict) => p.value).filter(isNum), out.unit);
   const rate = n(out.change_rate_pct);
@@ -81,6 +82,7 @@ function TrendLine({ out }: OpProps) {
     <Titled title={`${out.name} · ${out.zh_name}`} note={`${sc.label}${isNum(rate) ? ` · 区间变化 ${fmtSigned(rate)}%` : ''}`}>
       <LineChart
         label={`${out.name}${out.zh_name}${out.start_year}–${out.end_year}年走势`}
+        mark={spec.mark}
         unit={sc.suffix}
         points={pts.map((p: Dict) => ({ year: p.year, value: isNum(p.value) ? p.value / sc.div : null }))}
       />
@@ -257,6 +259,7 @@ export function CompanyMultiLine({ out, spec }: OpProps) {
         label={`${companies.map((c) => c.name).join('、')}${m.zh_name}逐年对比`}
         unit={sc.suffix}
         years={years}
+        mark={spec.mark}
         series={companies.map((c, i) => ({
           key: c.code,
           name: shortName(c.name),
@@ -640,6 +643,20 @@ export function pickFeatured(
     }
   }
   return out;
+}
+
+/**
+ * 内容块中的图表声明（G2-13 A3）：结果须存在，组件须是该结果能画的图，指标须存在；
+ * 不通过返回 null（页面只保留正文与依据）。标记年份随声明带入。
+ */
+export function resolveFigure(
+  spec: { result: string; component: string; metric?: string; mark?: ViewSpec['mark'] },
+  results: ResearchResult[],
+): { result: ResearchResult; view: ViewSpec } | null {
+  const byId = new Map(results.map((r) => [r.result_id, r]));
+  const view = resolveSpec({ data: spec.result, component: spec.component as ViewId, metric: spec.metric }, byId);
+  if (!view) return null;
+  return { result: byId.get(spec.result)!, view: spec.mark ? { ...view, mark: spec.mark } : view };
 }
 
 /** 结论里的一张关键图，注明来自第几步。 */

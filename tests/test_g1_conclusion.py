@@ -141,14 +141,14 @@ def test_writer_rewrites_then_drops(ctx) -> None:
     client = _FakeClient([
         {'facts': [good, bad], 'interpretations': [interp_ok, interp_bad], 'answers': [{'sub_question': 'Q1', 'facts': ['F1', 'F2'], 'interpretations': ['I1', 'I2']}]},
         {'facts': [bad], 'interpretations': [interp_bad]},
-        {'facts': [bad], 'interpretations': []},
     ])
     out = write_conclusion(_record(ctx), client, ctx['names'])
     assert out['source'] == 'model'
-    assert len(out['attempts']) == 3  # 首次 + 2 次改写
+    assert len(out['attempts']) == 2  # 首次 + 1 次改写（G2-13 A4 起最多改写一次）
     assert client.payloads[1]['rejected'][0]['id'] == 'F2'
+    assert [f['id'] for f in client.payloads[1]['accepted']['facts']] == ['F1']  # 已通过的条目只作上下文
     assert [f['id'] for f in out['facts']] == ['F1'] and [i['id'] for i in out['interpretations']] == ['I1']
-    assert {d['id'] for d in out['dropped']} == {'F2'}
+    assert {d['id'] for d in out['dropped']} == {'F2', 'I2'}  # 改写轮里 I2 仍依据被拒的 F2
     assert out['answers'] == [{'sub_question': 'Q1', 'facts': ['F1'], 'interpretations': ['I1']}]
     assert out['facts'][0]['values'] == {'R2:target.value': v, 'R2:stats.median': m}
 

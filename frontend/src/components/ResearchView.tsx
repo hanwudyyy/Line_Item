@@ -1,5 +1,5 @@
 import { Brand } from './Brand';
-import { FeaturedChart, StepCharts, pickFeatured, type FeaturedSpec } from './results/opViews';
+import { FeaturedChart, StepCharts, pickFeatured, resolveFigure, type FeaturedSpec } from './results/opViews';
 import { api } from '../api';
 import type { ResearchProgress } from '../types';
 import { ResearchEvidence } from './ResearchEvidence';
@@ -7,7 +7,7 @@ import { FilingEvidence } from './FilingEvidence';
 import { useEffect, useState } from 'react';
 import { useCatalog, useReadableSummary } from '../lib/catalog';
 import { clsx, optionText, splitOptions } from '../lib/format';
-import type { HypothesisEvidence, ResearchAction, ResearchConclusion, ResearchHypothesis, ResearchRecord, ResearchResult, ResearchStep } from '../types';
+import type { ContentBlock, FindingFormula, HypothesisEvidence, ResearchAction, ResearchConclusion, ResearchHypothesis, ResearchRecord, ResearchResult, ResearchStep } from '../types';
 import { Badge, Callout, ClarifyInput, Disclosure, Spinner } from './ui';
 import { ScopeAdvice } from './ScopeAdvice';
 import type { ScopeAdvice as ScopeAdviceData } from '../types';
@@ -327,10 +327,37 @@ function ActionLog({ actions }: { actions: ResearchAction[] }) {
   );
 }
 
+/**
+ * 发现的数值编号（Xk:名称）不是计算结果，依据面板找不到；按登记的公式还原成结果中的原始位置
+ * （直接读取的值指向原位置，差额、变化率等列出参与计算的原值）。依据面板一次显示一个结果，取第一个结果的引用。
+ */
+function expandRefs(c: ResearchConclusion, refs: string[]): string[] {
+  const items = new Map((c.findings?.items || []).map((f) => [f.id, f.values]));
+  const pathStr = (path: Array<string | number>) =>
+    // 结果清单把分数字段（xxx_fraction）登记为去掉后缀的名字，与之保持一致
+    path.map((p, i) => (typeof p === 'number' ? `[${p}]` : `${i === 0 ? '' : '.'}${p.replace(/_fraction$/, '')}`)).join('');
+  const out: string[] = [];
+  const walk = (fid: string, key: string, depth: number) => {
+    const fm: FindingFormula | undefined = items.get(fid)?.[key]?.formula;
+    if (!fm || depth > 8) return;
+    if (fm.op === 'pick' && 'src' in fm) out.push(`${fm.src}:${pathStr(fm.path)}`);
+    else if ('args' in fm) fm.args.forEach((a) => walk(fid, a, depth + 1));
+  };
+  for (const r of refs) {
+    const [head, key] = r.split(':');
+    if (/^X\d+$/.test(head) && key) walk(head, key, 0);
+    else out.push(r);
+  }
+  const uniq = [...new Set(out)];
+  const rid = uniq[0]?.split(':')[0];
+  return uniq.length ? uniq.filter((r) => r.split(':')[0] === rid) : refs;
+}
+
 function Conclusion({ c, subq, run, results, viewPlan }: { run: string; c: ResearchConclusion; subq: ResearchRecord['sub_questions']; results: ResearchResult[]; viewPlan?: ResearchRecord['view_plan'] }) {
   const human = useHuman();
   const [expanded, setExpanded] = useState<Record<number, boolean>>({});
   const [proof,setProof] = useState<{id: string; refs: string[]}>();
+  if (c.blocks?.version === BLOCKS_V1) return <BlocksConclusion run={run} c={c} results={results} />;
   const FOLD = 4;
   const facts = new Map(c.facts.map((f) => [f.id, f]));
   const interps = new Map(c.interpretations.map((i) => [i.id, i]));
@@ -418,7 +445,7 @@ function Conclusion({ c, subq, run, results, viewPlan }: { run: string; c: Resea
             {(expanded[gi] ? g.facts : g.facts.slice(0, FOLD)).map((f) => (
               <li key={f.id}>
                 {factText(f)} <span className="rs-refs">{refChips(f)}</span>
-                {proof?.id === f.id && <ResearchEvidence key={proof.refs.join()} run={run} refs={proof.refs} close={() => setProof(undefined)} />}
+                {proof?.id === f.id && <ResearchEvidence key={proof.refs.join()} run={run} refs={expandRefs(c, proof.refs)} close={() => setProof(undefined)} />}
               </li>
             ))}
           </ul>
@@ -461,6 +488,164 @@ function Conclusion({ c, subq, run, results, viewPlan }: { run: string; c: Resea
 }
 
 /** 研究方式说明（来源、专题、默认设置）：放在折叠区里，不占阅读主线。 */
+/* ---------- G2-13 A3：按内容块渲染结论 ---------- */
+
+const BLOCKS_V1 = 'g2-13-blocks-v1';
+// 文本中可点的数字：与事实里登记的显示值逐字相同才链接（四舍五入后相同的值可能来自不同依据）
+const NUM_TOKEN = /([+−-]?\d[\d,]*(?:\.\d+)?(?:%|个百分点|亿元|万元|亿美元|美元|元|倍|天)?)/g;
+
+type Fact = ResearchConclusion['facts'][number];
+
+function BlocksConclusion({ c, run, results }: { run: string; c: ResearchConclusion; results: ResearchResult[] }) {
+  const human = useHuman();
+  const [proof, setProof] = useState<{ block: string; id: string; refs: string[] }>();
+  const facts = new Map(c.facts.map((f) => [f.id, f]));
+  const interps = new Map(c.interpretations.map((i) => [i.id, i]));
+  const items = c.blocks!.items;
+  // 一段文字所依据的事实（经由解读间接依据的也算）
+  const factsOf = (based: string[]): Fact[] => {
+    const ids = new Set<string>();
+    for (const b of based) {
+      if (facts.has(b)) ids.add(b);
+      for (const x of interps.get(b)?.based_on || []) if (facts.has(x)) ids.add(x);
+    }
+    return [...ids].map((x) => facts.get(x)!);
+  };
+  const linked = (block: string, text: string, src: Fact[]) => {
+    const pairs = src.flatMap((f) => f.refs.map((r) => ({ f, r, shown: f.values?.[r] })));
+    return human(text)
+      .split(NUM_TOKEN)
+      .map((token, i) => {
+        if (i % 2 === 0) return token;
+        const hits = pairs.filter((p) => p.shown === token);
+        if (hits.length !== 1) return token;
+        const h = hits[0];
+        return (
+          <button key={i} type="button" className="rs-number" title="查看计算依据" onClick={() => setProof({ block, id: h.f.id, refs: [h.r] })}>
+            {token}
+          </button>
+        );
+      });
+  };
+  const proofFor = (block: string) =>
+    proof?.block === block ? <ResearchEvidence key={proof.refs.join()} run={run} refs={expandRefs(c, proof.refs)} close={() => setProof(undefined)} /> : null;
+  const refChips = (block: string, f: Fact) => {
+    const byResult = new Map<string, string[]>();
+    for (const r of f.refs) byResult.set(r.split(':')[0], [...(byResult.get(r.split(':')[0]) || []), r]);
+    return [...byResult.entries()].map(([rid, refs]) => (
+      <button type="button" key={rid} className="rs-ref" aria-label={`查看 ${rid} 的计算依据`} onClick={() => setProof({ block, id: f.id, refs })}>
+        依据{byResult.size > 1 ? rid.replace(/^[RX]/, '') : ''}
+      </button>
+    ));
+  };
+  const render = (b: ContentBlock) => {
+    switch (b.type) {
+      case 'answer':
+        return (
+          <div key={b.id} className="rs-takeaway rs-lead">
+            <p>{linked(b.id, b.text, factsOf(b.based_on))}</p>
+            {proofFor(b.id)}
+          </div>
+        );
+      case 'notice':
+        return (
+          <Callout key={b.id} tone="warn">
+            {human(b.text)}
+          </Callout>
+        );
+      case 'section':
+        return (
+          <div key={b.id} className="rs-answer-q rs-block-section">
+            {b.title}
+          </div>
+        );
+      case 'paragraph':
+        return (
+          <div key={b.id} className="rs-block-para">
+            <p>{linked(b.id, b.text, factsOf(b.based_on))}</p>
+            {proofFor(b.id)}
+          </div>
+        );
+      case 'figure': {
+        const fig = resolveFigure(b, results);
+        if (!fig) return null; // 无效的图表声明：只保留正文与依据
+        const f = b.fact ? facts.get(b.fact) : undefined;
+        return (
+          <div key={b.id}>
+            <FeaturedChart
+              f={{ group: 0, result: fig.result, view: fig.view }}
+              onSource={f ? () => setProof({ block: b.id, id: f.id, refs: f.refs.filter((r) => r.split(':')[0] === b.result) }) : undefined}
+            />
+            {proofFor(b.id)}
+          </div>
+        );
+      }
+      case 'evidence': {
+        const fs = b.facts.map((x) => facts.get(x)).filter(Boolean) as Fact[];
+        const is = b.interpretations.map((x) => interps.get(x)).filter(Boolean);
+        if (!fs.length && !is.length) return null;
+        return (
+          <Disclosure key={b.id} summary={`依据：${fs.length} 条已核对事实${is.length ? `、${is.length} 条解读` : ''}`}>
+            <ul className="rs-facts">
+              {fs.map((f) => (
+                <li key={f.id}>
+                  {linked(`${b.id}:${f.id}`, f.text, [f])} <span className="rs-refs">{refChips(`${b.id}:${f.id}`, f)}</span>
+                  {proofFor(`${b.id}:${f.id}`)}
+                </li>
+              ))}
+            </ul>
+            {is.length > 0 && (
+              <ul className="rs-interps">
+                {is.map((i) => (
+                  <li key={i!.id}>
+                    <span title={`依据事实 ${i!.based_on.join('、')}`}>{human(i!.text)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Disclosure>
+        );
+      }
+      case 'limits':
+        return (
+          <div key={b.id} className="rs-block-limits">
+            <span className="rs-plain-label">限制与说明</span>
+            <ul className="plain-list muted small">
+              {b.items.map((x, i) => (
+                <li key={i}>{human(x.text)}</li>
+              ))}
+            </ul>
+          </div>
+        );
+      default:
+        return null; // 未知块类型：忽略（新版本内容在旧页面上不报错）
+    }
+  };
+  return (
+    <div className="rs-conclusion rs-blocks">
+      <div className="rs-label rs-concl-head">
+        结论
+        <span className="rs-verified" title={`${c.source === 'model' ? '模型撰写' : '程序生成'}；每个数字都已与计算结果逐项核对，点数字可看计算依据`}>
+          ✓ 数字已核对
+        </span>
+      </div>
+      {items.map(render)}
+      {c.dropped.length > 0 && (
+        <Disclosure summary={`${c.dropped.length} 条声明未通过核对，已从结论中删去`}>
+          <ul className="plain-list muted small">
+            {c.dropped.map((d, i) => (
+              <li key={i}>
+                {d.layer === 'fact' ? '事实' : d.layer === 'plain' ? '大白话' : '解读'}「{human(d.text || '')}」：{d.errors.join('；')}
+              </li>
+            ))}
+          </ul>
+        </Disclosure>
+      )}
+      {c.model_error && <p className="muted small">模型撰写失败（{c.model_error}），已改用程序生成的结论。</p>}
+    </div>
+  );
+}
+
 function MethodNotes({ u }: { u: NonNullable<ResearchRecord['understanding']> | Record<string, never> }) {
   const uu = u as NonNullable<ResearchRecord['understanding']>;
   const items = [

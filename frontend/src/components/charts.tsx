@@ -277,16 +277,36 @@ export function Waterfall({ steps, unit = '%', label }: { steps: WaterfallStep[]
 
 /* ---------- Line chart with gaps for missing years ---------- */
 
+/** 折线图上的年份标记：一条竖向虚线，顶端写标注（如“高点”）。 */
+function YearMarks({ years, label, x, top, bottom }: { years: number[]; label?: string; x: (yr: number) => number; top: number; bottom: number }) {
+  if (!years.length) return null;
+  return (
+    <g className="c-yearmark" aria-label={`${years.join('、')} 年${label || ''}`}>
+      {years.map((yr) => (
+        <line key={yr} x1={x(yr)} x2={x(yr)} y1={top - 6} y2={bottom} className="c-yearmark-line" />
+      ))}
+      {label && (
+        <text x={(x(years[0]) + x(years[years.length - 1])) / 2} y={top - 10} className="c-yearmark-note" textAnchor="middle">
+          {label}
+        </text>
+      )}
+    </g>
+  );
+}
+
 export function LineChart({
   points,
   unit = '',
   label,
   width = W,
+  mark,
 }: {
   points: Array<{ year: number; value: number | null }>;
   unit?: string;
   label: string;
   width?: number;
+  /** 标出的年份（如拐点），画竖线并加标注。 */
+  mark?: { years: number[]; label?: string };
 }) {
   const valid = points.filter((p) => isNum(p.value)) as Array<{ year: number; value: number }>;
   const H = 190;
@@ -325,6 +345,7 @@ export function LineChart({
             </text>
           </g>
         ))}
+        <YearMarks years={(mark?.years || []).filter((yr) => xs.includes(yr))} label={mark?.label} x={x} top={top} bottom={bottom} />
         {segs.map((s) => (
           <polyline key={s} points={s} className="c-line" />
         ))}
@@ -369,6 +390,7 @@ export function MultiLine({
   label,
   years,
   band,
+  mark,
 }: {
   series: LineSeries[];
   unit?: string;
@@ -376,6 +398,8 @@ export function MultiLine({
   years: number[];
   /** 在两条序列之间画浅色差距带（两者都有值的年份）。 */
   band?: { from: string; to: string };
+  /** 标出的年份（如拐点），画竖线并加标注。 */
+  mark?: { years: number[]; label?: string };
 }) {
   const all = series.flatMap((s) => s.points.map((p) => p.value)).filter(isNum) as number[];
   if (!all.length) return <div className="empty-chart">所选年份均无可用数据</div>;
@@ -418,6 +442,7 @@ export function MultiLine({
     <figure className="chart chart-wide">
       <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label}>
         {bandPath && <path d={bandPath} className="c-gap" />}
+        <YearMarks years={(mark?.years || []).filter((yr) => years.includes(yr))} label={mark?.label} x={x} top={top} bottom={bottom} />
         {ticks(lo, hi, 4).map((t) => (
           <g key={t}>
             <line x1={left} x2={right} y1={y(t)} y2={y(t)} className="c-grid" />

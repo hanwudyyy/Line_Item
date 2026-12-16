@@ -2215,3 +2215,11 @@ html { scroll-padding-bottom: 180px; }
 .switching-view { padding-top: 18vh; }
 .data-pop { right: 0; }
 .data-pop-name { flex-wrap: wrap; }
+
+/* G2-13 A3：内容块结论与折线图年份标记 */
+.rs-blocks .rs-lead p { font-size: 1.05rem; }
+.rs-block-section { margin-top: 14px; }
+.rs-block-para p { margin: 4px 0 6px; line-height: 1.7; }
+.rs-block-limits { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line); }
+.c-yearmark-line { stroke: var(--accent); stroke-width: 1.2; stroke-dasharray: 3 3; opacity: .7; }
+.c-yearmark-note { font-size: 11px; fill: var(--accent-ink, var(--accent)); font-weight: 600; }
