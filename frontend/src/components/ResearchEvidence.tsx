@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { useCatalog } from '../lib/catalog';
+import { useCatalog, useFriendlyText } from '../lib/catalog';
+import { fmtExact } from '../lib/format';
 import { api } from '../api';
 import type { EvidenceDetail, Execution } from '../types';
 
@@ -13,8 +14,8 @@ export function EvidenceEntry({e}: {e: Entry}) {
     {e.definition && <p>{e.definition}</p>}
     {e.formula && <code title={e.formula}>{cat.prettyFormula(e.formula)}</code>}
     {e.inputs.length > 0 && <ul>{e.inputs.map(x =>
-      <li key={x.field+x.year}>{x.year} · {cat.prettyFormula(x.field)} ({x.field}) = {x.value ?? '缺失'}</li>)}</ul>}
-    <div>精确值 {e.exact}</div>
+      <li key={x.field+x.year} title={`${x.field} = ${x.value ?? '缺失'}`}>{x.year} · {cat.prettyFormula(x.field)} = {fmtExact(x.value)}</li>)}</ul>}
+    <div title={`精确值 ${e.exact}`}>精确值 ≈ {fmtExact(e.exact)}</div>
     {e.period && <p>期末 {e.period.period_end} · 披露 {e.period.filed || '未知'} {e.period.accn}</p>}
   </article>;
 }
@@ -48,6 +49,7 @@ export function QuickEvidence({ex}: {ex: Execution}) {
   const [detail,setDetail] = useState<EvidenceDetail>();
   const [error,setError] = useState('');
   const [all,setAll] = useState(false);
+  const friendly = useFriendlyText();
   const study = ex.e1?.study_id, rid = ex.e1?.result_id, sample = String(ex.plan?.sample || '');
   useEffect(() => {
     if (!study || !rid || !sample) return;
@@ -61,7 +63,7 @@ export function QuickEvidence({ex}: {ex: Execution}) {
   if (error) return <p className="small muted">{error}</p>;
   if (!detail) return <p className="small muted">正在读取计算依据…</p>;
   if (detail.ops_status !== 'replayable')
-    return <p className="small muted">该结果没有对应的操作程序，无法逐项展示计算依据{detail.ops_reason ? `：${detail.ops_reason}` : ''}。</p>;
+    return <p className="small muted">这个结果暂时无法逐项展示计算依据{detail.ops_reason ? `（${friendly(detail.ops_reason)}）` : ''}。结论和明细不受影响。</p>;
   // 先列出有原始字段的数字（单家公司的指标值），其余为统计量
   const ordered = [...detail.entries].sort((a, b) => Number(b.inputs.length > 0) - Number(a.inputs.length > 0));
   const shown = all ? ordered : ordered.slice(0, 4);

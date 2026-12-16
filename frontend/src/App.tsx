@@ -26,6 +26,18 @@ function scrollToId(id: string) {
   window.requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
 }
 
+/** 方案卡片出现后，确保“确认方案”按钮不被吸底输入框挡住。 */
+function revealPlanActions() {
+  window.setTimeout(() => {
+    const actions = document.querySelector('#plan .plan-actions');
+    if (!actions) return;
+    const docked = document.querySelector('.composer.docked');
+    const limit = window.innerHeight - (docked?.getBoundingClientRect().height || 0) - 12;
+    const r = actions.getBoundingClientRect();
+    if (r.bottom > limit) window.scrollBy({ top: r.bottom - limit, behavior: 'smooth' });
+  }, 450);
+}
+
 export default function App() {
   const [samples, setSamples] = useState<SampleInfo[]>([]);
   const [sample, setSample] = useState('c15');
@@ -67,6 +79,11 @@ export default function App() {
 
   const [booting, setBooting] = useState(true);
   const [parsing, setParsing] = useState(false);
+  // 窄屏（≤960px）下侧栏是抽屉，默认收起
+  const [sideOpen, setSideOpen] = useState(false);
+  // 同一时间只允许一次解析/研究请求：录屏里连点澄清选项会产生十几条重复记录
+  const parseInFlight = useRef(false);
+  const researchInFlight = useRef(false);
   const [confirming, setConfirming] = useState(false);
   const [runningChecks, setRunningChecks] = useState(false);
   const [runningAgent, setRunningAgent] = useState(false);
@@ -94,6 +111,12 @@ export default function App() {
   const selectedNo = selected ? steps.indexOf(selected) + 1 : 0;
   const parent = steps[steps.length - 1] || null;
   const checkedIds = useMemo(() => new Set(batches.map((b) => b.primary_result_id)), [batches]);
+  useEffect(() => {
+    if (!sideOpen) return;
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setSideOpen(false);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [sideOpen]);
   const busy = parsing || confirming || runningChecks || runningAgent || exporting || researching;
   const fresh = Boolean(exported) && JSON.stringify(exported?.export_sig) === JSON.stringify(exportSig);
 
@@ -276,6 +299,8 @@ export default function App() {
 
   const newStudy = async () => {
     setError(null);
+    setNotice(null);
+    setCompanyHint(null);
     try {
       setResearch(null);
       applyWorkspace(await api.reset(sample));
@@ -289,7 +314,8 @@ export default function App() {
   // ---- G1-D 深入研究 ----
   const startResearch = async (text?: string, engineOverride?: 'auto' | 'rule', parent?: string) => {
     const q = (text ?? question).trim();
-    if (!q || researching) return;
+    if (!q || researching || researchInFlight.current) return;
+    researchInFlight.current = true;
     const token = crypto.randomUUID();
     setJobToken(token);
     setResearching(true);
@@ -309,6 +335,7 @@ export default function App() {
       setResearch(previous);
       setError(e instanceof Error ? e.message : String(e));
     } finally {
+      researchInFlight.current = false;
       setResearching(false);
       setResearchStarted(null);
       void settleSubmitted();
@@ -316,7 +343,8 @@ export default function App() {
   };
 
   const actResearch = async (kind: 'confirm' | 'decline', auto = false) => {
-    if (!research || researching) return;
+    if (!research || researching || researchInFlight.current) return;
+    researchInFlight.current = true;
     const token = crypto.randomUUID();
     setJobToken(token);
     setResearching(true);
@@ -336,6 +364,7 @@ export default function App() {
         /* keep current */
       }
     } finally {
+      researchInFlight.current = false;
       setResearching(false);
       setResearchStarted(null);
       void loadQuestions();
@@ -344,7 +373,8 @@ export default function App() {
 
   const parse = async (text?: string, opts?: { asNew?: boolean; followup?: boolean; continueNew?: boolean }) => {
     const q = (text ?? question).trim();
-    if (!q) return;
+    if (!q || parseInFlight.current) return;
+    parseInFlight.current = true;
     if (text !== undefined) setQuestion(text);
     const continueNew = Boolean(opts?.continueNew);
     const asNew = continueNew || (!opts?.followup && steps.length > 0 && Boolean(opts?.asNew || intent === 'new'));
@@ -360,9 +390,11 @@ export default function App() {
       setParsedAsNew(asNew);
       setParsedQuestion(q);
       scrollToId('plan');
+      revealPlanActions();
     } catch (e) {
       setError(errMsg(e, '解析失败'));
     } finally {
+      parseInFlight.current = false;
       setParsing(false);
       void settleSubmitted();
     }
@@ -527,6 +559,8 @@ export default function App() {
     setParsed(null);
     setResearch(null);
     await changeSample(next);
+    // 换了数据集再提问，按新问题处理，不接到该数据集上次的研究后面
+    setIntent('new');
     setQuestion(q);
     const title = samples.find((x) => x.key === next)?.title.replace(/（.*$/, '') || next;
     setNotice(`已切换到「${title}」，问题已填回输入框，确认无误后提交即可。`);
@@ -605,7 +639,7 @@ export default function App() {
       ? { kind: 'research', label: research.question.length > 28 ? `${research.question.slice(0, 28)}…` : research.question, full: research.question }
       : null
     : parent
-      ? { kind: 'quick', label: '', plan: parent.plan, summary: parent.summary_zh, step: steps.length }
+      ? { kind: 'quick', label: '', plan: parent.plan, summary: parent.summary_zh, step: steps.length, viewing: selected ? steps.indexOf(selected) + 1 : undefined }
       : null;
 
   const submitQuestion = () => {
@@ -666,6 +700,7 @@ export default function App() {
                   question={parsedQuestion}
                   stale={stale}
                   confirming={confirming}
+                  busy={parsing}
                   onConfirm={confirm}
                   onDiscard={() => setParsed(null)}
                   onAnswer={(opt) => {
@@ -693,7 +728,8 @@ export default function App() {
   return (
     <CatalogProvider catalog={catalog}>
       <div className="app" id="top">
-        <div className="layout">
+        <div className={`layout${sideOpen ? ' side-open' : ''}`}>
+          {sideOpen && <div className="side-scrim" aria-hidden onClick={() => setSideOpen(false)} />}
           <Sidebar
             questionsLoaded={questionsLoaded}
             samples={samples}
@@ -703,24 +739,51 @@ export default function App() {
             selectedId={selected?.e1?.result_id || null}
             checkedIds={checkedIds}
             onSelect={(rid) => {
+              setSideOpen(false);
               setSelectedId(rid);
               scrollToId('result');
             }}
-            onSampleChange={(k, company) => void changeSample(k, company)}
+            onSampleChange={(k, company) => {
+              setSideOpen(false);
+              void changeSample(k, company);
+            }}
             switching={switching}
-            onImportIndustry={() => setImportOpen(true)}
-            onNewStudy={newStudy}
+            onImportIndustry={() => {
+              setSideOpen(false);
+              setImportOpen(true);
+            }}
+            onNewStudy={() => {
+              setSideOpen(false);
+              void newStudy();
+            }}
             questions={pendingQ ? [pendingQ, ...questions] : questions}
             activeRunId={research?.run_id || null}
             activeStudyId={research ? null : studyId}
-            onOpenQuestion={(q) => void openQuestion(q)}
-            onOpenLog={() => setLogOpen(true)}
+            onOpenQuestion={(q) => {
+              setSideOpen(false);
+              void openQuestion(q);
+            }}
+            onOpenLog={() => {
+              setSideOpen(false);
+              setLogOpen(true);
+            }}
             busy={busy}
           />
 
           <div className="main-col">
           <header className="topbar">
             <div className="topbar-left">
+              <button
+                type="button"
+                className="side-toggle icon-btn"
+                aria-label={sideOpen ? '收起侧栏' : '打开数据与提问记录'}
+                aria-expanded={sideOpen}
+                onClick={() => setSideOpen((v) => !v)}
+              >
+                <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden>
+                  <path d="M3 5h12M3 9h12M3 13h12" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                </svg>
+              </button>
               <span className="topbar-brand" aria-hidden>
                 <Brand variant="symbol" />
               </span>

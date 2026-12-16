@@ -106,3 +106,29 @@ export function useReadableSummary() {
   const { companyLabel } = useCatalog();
   return (text?: string | null) => String(text || '').replace(/`([^`]+)`/g, (_, code: string) => companyLabel(code));
 }
+
+/** 后端报错与说明里常见的内部字段名 → 用户能看懂的说法。 */
+const ERROR_RULES: Array<[RegExp, string]> = [
+  [/方案没有通过校验[:：]\s*/g, ''],
+  [/conditions\s*必须为\s*1[–-]3\s*个筛选条件组成的列表/g, '筛选条件需要 1 到 3 个，而且每个都要有指标、比较方向和数值'],
+  [/Fraction\((-?\d+),\s*1\)/g, '$1'],
+  [/Fraction\((-?\d+),\s*(\d+)\)/g, '$1/$2'],
+  [/\btop_n\b/g, '前 N 名的数量'],
+  [/\bconditions\b/g, '筛选条件'],
+  [/\bthresholds?(_pp)?\b/g, '门槛'],
+  [/\bgroup_by\b/g, '分组方式'],
+  [/\boutcome\b/g, '结果口径'],
+  [/\bmetrics?\b/g, '指标'],
+  [/\buser_selection\b/g, '自选组合'],
+  [/\binconclusive\b/g, '无法下结论'],
+];
+
+/** 把后端的错误、说明文字整理成面向用户的中文：替换内部字段名、指标 ID、公司代码和超长分数。 */
+export function useFriendlyText() {
+  const { humanize, companyLabel } = useCatalog();
+  return (text?: string | null) => {
+    let t = String(text || '').replace(/`([^`]+)`/g, (_, code: string) => companyLabel(code));
+    for (const [re, to] of ERROR_RULES) t = t.replace(re, to);
+    return humanize(t).trim();
+  };
+}

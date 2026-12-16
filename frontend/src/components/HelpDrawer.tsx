@@ -172,7 +172,7 @@ export function HelpDrawer({
                 <dt>行业</dt>
                 <dd>{c.coverage.industries.join('、')}</dd>
                 <dt>分类标准</dt>
-                <dd>{c.coverage.industry_standard}</dd>
+                <dd>{c.coverage.industry_standard === 'user_selection' ? '自选组合（不按行业分类）' : c.coverage.industry_standard || '—'}</dd>
                 <dt>报表口径</dt>
                 <dd>
                   {c.coverage.scope}报表，单位{c.coverage.unit}

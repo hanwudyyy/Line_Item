@@ -138,3 +138,36 @@ export function Section({
     </section>
   );
 }
+
+/** 澄清卡片底部的自定义回答：选项都不合适时，直接用自己的话告诉系统。 */
+export function ClarifyInput({ onSubmit, busy = false, placeholder }: { onSubmit: (text: string) => void; busy?: boolean; placeholder?: string }) {
+  const [text, setText] = useState('');
+  const send = () => {
+    const t = text.trim();
+    if (!t || busy) return;
+    onSubmit(t);
+    setText('');
+  };
+  return (
+    <form
+      className="clarify-input"
+      onSubmit={(e) => {
+        e.preventDefault();
+        send();
+      }}
+    >
+      <input
+        className="text-input"
+        value={text}
+        maxLength={300}
+        disabled={busy}
+        aria-label="用自己的话补充"
+        placeholder={placeholder || '都不合适？直接说你的意思，例如：比较 2025 年的经营现金流'}
+        onChange={(e) => setText(e.target.value)}
+      />
+      <button type="submit" className="btn btn-primary btn-sm" disabled={busy || !text.trim()}>
+        发送
+      </button>
+    </form>
+  );
+}

@@ -900,3 +900,57 @@ body { font-family: var(--sans); font-size: 14.5px; line-height: 1.6; letter-spa
 /* 胶囊形统一收为小圆角（说明册：标签 / Chip 小圆角） */
 .chip, .chip-btn, .pill, .rs-signal, .rs-verified, .q-tag, .task-tag, .starter-tag { border-radius: var(--radius-xs); }
 .depth-thumb { border-radius: var(--radius-xs); }
+
+/* ---------------- 2026-12-16 测试反馈修正 ---------------- */
+.composer-viewing { color: var(--amber); margin-left: 4px; }
+.option-btn:disabled, .chip:disabled { opacity: 0.55; cursor: progress; }
+.hist-count { margin-left: 6px; font: 500 11px/1 var(--mono); color: var(--faint); }
+/* 数值标签带底色描边，与网格线、刻度交叠时仍可读 */
+.c-val-bg { paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }
+.mini-card { min-width: 0; }
+.lookup-grid.two { grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+@media (max-width: 640px) {
+  /* 瀑布图、分布图在窄屏不再整体缩到 5px 字，改为横向滚动 */
+  .chart-wide { overflow-x: auto; -webkit-overflow-scrolling: touch; padding-bottom: 4px; }
+  .chart-wide svg { min-width: 560px; }
+}
+/* 明细表：数值列不换行；窄屏给表格最小宽度并横向滚动，避免“含义”列被挤成每行 3 个字 */
+.dtable td.num, .dtable th.num { white-space: nowrap; }
+@media (max-width: 640px) {
+  .table-wrap .dtable { min-width: 600px; }
+  .table-wrap { -webkit-overflow-scrolling: touch; }
+}
+
+/* 窄屏侧栏：改为左侧抽屉，不再堆在正文下方 */
+.side-toggle { display: none; }
+@media (max-width: 960px) {
+  .side-toggle { display: inline-grid; place-items: center; width: 34px; height: 34px; margin-left: -6px; color: var(--ink-2); }
+  .sidebar {
+    position: fixed; inset: 0 auto 0 0; z-index: 60; width: min(320px, 86vw); height: 100dvh;
+    overflow-y: auto; border-right: 1px solid var(--line); border-bottom: none;
+    transform: translateX(-102%); transition: transform var(--base) var(--ease); visibility: hidden;
+  }
+  .layout.side-open .sidebar { transform: none; visibility: visible; box-shadow: var(--shadow-lg); }
+  .side-scrim { position: fixed; inset: 0; z-index: 55; background: rgb(0 0 0 / 32%); animation: fade-in var(--fast) var(--ease); }
+}
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+
+/* 窄屏：模型菜单以输入框为宽度弹出，不再超出屏幕 */
+@media (max-width: 640px) {
+  .composer-box { position: relative; }
+  .engine-menu { position: static; }
+  .engine-pop { left: 8px; right: 8px; width: auto; }
+}
+
+
+/* KPI：窄屏缩小字号，单位不被截断 */
+.stat-value { word-break: keep-all; }
+@media (max-width: 640px) { .stat-value { font-size: 18px; } }
+
+/* 弹窗遮罩加深并轻微模糊，背后的大标题不再透出来干扰阅读 */
+.drawer-backdrop, .modal-backdrop { background: rgb(16 16 17 / 42%); backdrop-filter: blur(2px); }
+
+/* 澄清卡片：自定义回答 */
+.clarify-input { display: flex; gap: 8px; margin-top: 10px; }
+.clarify-input .text-input { flex: 1; min-width: 0; }
+.clarify-input .btn { flex: none; }

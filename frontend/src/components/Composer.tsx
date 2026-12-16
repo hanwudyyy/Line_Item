@@ -36,6 +36,8 @@ export interface FollowTarget {
   full?: string;
   /** 快速回答的步数、方案（由组件内按数据集生成简短标题） */
   step?: number;
+  /** 正在回看的步骤；与 step 不同时提示追问仍接在最新一步之后 */
+  viewing?: number;
   plan?: Execution['plan'];
   summary?: string;
 }
@@ -103,6 +105,9 @@ export const Composer = forwardRef<HTMLTextAreaElement, Props>(function Composer
                 针对：<span title={follow.full || readable(follow.summary) || follow.label}>
                   {follow.label || (follow.plan && shortTitle(follow.plan, cat)) || readable(follow.summary)}
                 </span>
+                {follow.kind === 'quick' && follow.viewing && follow.viewing !== follow.step && (
+                  <span className="composer-viewing">（你在看第 {follow.viewing} 步，追问会接在最新的第 {follow.step} 步之后）</span>
+                )}
               </>
             ) : (
               '新问题会重新开始，当前内容保存在左侧提问记录里'
@@ -137,6 +142,15 @@ export const Composer = forwardRef<HTMLTextAreaElement, Props>(function Composer
                   ? '接着问这项研究，如：只看毛利率、换成 2024 年…'
                   : `接着改第 ${follow?.step} 步，如：换成 2023 年…`
                 : '提一个新问题…'
+              : isNarrow()
+              ? // 手机上输入框只有两行宽度，用短提示，避免第三行被截断
+                follow && intent === 'followup'
+                ? follow?.kind === 'research'
+                  ? '继续问，如：只看毛利率、换成 2024 年'
+                  : '只说要改的地方，如：换成2023年'
+                : depth === 'research'
+                ? '问“为什么”，如：利润增长了，钱收回来了吗？'
+                : `例如：${cat.catalog?.examples?.find((e) => e.task === 'peer_compare')?.question || '2024年贵州茅台的毛利率在同业中处于什么分位'}？`
               : follow && intent === 'followup'
               ? follow?.kind === 'research'
                 ? '在这项研究基础上继续问，保留原数据和已算结果。例如：只看毛利率、换成 2024 年、再和辉瑞比一比'

@@ -292,7 +292,7 @@ code {
 }
 .tl-item.active .tl-dot {
   background: var(--ink);
-  color: #fff;
+  color: var(--on-ink);
 }
 .tl-body {
   display: flex;
@@ -435,7 +435,7 @@ code {
 .badge-ink {
   background: var(--ink);
   border-color: var(--ink);
-  color: #fff;
+  color: var(--on-ink);
 }
 .badge-green {
   color: var(--green);

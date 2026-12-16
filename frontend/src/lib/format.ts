@@ -16,6 +16,38 @@ export const TASK_ICON: Record<TaskId, string> = {
   company_lookup: '◷',
 };
 
+/** 澄清选项可能是字符串，也可能被后端或模型返回成对象（曾导致 React #31 白屏）。统一转成文字。 */
+export function optionText(o: unknown): string {
+  if (o == null) return '';
+  if (typeof o === 'string') return o.trim();
+  if (typeof o === 'number' || typeof o === 'boolean') return String(o);
+  if (Array.isArray(o)) return o.map(optionText).filter(Boolean).join('；');
+  if (typeof o === 'object') {
+    const r = o as Record<string, unknown>;
+    for (const k of ['label', 'text', 'question', 'value', 'title', 'zh', 'option']) {
+      if (typeof r[k] === 'string' && (r[k] as string).trim()) return (r[k] as string).trim();
+    }
+    return Object.values(r).map(optionText).filter(Boolean).join('；');
+  }
+  return '';
+}
+
+/** 像“请补充或修正该条件的数值与单位”这样的提示句不是可以直接提交的回答，不做成按钮。 */
+const HINT_RE = /^(请|需要|可以在问题里|在问题里)[^，。]{0,12}(补充|修正|指明|写明|说明|提供|指定)/;
+
+export function splitOptions(list: unknown): { picks: string[]; hints: string[] } {
+  const picks: string[] = [];
+  const hints: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of Array.isArray(list) ? list : []) {
+    const t = optionText(raw);
+    if (!t || seen.has(t)) continue;
+    seen.add(t);
+    (HINT_RE.test(t) ? hints : picks).push(t);
+  }
+  return { picks, hints };
+}
+
 export const OP_ZH: Record<string, string> = { gt: '高于', ge: '不低于', lt: '低于', le: '不高于' };
 export const OP_SYM: Record<string, string> = { gt: '>', ge: '≥', lt: '<', le: '≤' };
 export const EVENT_ZH: Record<string, string> = { decrease: '下降', increase: '上升', change_magnitude: '变化' };
@@ -84,7 +116,7 @@ export function fmtValue(v: unknown, unit?: string | null, digits = 2): string {
     case '%':
       return `${fmtNum(v, digits)}%`;
     case 'percentage_point':
-      return `${fmtSigned(v, digits)} pp`;
+      return `${fmtSigned(v, digits)} 个百分点`;
     case '次':
       return `${fmtNum(v, 3)} 次`;
     case '天':
@@ -140,4 +172,31 @@ export function shortId(id?: string | null): string {
 
 export function clsx(...xs: Array<string | false | null | undefined>): string {
   return xs.filter(Boolean).join(' ');
+}
+
+const group3 = (digits: string) => digits.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+
+/** 溯源页的原始数值：整数加千分位，分数换成小数（最多 4 位），原值放进 title 供核对。 */
+export function fmtExact(v: unknown): string {
+  if (v === null || v === undefined || v === '') return '缺失';
+  const s = String(v).trim();
+  let m = /^(-?)(\d+)$/.exec(s);
+  if (m) return m[1] + group3(m[2]);
+  m = /^(-?)(\d+)\/(\d+)$/.exec(s);
+  if (m) {
+    try {
+      const a = BigInt(m[2]);
+      const b = BigInt(m[3]);
+      if (b === 0n) return s;
+      const scaled = (a * 10000n + b / 2n) / b;
+      const int = group3((scaled / 10000n).toString());
+      const frac = (scaled % 10000n).toString().padStart(4, '0').replace(/0+$/, '');
+      return `${m[1]}${int}${frac ? '.' + frac : ''}`;
+    } catch {
+      return s;
+    }
+  }
+  m = /^(-?)(\d+)\.(\d+)$/.exec(s);
+  if (m) return `${m[1]}${group3(m[2])}.${m[3].length > 4 ? m[3].slice(0, 4) : m[3]}`;
+  return s;
 }

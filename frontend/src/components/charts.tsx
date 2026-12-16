@@ -83,13 +83,14 @@ export function RankStrip({
     });
   const laneH = R * 2 + 2;
   const top = 34;
-  const H = top + Math.max(lanes.length, 3) * laneH + 40;
   const baseY = top + lanes.length * laneH + 8;
+  // 轴下方固定留出刻度文字的高度，避免负数刻度被裁掉
+  const H = Math.max(top + 3 * laneH + 40, baseY + 36);
   const target = placed.find((p) => p.highlight);
   const shown = hover || target;
 
   return (
-    <figure className="chart">
+    <figure className="chart chart-wide">
       <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label}>
         {isNum(q1) && isNum(q3) && (
           <rect x={x(q1)} y={top - 8} width={Math.max(2, x(q3) - x(q1))} height={baseY - top + 8} className="c-band" rx={4} />
@@ -215,7 +216,7 @@ export function Waterfall({ steps, unit = '%', label }: { steps: WaterfallStep[]
   const slot = (W - left - 16) / bars.length;
   const bw = Math.min(86, slot * 0.56);
   return (
-    <figure className="chart">
+    <figure className="chart chart-wide">
       <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label}>
         {ticks(lo, hi, 4).map((t) => (
           <g key={t}>
@@ -279,8 +280,12 @@ export function LineChart({
   if (!valid.length) return <div className="empty-chart">所选年份均无可用数据</div>;
   const [lo, hi] = niceExtent(valid.map((p) => p.value), 0.25);
   const xs = points.map((p) => p.year);
+  // 首尾点与坐标轴留出间距，数值标签不会压到纵轴刻度
+  const inset = 30;
   const x = (yr: number) =>
-    xs.length === 1 ? (left + right) / 2 : left + ((yr - xs[0]) / (xs[xs.length - 1] - xs[0])) * (right - left);
+    xs.length === 1
+      ? (left + right) / 2
+      : left + inset + ((yr - xs[0]) / (xs[xs.length - 1] - xs[0])) * (right - left - inset * 2);
   const y = (v: number) => bottom - ((v - lo) / (hi - lo)) * (bottom - top);
   const segs: string[] = [];
   let cur: string[] = [];
@@ -314,7 +319,7 @@ export function LineChart({
             {isNum(p.value) ? (
               <>
                 <circle cx={x(p.year)} cy={y(p.value)} r={5} className="c-dot-hi" />
-                <text x={x(p.year)} y={y(p.value) - 11} className="c-val" textAnchor="middle">
+                <text x={x(p.year)} y={y(p.value) - 11 < top - 6 ? y(p.value) + 20 : y(p.value) - 11} className="c-val c-val-bg" textAnchor="middle">
                   {fmtNum(p.value)}
                   {unit}
                 </text>

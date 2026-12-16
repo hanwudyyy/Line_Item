@@ -17,7 +17,12 @@ export function SecContactPanel({ forceOpen }: { forceOpen?: boolean }) {
   }, []);
   useEffect(() => { if (forceOpen) setEditing(true); }, [forceOpen]);
 
+  // User-Agent 是 HTTP 请求头，只能是英文字符；邮箱先在前端做基本格式检查
+  const nameProblem = name.trim() && !/^[\x20-\x7E]+$/.test(name.trim()) ? '名称只能用英文字母、数字和常见符号（会写进请求头），例如 Zhang San' : '';
+  const emailProblem = email.trim() && !/^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/.test(email.trim()) ? '邮箱格式不对，例如 name@example.com' : '';
+
   const save = async () => {
+    if (nameProblem || emailProblem) return;
     setBusy(true); setError('');
     try {
       const s = await api.saveSecContact({ name, email });
@@ -71,15 +76,17 @@ export function SecContactPanel({ forceOpen }: { forceOpen?: boolean }) {
           <label className="field">
             <span>名称（英文）</span>
             <input className="text-input" value={name} maxLength={80} placeholder="例如：Zhang San 或 FinanceLab Course Project"
-              onChange={(e) => setName(e.target.value)} autoComplete="name" />
+              onChange={(e) => setName(e.target.value)} autoComplete="name" aria-invalid={Boolean(nameProblem)} />
+            {nameProblem && <span className="error-text small">{nameProblem}</span>}
           </label>
           <label className="field">
             <span>邮箱</span>
             <input className="text-input" type="email" value={email} maxLength={120} placeholder="name@example.com"
-              onChange={(e) => setEmail(e.target.value)} autoComplete="email" />
+              onChange={(e) => setEmail(e.target.value)} autoComplete="email" aria-invalid={Boolean(emailProblem)} />
+            {emailProblem && <span className="error-text small">{emailProblem}</span>}
           </label>
           <div className="sec-contact-actions">
-            <button type="submit" className="btn btn-primary btn-sm" disabled={busy || !name.trim() || !email.trim()}>保存</button>
+            <button type="submit" className="btn btn-primary btn-sm" disabled={busy || !name.trim() || !email.trim() || Boolean(nameProblem || emailProblem)}>保存</button>
             {st.configured && <button type="button" className="btn btn-secondary btn-sm" onClick={() => setEditing(false)}>取消</button>}
           </div>
         </form>

@@ -54,9 +54,23 @@ export function ModelSettingsModal({
   };
   const firstInputRef = useRef<HTMLSelectElement | HTMLInputElement | null>(null);
 
+  // 打开时记下焦点来源，关闭时还回去。从输入框的模型菜单打开时，菜单按钮会随菜单卸载，
+  // 此时把焦点交还给输入框，避免按 Esc 后焦点落到页面最前面。
   useEffect(() => {
     if (!open) return;
     openerRef.current = document.activeElement as HTMLElement | null;
+    return () => {
+      const el = openerRef.current;
+      const target =
+        el && el.isConnected && el !== document.body
+          ? el
+          : document.querySelector<HTMLElement>('.composer-box textarea') || document.querySelector<HTMLElement>('.model-chip');
+      window.requestAnimationFrame(() => target?.focus?.());
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
     const initSource = config?.source || (config?.env_configured ? 'env' : 'custom');
     setSource(initSource);
     const initialUrl = config?.custom_base_url || presets[0]?.base_url || 'https://api.deepseek.com';
@@ -69,9 +83,6 @@ export function ModelSettingsModal({
     setTestResult(null);
     setFormError(null);
     window.requestAnimationFrame(() => firstInputRef.current?.focus());
-    return () => {
-      openerRef.current?.focus?.();
-    };
   }, [open, config, presets]);
 
   useEffect(() => {

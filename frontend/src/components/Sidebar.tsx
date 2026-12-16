@@ -1,6 +1,6 @@
 import { Brand } from './Brand';
 import { DataPanel } from './DataPanel';
-import { useCatalog, useReadableSummary } from '../lib/catalog';
+import { useCatalog, useFriendlyText, useReadableSummary } from '../lib/catalog';
 import { shortTitle } from '../lib/plan';
 import { TASK_LABEL, clsx } from '../lib/format';
 import type { Catalog, Execution, QuestionLogItem, SampleInfo, TaskId } from '../types';
@@ -57,6 +57,14 @@ export function Sidebar({
   const sampleTitle = (k: string) =>
     samples.find((x) => x.key === k)?.title.replace(/（.*$/, '').replace(/^(美股|A股)·/, '') || k;
   const readable = useReadableSummary();
+  const friendly = useFriendlyText();
+  // 连续重复提交的同一个问题只显示一条，后面标出次数
+  const grouped: Array<{ q: QuestionLogItem; n: number }> = [];
+  for (const q of questions.slice(0, 60)) {
+    const last = grouped[grouped.length - 1];
+    if (last && last.q.question === q.question && last.q.sample === q.sample) last.n += 1;
+    else grouped.push({ q, n: 1 });
+  }
   const cat = useCatalog();
   return (
     <aside className="sidebar" aria-label="数据集与研究记录">
@@ -140,7 +148,7 @@ export function Sidebar({
           questionsLoaded ? <p className="side-empty">提交的问题会出现在这里，包括没算出来的。</p> : <div className="side-skeleton" aria-hidden><i /><i /><i /></div>
         ) : (
           <ul className="history">
-            {questions.slice(0, 30).map((q) => {
+            {grouped.slice(0, 30).map(({ q, n }) => {
               const st = Q_STATUS[q.status] || { text: q.status, tone: 'gray', hint: '' };
               const active = Boolean((q.run_id && q.run_id === activeRunId) || (q.study_id && q.study_id === activeStudyId && !q.run_id));
               return (
@@ -150,9 +158,9 @@ export function Sidebar({
                     className={clsx('hist-item', active && 'active')}
                     onClick={() => onOpenQuestion?.(q)}
                     disabled={busy || q.status === 'submitted'}
-                    title={`${q.question}\n${st.hint}${q.detail && q.status !== 'done' && q.status !== 'awaiting_confirmation' ? '：' + q.detail : ''}`}
+                    title={`${q.question}\n${st.hint}${q.detail && q.status !== 'done' && q.status !== 'awaiting_confirmation' ? '：' + friendly(q.detail) : ''}${n > 1 ? `\n连续提交了 ${n} 次` : ''}`}
                   >
-                    <span className="tl-sum">{q.question}</span>
+                    <span className="tl-sum">{q.question}{n > 1 && <span className="hist-count">×{n}</span>}</span>
                     <span className="hist-meta">
                       <span className={`q-dot q-${st.tone}`} aria-hidden />
                       <span className="hist-meta-text">

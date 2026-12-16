@@ -1,8 +1,8 @@
-import { useCatalog, useReadableSummary } from '../lib/catalog';
-import { SOURCE_LABEL, STATUS_META, TASK_LABEL } from '../lib/format';
+import { useCatalog, useFriendlyText, useReadableSummary } from '../lib/catalog';
+import { SOURCE_LABEL, STATUS_META, TASK_LABEL, optionText, splitOptions } from '../lib/format';
 import { diffText, formulaList, planRows } from '../lib/plan';
 import type { ParseResponse, TaskId } from '../types';
-import { Badge, Callout, Disclosure, Spinner } from './ui';
+import { Badge, Callout, ClarifyInput, Disclosure, Spinner } from './ui';
 import { ScopeAdvice } from './ScopeAdvice';
 
 interface Props {
@@ -10,6 +10,7 @@ interface Props {
   question: string;
   stale: string | null;
   confirming: boolean;
+  busy?: boolean;
   onConfirm: () => void;
   onDiscard: () => void;
   onAnswer: (text: string) => void;
@@ -20,9 +21,10 @@ interface Props {
   onImport: () => void;
 }
 
-export function PlanReview({ parsed, question, stale, confirming, onConfirm, onDiscard, onAnswer, onEdit, onAskAsNew, onSwitchSample, onAsk, onImport }: Props) {
+export function PlanReview({ parsed, question, stale, confirming, busy = false, onConfirm, onDiscard, onAnswer, onEdit, onAskAsNew, onSwitchSample, onAsk, onImport }: Props) {
   const cat = useCatalog();
   const readable = useReadableSummary();
+  const friendly = useFriendlyText();
 
   if (stale && !parsed) {
     return (
@@ -57,6 +59,7 @@ export function PlanReview({ parsed, question, stale, confirming, onConfirm, onD
   const defaults = cand.explanation?.defaults_used || [];
   const formulas = formulaList(cand.explanation?.formulas, cat);
   const diffs = (cand.diff || []).map((d) => diffText(d, cat));
+  const opts = splitOptions(cand.clarification?.options);
   const advice = !executable && parsed.scope_advice && parsed.scope_advice.issues.length > 0 ? parsed.scope_advice : null;
 
   return (
@@ -154,23 +157,27 @@ export function PlanReview({ parsed, question, stale, confirming, onConfirm, onD
 
       {cand.status === 'clarify' && !advice && (
         <div className="clarify">
-          <Callout tone="warn" title={cand.clarification?.question || cand.summary_zh} />
-          {(cand.clarification?.options?.length || 0) > 0 && (
-            <div className="option-list">
-              <div className="muted small">选一个最接近你意思的说法，系统会据此重新理解：</div>
-              {cand.clarification?.options?.map((opt) => (
-                <button key={opt} type="button" className="option-btn" onClick={() => onAnswer(opt)}>
+          <Callout tone="warn" title={friendly(optionText(cand.clarification?.question) || cand.summary_zh)}>
+            {opts.hints.length > 0 && (
+              <ul className="plain-list">
+                {opts.hints.map((h) => (
+                  <li key={h}>{h}</li>
+                ))}
+              </ul>
+            )}
+          </Callout>
+          {opts.picks.length > 0 && (
+            <div className="option-list" aria-busy={busy}>
+              <div className="muted small">选一个最接近你意思的说法，或在下面用自己的话补充：</div>
+              {opts.picks.map((opt) => (
+                <button key={opt} type="button" className="option-btn" disabled={busy} onClick={() => onAnswer(opt)}>
                   {opt}
                   <span aria-hidden>→</span>
                 </button>
               ))}
             </div>
           )}
-          <div className="plan-actions">
-            <button type="button" className="btn btn-ghost" onClick={onEdit}>
-              换个说法重新提问
-            </button>
-          </div>
+          <ClarifyInput busy={busy} onSubmit={onAnswer} />
         </div>
       )}
 
@@ -178,11 +185,6 @@ export function PlanReview({ parsed, question, stale, confirming, onConfirm, onD
         <Callout
           tone="warn"
           title={`这个指标不适用于${cand.missing.template_zh || '当前行业'}`}
-          action={
-            <button type="button" className="btn btn-secondary btn-sm" onClick={onEdit}>
-              修改问题
-            </button>
-          }
         >
           {(cand.missing.not_applicable || []).map((n) => (
             <p key={n.metric_id}>
@@ -202,13 +204,8 @@ export function PlanReview({ parsed, question, stale, confirming, onConfirm, onD
         <Callout
           tone="error"
           title="当前数据集缺少计算所需的数据"
-          action={
-            <button type="button" className="btn btn-secondary btn-sm" onClick={onEdit}>
-              修改问题
-            </button>
-          }
         >
-          <p>{cand.missing?.reason || cand.summary_zh}</p>
+          <p>{friendly(cand.missing?.reason || cand.summary_zh)}</p>
           {(cand.missing?.missing_years?.length || 0) > 0 && (cand.missing?.available_years?.length || 0) > 0 && (
             <p>当前数据集可用年份：{cand.missing?.available_years?.join('、')}</p>
           )}
@@ -221,7 +218,7 @@ export function PlanReview({ parsed, question, stale, confirming, onConfirm, onD
 
       {!advice && cand.status === 'rejected' && (
         <Callout tone="error" title="这个请求超出了本工具的能力范围">
-          <p>{cand.rejection?.reason || cand.summary_zh}</p>
+          <p>{friendly(cand.rejection?.reason || cand.summary_zh)}</p>
           <ul className="plain-list muted">
             {(cat.catalog?.boundaries || []).map((b) => (
               <li key={b}>{b}</li>
@@ -234,13 +231,8 @@ export function PlanReview({ parsed, question, stale, confirming, onConfirm, onD
         <Callout
           tone="error"
           title={cand.status === 'backend_error' ? '解析服务出错' : '方案没有通过校验'}
-          action={
-            <button type="button" className="btn btn-secondary btn-sm" onClick={onEdit}>
-              修改问题
-            </button>
-          }
         >
-          {cand.validation?.error || cand.error || cand.summary_zh || '请调整问法后重试。'}
+          {friendly(cand.validation?.error || cand.error || cand.summary_zh) || '请调整问法后重试。'}
           {cand.mode === 'model' && <p className="muted small">可以把“理解问题用”切换到“内置规则”再试一次。</p>}
         </Callout>
       )}

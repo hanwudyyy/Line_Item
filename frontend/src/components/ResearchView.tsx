@@ -5,9 +5,9 @@ import { ResearchEvidence } from './ResearchEvidence';
 import { FilingEvidence } from './FilingEvidence';
 import { useEffect, useState } from 'react';
 import { useCatalog, useReadableSummary } from '../lib/catalog';
-import { clsx } from '../lib/format';
+import { clsx, optionText, splitOptions } from '../lib/format';
 import type { HypothesisEvidence, ResearchAction, ResearchConclusion, ResearchHypothesis, ResearchRecord, ResearchResult, ResearchStep } from '../types';
-import { Badge, Callout, Disclosure, Spinner } from './ui';
+import { Badge, Callout, ClarifyInput, Disclosure, Spinner } from './ui';
 import { ScopeAdvice } from './ScopeAdvice';
 import type { ScopeAdvice as ScopeAdviceData } from '../types';
 
@@ -500,6 +500,7 @@ export function ResearchView({ record, busy, onFollow, onParent, onConfirm, onCo
   const describe = useDescribe();
   const st = STATUS[record.status] || { text: record.status, tone: 'gray' };
   const u = record.understanding || {};
+  const rsOpts = splitOptions(u.clarification?.options || record.actions[record.actions.length - 1]?.clarification?.options);
   const resultById = new Map(record.results.map((r) => [r.result_id, r]));
   const pending = record.pending;
   const offset = record.steps.length;
@@ -578,14 +579,22 @@ export function ResearchView({ record, busy, onFollow, onParent, onConfirm, onCo
       )}
       {record.status === 'needs_clarification' && !hasAdvice && (
         <Callout tone="warn" title="需要你补充">
-          <p>{u.clarification?.question || record.actions[record.actions.length - 1]?.clarification?.question || u.reason}</p>
+          <p>{optionText(u.clarification?.question) || optionText(record.actions[record.actions.length - 1]?.clarification?.question) || u.reason}</p>
+          {rsOpts.hints.length > 0 && (
+            <ul className="plain-list">
+              {rsOpts.hints.map((h) => (
+                <li key={h}>{h}</li>
+              ))}
+            </ul>
+          )}
           <div className="chip-row">
-            {(u.clarification?.options || record.actions[record.actions.length - 1]?.clarification?.options || []).map((o) => (
-              <button key={o} type="button" className="chip" onClick={() => onAnswer(o)}>
+            {rsOpts.picks.map((o) => (
+              <button key={o} type="button" className="chip" disabled={busy} onClick={() => onAnswer(o)}>
                 {o}
               </button>
             ))}
           </div>
+          <ClarifyInput busy={busy} onSubmit={onAnswer} />
         </Callout>
       )}
 

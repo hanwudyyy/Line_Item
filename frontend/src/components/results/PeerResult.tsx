@@ -42,7 +42,7 @@ export function PeerSummary({ ex }: { ex: Execution }) {
           value={fmtNum(g.percentile, 1)}
           sub="0–100，数值越高百分位越高"
         />
-        <Stat label="行业中位数" value={fmtValue(g.median, unit)} sub={`与中位数差 ${fmtSigned(g.diff_vs_median)}${unit === '%' ? ' pp' : unitSuffix(unit)}`} />
+        <Stat label="行业中位数" value={fmtValue(g.median, unit)} sub={`与中位数差 ${fmtSigned(g.diff_vs_median)}${unit === '%' ? ' 个百分点' : unitSuffix(unit)}`} />
         <Stat label="四分位区间" value={`${fmtNum(g.q1, 1)} – ${fmtNum(g.q3, 1)}`} sub="中间 50% 公司的范围" />
       </div>
       <RankStrip

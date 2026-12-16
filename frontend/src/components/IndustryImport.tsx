@@ -154,6 +154,15 @@ export function IndustryImport({
   const totalSample = stores.reduce((a, s) => a + s.sample_bytes, 0);
   const totalCache = Object.values(totals).reduce((a, b) => a + b, 0);
   const codeCount = new Set(cnCodes.match(/(?<!\d)\d{6}(?!\d)/g) || []).size;
+  // 无法识别的片段（不是 6 位数字），提示用户检查
+  const badTokens = cnCodes.split(/[\s,，、;；]+/).filter((t) => t && !/^\d{6}$/.test(t));
+  const cnProblem = !cnName.trim()
+    ? '请先填写组合名称'
+    : codeCount === 0
+      ? '请至少填写 1 个 6 位股票代码'
+      : codeCount > 60
+        ? `最多 60 只，当前 ${codeCount} 只，请删减后再导入`
+        : null;
 
   const deleteBtn = (key: string) =>
     confirmKey === key ? (
@@ -291,7 +300,7 @@ export function IndustryImport({
             <div className="cn-form">
               <label className="field">
                 <span className="small">组合名称</span>
-                <input className="text-input" value={cnName} placeholder="例如：新能源车、白酒龙头" maxLength={30} onChange={(e) => setCnName(e.target.value)} />
+                <input className="text-input" value={cnName} placeholder="例如：新能源车、白酒龙头" maxLength={30} required aria-invalid={!cnName.trim() && cnCodes.trim() !== ''} onChange={(e) => setCnName(e.target.value)} />
               </label>
               <label className="field">
                 <span className="small">股票代码（6 位，空格、逗号或换行分隔，最多 60 只）</span>
@@ -304,10 +313,13 @@ export function IndustryImport({
                 />
               </label>
               <div className="rs-actions">
-                <button type="button" className="btn btn-primary btn-sm" onClick={startCn} disabled={running || codeCount === 0}>
+                <button type="button" className="btn btn-primary btn-sm" onClick={startCn} disabled={running || Boolean(cnProblem)}>
                   导入这些公司
                 </button>
-                <span className="muted small">已识别 {codeCount} 个代码</span>
+                <span className={codeCount > 60 ? 'error-text small' : 'muted small'}>
+                  已识别 {codeCount} 个代码{badTokens.length > 0 && `，${badTokens.length} 处无法识别（${badTokens.slice(0, 3).join('、')}${badTokens.length > 3 ? '…' : ''}）`}
+                </span>
+                {cnProblem && (cnName || cnCodes) && <span className="error-text small">{cnProblem}</span>}
               </div>
               <p className="muted small">
                 数据来自东方财富数据中心的年报三大表（经 AKShare 读取），金额单位元，与美股样本使用同一套字段和指标。2021–2025 每年都有年报的公司才入选；一个组合只能是同一种报表格式（银行可以单独组成一组），券商和保险暂不支持。

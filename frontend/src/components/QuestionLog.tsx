@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api';
 import type { QuestionLogItem, QuestionStatus } from '../types';
 import { Badge, Spinner } from './ui';
+import { useFriendlyText } from '../lib/catalog';
 
 export const Q_STATUS: Record<QuestionStatus, { text: string; tone: string; hint: string }> = {
   submitted: { text: '处理中', tone: 'blue', hint: '已提交，正在理解或计算' },
@@ -45,6 +46,7 @@ export function QuestionLog({
   /** 把问题填回输入框（必要时切换到原数据集）。 */
   onReask: (q: QuestionLogItem) => void;
 }) {
+  const friendly = useFriendlyText();
   const [items, setItems] = useState<QuestionLogItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState('all');
@@ -131,7 +133,7 @@ export function QuestionLog({
                     <span className="qlog-time">{when(q.created_at)}</span>
                   </div>
                   <p className="qlog-q">{q.question}</p>
-                  {q.detail && !['done', 'awaiting_confirmation'].includes(q.status) && <p className="qlog-detail">{q.detail}</p>}
+                  {q.detail && !['done', 'awaiting_confirmation'].includes(q.status) && <p className="qlog-detail">{friendly(q.detail)}</p>}
                   <div className="qlog-actions">
                     {canOpen && (
                       <button type="button" className="btn btn-secondary btn-sm" onClick={() => onOpen(q)}>

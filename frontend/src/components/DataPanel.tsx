@@ -128,7 +128,7 @@ export function DataPanel({
                   {c.ticker && <span className="data-pop-code">{c.ticker}</span>}
                 </span>
                 <span className="data-pop-meta">
-                  {c.sample_title.replace(/（\d+家.*$/, '')}
+                  {c.sample_title.replace(/（\d+家.*$/, '').replace(/\s*\d{4}–\d{4}\s*$/, '')}
                   {c.years.length === 2 && ` · ${c.years[0]}–${c.years[1]}`}
                   {c.sample === sample && ' · 当前'}
                 </span>

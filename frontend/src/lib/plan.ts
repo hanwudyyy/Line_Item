@@ -143,21 +143,75 @@ const FIELD_ZH: Record<string, string> = {
   'outcome.metric': '结果指标',
   'outcome.event': '结果方向',
   summary: '统计方式',
+  method: '检验方法',
+  n_permutations: '置换次数',
+  perm_algorithm: '置换算法',
+  permutation_seed: '随机种子',
+  threshold: '门槛',
+  threshold_pp: '门槛',
+  op: '比较方式',
+  event: '结果方向',
+  group_by: '分组方式',
+  outcome: '结果口径',
+  thresholds: '门槛',
+  sample: '数据集',
+  task: '分析类型',
 };
 
+/** 设置值里的内部枚举 → 中文 */
+const VALUE_ZH: Record<string, string> = {
+  desc: '从高到低',
+  asc: '从低到高',
+  event_rate: '发生比例',
+  mean_diff: '均值差',
+  median_diff: '中位数差',
+  perm_mean_diff_v1: '置换检验（均值差）',
+  permutation_mean_diff: '置换检验（均值差）',
+  fisher_exact: 'Fisher 精确检验',
+  true: '是',
+  false: '否',
+};
+
+function fieldLabel(field: string): string {
+  if (FIELD_ZH[field]) return FIELD_ZH[field];
+  const last = field.split('.').pop() || field;
+  return FIELD_ZH[last] || (/^[a-z_.0-9]+$/.test(field) ? '其他设置' : field);
+}
+
 export function diffText(d: { field: string; old: unknown; new: unknown }, cat: CatalogApi): { field: string; from: string; to: string } {
-  const fmt = (v: unknown): string => {
-    if (v === null || v === undefined) return '—';
-    if (Array.isArray(v)) return v.map(fmt).join('、');
-    if (typeof v === 'object') return JSON.stringify(v);
+  const cond = (c: Dict): string => {
+    const m = cat.metric(c.metric);
+    const v = c.threshold ?? c.threshold_pp;
+    const unit = c.threshold_pp !== undefined ? ' 个百分点' : m.unit === '%' ? '%' : '';
+    return [m.zh_name, OP_ZH[c.op] || c.op, v !== undefined ? `${v}${unit}` : ''].filter(Boolean).join(' ');
+  };
+  const fmt = (v: unknown, key = d.field): string => {
+    if (v === null || v === undefined || v === '') return '—';
+    if (typeof v === 'string' && /^[\[{]/.test(v.trim())) {
+      try {
+        return fmt(JSON.parse(v), key);
+      } catch {
+        /* 不是 JSON，按普通文字处理 */
+      }
+    }
+    if (Array.isArray(v)) return v.map((x) => fmt(x, key)).join('、') || '—';
+    if (typeof v === 'object') {
+      const o = v as Dict;
+      if (o.metric && (o.op || o.threshold !== undefined || o.threshold_pp !== undefined)) return cond(o);
+      if (o.metric && o.event) return `${cat.metricName(o.metric)}${EVENT_ZH[o.event] || ''}`;
+      return Object.entries(o)
+        .map(([k, x]) => `${fieldLabel(k)} ${fmt(x, k)}`)
+        .join('，');
+    }
     const s = String(v);
-    if (d.field === 'company_code') return cat.companyLabel(s);
-    if (/metric|chain_order|metrics/.test(d.field)) return cat.metricName(s);
-    if (d.field.includes('op')) return OP_ZH[s] || s;
-    if (d.field.includes('event')) return EVENT_ZH[s] || s;
+    if (VALUE_ZH[s]) return VALUE_ZH[s];
+    if (key === 'company_code') return cat.companyLabel(s);
+    if (/metric|chain_order|metrics/.test(key)) return cat.metricName(s);
+    if (/(^|\.)op$/.test(key)) return OP_ZH[s] || s;
+    if (key.includes('event')) return EVENT_ZH[s] || s;
     return s;
   };
-  return { field: FIELD_ZH[d.field] || d.field, from: fmt(d.old), to: fmt(d.new) };
+  return { field: fieldLabel(d.field), from: fmt(d.old), to: fmt(d.new) };
 }
 
 export function formulaList(formulas: Record<string, string> | undefined, cat: CatalogApi) {

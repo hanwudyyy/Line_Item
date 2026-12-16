@@ -146,8 +146,18 @@ _BOUNDARIES: list[str] = [
     '只做描述性统计与同业对比：不预测股价或业绩，不做估值，不给投资建议',
     '分组差异不代表因果；样本不是随机抽样，p 值仅作描述参考',
     '只使用当前数据集中已核验的年报数据，缺失值保持缺失，不补零',
-    '金融类企业（银行、保险、券商）的报表结构不同，不在支持范围内',
 ]
+
+# 第四条随数据集的报表模板变化：银行、保险面板已接入，不能再写“金融类企业不在支持范围内”。
+_TEMPLATE_BOUNDARY: dict[str, str] = {
+    'general': '本数据集按一般企业报表计算；银行、保险的报表结构不同，请切换到对应的银行或保险数据集，券商暂不支持',
+    'bank': '本数据集按银行报表计算：毛利率、流动比率等一般企业指标不适用，改用净息差、存贷比等银行指标；券商暂不支持',
+    'insurance': '本数据集按保险报表计算：毛利率、流动比率等一般企业指标不适用；赔付率、综合成本率等承保指标尚未接入，券商暂不支持',
+}
+
+
+def _boundaries(template: str) -> list[str]:
+    return [*_BOUNDARIES, _TEMPLATE_BOUNDARY.get(template, _TEMPLATE_BOUNDARY['general'])]
 
 _MODEL_PRESETS: list[dict[str, str]] = [
     # 基础地址均为 OpenAI 兼容接口（程序在其后拼接 /chat/completions）；2026-12 逐个核对可达。
@@ -972,7 +982,7 @@ def create_app(
                 edgar_web.examples_for(sample) if edgar_web.is_edgar_sample(sample) else deepcopy(_EXAMPLES.get(sample, []))
             ),
             'market': info.get('market') or 'cn',
-            'boundaries': list(_BOUNDARIES),
+            'boundaries': _boundaries(ctx.get('statement_template') or 'general'),
             'model': {
                 'configured': _model_config_status(session_id)['configured'],
                 'model': _model_config_status(session_id)['model'],
