@@ -227,6 +227,36 @@ def summarize_result(res: dict, currency: str = 'CNY') -> list[str]:
             u = _delta_unit(o['unit'])
             lines.append(f'{rid} 差距变化 {_fmt(d["gap_change"], u, currency)} = 自身变化 {_fmt(d["own_change"], u, currency)} − '
                          f'同行整体变化 {_fmt(d["peer_change"], u, currency)} − 样本构成变化 {_fmt(d["composition_effect"], u, currency)}')
+    elif op == 'dupont_gap':
+        if not o.get('available'):
+            lines.append(f'{rid} {o["name"]}与{o["base_name"]}的杜邦差异拆解无法计算：{o.get("reason")}')
+        else:
+            labels = {'net_profit_margin_parent': '归母净利率', 'asset_turnover': '总资产周转率', 'equity_multiplier': '权益乘数'}
+            contrib = '，'.join(f'{labels[k]} {float(Fraction(v)):+.2f} 个百分点' for k, v in dupont_contributions(o))
+            lines.append(f'{rid} {o["year"]} 年 ROE：{o["name"]} {_fmt(o["roe_curr"], "%", currency)}，{o["base_name"]} '
+                         f'{_fmt(o["roe_base"], "%", currency)}；从后者换成前者的贡献：{contrib}')
+    elif op == 'metric_pair':
+        if o['points']:
+            qc = o['quadrant_counts']
+            lines.append(f'{rid} {o["year"]} 年 {o["n"]} 家公司的{o["x"]["zh_name"]}与{o["y"]["zh_name"]}：'
+                         f'两项都高于中位数 {qc["high_x_high_y"]} 家、都低于 {qc["low_x_low_y"]} 家、'
+                         f'{o["x"]["zh_name"]}高而{o["y"]["zh_name"]}低 {qc["high_x_low_y"]} 家、反之 {qc["low_x_high_y"]} 家')
+            t = o.get('target') or {}
+            if t.get('available'):
+                where = {'high_x_high_y': '两项都高于中位数', 'low_x_low_y': '两项都低于中位数',
+                         'high_x_low_y': f'{o["x"]["zh_name"]}高于、{o["y"]["zh_name"]}低于中位数',
+                         'low_x_high_y': f'{o["x"]["zh_name"]}低于、{o["y"]["zh_name"]}高于中位数',
+                         'on_median': '恰好落在中位数线上'}[t['quadrant']]
+                lines.append(f'{rid} {t["name"]}{where}')
+        else:
+            lines.append(f'{rid} {o["year"]} 年没有公司两个指标都能计算')
+    elif op == 'threshold_sweep':
+        sym = {'gt': '>', 'ge': '≥', 'lt': '<', 'le': '≤'}[o['op']]
+        pts = '，'.join(f'{sym}{_fmt(r["threshold"], o["unit"], currency)}：{r["passed_count"]} 家' for r in o['rows'])
+        lines.append(f'{rid} {o["year"]} 年{o["zh_name"]}门槛扫描（{o["eligible_n"]} 家可计算）：{pts}')
+    elif op == 'coverage':
+        per = '，'.join(f'{p["year"]} 年 {p["available_n"]}/{o["n_companies"]}' for p in o['per_year'])
+        lines.append(f'{rid} {o["zh_name"]}数据覆盖：{o["available_cells"]}/{o["total_cells"]} 个公司年份可计算（{per}）')
     elif op == 'diff_results':
         parts = [f'{i["label"]} {float(Fraction(i["delta"]["fraction"])):+.4g}' for i in o['items'] if i.get('delta')]
         lines.append(f'{rid} {o["target"]} 相对 {o["base"]}：' + ('，'.join(parts[:8]) or '无可比项'))
@@ -426,6 +456,8 @@ _PLANNER_SYSTEM = """你是财报研究助手的研究规划模块。你的任�
 3. 好的研究要有参照：问单一年份时，同时看往年（series 或 trend）和同业位置（cross_section）；问“为什么/驱动因素”时用 decompose；问“哪些公司”时用 screen。
    问“利润增长、钱收回来了吗/利润质量”时用 cash_quality；问“比同行强在哪、能否持续”时用 peer_persistence；
    问 2–5 家指定公司之间的比较时用 company_compare，只比较这些公司，不要换成全行业排名；没写年份时用共同有数据的最近一年并在 intent 中说明。
+   问“A 的 ROE 为什么比 B 高”时用 dupont_gap（company=A，base_company=B）；问“两个指标有没有关系、目标公司在哪个象限”时用 metric_pair（只描述分布，不下相关或因果结论）；
+   问“门槛定多少合适 / 换个门槛剩几家”时用 threshold_sweep；数据缺得多、需要先看哪些公司哪些年份有数时用 coverage。
    如果给了 topic_hint（程序识别出的研究专题和参考步骤），可以采用、删减或补充，但要保留其核心步骤。
 4. 每个步骤必须写 reason；不要重复相同的步骤；总步数不超过 budget.op_steps。
 5. 需要上一年数据的指标（如 ROE、ROA、增速、周转天数、杜邦拆解）在 first_computable_year 之前无法计算；trend 的 start_year、decompose 的 base_year 也要不早于该年。

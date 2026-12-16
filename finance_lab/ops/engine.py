@@ -34,12 +34,16 @@ from .. import kernels as K
 from ..tasks.ranking import exact_quantiles, rank_metric_items
 from .panel import Panel
 
-OPS_VERSION = 'g1c-ops-v4'
+OPS_VERSION = 'g1c-ops-v5'
 # v1：无期末对齐信息；v2：加入期末对齐；v3：加入多公司对比与三个研究专题操作（旧研究包按原版本复算）
-SUPPORTED_OPS_VERSIONS = ('g1c-ops-v1', 'g1c-ops-v2', 'g1c-ops-v3', 'g1c-ops-v4')
+SUPPORTED_OPS_VERSIONS = ('g1c-ops-v1', 'g1c-ops-v2', 'g1c-ops-v3', 'g1c-ops-v4', 'g1c-ops-v5')
 # v4（G2-7）：与快速回答共用指标可用性校验，所需字段在样本中没有数据的指标直接拒绝；计算与输出同 v3
-DATA_CHECK_VERSIONS = frozenset({'g1c-ops-v4'})
+# v5（G2-12 阶段 3）：新增 dupont_gap、metric_pair、threshold_sweep、coverage；已有操作的计算与输出同 v4
+DATA_CHECK_VERSIONS = frozenset({'g1c-ops-v4', 'g1c-ops-v5'})
 V3_OPS = frozenset({'company_compare', 'cash_quality', 'peer_persistence'})
+V5_OPS = frozenset({'dupont_gap', 'metric_pair', 'threshold_sweep', 'coverage'})
+MAX_SWEEP_THRESHOLDS = 15
+MAX_COVERAGE_COMPANIES = 200
 MAX_COMPARE_COMPANIES = 5
 MAX_TOPIC_SPAN = 10
 MISALIGN_DAYS = 92
@@ -173,6 +177,39 @@ OP_SPECS: dict[str, dict[str, Any]] = {
         'description': '逐年比较目标公司与同行中位数（同行不含目标公司，peers 为行业名称，默认取目标公司 end_year 所在行业）。'
                        '同时给出逐年样本与固定样本（区间内每年都有数据的同一批公司）两种口径，'
                        '把与同行差距的变化拆成公司自身变化、同行整体变化、样本构成变化三部分，三者精确加总。',
+    },
+    'dupont_gap': {
+        'zh': '两家公司 ROE 差异拆解',
+        'required': {'company': 'company', 'base_company': 'company', 'year': 'int'},
+        'optional': {'chain_order': 'chain_order'},
+        'produces': 'dupont_gap',
+        'description': '同一年两家公司的 ROE 差异（company − base_company）按杜邦三因子连环替代拆开：'
+                       '从 base_company 出发，依次把净利率、总资产周转率、权益乘数换成 company 的值，各步贡献精确加总等于 ROE 差；'
+                       '同时给出逆序替代，主导因素随顺序改变时提示。',
+    },
+    'metric_pair': {
+        'zh': '两个指标的同业截面关系',
+        'required': {'x_metric': 'metric', 'y_metric': 'metric', 'year': 'int'},
+        'optional': {'peers': 'peers', 'target': 'company'},
+        'produces': 'metric_pair',
+        'description': '同一年同一批公司的两个指标逐家对齐（两个指标都能算的公司才计入），给出两个中位数与四个象限的公司数，'
+                       '以及目标公司所在象限。只描述分布，不计算相关系数，也不做因果判断。',
+    },
+    'threshold_sweep': {
+        'zh': '门槛扫描',
+        'required': {'year': 'int', 'metric': 'metric', 'op': 'enum:gt|ge|lt|le', 'thresholds': 'thresholds'},
+        'optional': {'peers': 'peers', 'current': 'number'},
+        'produces': 'threshold_sweep',
+        'description': f'同一个筛选条件在一组门槛上（2–{MAX_SWEEP_THRESHOLDS} 个，升序）各有几家通过、是谁；'
+                       '门槛单位与筛选条件相同（百分比指标填百分数）。current 为当前使用的门槛，便于标出。',
+    },
+    'coverage': {
+        'zh': '数据覆盖',
+        'required': {'metric': 'metric', 'start_year': 'int', 'end_year': 'int'},
+        'optional': {'peers': 'peers', 'companies': 'companies'},
+        'produces': 'coverage',
+        'description': f'公司 × 年份的指标可得性矩阵：每格是否能算、算不了的原因，以及每年可算的公司数。'
+                       f'companies 指定名单（最多 {MAX_COVERAGE_COMPANIES} 家），否则取 peers 或 end_year 的唯一行业；最多 {MAX_TOPIC_SPAN} 年。',
     },
     'diff_results': {
         'zh': '两个结果的精确差值',
@@ -391,6 +428,15 @@ class _Validator:
             import re as _re
             if not isinstance(v, str) or not _re.fullmatch(r'\d{4}-\d{2}-\d{2}', v):
                 self.err('bad_value', f'{key} 必须为 YYYY-MM-DD 格式的日期')
+        elif typ == 'number':
+            if type(v) not in (int, float) or not math.isfinite(v):
+                self.err('bad_type', f'{key} 必须为有限数值')
+        elif typ == 'thresholds':
+            if (not isinstance(v, list) or not 2 <= len(v) <= MAX_SWEEP_THRESHOLDS
+                    or not all(type(x) in (int, float) and math.isfinite(x) for x in v)):
+                self.err('bad_type', f'{key} 必须为 2–{MAX_SWEEP_THRESHOLDS} 个有限数值')
+            elif [Fraction(str(x)) for x in v] != sorted({Fraction(str(x)) for x in v}):
+                self.err('bad_value', f'{key} 必须升序且不重复')
         elif typ == 'expr':
             if not isinstance(v, dict):
                 self.err('bad_type', 'expr 必须为表达式对象')
@@ -431,7 +477,7 @@ class _Validator:
             self.produced[sid] = spec['produces']
 
     def cross_checks(self, op: str, args: dict) -> None:
-        if op in ('cross_section', 'screen', 'group_compare', 'derive') and 'peers' not in args:
+        if op in ('cross_section', 'screen', 'group_compare', 'derive', 'metric_pair', 'threshold_sweep') and 'peers' not in args:
             if len(self.panel.industries(args['year'])) != 1:
                 self.err('missing_arg', f'{op} 需要 peers（行业名称或 peer_set 结果）：该年有多个行业')
         if op == 'peer_set':
@@ -440,6 +486,26 @@ class _Validator:
                 self.err('bad_args', 'peer_set 只能在 industry、codes、size_near 中选一种')
             if not modes and len(self.panel.industries(args['year'])) != 1:
                 self.err('missing_arg', 'peer_set 需要指定 industry：该年有多个行业')
+        if op == 'dupont_gap':
+            if args['company'] == args['base_company']:
+                self.err('bad_value', 'dupont_gap 的 company 与 base_company 必须是两家不同的公司')
+            if self.template in ('bank', 'insurance'):
+                adm = K.metric_admissible('dupont_roe', self.template)
+                if adm['code'] == 'not_applicable':
+                    self.err('not_applicable', adm['message'])
+        if op == 'metric_pair' and canonical_metric_id(args['x_metric']) == canonical_metric_id(args['y_metric']):
+            self.err('bad_value', 'metric_pair 的两个指标必须不同')
+        if op == 'coverage':
+            if args['start_year'] > args['end_year']:
+                self.err('bad_value', 'coverage 的 start_year 不能晚于 end_year')
+            elif args['end_year'] - args['start_year'] + 1 > MAX_TOPIC_SPAN:
+                self.err('bad_value', f'coverage 最多覆盖 {MAX_TOPIC_SPAN} 年')
+            if 'peers' in args and 'companies' in args:
+                self.err('bad_args', 'coverage 只能在 peers 与 companies 中选一种')
+            elif 'companies' in args and len(args['companies']) > MAX_COVERAGE_COMPANIES:
+                self.err('bad_value', f'coverage 最多 {MAX_COVERAGE_COMPANIES} 家公司')
+            elif 'peers' not in args and 'companies' not in args and len(self.panel.industries(args['end_year'])) != 1:
+                self.err('missing_arg', 'coverage 需要 peers 或 companies：该年有多个行业')
         if op == 'trend' and args['start_year'] >= args['end_year']:
             self.err('bad_value', 'trend 的 start_year 必须早于 end_year')
         if op == 'company_compare' and len(args['years']) > MAX_TOPIC_SPAN:
@@ -511,6 +577,10 @@ class _Validator:
         elif op == 'screen':
             ms = [c['metric'] for c in args['conditions']] + ([args['sort_by']['metric']] if args.get('sort_by') else [])
             pairs += [(m, args['year'], 0) for m in ms]
+        elif op == 'metric_pair':
+            pairs += [(args['x_metric'], args['year'], 0), (args['y_metric'], args['year'], 0)]
+        elif op == 'threshold_sweep':
+            pairs.append((args['metric'], args['year'], 0))
         elif op == 'group_compare':
             pairs += [(args['group_by']['metric'], args['year'], 0),
                       (args['outcome']['metric'], args['year'], args['outcome']['horizon'])]
@@ -528,6 +598,14 @@ class _Validator:
             if miss:
                 self.err('missing_data', f'计算 {y} 年{get_metric(canonical_metric_id(m))["zh_name"]}需要 '
                                          f'{"、".join(map(str, miss))} 年数据，样本中没有', metric=canonical_metric_id(m),
+                         missing_years=miss)
+        if op == 'dupont_gap':
+            adm = K.metric_admissible('dupont_roe', self.template, has_data=self.panel.field_has_data)
+            if adm['code'] == 'missing_data':
+                self.err('missing_data', '杜邦差异拆解：' + adm['message'], missing_fields=adm['missing_fields'])
+            miss = sorted({args['year'] - 1, args['year']} - self.years)
+            if miss:
+                self.err('missing_data', f'杜邦拆解要用平均资产与平均权益，需要 {"、".join(map(str, miss))} 年数据，样本中没有',
                          missing_years=miss)
         if op == 'decompose' and args['kind'] == 'dupont':
             adm = K.metric_admissible('dupont_roe', self.template, has_data=self.panel.field_has_data)
@@ -1178,6 +1256,153 @@ class _Runner:
             sig.append(_signal('sample_changed', f'{span}，区间内每年都有数据的只有 {len(fixed)} 家；公司进出样本会改变中位数'))
         return out, sig
 
+    # -- G2-12 阶段 3（v5）
+    def op_dupont_gap(self, a: dict) -> tuple[dict, list]:
+        from ..metrics_engine import evaluate_dupont_roe
+        from ..stats_engine import dupont_chain_decomposition
+
+        code, base, year = a['company'], a['base_company'], a['year']
+        out: dict[str, Any] = {'company': code, 'name': self.nm(code, year), 'base_company': base,
+                               'base_name': self.nm(base, year), 'year': year}
+        d1 = evaluate_dupont_roe(self.panel.year_map(code), year)
+        d0 = evaluate_dupont_roe(self.panel.year_map(base), year)
+        bad = [(nm, d) for nm, d in ((out['base_name'], d0), (out['name'], d1)) if not d.get('ok')]
+        if bad:
+            out['available'] = False
+            out['reason'] = '；'.join(f'{nm}：{d.get("reason") or "杜邦因子缺失"}' for nm, d in bad)
+            return out, [_signal('target_missing', f'杜邦差异拆解无法计算：{out["reason"]}')]
+        fac = lambda d: {'net_profit_margin_parent': d['net_profit_margin_parent_pct'],
+                         'asset_turnover': d['asset_turnover'], 'equity_multiplier': d['equity_multiplier']}
+        dec = dupont_chain_decomposition(fac(d0), fac(d1), chain_order=list(a.get('chain_order') or DEFAULT_DUPONT_CHAIN_ORDER))
+        out['available'] = True
+        for k in ('chain_order', 'reverse_order', 'roe_base_fraction', 'roe_curr_fraction', 'delta_roe_fraction',
+                  'base_factors_fraction', 'curr_factors_fraction', 'contributions_fraction',
+                  'reverse_contributions_fraction', 'dominant_factors', 'order_sensitive', 'identity_exact'):
+            out[k] = deepcopy(dec[k])
+        out['roe_base'] = num(Fraction(dec['roe_base_fraction']))
+        out['roe_curr'] = num(Fraction(dec['roe_curr_fraction']))
+        out['delta_roe'] = num(Fraction(dec['delta_roe_fraction']))
+        sig = []
+        if dec.get('order_sensitive'):
+            sig.append(_signal('order_sensitive', '正序与逆序替代的主导因素不同，归因对顺序敏感'))
+        return out, sig
+
+    def op_metric_pair(self, a: dict) -> tuple[dict, list]:
+        xm, ym, year = canonical_metric_id(a['x_metric']), canonical_metric_id(a['y_metric']), a['year']
+        codes, basis = self.peer_codes(a.get('peers'), year)
+        target = a.get('target')
+        if target and target not in codes:
+            codes = sorted(codes + [target])
+        pts, excluded = [], {}
+        for c in codes:
+            xv, xe = self.metric_of(c, xm, year)
+            yv, ye = self.metric_of(c, ym, year)
+            if xv is None or yv is None:
+                excluded[c] = '；'.join(e for e in (
+                    f'{get_metric(xm)["zh_name"]}：{xe}' if xv is None else None,
+                    f'{get_metric(ym)["zh_name"]}：{ye}' if yv is None else None) if e)
+                continue
+            pts.append((c, xv, yv))
+        out: dict[str, Any] = {
+            'year': year, 'basis': basis, 'n': len(pts), 'excluded': excluded,
+            'x': {'metric_id': xm, 'zh_name': get_metric(xm)['zh_name'], 'unit': get_metric(xm)['unit'],
+                  'direction': _sem.direction_of(xm)},
+            'y': {'metric_id': ym, 'zh_name': get_metric(ym)['zh_name'], 'unit': get_metric(ym)['unit'],
+                  'direction': _sem.direction_of(ym)},
+        }
+        sig = []
+        if pts:
+            xmed = exact_quantiles([p[1] for p in pts])['median']
+            ymed = exact_quantiles([p[2] for p in pts])['median']
+            out['x_median'], out['y_median'] = num(xmed), num(ymed)
+
+            def quad(xv: Fraction, yv: Fraction) -> str:
+                if xv == xmed or yv == ymed:
+                    return 'on_median'
+                return ('high' if xv > xmed else 'low') + '_x_' + ('high' if yv > ymed else 'low') + '_y'
+
+            out['points'] = [{'code': c, 'name': self.nm(c, year), 'x': num(xv), 'y': num(yv), 'quadrant': quad(xv, yv)}
+                             for c, xv, yv in pts]
+            counts = {k: 0 for k in ('high_x_high_y', 'high_x_low_y', 'low_x_high_y', 'low_x_low_y', 'on_median')}
+            for p in out['points']:
+                counts[p['quadrant']] += 1
+            out['quadrant_counts'] = counts
+        else:
+            out['points'] = []
+            sig.append(_signal('empty_result', '没有公司两个指标都能计算'))
+        if len(pts) < SMALL_SAMPLE_N:
+            sig.append(_signal('small_sample', f'两个指标都能计算的公司只有 {len(pts)} 家', n=len(pts)))
+        total = len(pts) + len(excluded)
+        if total and Fraction(len(excluded), total) > HIGH_MISSING_SHARE:
+            sig.append(_signal('high_missing', f'{len(excluded)}/{total} 家缺少至少一个指标'))
+        if target:
+            hit = next((p for p in out['points'] if p['code'] == target), None)
+            out['target'] = ({'code': target, 'name': hit['name'], 'available': True, 'quadrant': hit['quadrant']} if hit
+                             else {'code': target, 'name': self.nm(target, year), 'available': False, 'reason': excluded.get(target)})
+            if not hit:
+                sig.append(_signal('target_missing', f'{self.nm(target, year)}无法计入：{excluded.get(target)}'))
+        return out, sig
+
+    def op_threshold_sweep(self, a: dict) -> tuple[dict, list]:
+        mid, year, op = canonical_metric_id(a['metric']), a['year'], a['op']
+        codes, basis = self.peer_codes(a.get('peers'), year)
+        vals, excluded = {}, {}
+        for c in codes:
+            v, e = self.metric_of(c, mid, year)
+            if v is None:
+                excluded[c] = e
+            else:
+                vals[c] = v
+        fn = _OPS_CMP[op]
+        rows = []
+        for t in a['thresholds']:
+            tf = Fraction(str(t))
+            passed = sorted(c for c, v in vals.items() if fn(v, tf))
+            rows.append({'threshold': num(tf), 'passed_count': len(passed), 'passed_codes': passed})
+        out: dict[str, Any] = {
+            'year': year, 'basis': basis, 'metric_id': mid, 'zh_name': get_metric(mid)['zh_name'],
+            'unit': get_metric(mid)['unit'], 'op': op, 'eligible_n': len(vals), 'excluded': excluded, 'rows': rows,
+            'names': {c: self.nm(c, year) for c in vals},
+        }
+        if 'current' in a:
+            cf = Fraction(str(a['current']))
+            out['current'] = {'threshold': num(cf), 'passed_count': sum(1 for v in vals.values() if fn(v, cf))}
+        sig = []
+        if len(vals) < SMALL_SAMPLE_N:
+            sig.append(_signal('small_sample', f'能计算该指标的公司只有 {len(vals)} 家', n=len(vals)))
+        total = len(vals) + len(excluded)
+        if total and Fraction(len(excluded), total) > HIGH_MISSING_SHARE:
+            sig.append(_signal('high_missing', f'{len(excluded)}/{total} 家无法计算该指标'))
+        if rows and all(r['passed_count'] == 0 for r in rows):
+            sig.append(_signal('empty_result', '所有门槛下都没有公司通过'))
+        return out, sig
+
+    def op_coverage(self, a: dict) -> tuple[dict, list]:
+        mid, y0, y1 = canonical_metric_id(a['metric']), a['start_year'], a['end_year']
+        years = list(range(y0, y1 + 1))
+        if a.get('companies'):
+            codes, basis = list(dict.fromkeys(a['companies'])), '指定名单'
+        else:
+            codes, basis = self.peer_codes(a.get('peers'), y1)
+        rows, per_year = [], {y: 0 for y in years}
+        for c in codes:
+            cells = []
+            for y in years:
+                v, e = self.metric_of(c, mid, y)
+                ok = v is not None
+                per_year[y] += ok
+                cells.append({'year': y, 'available': ok, **({} if ok else {'reason': e})})
+            rows.append({'code': c, 'name': self.nm(c, y1), 'available_n': sum(x['available'] for x in cells), 'cells': cells})
+        total = len(codes) * len(years)
+        avail = sum(per_year.values())
+        out = {'metric_id': mid, 'zh_name': get_metric(mid)['zh_name'], 'years': years, 'basis': basis,
+               'n_companies': len(codes), 'available_cells': avail, 'total_cells': total,
+               'per_year': [{'year': y, 'available_n': per_year[y]} for y in years], 'rows': rows}
+        sig = []
+        if total and Fraction(total - avail, total) > HIGH_MISSING_SHARE:
+            sig.append(_signal('high_missing', f'{total - avail}/{total} 个公司年份无法计算{get_metric(mid)["zh_name"]}'))
+        return out, sig
+
     def op_diff_results(self, a: dict) -> tuple[dict, list]:
         b, t = self.results[a['base']['ref']], self.results[a['target']['ref']]
         if b['op'] != t['op']:
@@ -1231,7 +1456,8 @@ def run_program(program: dict, panel: Panel, *, template: str = 'general', versi
     errors = validate_program(program, panel, template=template, version=version)
     if version != OPS_VERSION and isinstance(program, dict):
         for i, st in enumerate(program.get('steps') or []):
-            if isinstance(st, dict) and st.get('op') in V3_OPS and version in ('g1c-ops-v1', 'g1c-ops-v2'):
+            if isinstance(st, dict) and ((st.get('op') in V3_OPS and version in ('g1c-ops-v1', 'g1c-ops-v2'))
+                                         or (st.get('op') in V5_OPS and version != 'g1c-ops-v5')):
                 errors.append({'step': st.get('id') or f'第 {i + 1} 步', 'code': 'ops_version',
                                'message': f'操作 {st["op"]} 在 {version} 中不存在'})
     if errors:

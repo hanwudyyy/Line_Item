@@ -143,10 +143,7 @@ export function RankStrip({
             onMouseEnter={() => setHover(p)}
             onMouseLeave={() => setHover(null)}
           >
-            <title>
-              {p.name}：{fmtNum(p.value)}
-              {unit}
-            </title>
+            <title>{`${p.name}：${fmtNum(p.value)}${unit}`}</title>
           </circle>
         ))}
       </svg>
@@ -588,6 +585,160 @@ export function PairedBars({
           </span>
         </figcaption>
       )}
+    </figure>
+  );
+}
+
+/* ---------- Scatter / quadrant: two metrics for the same companies (G2-12 phase 3) ---------- */
+
+export interface ScatterPoint {
+  code: string;
+  name: string;
+  x: number;
+  y: number;
+  highlight?: boolean;
+}
+
+function quartiles(vs: number[]): [number, number] {
+  const s = [...vs].sort((a, b) => a - b);
+  const q = (p: number) => {
+    const i = (s.length - 1) * p;
+    const lo = Math.floor(i);
+    return s[lo] + (s[Math.min(lo + 1, s.length - 1)] - s[lo]) * (i - lo);
+  };
+  return [q(0.25), q(0.75)];
+}
+
+/**
+ * 象限散点：以两个中位数为界分四个象限，目标公司高亮。
+ * 画法底线：不画拟合线，不写相关或因果；离群点贴边并注明家数，避免主体被压扁。
+ */
+export function Scatter({
+  points,
+  xMedian,
+  yMedian,
+  xLabel,
+  yLabel,
+  xUnit = '',
+  yUnit = '',
+  label,
+}: {
+  points: ScatterPoint[];
+  xMedian?: number | null;
+  yMedian?: number | null;
+  xLabel: string;
+  yLabel: string;
+  xUnit?: string;
+  yUnit?: string;
+  label: string;
+}) {
+  const [hover, setHover] = useState<ScatterPoint | null>(null);
+  if (points.length < 2) return null;
+  const fence = (vs: number[]): [number, number] => {
+    const [a, b] = quartiles(vs);
+    const iqr = b - a;
+    return iqr > 0 ? [a - 3 * iqr, b + 3 * iqr] : [-Infinity, Infinity];
+  };
+  const [fxl, fxh] = fence(points.map((p) => p.x));
+  const [fyl, fyh] = fence(points.map((p) => p.y));
+  const core = points.filter((p) => (p.x >= fxl && p.x <= fxh && p.y >= fyl && p.y <= fyh) || p.highlight);
+  const base = core.length >= 2 ? core : points;
+  const [xlo, xhi] = niceExtent(base.map((p) => p.x));
+  const [ylo, yhi] = niceExtent(base.map((p) => p.y));
+  const outside = points.filter((p) => p.x < xlo || p.x > xhi || p.y < ylo || p.y > yhi).length;
+  const H = 380;
+  const L = 56;
+  const R = W - 20;
+  const T = 26;
+  const B = H - 44;
+  const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), hi);
+  const sx = (v: number) => L + ((clamp(v, xlo, xhi) - xlo) / (xhi - xlo)) * (R - L);
+  const sy = (v: number) => B - ((clamp(v, ylo, yhi) - ylo) / (yhi - ylo)) * (B - T);
+  const target = points.find((p) => p.highlight);
+  const shown = hover || target;
+  const xd = tickDigits(xlo, xhi);
+  const yd = tickDigits(ylo, yhi);
+  return (
+    <figure className="chart chart-wide">
+      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label}>
+        {ticks(ylo, yhi).map((t) => (
+          <g key={`y${t}`}>
+            <line x1={L} x2={R} y1={sy(t)} y2={sy(t)} className="c-grid" />
+            <text x={L - 8} y={sy(t) + 4} className="c-tick" textAnchor="end">
+              {fmtNum(t, yd)}
+            </text>
+          </g>
+        ))}
+        {ticks(xlo, xhi).map((t) => (
+          <text key={`x${t}`} x={sx(t)} y={B + 18} className="c-tick" textAnchor="middle">
+            {fmtNum(t, xd)}
+          </text>
+        ))}
+        <line x1={L} x2={R} y1={B} y2={B} className="c-axis" />
+        {isNum(xMedian) && <line x1={sx(xMedian)} x2={sx(xMedian)} y1={T} y2={B} className="c-median" />}
+        {isNum(yMedian) && <line x1={L} x2={R} y1={sy(yMedian)} y2={sy(yMedian)} className="c-median" />}
+        <text x={R} y={T - 8} className="c-note" textAnchor="end">
+          虚线：两个指标的中位数
+        </text>
+        <text x={L} y={T - 8} className="c-note" textAnchor="start">
+          ↑ {yLabel}
+          {yUnit ? `（${yUnit}）` : ''}
+        </text>
+        <text x={R} y={B + 36} className="c-note" textAnchor="end">
+          {xLabel}
+          {xUnit ? `（${xUnit}）` : ''} →
+        </text>
+        {points
+          .filter((p) => !p.highlight)
+          .map((p) => (
+            <circle
+              key={p.code}
+              cx={sx(p.x)}
+              cy={sy(p.y)}
+              r={5}
+              className={hover?.code === p.code ? 'c-dot-hover' : 'c-dot'}
+              onMouseEnter={() => setHover(p)}
+              onMouseLeave={() => setHover(null)}
+            >
+              <title>{`${p.name}：${xLabel} ${fmtNum(p.x)}${xUnit}，${yLabel} ${fmtNum(p.y)}${yUnit}`}</title>
+            </circle>
+          ))}
+        {target && (
+          <>
+            <circle cx={sx(target.x)} cy={sy(target.y)} r={7} className="c-dot-hi">
+              <title>{`${target.name}：${xLabel} ${fmtNum(target.x)}${xUnit}，${yLabel} ${fmtNum(target.y)}${yUnit}`}</title>
+            </circle>
+            <text
+              x={sx(target.x) + (sx(target.x) > R - 120 ? -11 : 11)}
+              y={sy(target.y) + 4}
+              className="c-end hi"
+              textAnchor={sx(target.x) > R - 120 ? 'end' : 'start'}
+            >
+              {target.name}
+            </text>
+          </>
+        )}
+      </svg>
+      <figcaption>
+        {shown ? (
+          <span>
+            <b className={shown.highlight ? 'txt-accent' : ''}>{shown.name}</b> {xLabel} {fmtNum(shown.x)}
+            {xUnit} · {yLabel} {fmtNum(shown.y)}
+            {yUnit}
+          </span>
+        ) : null}
+        <span className="legend">
+          {target && (
+            <>
+              <i className="lg-dot hi" />
+              目标公司{' '}
+            </>
+          )}
+          <i className="lg-dot" />
+          其他公司
+          {outside > 0 && ` · 另有 ${outside} 家数值过于极端，贴在边缘`}
+        </span>
+      </figcaption>
     </figure>
   );
 }

@@ -273,6 +273,54 @@ def build_catalog(results: list[dict], currency: str = 'CNY') -> dict[str, dict[
                                        ('peer_change', '同行整体变化（固定样本）', []), ('composition_effect', '样本构成变化的影响', [])):
                     put(rid, f'decomposition.{key}', d[key], _dunit(u), f'{o["start_year"]}→{o["end_year"]} 年{o["zh_name"]}{zh}', names, 'change',
                         years=span, metrics=mids)
+        elif op == 'dupont_gap' and o.get('available'):
+            yr, names, mids = [o['year']], [o['name'], o['base_name']], {'roe', 'dupont_roe'}
+            put(rid, 'roe_base', o['roe_base'], '%', f'{o["base_name"]} {o["year"]} 年 ROE', [o['base_name']], years=yr, metrics=mids)
+            put(rid, 'roe_curr', o['roe_curr'], '%', f'{o["name"]} {o["year"]} 年 ROE', [o['name']], years=yr, metrics=mids)
+            put(rid, 'delta_roe', o['delta_roe'], 'percentage_point', f'{o["year"]} 年 {o["name"]}与{o["base_name"]}的 ROE 之差',
+                names, 'diff', years=yr, metrics=mids)
+            labels = {'net_profit_margin_parent': '归母净利率', 'asset_turnover': '总资产周转率', 'equity_multiplier': '权益乘数'}
+            fmet = {'net_profit_margin_parent': {'net_margin', 'parent_profit'}, 'asset_turnover': {'asset_turnover'},
+                    'equity_multiplier': {'debt_to_assets', 'debt_to_equity'}}
+            for k, v in dupont_contributions(o):
+                put(rid, f'contributions.{k}', v, 'percentage_point', f'{labels.get(k, k)}对两家 ROE 差异的贡献', names, 'diff',
+                    years=yr, metrics=fmet.get(k, set()) | mids)
+        elif op == 'metric_pair':
+            yr, mids = [o['year']], {o['x']['metric_id'], o['y']['metric_id']}
+            put(rid, 'n', o['n'], 'int', f'{o["year"]} 年两个指标都能计算的家数', years=yr, metrics=mids)
+            put(rid, 'x_median', o.get('x_median'), o['x']['unit'], f'{o["year"]} 年{o["x"]["zh_name"]}中位数', years=yr, metrics={o['x']['metric_id']})
+            put(rid, 'y_median', o.get('y_median'), o['y']['unit'], f'{o["year"]} 年{o["y"]["zh_name"]}中位数', years=yr, metrics={o['y']['metric_id']})
+            qz = {'high_x_high_y': f'{o["x"]["zh_name"]}与{o["y"]["zh_name"]}都高于中位数',
+                  'high_x_low_y': f'{o["x"]["zh_name"]}高于、{o["y"]["zh_name"]}低于中位数',
+                  'low_x_high_y': f'{o["x"]["zh_name"]}低于、{o["y"]["zh_name"]}高于中位数',
+                  'low_x_low_y': f'{o["x"]["zh_name"]}与{o["y"]["zh_name"]}都低于中位数'}
+            for k, zh in qz.items():
+                put(rid, f'quadrant_counts.{k}', (o.get('quadrant_counts') or {}).get(k), 'int', f'{o["year"]} 年{zh}的家数',
+                    years=yr, metrics=mids)
+            t = o.get('target') or {}
+            if t.get('available'):
+                i = next(j for j, p in enumerate(o['points']) if p['code'] == t['code'])
+                pt = o['points'][i]
+                put(rid, f'points[{i}].x', pt['x'], o['x']['unit'], f'{pt["name"]} {o["year"]} 年{o["x"]["zh_name"]}', [pt['name']],
+                    years=yr, metrics={o['x']['metric_id']})
+                put(rid, f'points[{i}].y', pt['y'], o['y']['unit'], f'{pt["name"]} {o["year"]} 年{o["y"]["zh_name"]}', [pt['name']],
+                    years=yr, metrics={o['y']['metric_id']})
+        elif op == 'threshold_sweep':
+            yr, mids = [o['year']], {o['metric_id']}
+            put(rid, 'eligible_n', o['eligible_n'], 'int', f'{o["year"]} 年能计算{o["zh_name"]}的家数', years=yr, metrics=mids)
+            sym = {'gt': '高于', 'ge': '不低于', 'lt': '低于', 'le': '不高于'}[o['op']]
+            for i, r in enumerate(o['rows']):
+                th = _disp(Fraction(r['threshold']['fraction']), o['unit'], currency)
+                put(rid, f'rows[{i}].passed_count', r['passed_count'], 'int', f'{o["year"]} 年{o["zh_name"]}{sym} {th} 的家数',
+                    years=yr, metrics=mids)
+                put(rid, f'rows[{i}].threshold', r['threshold'], o['unit'], f'门槛 {th}', years=yr, metrics=mids)
+        elif op == 'coverage':
+            span, mids = o['years'], {o['metric_id']}
+            put(rid, 'available_cells', o['available_cells'], 'int', f'{o["zh_name"]}可计算的公司年份数', years=span, metrics=mids)
+            put(rid, 'total_cells', o['total_cells'], 'int', f'{o["zh_name"]}覆盖矩阵的公司年份总数', years=span, metrics=mids)
+            for i, py in enumerate(o['per_year']):
+                put(rid, f'per_year[{i}].available_n', py['available_n'], 'int', f'{py["year"]} 年可计算{o["zh_name"]}的家数',
+                    years=[py['year']], metrics=mids)
         elif op == 'diff_results':
             for i, it in enumerate(o['items']):
                 put(rid, f'items[{i}].delta', it.get('delta'), 'plain', f'{o["target"]} 相对 {o["base"]}：{it["label"]}', kind='diff')
@@ -598,6 +646,31 @@ def rule_draft(record: dict, cat: dict[str, dict[str, Any]]) -> dict[str, Any]:
                     if against:
                         txt += f'，{"、".join(labels[k] for k in against)}起反向作用'
                     interps.append({'id': f'I{len(interps) + 1}', 'based_on': [fid], 'text': txt + '。'})
+        elif op == 'dupont_gap' and o.get('available'):
+            fid = f'F{len(facts) + 1}'
+            labels = {'net_profit_margin_parent': '归母净利率', 'asset_turnover': '总资产周转率', 'equity_multiplier': '权益乘数'}
+            contrib = {k: Fraction(v) for k, v in dupont_contributions(o)}
+            delta = Fraction(o['delta_roe_fraction'])
+            parts = '，'.join(f'{labels.get(k, k)} {cat[f"{rid}:contributions.{k}"]["display"]}' for k in contrib)
+            facts.append({'id': fid, 'refs': [f'{rid}:roe_base', f'{rid}:roe_curr', f'{rid}:delta_roe',
+                                              *[f'{rid}:contributions.{k}' for k in contrib]],
+                          'text': f'{o["year"]} 年{o["name"]} ROE {cat[f"{rid}:roe_curr"]["display"]}，{o["base_name"]} '
+                                  f'{cat[f"{rid}:roe_base"]["display"]}，相差 {cat[f"{rid}:delta_roe"]["display"]}；'
+                                  f'从{o["base_name"]}逐项替换成{o["name"]}的三项贡献：{parts}'
+                                  + ('，三项相加等于 ROE 之差。' if o.get('identity_exact') else '。')})
+            if not o.get('order_sensitive') and delta:
+                same = sorted((k for k in contrib if contrib[k] and (contrib[k] > 0) == (delta > 0)), key=lambda k: -abs(contrib[k]))
+                if same:
+                    interps.append({'id': f'I{len(interps) + 1}', 'based_on': [fid],
+                                    'text': f'{o["name"]}与{o["base_name"]}的 ROE 差异主要来自{labels[same[0]]}。'})
+        elif op == 'threshold_sweep' and o['rows']:
+            first, last = o['rows'][0], o['rows'][-1]
+            facts.append({'id': f'F{len(facts) + 1}',
+                          'refs': [f'{rid}:eligible_n', f'{rid}:rows[0].passed_count', f'{rid}:rows[{len(o["rows"]) - 1}].passed_count'],
+                          'text': f'{o["year"]} 年 {o["eligible_n"]} 家能计算{o["zh_name"]}；门槛从 '
+                                  f'{cat[f"{rid}:rows[0].threshold"]["display"]} 调到 '
+                                  f'{cat[f"{rid}:rows[{len(o["rows"]) - 1}].threshold"]["display"]}，'
+                                  f'通过的公司从 {first["passed_count"]} 家变为 {last["passed_count"]} 家。'})
         elif op == 'decompose' and o.get('available') and o['kind'] == 'profit':
             fid = f'F{len(facts) + 1}'
             facts.append({'id': fid, 'refs': [f'{rid}:profit_change', f'{rid}:revenue_effect', f'{rid}:margin_effect'],

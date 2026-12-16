@@ -991,3 +991,14 @@ body { font-family: var(--sans); font-size: 14.5px; line-height: 1.6; letter-spa
 .rs-figure-src .rs-ref { margin-left: 4px; }
 .c-gap { fill: var(--accent-soft); opacity: 0.7; }
 .chart figcaption.c-axis-note { display: block; min-height: 0; font-size: 11px; color: var(--faint); text-align: right; margin-top: -2px; }
+
+/* G2-12 阶段 3：数据覆盖矩阵 */
+.cov-wrap { overflow-x: auto; }
+.cov { border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 12.5px; }
+.cov th, .cov td { padding: 3px 8px; text-align: center; white-space: nowrap; }
+.cov th[scope="row"] { text-align: left; font-weight: 500; color: var(--ink-2); max-width: 14em; overflow: hidden; text-overflow: ellipsis; }
+.cov thead th { color: var(--muted); font-weight: 500; font-family: var(--mono); }
+.cov .cov-sum td { color: var(--ink-2); font-family: var(--mono); border-bottom: 1px solid var(--line-2); }
+.cov-cell { display: inline-block; width: 14px; height: 14px; border-radius: 3px; vertical-align: middle; }
+.cov-cell.ok { background: var(--chart-1); opacity: .75; }
+.cov-cell.miss { background: transparent; box-shadow: inset 0 0 0 1.5px var(--faint); }

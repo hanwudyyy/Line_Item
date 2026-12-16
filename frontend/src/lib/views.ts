@@ -26,6 +26,11 @@ export type ViewId =
   | 'cash_vs_profit'
   | 'peer_gap'
   | 'share_bars'
+  // 阶段 3：新操作的图
+  | 'diff_bridge'
+  | 'scatter'
+  | 'threshold_bars'
+  | 'coverage'
   // 同业排名
   | 'peer_missing'
   | 'peer_headline'

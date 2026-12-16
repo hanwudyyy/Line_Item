@@ -20,7 +20,7 @@ from .dictionary import INDICATOR_DICTIONARY, canonical_metric_id, get_metric
 from .hypotheses import validate_hypotheses
 from .ops.panel import Panel
 
-TOPICS_VERSION = 'g2-topics-v1'
+TOPICS_VERSION = 'g2-topics-v2'  # v2：两家公司 ROE 高低之问改用 dupont_gap（G2-12 阶段 3）
 MAX_COMPANIES = 5
 DEFAULT_SPAN = 5
 
@@ -35,6 +35,9 @@ TOPIC_ZH = {
 _CASH_RE = re.compile(r'(钱|现金).{0,6}(收回|回来|到手|进账|收到)|回款|含金量|利润质量|盈利质量|收益质量|纸面利润|真金白银'
                       r'|现金流.{0,8}(利润|盈利|赚)|(利润|盈利|赚的钱).{0,8}现金流?')
 _ROE_RE = re.compile(r'(roe|净资产收益率)', re.I)
+# “A 的 ROE 为什么比 B 高”问的是两家公司同一年的差距，不是各自随时间的变化
+_GAP_RE = re.compile(r'比.{1,16}?(高|低|好|差|强|弱|多|少)|不如|高于|低于|差距|差在|差异|领先|落后')
+_POS_RE = re.compile(r'同行|同业|行业(里|中|内)|位置|分位|排名|象限')
 _ROE_WHY_RE = re.compile(r'靠什么|靠的是|为什么|为何|驱动|来自|来源|原因|拆解|拆分|怎么来|哪些因素|什么因素|贡献')
 _EDGE_RE = re.compile(r'(比|相比|相对|跑赢|胜过|强于|优于|超过).{0,4}(同行|同业|行业|对手|竞争者)|强在哪|好在哪|优势|护城河'
                       r'|能(否|不能)?持续|可持续|持续性|领先.{0,3}(同行|同业|行业)')
@@ -194,7 +197,55 @@ def _cash_plan(question: str, panel: Panel, template: str, codes: list[str]) -> 
     return out
 
 
+def _roe_gap_plan(question: str, panel: Panel, template: str, codes: list[str]) -> dict[str, Any]:
+    """两家公司同一年的 ROE 差距：从后一家逐项替换成前一家的杜邦因素（dupont_gap）。"""
+    a, b = codes[0], codes[1]
+    defaults: list[str] = []
+    avail = _company_years(panel, [a, b])
+    first_ok = panel.years[0] + 1  # ROE 用平均净资产，需要上一年数据
+    ok_years = [yy for yy in avail if yy >= first_ok]
+    ys, _ = _years_asked(question, panel)
+    if ys:
+        y = ys[-1]
+    elif ok_years:
+        y = ok_years[-1]
+        defaults.append(f'未指定年份，默认比较两家都有数据的最近一年 {y} 年')
+    else:
+        return {'status': 'missing_data', 'topic': 'roe_drivers', 'reason': '两家公司没有共同可计算 ROE 的年份'}
+    if y not in ok_years:
+        return {'status': 'missing_data', 'topic': 'roe_drivers',
+                'reason': f'{y} 年无法比较两家的 ROE：需要两家当年和上一年的数据，样本最早可算 {first_ok} 年'}
+    na, nb = panel.name(a), panel.name(b)
+    steps: list[dict] = [{'op': 'dupont_gap', 'args': {'company': a, 'base_company': b, 'year': y},
+                          'reason': f'从{nb}的 ROE 出发，把利润率、周转率、杠杆逐项换成{na}的值，看差距各来自哪一项', 'sub_question': 'Q1'}]
+    hist = [yy for yy in ok_years if yy <= y][-DEFAULT_SPAN:]
+    drivers = [m for m in ('roe', 'net_margin', 'asset_turnover', 'debt_to_assets') if _ok_metric(panel, template, m)]
+    steps.append({'op': 'company_compare', 'args': {'companies': [a, b], 'metrics': drivers, 'years': hist},
+                  'reason': '看 ROE 及三个驱动因素在几年里的差距是否一直存在', 'sub_question': 'Q2'})
+    margin = [m for m in ('gross_margin_pct', 'period_expense_ratio_pct') if _ok_metric(panel, template, m)]
+    if margin:
+        steps.append({'op': 'company_compare', 'args': {'companies': [a, b], 'metrics': margin, 'years': [y]},
+                      'reason': '利润率的差距来自毛利率还是费用率', 'sub_question': 'Q2'})
+    subs = [('Q1', f'{y} 年{na}与{nb}的 ROE 差距分别来自利润率、周转率还是杠杆'),
+            ('Q2', '差距是否每年都在，利润率差距来自毛利还是费用')]
+    if _POS_RE.search(question):
+        asked, _ = _metrics_asked(question, panel, template)
+        others = [m for m in asked if m not in ('roe', 'dupont_roe')]
+        x = others[0] if others else ('gross_margin_pct' if _ok_metric(panel, template, 'gross_margin_pct') else 'net_margin')
+        ind = panel.industry(a, y)
+        args: dict[str, Any] = {'x_metric': x, 'y_metric': 'roe', 'year': y, 'target': a}
+        if ind:
+            args['peers'] = ind
+        steps.append({'op': 'metric_pair', 'args': args,
+                      'reason': f'同行参照：{get_metric(x)["zh_name"]}与 ROE 在同业中的位置（只描述分布，不推断两者关系）',
+                      'sub_question': 'Q3'})
+        subs.append(('Q3', f'两家在同行中的位置'))
+    return _plan('roe_drivers', f'比较 {y} 年{na}与{nb}的 ROE 差距来自哪里', subs, steps, defaults)
+
+
 def _roe_plan(question: str, panel: Panel, template: str, codes: list[str]) -> dict[str, Any]:
+    if len(codes) == 2 and _GAP_RE.search(question) and template not in ('bank', 'insurance'):
+        return _roe_gap_plan(question, panel, template, codes)
     codes = codes[:3]
     defaults: list[str] = []
     avail = _company_years(panel, codes)

@@ -1,9 +1,9 @@
 import type { ReactNode } from 'react';
 import { useCatalog } from '../../lib/catalog';
-import { EVENT_ZH, OP_ZH, fmtPct, fmtSigned, isMoneyUnit, isNum, unitSuffix } from '../../lib/format';
+import { EVENT_ZH, OP_ZH, fmtNum, fmtPct, fmtSigned, isMoneyUnit, isNum, unitSuffix } from '../../lib/format';
 import type { ViewId, ViewSpec } from '../../lib/views';
 import type { Dict, ResearchConclusion, ResearchResult } from '../../types';
-import { GroupBars, LineChart, MultiLine, PairedBars, RankStrip, Waterfall } from '../charts';
+import { GroupBars, LineChart, MultiLine, PairedBars, RankStrip, Scatter, Waterfall } from '../charts';
 import { Disclosure } from '../ui';
 import { moneyScale, unitLabel } from './LookupResult';
 
@@ -345,6 +345,143 @@ function PeerGap({ out }: OpProps) {
 
 /* ---------- 登记表与默认方案 ---------- */
 
+/* ---------- 阶段 3：两家公司 ROE 差异、两指标象限、门槛扫描、数据覆盖 ---------- */
+
+function DupontGapBridge({ out }: OpProps) {
+  const cat = useCatalog();
+  if (!out.available) return null;
+  const order: string[] = out.chain_order || [];
+  const c: Dict = out.contributions_fraction || {};
+  const a = shortName(out.name);
+  const b = shortName(out.base_name);
+  return (
+    <Titled title={`${a}与${b} · ROE 差异来自哪里`} note={`${out.year} 年 · 单位：个百分点`}>
+      <Waterfall
+        label={`从${b}的 ROE 逐项替换成${a}的值`}
+        steps={[
+          { label: `${b} ROE`, value: n(out.roe_base) ?? 0, kind: 'total' },
+          ...order.map((f) => ({ label: cat.metricName(f), value: n(c[f]) ?? 0, kind: 'delta' as const })),
+          { label: `${a} ROE`, value: n(out.roe_curr) ?? 0, kind: 'total' },
+        ]}
+      />
+      {out.order_sensitive && <p className="footnote">换一种替换顺序，主导因素会改变，归因结论对顺序敏感。</p>}
+    </Titled>
+  );
+}
+
+function PairScatter({ out }: OpProps) {
+  const pts: Dict[] = out.points || [];
+  if (pts.length < 2) return null;
+  const x: Dict = out.x;
+  const y: Dict = out.y;
+  const sx = scaleFor(pts.map((p) => n(p.x)).filter(isNum), x.unit);
+  const sy = scaleFor(pts.map((p) => n(p.y)).filter(isNum), y.unit);
+  const tcode = out.target?.available ? out.target.code : null;
+  const qc: Dict = out.quadrant_counts || {};
+  return (
+    <Titled
+      title={`${out.year} 年 ${x.zh_name} × ${y.zh_name}`}
+      note={`${out.n} 家 · 两项都高于中位数 ${qc.high_x_high_y ?? 0} 家，都低于 ${qc.low_x_low_y ?? 0} 家`}
+    >
+      <Scatter
+        label={`${out.year}年${x.zh_name}与${y.zh_name}散点图`}
+        xLabel={x.zh_name}
+        yLabel={y.zh_name}
+        xUnit={sx.suffix || sx.label.replace('单位：', '')}
+        yUnit={sy.suffix || sy.label.replace('单位：', '')}
+        xMedian={isNum(n(out.x_median)) ? (n(out.x_median) as number) / sx.div : null}
+        yMedian={isNum(n(out.y_median)) ? (n(out.y_median) as number) / sy.div : null}
+        points={pts.map((p) => ({
+          code: p.code,
+          name: shortName(p.name),
+          x: (n(p.x) as number) / sx.div,
+          y: (n(p.y) as number) / sy.div,
+          highlight: p.code === tcode,
+        }))}
+      />
+      <p className="footnote">只描述两个指标在同业中的分布，不代表两者相关或存在因果关系。</p>
+    </Titled>
+  );
+}
+
+const OP_SYM: Record<string, string> = { gt: '>', ge: '≥', lt: '<', le: '≤' };
+
+function ThresholdBars({ out }: OpProps) {
+  const rows: Dict[] = out.rows || [];
+  if (!rows.length) return null;
+  const sc = scaleFor(rows.map((r) => n(r.threshold)).filter(isNum), out.unit);
+  const lab = (v: unknown) => `${OP_SYM[out.op] || ''}${fmtNum((n(v) as number) / sc.div)}${sc.suffix}`;
+  const cur = out.current ? n(out.current.threshold) : null;
+  const markRow = rows.find((r) => isNum(cur) && n(r.threshold) === cur);
+  return (
+    <Titled
+      title={`${out.year} 年${out.zh_name}门槛扫描`}
+      note={`共 ${out.eligible_n} 家可计算${out.current ? ` · 当前门槛 ${lab(out.current.threshold)}：${out.current.passed_count} 家` : ''}`}
+    >
+      <PairedBars
+        label={`${out.zh_name}不同门槛下通过的公司数`}
+        unit=" 家"
+        categories={rows.map((r) => lab(r.threshold))}
+        series={[{ name: '通过家数', values: rows.map((r) => r.passed_count) }]}
+        {...(markRow ? { mark: new Set([lab(markRow.threshold)]), markLabel: '当前门槛' } : {})}
+      />
+    </Titled>
+  );
+}
+
+function CoverageMatrix({ out }: OpProps) {
+  const rows: Dict[] = out.rows || [];
+  const years: number[] = out.years || [];
+  if (!rows.length) return null;
+  // 先列缺数据的公司；全部可算的公司只在末尾计数，避免矩阵过长
+  const gaps = rows.filter((r) => r.available_n < years.length).sort((a, b) => a.available_n - b.available_n);
+  const full = rows.length - gaps.length;
+  const shown = gaps.slice(0, 30);
+  return (
+    <Titled title={`${out.zh_name} · 数据覆盖`} note={`${out.available_cells}/${out.total_cells} 个公司年份可计算`}>
+      <div className="cov-wrap">
+        <table className="cov">
+          <thead>
+            <tr>
+              <th />
+              {years.map((y) => (
+                <th key={y} className="num">
+                  {y}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            <tr className="cov-sum">
+              <th scope="row">可算家数</th>
+              {(out.per_year || []).map((p: Dict) => (
+                <td key={p.year} className="num">
+                  {p.available_n}/{out.n_companies}
+                </td>
+              ))}
+            </tr>
+            {shown.map((r) => (
+              <tr key={r.code}>
+                <th scope="row">{shortName(r.name)}</th>
+                {r.cells.map((c: Dict) => (
+                  <td key={c.year} title={c.available ? '可计算' : c.reason || '缺数据'}>
+                    <i className={`cov-cell ${c.available ? 'ok' : 'miss'}`} aria-label={c.available ? '可计算' : `缺失：${c.reason || ''}`} />
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="footnote">
+        {gaps.length > shown.length && `另有 ${gaps.length - shown.length} 家有缺口未列出；`}
+        {full > 0 ? `${full} 家所有年份都能计算，未逐行列出。` : '没有公司所有年份都能计算。'}
+        悬停空格可看缺失原因。
+      </p>
+    </Titled>
+  );
+}
+
 const OP_COMPONENTS: Partial<Record<ViewId, (p: OpProps) => ReactNode>> = {
   grid: ({ out, spec }) => (
     <div className={`lookup-grid ${(spec.children?.length || 0) > 1 ? 'two' : ''}`}>
@@ -368,6 +505,10 @@ const OP_COMPONENTS: Partial<Record<ViewId, (p: OpProps) => ReactNode>> = {
   multi_bar: (p) => <CompanyBars {...p} />,
   cash_vs_profit: (p) => <CashVsProfit {...p} />,
   peer_gap: (p) => <PeerGap {...p} />,
+  diff_bridge: (p) => <DupontGapBridge {...p} />,
+  scatter: (p) => <PairScatter {...p} />,
+  threshold_bars: (p) => <ThresholdBars {...p} />,
+  coverage: (p) => <CoverageMatrix {...p} />,
 };
 
 /** 每种操作结果的默认图（研究步骤用）。没有合适图的操作返回空列表。 */
@@ -398,6 +539,14 @@ export function defaultOpViews(r: ResearchResult): ViewSpec[] {
       return [v('cash_vs_profit')];
     case 'peer_persistence':
       return [v('peer_gap')];
+    case 'dupont_gap':
+      return [v('diff_bridge')];
+    case 'metric_pair':
+      return [v('scatter')];
+    case 'threshold_sweep':
+      return [v('threshold_bars')];
+    case 'coverage':
+      return [v('coverage')];
     default:
       return []; // peer_set、derive、diff_results：文字摘要已足够
   }
@@ -448,6 +597,8 @@ function resolveSpec(spec: FeaturedSpec, byId: Map<string, ResearchResult>): Vie
  * 1. 研究记录带有模型给出的 featured 声明时，逐条校验后采用；
  * 2. 否则按该组事实引用最多的步骤选一张（同一步骤不重复选），总数不超过 MAX_FEATURED。
  */
+const ANSWER_OPS = new Set(['dupont_gap', 'decompose', 'metric_pair', 'threshold_sweep', 'peer_persistence', 'cash_quality']);
+
 export function pickFeatured(
   groups: Array<{ id: string; refs: string[] }>,
   results: ResearchResult[],
@@ -475,7 +626,9 @@ export function pickFeatured(
       const rid = ref.split(':')[0];
       counts.set(rid, (counts.get(rid) || 0) + 1);
     });
-    const ranked = [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([rid]) => rid);
+    // 直接回答“为什么 / 在哪”的结果（拆解、象限、门槛扫描等）优先，其次按被引用次数
+    const pri = (rid: string) => (ANSWER_OPS.has(byId.get(rid)?.op || '') ? 1 : 0);
+    const ranked = [...counts.entries()].sort((a, b) => pri(b[0]) - pri(a[0]) || b[1] - a[1]).map(([rid]) => rid);
     for (const rid of ranked) {
       const r = byId.get(rid);
       if (!r || usedResults.has(rid)) continue;
