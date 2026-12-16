@@ -445,7 +445,9 @@ export interface FilingReport {
   }>;
 }
 
-export interface ResearchProgress {stage: string; completed: number; total: number; cancelling: boolean}
+export interface ResearchProgress {stage: string; completed: number; total: number; cancelling: boolean;
+  /** 研究进行中模型流式返回的思考内容（只用于等待界面展示，不保存、不作为证据） */
+  thinking?: string; model_calls?: number; model_active?: boolean}
 export interface EvidenceDetail {
   summary: string[]; snapshot: string; currency: string; operation: string | null;
   /** 快速回答：编译成操作程序的情况（replayable / not_compiled / not_equivalent）。 */

@@ -2233,3 +2233,23 @@ html { scroll-padding-bottom: 180px; }
 .continuation ul { margin: 2px 0 0; }
 .continuation .cont-changed { display: inline-block; margin-right: 6px; padding: 0 5px; border-radius: 3px; font-size: 11px;
   color: var(--accent); border: 1px solid var(--accent-line); background: var(--accent-soft); }
+
+/* 模型运行时的思考链 / 状态词（一行，右侧箭头展开；文字右侧渐隐） */
+.thinking-line { margin: 10px 0 2px; }
+.thinking-head { display: flex; align-items: center; gap: 8px; width: 100%; padding: 2px 0; border: 0; background: none;
+  cursor: pointer; color: var(--muted); font: inherit; font-size: 13px; text-align: left; }
+.thinking-text, .thinking-word { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden;
+  -webkit-mask-image: linear-gradient(to right, #000 70%, transparent); mask-image: linear-gradient(to right, #000 70%, transparent); }
+.thinking-word { background: linear-gradient(90deg, var(--muted) 0%, var(--ink) 45%, var(--muted) 90%); background-size: 200% 100%;
+  -webkit-background-clip: text; background-clip: text; color: transparent; animation: thinking-shimmer 1.8s linear infinite, thinking-in .35s ease; }
+.thinking-text { animation: thinking-in .35s ease; }
+.thinking-chevron { flex: none; display: inline-block; width: 14px; text-align: center; font-size: 15px; line-height: 1;
+  color: var(--faint); transition: transform .18s ease, color .18s ease; }
+.thinking-head:hover .thinking-chevron { color: var(--ink); }
+.thinking-line.open .thinking-chevron { transform: rotate(90deg); }
+.thinking-body { margin-top: 6px; max-height: 240px; overflow: auto; padding: 8px 10px; border-left: 2px solid var(--line);
+  white-space: pre-wrap; font-size: 12.5px; line-height: 1.6; color: var(--muted); }
+.thinking-note { margin: 8px 0 0; font-size: 11.5px; color: var(--faint); white-space: normal; }
+@keyframes thinking-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+@keyframes thinking-in { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .thinking-word, .thinking-text { animation: none; } .thinking-word { color: var(--muted); background: none; } }

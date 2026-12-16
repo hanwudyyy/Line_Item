@@ -1,4 +1,7 @@
-"""Single-process research progress. No questions, keys or results in polling responses."""
+"""Single-process research progress. No keys or results in polling responses.
+
+模型思考链（thinking）只在研究进行中按会话与令牌读取，用于等待界面展示；不写入研究记录、不进入导出，也不作为证据。
+"""
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -15,9 +18,16 @@ class Progress:
     completed: int = 0
     total: int = 0
     cancel: Event = field(default_factory=Event)
+    thinking: str = ''
+    model_calls: int = 0
+    model_active: bool = False
 
     def public(self):
-        return dict(stage=self.stage, completed=self.completed, total=self.total, cancelling=self.cancel.is_set())
+        return dict(stage=self.stage, completed=self.completed, total=self.total, cancelling=self.cancel.is_set(),
+                    thinking=self.thinking, model_calls=self.model_calls, model_active=self.model_active)
+
+
+THINKING_MAX = 6000  # 只保留最近的思考内容，避免轮询响应过大
 
 
 current: ContextVar[Progress | None] = ContextVar('research_progress', default=None)
@@ -30,6 +40,31 @@ def checkpoint(stage: str = ''):
             raise Cancelled()
         if stage:
             p.stage = stage
+
+
+def model_started() -> bool:
+    """一次模型请求开始；返回是否处在可展示进度的研究里（是则以流式接收思考内容）。"""
+    p = current.get()
+    if not p:
+        return False
+    p.model_calls += 1
+    p.model_active = True
+    if p.thinking:
+        p.thinking = (p.thinking + '\n\n')[-THINKING_MAX:]
+    return True
+
+
+def model_finished() -> None:
+    p = current.get()
+    if p:
+        p.model_active = False
+
+
+def think(delta: str) -> None:
+    """追加模型的思考内容（流式收到的 reasoning_content 片段）。"""
+    p = current.get()
+    if p and delta:
+        p.thinking = (p.thinking + delta)[-THINKING_MAX:]
 
 
 class ProgressRegistry:

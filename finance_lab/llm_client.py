@@ -265,13 +265,17 @@ class LLMClient:
         headers: dict[str, str],
         payload: dict[str, Any],
         timeout_s: float,
+        on_reasoning: Callable[[str], None] | None = None,
     ) -> dict[str, Any]:
         last_exc: Exception | None = None
         resp = None
         attempts = 1 + max(0, int(self.transport_retries))
+        stream = on_reasoning is not None
+        if stream:  # 流式接收，边收边把思考内容交给等待界面；最终仍拼成与非流式相同的响应结构
+            payload = {**payload, 'stream': True, 'stream_options': {'include_usage': True}}
         for attempt in range(attempts):
             try:
-                resp = requests.post(url, headers=headers, json=payload, timeout=timeout_s, allow_redirects=False)
+                resp = requests.post(url, headers=headers, json=payload, timeout=timeout_s, allow_redirects=False, stream=stream)
                 break
             except (requests.Timeout, requests.ConnectionError) as exc:
                 last_exc = exc
@@ -311,6 +315,8 @@ class LLMClient:
             if resp.status_code == 429:
                 raise LLMServiceError('rate_limited', f'模型服务触发限流或额度用尽（HTTP 429），请稍后再试{said}', detail)
             raise LLMServiceError('http_error', f'模型服务返回异常状态码 {resp.status_code}{said}', detail)
+        if stream:
+            return _read_stream(resp, on_reasoning)
         try:
             return resp.json()
         except ValueError as exc:
@@ -349,8 +355,16 @@ class LLMClient:
         error_info: str | None = None
         dropped: list[str] = []
 
-        try:
+        from . import research_progress as _rp
+
+        # 研究进行中（有等待界面在轮询进度）且使用真实服务时，流式接收以便实时展示思考内容
+        live_progress = _rp.model_started()
+        if live_progress and self._transport is None:
+            def transport(u, h, p, w):
+                return self._default_transport(u, h, p, w, on_reasoning=_rp.think)
+        else:
             transport = self._transport or self._default_transport
+        try:
             wait = max(self.config.timeout_s, timeout_s or 0)
             try:
                 response = transport(url, headers, payload, wait)
@@ -384,6 +398,8 @@ class LLMClient:
             error_info = f'invalid_json: {exc}'
             raise LLMServiceError('invalid_json', '模型返回文本无法解析为 JSON 对象') from exc
         finally:
+            if live_progress:
+                _rp.model_finished()
             latency_ms = round((time.perf_counter() - started) * 1000, 2)
             self.call_logs.append(
                 {
@@ -403,6 +419,43 @@ class LLMClient:
             'parsed': parsed,
             'meta': dict(self.call_logs[-1]),
         }
+
+
+def _read_stream(resp: Any, on_reasoning: Callable[[str], None]) -> dict[str, Any]:
+    """读取 OpenAI 兼容的流式响应（SSE），拼成非流式响应的结构；reasoning_content 片段实时交给 on_reasoning。"""
+    content: list[str] = []
+    reasoning: list[str] = []
+    usage = None
+    try:
+        for line in resp.iter_lines(decode_unicode=False):
+            if not line or not line.startswith(b'data:'):
+                continue
+            data = line[5:].strip()
+            if data == b'[DONE]':
+                break
+            try:
+                chunk = json.loads(data)
+            except ValueError:
+                continue
+            if chunk.get('usage'):
+                usage = chunk['usage']
+            for ch in chunk.get('choices') or []:
+                delta = ch.get('delta') or {}
+                if delta.get('reasoning_content'):
+                    reasoning.append(delta['reasoning_content'])
+                    try:
+                        on_reasoning(delta['reasoning_content'])
+                    except Exception:  # 展示失败不影响请求本身
+                        pass
+                if delta.get('content'):
+                    content.append(delta['content'])
+    except requests.RequestException as exc:
+        if isinstance(exc, (requests.Timeout, requests.exceptions.ReadTimeout)):
+            raise LLMServiceError('timeout', '模型服务超时。网络不稳定，可点击重试，或切换到「离线规则预填」继续。') from exc
+        raise LLMServiceError('http_error', f'模型服务连接中断: {type(exc).__name__}。可点击重试。') from exc
+    finally:
+        resp.close()
+    return {'choices': [{'message': {'content': ''.join(content), 'reasoning_content': ''.join(reasoning)}}], 'usage': usage}
 
 
 def test_llm_connection(

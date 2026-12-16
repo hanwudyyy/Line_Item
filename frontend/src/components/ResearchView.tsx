@@ -4,7 +4,7 @@ import { api } from '../api';
 import type { Continuation, ResearchProgress } from '../types';
 import { ResearchEvidence } from './ResearchEvidence';
 import { FilingEvidence } from './FilingEvidence';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { useCatalog, useReadableSummary } from '../lib/catalog';
 import { clsx, optionText, splitOptions } from '../lib/format';
 import type { ContentBlock, FindingFormula, HypothesisEvidence, ResearchAction, ResearchConclusion, ResearchHypothesis, ResearchRecord, ResearchResult, ResearchStep } from '../types';
@@ -216,6 +216,49 @@ function useElapsed(startedAt?: number | null): number {
   return startedAt ? Math.max(0, Math.round((now - startedAt) / 1000)) : 0;
 }
 
+const STATUS_WORDS = ['Thinking', 'Processing', 'Annotating', 'Crunching', 'Synthesizing', 'Typesetting'];
+
+/** 当前这一句思考：取最后一个句子的开头（右侧渐隐截断），按句更新，读起来不跳。 */
+function latestSentence(text: string): string {
+  const t = text.replace(/\s+$/, '');
+  const parts = t.split(/(?<=[。！？!?；;\n])/).map((x) => x.trim()).filter(Boolean);
+  return parts.length ? parts[parts.length - 1] : '';
+}
+
+/** 模型运行时的一行状态：有思考内容时显示当前一句，没有时轮换状态词；右侧小箭头展开完整思考内容。
+ *  状态词只表示“还在跑”，与实际阶段无关。思考内容不经核对，不进入结论与导出。 */
+export function ThinkingLine({ thinking, active }: { thinking: string; active: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [wordIdx, setWordIdx] = useState(0);
+  const boxRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const t = window.setInterval(() => setWordIdx((i) => (i + 1 + Math.floor(Math.random() * (STATUS_WORDS.length - 1))) % STATUS_WORDS.length), 2200);
+    return () => window.clearInterval(t);
+  }, []);
+  useEffect(() => {
+    if (open && boxRef.current) boxRef.current.scrollTop = boxRef.current.scrollHeight;
+  }, [open, thinking]);
+  const line = latestSentence(thinking);
+  const showWord = line.length < 8 || !active; // 刚开始只有一两个字时仍显示状态词，避免闪一个字
+  return (
+    <div className={`thinking-line${open ? ' open' : ''}`}>
+      <button type="button" className="thinking-head" onClick={() => setOpen((o) => !o)} aria-expanded={open}
+        title={open ? '收起思考过程' : '展开思考过程'}>
+        {showWord ? <span className="thinking-word" key={wordIdx}>{STATUS_WORDS[wordIdx]}...</span>
+          : <span className="thinking-text">{line}</span>}
+        <span className="thinking-chevron" aria-hidden>›</span>
+      </button>
+      {open && (
+        <div className="thinking-body" ref={boxRef}>
+          {thinking ? thinking
+            : <span className="muted">这一阶段还没有模型的思考内容（程序在计算，或模型没有返回思考过程）。</span>}
+          <p className="thinking-note">模型的思考过程仅供参考，不经核对；结论里的数字都由程序计算并核对。</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function ResearchPending({startedAt,token}: {startedAt: number | null; token: string}) {
   const sec = useElapsed(startedAt);
   const [progress,setProgress] = useState<ResearchProgress>();
@@ -249,6 +292,7 @@ export function ResearchPending({startedAt,token}: {startedAt: number | null; to
       <span className="think-time">{sec} 秒</span>
     </div>
     <div className="think-bar" aria-hidden><span style={pct === null ? undefined : { width: `${Math.max(6, pct)}%` }} className={pct === null ? 'indeterminate' : ''} /></div>
+    <ThinkingLine thinking={progress?.thinking || ''} active={!!progress?.model_active} />
     <div className="think-foot">
       <span className="muted small">
         {progress && progress.total > 0 ? `已计算 ${progress.completed}/${progress.total} 步 · ` : ''}停止后会保留已完成的计算，已发出的模型请求仍可能计费。
