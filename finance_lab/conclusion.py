@@ -25,11 +25,12 @@ from typing import Any
 
 from .dictionary import get_metric
 from .kernels import dupont_contributions
+from .findings import robust_claim_errors
 from .hypotheses import STATUS_ZH as HYP_STATUS_ZH, guard_phrases, unproven_claim_errors
 from .llm_client import LLMClient, LLMServiceError
 
-CONCLUSION_VERSION = 'g2-13-conclusion-v2'  # v2：结论附带程序提取的发现（findings）
-WRITER_PROMPT_VERSION = 'g2-writer-v3'
+CONCLUSION_VERSION = 'g2-13-conclusion-v3'  # v2：结论附带程序提取的发现（findings）；v3：发现补齐六类，并拦截无门槛扫描依据的“稳健”说法
+WRITER_PROMPT_VERSION = 'g2-writer-v4'
 MAX_REWRITES = 2
 
 # ---------------------------------------------------------------- 措辞
@@ -370,7 +371,27 @@ def extract_numbers(text: str) -> list[dict[str, Any]]:
         scale = {'万亿': 10**12, '亿': 10**8, '万': 10**4}.get(scale_word or '', 1)
         out.append({'raw': m.group(0).strip(), 'value': Fraction(digits) * scale, 'pos': m.start(),
                     'tol': Fraction(1, 2) * Fraction(1, 10**dec) * scale, 'unit': unit or '',
-                    'money': bool(scale_word or cur), 'currency': cur})
+                    'money': bool(scale_word or cur), 'currency': cur,
+                    'end': m.end(), 'digits': digits, 'dec': dec, 'scale': scale})
+    return out
+
+
+def _shared_unit_variants(nums: list[dict[str, Any]], text: str) -> list[dict[str, Any] | None]:
+    """列举中共用末尾单位的数字（“7.36、11.37、14.19 个百分点”“121.80、118.13 亿元”）：
+
+    没有单位、且后面紧跟顿号与下一个数字的，按下一个数字的单位与量级再读一遍；返回与 ``nums`` 对齐的列表，
+    无须改读的位置为 None。只作为补充读法，原读法仍然有效。
+    """
+    out: list[dict[str, Any] | None] = [None] * len(nums)
+    for i in range(len(nums) - 2, -1, -1):
+        n, nxt = nums[i], out[i + 1] or nums[i + 1]
+        if n['unit'] or n['money'] or not (nxt['unit'] or nxt['money']):
+            continue
+        if text[n['end']:nums[i + 1]['pos']].strip() != '、':
+            continue
+        sc = nxt.get('scale', 1)
+        out[i] = {**n, 'unit': nxt['unit'], 'money': nxt['money'], 'currency': nxt['currency'], 'scale': sc,
+                  'value': Fraction(n['digits']) * sc, 'tol': Fraction(1, 2) * Fraction(1, 10**n['dec']) * sc}
     return out
 
 
@@ -449,8 +470,10 @@ def check_text(text: str, refs: list[str], cat: dict[str, dict[str, Any]], compa
     pos = 0
     for clause in _CLAUSE_RE.split(text):
         ctx = _clause_context(clause, company_names)
-        for num in extract_numbers(clause):
-            if not any(_unit_ok(num, e) and _value_ok(num, e['value'], clause) and _entry_fits(e, ctx) for e in entries):
+        nums = extract_numbers(clause)
+        for num, alt in zip(nums, _shared_unit_variants(nums, clause)):
+            if not any(_unit_ok(x, e) and _value_ok(x, e['value'], clause) and _entry_fits(e, ctx)
+                       for x in (num, alt) if x is not None for e in entries):
                 unmatched.append(num['raw'])
         pos += len(clause) + 1
     if unmatched:
@@ -477,7 +500,7 @@ def _strip_metric_names(text: str) -> str:
 
 
 def verify_fact(fact: Any, cat: dict[str, dict[str, Any]], results: list[dict], company_names: list[str],
-                guards: list[dict] | None = None) -> dict[str, Any]:
+                guards: list[dict] | None = None, robust: bool = False) -> dict[str, Any]:
     """核对一条事实声明；返回 {ok, errors[], numbers_checked}。"""
     errs: list[str] = []
     if not isinstance(fact, dict) or not isinstance(fact.get('text'), str) or not fact['text'].strip():
@@ -494,6 +517,8 @@ def verify_fact(fact: Any, cat: dict[str, dict[str, Any]], results: list[dict], 
         errs.append(f'含禁止措辞：{"、".join(hits)}')
     errs += check_text(text, refs, cat, company_names)
     errs += unproven_claim_errors(text, guards)
+    if robust:
+        errs += robust_claim_errors(text, refs, cat)
     # 方向词（先去掉指标名称本身，如“营收连续三年增长”“营业收入同比增速”中的字样）
     cmp_ = fact.get('compare')
     dir_text = _strip_metric_names(text)
@@ -526,7 +551,8 @@ def verify_fact(fact: Any, cat: dict[str, dict[str, Any]], results: list[dict], 
 
 
 def verify_interpretation(item: Any, facts_ok: dict[str, dict], cat: dict[str, dict[str, Any]],
-                          company_names: list[str] | None = None, guards: list[dict] | None = None) -> dict[str, Any]:
+                          company_names: list[str] | None = None, guards: list[dict] | None = None,
+                          robust: bool = False) -> dict[str, Any]:
     if not isinstance(item, dict) or not isinstance(item.get('text'), str) or not item['text'].strip():
         return {'ok': False, 'errors': ['解读缺少文本']}
     based = item.get('based_on')
@@ -542,11 +568,14 @@ def verify_interpretation(item: Any, facts_ok: dict[str, dict], cat: dict[str, d
     refs = [r for b in based if b in facts_ok for r in facts_ok[b]['refs']]
     errs += [e.replace('数字与所引用', '解读中的数字与所依据事实') for e in check_text(item['text'], refs, cat, company_names or [])]
     errs += unproven_claim_errors(item['text'], guards)
+    if robust:
+        errs += robust_claim_errors(item['text'], refs, cat)
     return {'ok': not errs, 'errors': errs}
 
 
 def verify_plain(item: Any, facts_ok: dict[str, dict], interps_ok: dict[str, dict], cat: dict[str, dict[str, Any]],
-                 company_names: list[str] | None = None, guards: list[dict] | None = None) -> dict[str, Any]:
+                 company_names: list[str] | None = None, guards: list[dict] | None = None,
+                 robust: bool = False) -> dict[str, Any]:
     """大白话总结：可以口语化，但只能依据已核对的事实或解读，数字只能来自所依据的事实。"""
     if not isinstance(item, dict) or not isinstance(item.get('text'), str) or not item['text'].strip():
         return {'ok': False, 'errors': ['大白话缺少文本']}
@@ -570,6 +599,8 @@ def verify_plain(item: Any, facts_ok: dict[str, dict], interps_ok: dict[str, dic
     refs = [r for f in fact_ids for r in facts_ok[f]['refs']]
     errs += [e.replace('数字与所引用', '大白话中的数字与所依据事实') for e in check_text(text, refs, cat, company_names or [])]
     errs += unproven_claim_errors(text, guards)
+    if robust:
+        errs += robust_claim_errors(text, refs, cat)
     return {'ok': not errs, 'errors': errs}
 
 
@@ -578,7 +609,7 @@ def verify_plain(item: Any, facts_ok: dict[str, dict], interps_ok: dict[str, dic
 def rule_draft(record: dict, cat: dict[str, dict[str, Any]], findings: list[dict] | None = None) -> dict[str, Any]:
     facts: list[dict[str, Any]] = []
     interps: list[dict[str, Any]] = []
-    # G2-13 A2：先写程序找出的转折与背离（每个公司与指标只写最近一次转折），再按结果逐项写
+    # G2-13 A2：先写程序找出的转折、背离与极端值（每个公司与指标只写最近一次转折），再按结果逐项写
     seen_tracks: set[tuple] = set()
     for fd in findings or []:
         if len(facts) >= 4:
@@ -588,7 +619,7 @@ def rule_draft(record: dict, cat: dict[str, dict[str, Any]], findings: list[dict
             if key in seen_tracks:
                 continue
             seen_tracks.add(key)
-        elif fd['type'] != 'divergence':
+        elif fd['type'] not in ('divergence', 'outlier'):  # 拆解、同行差距、门槛扫描已按结果逐项写，不重复
             continue
         if all(r in cat for r in fd['refs']):
             facts.append({'id': f'F{len(facts) + 1}', 'refs': list(fd['refs']), 'text': fd['text'], 'finding': fd['id']})
@@ -895,9 +926,12 @@ _WRITER_SYSTEM = """你是财报研究助手的结论撰写模块。你只能根
 7. 如果收到 rejected（上轮未通过核对的声明及原因），请改写这些声明，或删去无法支持的声明。
 8. 如果给了 hypotheses（程序判定的假设状态）：解释原因时只能把“支持”的假设写成数据支持的解释；“矛盾”的要说明与数据不符；
    “证据不足”“超出数据范围”的只能写成“可能”“待验证”，并说明缺什么证据；forbidden_claims 中的说法不加“可能/待验证”会被程序拒绝。
-9. findings 是程序从结果中找出的发现（拐点、区间高低点、背离），按重要性排序。问题问“从什么时候开始、有没有转折、是否背离”时，
-   先用相应发现回答；发现的数值编号（如 X1:turn、X1:change_after）可以像 R 编号一样写进 refs。区间最高点不等于趋势反转，
-   只有一期反转时不能写成“持续下降”；发现描述的是财报数字，不能写成经营上的原因（limits 中列出了每条发现的限制）。"""
+9. findings 是程序从结果中找出的发现，按重要性排序：拐点、贡献和抵消、同行差距、背离、门槛敏感性、异常值、反证、持续性、区间高低点。
+   问题问“从什么时候开始、有没有转折、是否背离、主要靠什么、差距为何变化、换个门槛会怎样”时，先用相应发现回答；
+   发现的数值编号（如 X1:turn、X2:c_asset_turnover）可以像 R 编号一样写进 refs。区间最高点不等于趋势反转，只有一期反转时
+   不能写成“持续下降”；同行差距要分清公司自身、同行整体与样本构成三部分；异常值保留在结果中，不要写成“已剔除”；
+   只有引用了门槛敏感性发现的数值，才能说结果“不受门槛影响”或“稳健”；反证（前提不成立、与数据不符）要直说，但它不是数字事实，按第 8 条写；
+   发现描述的是财报数字，不能写成经营上的原因（limits 中列出了每条发现的限制）。"""
 
 
 def _clean_items(items: Any, prefix: str) -> list[dict[str, Any]]:
@@ -927,9 +961,10 @@ def write_conclusion(record: dict, client: Any, company_names: list[str]) -> dic
     cat = build_catalog(results, currency)
     from .findings import FINDINGS_VERSION, extract_findings, findings_catalog, findings_for_model
 
-    findings = extract_findings(results, currency)
+    findings = extract_findings(results, currency, record.get('hypotheses'))
     cat.update(findings_catalog(findings, currency))
     guards = guard_phrases(record.get('hypotheses') or [])
+    robust = True
     out: dict[str, Any] = {'version': CONCLUSION_VERSION, 'source': 'rule', 'attempts': [], 'dropped': [],
                            'facts': [], 'interpretations': [], 'answers': [],
                            'findings': {'version': FINDINGS_VERSION, 'items': findings}}
@@ -982,13 +1017,13 @@ def write_conclusion(record: dict, client: Any, company_names: list[str]) -> dic
             interps = _clean_items(parsed.get('interpretations'), 'I')
             rejected = []
             for f in facts:
-                chk = verify_fact(f, cat, results, company_names, guards=guards)
+                chk = verify_fact(f, cat, results, company_names, guards=guards, robust=robust)
                 if chk['ok']:
                     kept_f[f['id']] = {k: f[k] for k in ('id', 'text', 'refs', 'compare') if k in f}
                 else:
                     rejected.append({'id': f['id'], 'text': f.get('text'), 'errors': chk['errors'], 'layer': 'fact'})
             for it in interps:
-                chk = verify_interpretation(it, kept_f, cat, company_names, guards=guards)
+                chk = verify_interpretation(it, kept_f, cat, company_names, guards=guards, robust=robust)
                 if chk['ok']:
                     kept_i[it['id']] = {k: it[k] for k in ('id', 'text', 'based_on')}
                 else:
@@ -996,7 +1031,7 @@ def write_conclusion(record: dict, client: Any, company_names: list[str]) -> dic
             plains: dict[str, dict] = {}
             for a in parsed.get('answers') or []:
                 if isinstance(a, dict) and isinstance(a.get('plain'), dict):
-                    chk = verify_plain(a['plain'], kept_f, kept_i, cat, company_names, guards=guards)
+                    chk = verify_plain(a['plain'], kept_f, kept_i, cat, company_names, guards=guards, robust=robust)
                     sq = str(a.get('sub_question') or '')
                     if chk['ok']:
                         plains[sq] = {'text': a['plain']['text'], 'based_on': a['plain']['based_on']}
@@ -1006,7 +1041,7 @@ def write_conclusion(record: dict, client: Any, company_names: list[str]) -> dic
                 kept_p.update(plains)
             tk = parsed.get('takeaway')
             if isinstance(tk, dict):
-                chk = verify_plain(tk, kept_f, kept_i, cat, company_names, guards=guards)
+                chk = verify_plain(tk, kept_f, kept_i, cat, company_names, guards=guards, robust=robust)
                 if chk['ok']:
                     kept_t = {'text': tk['text'], 'based_on': tk['based_on']}
                 else:
@@ -1021,17 +1056,17 @@ def write_conclusion(record: dict, client: Any, company_names: list[str]) -> dic
             # 后一轮改写可能沿用编号改写了某条事实，先前接受的解读、大白话和总结要按最终事实重新核对，
             # 否则保存时通过、复算时不通过（G2-13 冻结基线时发现）
             for iid, it in list(kept_i.items()):
-                chk = verify_interpretation(it, kept_f, cat, company_names, guards=guards)
+                chk = verify_interpretation(it, kept_f, cat, company_names, guards=guards, robust=robust)
                 if not chk['ok']:
                     kept_i.pop(iid)
                     rejected.append({'id': iid, 'text': it.get('text'), 'errors': chk['errors'], 'layer': 'interpretation'})
             for sq, pl in list(kept_p.items()):
-                chk = verify_plain(pl, kept_f, kept_i, cat, company_names, guards=guards)
+                chk = verify_plain(pl, kept_f, kept_i, cat, company_names, guards=guards, robust=robust)
                 if not chk['ok']:
                     kept_p.pop(sq)
                     rejected.append({'id': f'P:{sq}', 'text': pl.get('text'), 'errors': chk['errors'], 'layer': 'plain'})
             if kept_t is not None:
-                chk = verify_plain(kept_t, kept_f, kept_i, cat, company_names, guards=guards)
+                chk = verify_plain(kept_t, kept_f, kept_i, cat, company_names, guards=guards, robust=robust)
                 if not chk['ok']:
                     rejected.append({'id': 'TAKEAWAY', 'text': kept_t.get('text'), 'errors': chk['errors'], 'layer': 'plain'})
                     kept_t = None
@@ -1040,11 +1075,11 @@ def write_conclusion(record: dict, client: Any, company_names: list[str]) -> dic
             out['dropped'] = rejected
     if draft is None:
         draft = rule_draft(record, cat, findings)
-        draft['facts'] = [f for f in draft['facts'] if verify_fact(f, cat, results, company_names, guards=guards)['ok']]
+        draft['facts'] = [f for f in draft['facts'] if verify_fact(f, cat, results, company_names, guards=guards, robust=robust)['ok']]
         ok_ids = {f['id']: f for f in draft['facts']}
-        draft['interpretations'] = [i for i in draft['interpretations'] if verify_interpretation(i, ok_ids, cat, company_names, guards=guards)['ok']]
+        draft['interpretations'] = [i for i in draft['interpretations'] if verify_interpretation(i, ok_ids, cat, company_names, guards=guards, robust=robust)['ok']]
         ok_i = {i['id']: i for i in draft['interpretations']}
-        if draft.get('takeaway') and not verify_plain(draft['takeaway'], ok_ids, ok_i, cat, company_names, guards=guards)['ok']:
+        if draft.get('takeaway') and not verify_plain(draft['takeaway'], ok_ids, ok_i, cat, company_names, guards=guards, robust=robust)['ok']:
             draft['takeaway'] = None
         out['answers'] = []
     out['facts'] = draft['facts']
@@ -1068,16 +1103,19 @@ def reverify_conclusion(conclusion: dict, record: dict, company_names: list[str]
     cat = build_catalog(record.get('results') or [], record.get('currency') or 'CNY')
     guards = guard_phrases(record.get('hypotheses') or [])
     errs = []
+    robust = False
     if conclusion.get('findings'):  # g2-13-conclusion-v2 起：发现及其数值也须能从结果重算
-        from .findings import findings_catalog, verify_findings
+        from .findings import FINDINGS_V1, findings_catalog, verify_findings
 
         stored = conclusion['findings']
-        for e in verify_findings(stored, record.get('results') or [], record.get('currency') or 'CNY'):
+        robust = (stored.get('version') or FINDINGS_V1) != FINDINGS_V1  # v2 起才拦截“稳健”说法
+        for e in verify_findings(stored, record.get('results') or [], record.get('currency') or 'CNY',
+                                 record.get('hypotheses')):
             errs.append({'id': 'FINDINGS', 'errors': [e]})
         cat.update(findings_catalog(stored.get('items') or [], record.get('currency') or 'CNY'))
     ok_facts = {}
     for f in conclusion.get('facts') or []:
-        chk = verify_fact(f, cat, record.get('results') or [], company_names, guards=guards)
+        chk = verify_fact(f, cat, record.get('results') or [], company_names, guards=guards, robust=robust)
         if not chk['ok']:
             errs.append({'id': f.get('id'), 'errors': chk['errors']})
         else:
@@ -1087,17 +1125,17 @@ def reverify_conclusion(conclusion: dict, record: dict, company_names: list[str]
                 errs.append({'id': f.get('id'), 'errors': ['引用数值的显示值与重算不一致']})
     ok_interps = {}
     for it in conclusion.get('interpretations') or []:
-        chk = verify_interpretation(it, ok_facts, cat, company_names, guards=guards)
+        chk = verify_interpretation(it, ok_facts, cat, company_names, guards=guards, robust=robust)
         if not chk['ok']:
             errs.append({'id': it.get('id'), 'errors': chk['errors']})
         else:
             ok_interps[it['id']] = it
     for sq, pl in (conclusion.get('plain') or {}).items():
-        chk = verify_plain(pl, ok_facts, ok_interps, cat, company_names, guards=guards)
+        chk = verify_plain(pl, ok_facts, ok_interps, cat, company_names, guards=guards, robust=robust)
         if not chk['ok']:
             errs.append({'id': f'P:{sq}', 'errors': chk['errors']})
     if conclusion.get('takeaway'):
-        chk = verify_plain(conclusion['takeaway'], ok_facts, ok_interps, cat, company_names, guards=guards)
+        chk = verify_plain(conclusion['takeaway'], ok_facts, ok_interps, cat, company_names, guards=guards, robust=robust)
         if not chk['ok']:
             errs.append({'id': 'TAKEAWAY', 'errors': chk['errors']})
     return errs
