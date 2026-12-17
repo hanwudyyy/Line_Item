@@ -7,8 +7,8 @@
    "title": "快速回答·company_lookup",
    "digest": "2b0d8e1eaf98da12b057797b54afe68562ed9c7f2ef303e56cd4d206ce990d26",
    "counts": {
-    "program_runs": 3,
-    "task_runs": 1,
+    "program_runs": 1,
+    "task_runs": 0,
     "model_calls": 0
    },
    "versions": {
@@ -35,8 +35,8 @@
    "title": "快速回答·peer_compare",
    "digest": "db3bf951243543cad691bee22bff8392e5fcf8a191e2f348751a1f4c7e37d72d",
    "counts": {
-    "program_runs": 3,
-    "task_runs": 1,
+    "program_runs": 1,
+    "task_runs": 0,
     "model_calls": 0
    },
    "versions": {
@@ -63,8 +63,8 @@
    "title": "快速回答·screen",
    "digest": "9216124985d056059033f9a8a438a28f1a5a56528a525823d0d75f044927128b",
    "counts": {
-    "program_runs": 3,
-    "task_runs": 1,
+    "program_runs": 1,
+    "task_runs": 0,
     "model_calls": 0
    },
    "versions": {
@@ -91,8 +91,8 @@
    "title": "快速回答·dupont",
    "digest": "42fe8f402e46e8762513f53cae786754ec15893dc77f3c383fc2c28f5368945c",
    "counts": {
-    "program_runs": 3,
-    "task_runs": 1,
+    "program_runs": 1,
+    "task_runs": 0,
     "model_calls": 0
    },
    "versions": {
@@ -119,8 +119,8 @@
    "title": "快速回答·compare",
    "digest": "e2c94b0412eb69114c365ef3f314b129b13c625ec6c1996fdfc8dbedd1004a6b",
    "counts": {
-    "program_runs": 3,
-    "task_runs": 1,
+    "program_runs": 1,
+    "task_runs": 0,
     "model_calls": 0
    },
    "versions": {
@@ -147,8 +147,8 @@
    "title": "快速回答·美股同业排名",
    "digest": "69e14f89b1570d678d7494beeeb28d6fb60817f946a11e05fc73274a92850310",
    "counts": {
-    "program_runs": 3,
-    "task_runs": 1,
+    "program_runs": 1,
+    "task_runs": 0,
     "model_calls": 0
    },
    "versions": {
@@ -175,8 +175,8 @@
    "title": "快速回答·季度问题（应交给深入研究或说明）",
    "digest": "3c6e8e8db2a91469c228ed5d705536dc4d9512df70d0402c16f52dce9f227e16",
    "counts": {
-    "program_runs": 3,
-    "task_runs": 1,
+    "program_runs": 1,
+    "task_runs": 0,
     "model_calls": 0
    },
    "versions": {
@@ -511,8 +511,8 @@
    "title": "合成跨市场：跨币种拒绝、受限导出、单公司金额不补跨币种参照",
    "digest": "5f91a55dffb5d2e829c0c1efc65dca1b2553bb308852decb0f0f121050007824",
    "counts": {
-    "program_runs": 6,
-    "task_runs": 1,
+    "program_runs": 4,
+    "task_runs": 0,
     "model_calls": 0
    },
    "versions": {

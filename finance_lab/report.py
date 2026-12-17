@@ -1144,8 +1144,11 @@ def generate_study_report(
         from . import semantics as _sem
         from .ops.quick_record import QUICK_OPS_FORMAT, build_ops_file
 
+        from .ops.confirmed import load
+        with _connect(db_path, read_only=True) as con:
+            stored = load(con, study_id, snapshot_info['dataset_sha256'], ops_meta)
         ops_file = build_ops_file(plans_payload, results_payload, ops_blob, ops_meta,
-                                  _sem.normalize_template((ops_meta or {}).get('statement_template')))
+                                  _sem.normalize_template((ops_meta or {}).get('statement_template')), stored=stored)
         quick_ops_format = QUICK_OPS_FORMAT
 
     # Render report.md strictly separating verified facts from unverified narrative

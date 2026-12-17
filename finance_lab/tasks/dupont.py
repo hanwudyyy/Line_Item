@@ -161,7 +161,7 @@ class DupontTask(TaskPlugin):
         base_year, target_year = self._resolve_years(plan)
         return {base_year - 1, base_year, target_year - 1, target_year}
 
-    def execute(
+    def render_result(
         self,
         plan: dict,
         *,
@@ -171,6 +171,7 @@ class DupontTask(TaskPlugin):
         excluded: dict[str, str],
         compute_metric,
         rule_version: str,
+        captured: dict | None = None,
     ) -> dict:
         target_code = str(plan['company_code']).strip()
         base_year, target_year = self._resolve_years(plan)
@@ -195,7 +196,7 @@ class DupontTask(TaskPlugin):
             excluded[target_code] = '已按指定条件移除'
         else:
             code, name, ymap = target_tuple
-            dec = evaluate_dupont_change(ymap, base_year, target_year, chain_order=chain_order)
+            dec = captured['dupont'] if captured is not None else evaluate_dupont_change(ymap, base_year, target_year, chain_order=chain_order)
             if not dec.get('ok'):
                 excluded[code] = dec.get('reason') or '无法完成杜邦三因子分解'
             else:

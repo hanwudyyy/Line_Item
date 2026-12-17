@@ -142,7 +142,7 @@ class CompareTask(TaskPlugin):
             and plan.get('summary') == 'event_rate'
         )
 
-    def execute(
+    def render_result(
         self,
         plan: dict,
         *,
@@ -152,6 +152,7 @@ class CompareTask(TaskPlugin):
         excluded: dict[str, str],
         compute_metric,
         rule_version: str,
+        captured: dict | None = None,
     ) -> dict:
         year = int(plan['year'])
         gb = plan['group_by']
@@ -163,15 +164,16 @@ class CompareTask(TaskPlugin):
         summary_kind = plan['summary']
 
         # G2-7：分组、结果指标变化、组间检验由统一内核计算（与深入研究的 group_compare 同一实现）
-        rows = K.outcome_rows([(c, n) for c, n, _ in selected], legacy_metric_of(selected, compute_metric),
+        rows = captured['compare'][0] if captured is not None else K.outcome_rows([(c, n) for c, n, _ in selected], legacy_metric_of(selected, compute_metric),
                               group_metric=g_metric, op=gb['op'], threshold=gb['threshold_pp'], outcome_metric=o_metric,
                               horizon=horizon, event=event, year=year, excluded=excluded, skip=removal_reasons(exclude_set))
         records = []
+        names = {c: n for c, n, _ in selected}
         for r in rows:
             g_val, now_val, later_val, delta, event_hit = r['group_value'], r['now'], r['later'], r['change'], r['hit']
             rec = {
                 'code': r['code'],
-                'name': r['name'],
+                'name': names[r['code']],
                 'metric_value': float(g_val),
                 'outcome_pct': float(now_val),
                 'next_outcome_pct': float(later_val),
@@ -193,7 +195,7 @@ class CompareTask(TaskPlugin):
 
         seed = int(plan.get('permutation_seed')) if plan.get('permutation_seed') is not None else 42
         n_perm = int(plan.get('n_permutations')) if plan.get('n_permutations') is not None else 2000
-        gs = K.group_summary(rows, summary_kind, seed=seed, n_permutations=n_perm)
+        gs = captured['compare'][1] if captured is not None else K.group_summary(rows, summary_kind, seed=seed, n_permutations=n_perm)
         groups = []
         for g in gs['groups']:
             n, k = g['n'], g['event_count']

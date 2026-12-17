@@ -148,7 +148,7 @@ class ScreenTask(TaskPlugin):
             yrs |= metric_window_years(sb['metric'], yr)
         return yrs
 
-    def execute(
+    def render_result(
         self,
         plan: dict,
         *,
@@ -158,6 +158,7 @@ class ScreenTask(TaskPlugin):
         excluded: dict[str, str],
         compute_metric,
         rule_version: str,
+        captured: dict | None = None,
     ) -> dict:
         if 'conditions' in plan and plan['conditions'] is not None:
             return self._execute_multi(
@@ -167,11 +168,17 @@ class ScreenTask(TaskPlugin):
                 exclude_set=exclude_set,
                 excluded=excluded,
                 compute_metric=compute_metric,
-                rule_version=rule_version,
+                rule_version=rule_version, captured=captured,
             )
         year = int(plan['year'])
         gb = plan['group_by']
-        rows = K.threshold_split([(c, n) for c, n, _ in selected], legacy_metric_of(selected, compute_metric),
+        if captured is not None:
+            funnel = captured['screen']
+            passed = {r['code'] for r in funnel['selected']}
+            rows = [{'code': r['code'], 'name': r['name'], 'value': r['vals'][funnel['sort_metric']],
+                     'in_group': r['code'] in passed} for r in funnel['eligible']]
+        else:
+            rows = K.threshold_split([(c, n) for c, n, _ in selected], legacy_metric_of(selected, compute_metric),
                                  gb['metric'], gb['op'], gb['threshold_pp'], year,
                                  excluded=excluded, skip=removal_reasons(exclude_set))
         records = [{'code': r['code'], 'name': r['name'], 'metric_value': float(r['value']),
@@ -209,13 +216,14 @@ class ScreenTask(TaskPlugin):
         excluded: dict[str, str],
         compute_metric,
         rule_version: str,
+        captured: dict | None = None,
     ) -> dict:
         year = int(plan['year'])
         conds = [{'metric': c['metric'], 'op': c['op'],
                   'threshold': c.get('threshold') if 'threshold' in c else c.get('threshold_pp')} for c in plan['conditions']]
         top_n = int(plan['top_n']) if plan.get('top_n') is not None else None
         # G2-7：取数、顺序漏斗、排序与前 N 名（含并列扩展）由统一内核计算（与深入研究的 screen 同一实现）
-        fr = K.screen_funnel([(c, n) for c, n, _ in selected], legacy_metric_of(selected, compute_metric), conds, year,
+        fr = captured['screen'] if captured is not None else K.screen_funnel([(c, n) for c, n, _ in selected], legacy_metric_of(selected, compute_metric), conds, year,
                              sort_by=plan.get('sort_by'), top_n=top_n, excluded=excluded, skip=removal_reasons(exclude_set))
         norm_conds = fr['conditions']
         sort_metric, sort_order = fr['sort_metric'], fr['sort_order']

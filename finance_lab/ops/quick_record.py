@@ -1,7 +1,7 @@
 """G2-7：快速回答的操作程序记录。
 
-快速回答仍由任务插件计算并给出答案；导出时再把每个方案编译成深入研究的操作程序，
-在同一份原始数据上运行，记录完整的运行结果（``ops.json``），并核对两条路径给出相同的数字。
+G3-3 起，快答在确认时执行操作程序并保存记录。查看和导出优先读取该记录。
+没有记录的历史研究按旧路径编译和运行。
 离线复核时重新编译、重新运行并重新核对，这样两类研究包都能按操作程序复算。
 旧研究包没有 ``ops.json``，仍按任务插件复算（版本适配）。
 
@@ -77,6 +77,18 @@ def _compare(plan: dict, task_result: dict, rec: dict) -> list[str] | None:
         return None
 
 
+def _compare_standard(result, record):
+    out = record['results'][-1]['output']
+    excluded = {c for c, reason in result['excluded'].items() if not reason.startswith('基准年行业为')}
+    if excluded != set(out['excluded']):
+        return ['排除名单不一致']
+    for flag, g, og in zip((True, False), result['groups'], out['groups'], strict=True):
+        codes = {r['code'] for r in result['records'] if r['observed'] == flag}
+        if codes != set(og['codes']) or (g['n'], g['down']) != (og['n'], og['event_count']):
+            return ['分组或事件数不一致']
+    return []
+
+
 def verify_entry(entry: dict, plan: dict, exclude_codes: list[str] | None, task_result: dict, blob: bytes,
                  meta: dict | None) -> list[str]:
     """复核一个方案的操作程序记录；返回问题说明（空表示通过）。"""
@@ -97,6 +109,14 @@ def verify_entry(entry: dict, plan: dict, exclude_codes: list[str] | None, task_
     if not rp['ok']:
         return [m.get('message', '复算不一致') for m in rp['mismatches'][:5]]
     diff = _compare(plan, task_result, rec)
+    if status == 'replayable' and diff is None and plan.get('task') == 'compare':
+        # 0.1 的事件数叫 down，且未保留检验结果。旧 unchecked 包仍按原规则处理。
+        from ..tasks import get_task
+        if get_task('compare').is_v01_standard(plan, exclude_codes):
+            try:
+                diff = _compare_standard(task_result, rec)
+            except (KeyError, TypeError, IndexError, ValueError, AttributeError):
+                return ['标准比较结果字段缺失或结构错误']
     if status == 'unchecked':
         return [] if diff is None else ['记录为无法核对，复算时却可以核对']
     if diff is None:
@@ -155,7 +175,7 @@ def lead_adds_to_page(answer: dict | None, entry: dict | None = None) -> bool:
     return bool((facts.get((lead.get('based_on') or [''])[0]) or {}).get('finding'))
 
 
-def build_ops_file(plans: list[dict], results: list[dict], blob: bytes, meta: dict | None, template: str) -> dict[str, Any]:
+def build_ops_file(plans: list[dict], results: list[dict], blob: bytes, meta: dict | None, template: str, *, stored=None) -> dict[str, Any]:
     """研究包里的 ``ops.json``：按结果逐个记录编译后的操作程序与运行结果。"""
     panel = Panel.from_blob(blob, meta)
     by_plan = {p['plan_id']: p for p in plans}
@@ -164,7 +184,7 @@ def build_ops_file(plans: list[dict], results: list[dict], blob: bytes, meta: di
         p = by_plan.get(r.get('plan_id'))
         if p is None:
             continue
-        e = build_entry(p.get('params') or {}, r.get('exclude_codes'), r.get('result') or {}, panel, template)
+        e = (stored or {}).get(r['result_id']) or build_entry(p.get('params') or {}, r.get('exclude_codes'), r.get('result') or {}, panel, template)
         ans = quick_answer(e, panel, currency_of(meta))
         entries.append({'result_id': r['result_id'], 'plan_id': r['plan_id'], **e, **({'answer': ans} if ans else {})})
     return {'format': QUICK_OPS_FORMAT, 'ops_version': OPS_VERSION, 'template': template,
@@ -209,13 +229,13 @@ def verify_ops_file(ops_file: Any, plans: list[dict], results: list[dict], blob:
 
 
 def quick_evidence(plan: dict, exclude_codes: list[str] | None, task_result: dict, blob: bytes, meta: dict | None,
-                   *, template: str, currency: str, snapshot_id: str | None) -> dict[str, Any]:
+                   *, template: str, currency: str, snapshot_id: str | None, entry=None) -> dict[str, Any]:
     """快速回答的计算依据：编译成操作程序后，与深入研究共用同一个证据接口（口径、公式、原始字段、精确值）。"""
     from ..research import summarize_result
     from ..research_branch import inspect_evidence
 
     panel = Panel.from_blob(blob, meta)
-    entry = build_entry(plan, exclude_codes, task_result, panel, template)
+    entry = entry or build_entry(plan, exclude_codes, task_result, panel, template)
     base = {'entries': [], 'summary': [], 'currency': currency, 'snapshot': snapshot_id or panel.dataset_sha256,
             'operation': None, 'ops_status': entry['status'], 'ops_reason': entry.get('reason')}
     if entry['status'] != 'replayable':

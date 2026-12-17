@@ -322,7 +322,7 @@ class CompanyLookupTask(TaskPlugin):
             yrs |= metric_window_years(om, base_yr + hz)
         return yrs
 
-    def execute(
+    def render_result(
         self,
         plan: dict,
         *,
@@ -332,6 +332,7 @@ class CompanyLookupTask(TaskPlugin):
         excluded: dict[str, str],
         compute_metric,
         rule_version: str,
+        captured: dict | None = None,
     ) -> dict:
         codes = plan_company_codes(plan)
         company_code = codes[0]
@@ -365,7 +366,9 @@ class CompanyLookupTask(TaskPlugin):
                     valid_pairs: list[tuple[int, Fraction]] = []
 
                     # G2-7：逐年取值与相对上一个有值年份的变化由统一内核计算（与深入研究的 series 同一实现）
-                    for k in K.series_points(metric_of, code, mid, eval_years):
+                    points = (captured[code, mid, tuple(eval_years)] if captured is not None
+                              else K.series_points(metric_of, code, mid, eval_years))
+                    for k in points:
                         yr, val_frac, err_msg = k['year'], k['value'], k['reason']
                         raw_fracs = _extract_raw_fractions(ymap, mid, yr)
                         is_avail = val_frac is not None
@@ -425,8 +428,13 @@ class CompanyLookupTask(TaskPlugin):
                     o_event = str(outcome['event'])
                     o_spec = get_metric(o_metric)
                     next_yr = base_year + o_horizon
-                    b_val, b_err = compute_metric(o_metric, ymap, base_year)
-                    n_val, n_err = compute_metric(o_metric, ymap, next_yr)
+                    if captured is not None:
+                        points = captured[code, o_metric, tuple(sorted({base_year, next_yr}))]
+                        b_val, b_err = points[0]['value'], points[0]['reason']
+                        n_val, n_err = points[-1]['value'], points[-1]['reason']
+                    else:
+                        b_val, b_err = compute_metric(o_metric, ymap, base_year)
+                        n_val, n_err = compute_metric(o_metric, ymap, next_yr)
                     if b_err is None and n_err is None and b_val is not None and n_val is not None:
                         d_val = n_val - b_val
                         is_down = n_val < b_val

@@ -123,7 +123,7 @@ class PeerCompareTask(TaskPlugin):
         cm = canonical_metric_id(str(plan['metric']))
         return {yr} | metric_window_years(cm, yr)
 
-    def execute(
+    def render_result(
         self,
         plan: dict,
         *,
@@ -133,6 +133,7 @@ class PeerCompareTask(TaskPlugin):
         excluded: dict[str, str],
         compute_metric,
         rule_version: str,
+        captured: dict | None = None,
     ) -> dict:
         year = int(plan['year'])
         target_code = str(plan['company_code']).strip()
@@ -147,7 +148,7 @@ class PeerCompareTask(TaskPlugin):
             seen_codes.add(code)
 
         # G2-7：排名、分位、四分位由统一内核计算（与深入研究的 cross_section 同一实现）
-        cs = K.cross_section([(c, n) for c, n, _ in selected], legacy_metric_of(selected, compute_metric), metric_id, year,
+        cs = captured['cross_section'] if captured is not None else K.cross_section([(c, n) for c, n, _ in selected], legacy_metric_of(selected, compute_metric), metric_id, year,
                              order, excluded=excluded, skip=removal_reasons(exclude_set))
         ranked = cs['ranked']
         records: list[dict[str, Any]] = []

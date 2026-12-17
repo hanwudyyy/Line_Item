@@ -201,6 +201,13 @@ class TaskPlugin:
         compute_metric: Callable[[str, dict[int, dict[str, Fraction | None]], int], tuple[Fraction | None, str | None]],
         rule_version: str,
     ) -> dict:
+        """历史复算从原始输入独立计算，不能复用确认时捕获的值。"""
+        return self.render_result(plan, selected=selected, dataset_sha256=dataset_sha256,
+                                  exclude_set=exclude_set, excluded=excluded,
+                                  compute_metric=compute_metric, rule_version=rule_version)
+
+    def render_result(self, plan: dict, *, captured: dict | None = None, **kwargs) -> dict:
+        """有 captured 时只整理由 Ops 算好的精确值。"""
         raise NotImplementedError
 
     def compute_group_diff_pp(self, result: dict, summary: str | None) -> float | None:

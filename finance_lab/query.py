@@ -219,6 +219,7 @@ def execute_confirmed_plan(
     session_id: str | None = None,
     parent_execution: dict | None = None,
     exclude_codes: set[str] | list[str] | None = None,
+    ops_source: tuple[bytes, dict | None] | None = None,
 ) -> dict:
     """Execute a user-confirmed, validated DSL plan and compare against parent universe if given."""
     if confirmed is not True:
@@ -250,7 +251,18 @@ def execute_confirmed_plan(
     plugin = get_task(validated_plan['task'])
     is_v01_standard = plugin.is_v01_standard(validated_plan, exclude_set)
 
-    if is_v01_standard:
+    saved = None
+    if ops_source is not None and not exclude_set:
+        from .ops.confirmed import execute
+        raw, meta = ops_source
+        if db_path is not None:
+            with _connect(db_path, read_only=True) as con:
+                info = _authorize_snapshot(con, effective_snapshot_id, session_id=session_id)
+            if hashlib.sha256(raw).hexdigest() != info['dataset_sha256']:
+                raise ValueError('研究样本与已确认快照不一致')
+        result, saved = execute(validated_plan, plugin, raw, meta, context.get('statement_template'), RULE_VERSION,
+                                standard=is_v01_standard)
+    elif is_v01_standard:
         gb = validated_plan['group_by']
         if db_path is not None and effective_snapshot_id is not None:
             result = run_from_snapshot(
@@ -321,6 +333,7 @@ def execute_confirmed_plan(
                 )
 
     return {
+        **({'_ops': saved} if saved else {}),
         'plan': validated_plan,
         'parent_plan_id': intent_result.get('parent_plan_id'),
         'diff': deepcopy(intent_result.get('diff') or []),

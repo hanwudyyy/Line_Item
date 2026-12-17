@@ -1311,10 +1311,11 @@ def create_app(
     def confirm_and_execute(req: _ConfirmReq, request: Request) -> dict[str, Any]:
         session_id = _require_session(request)
         try:
-            snap_id, dataset_key, ctx, _, _ = _build_sample_context(_resolve_db_path(), sample=req.sample, session_id=session_id)
+            snap_id, dataset_key, ctx, blob, meta = _build_sample_context(_resolve_db_path(), sample=req.sample, session_id=session_id)
             svc = _service()
             out = svc.confirm_and_execute(
                 session_id,
+                ops_source=(blob, meta),
                 snapshot_id=snap_id,
                 dataset_key=dataset_key,
                 context=ctx,
@@ -1465,9 +1466,11 @@ def create_app(
                 raise KeyError(f'结果 {result_id} 不属于研究 {study_id}')
             _, _, ctx, blob, meta = _build_sample_context(_resolve_db_path(), sample=sample, session_id=session_id)
             cur = str((meta or {}).get('currency') or (meta or {}).get('unit') or '').upper()
+            from .ops.confirmed import read_entry
+            entry = read_entry(_resolve_db_path(), study_id, result_id, blob, meta)
             return quick_evidence(res['params'], (res.get('assumptions') or {}).get('exclude_codes'), res['summary'],
                                   blob, meta, template=ctx.get('statement_template') or 'general',
-                                  currency=normalize_currency(cur), snapshot_id=res.get('snapshot_id'))
+                                  entry=entry, currency=normalize_currency(cur), snapshot_id=res.get('snapshot_id'))
         except Exception as exc:
             raise _map_domain_error(exc) from exc
 
@@ -1485,7 +1488,8 @@ def create_app(
                 raise KeyError(f'结果 {result_id} 不属于研究 {study_id}')
             _, _, ctx, blob, meta = _build_sample_context(_resolve_db_path(), sample=sample, session_id=session_id)
             panel = _Panel.from_blob(blob, meta)
-            entry = build_entry(res['params'], (res.get('assumptions') or {}).get('exclude_codes'), res['summary'], panel,
+            from .ops.confirmed import read_entry
+            entry = read_entry(_resolve_db_path(), study_id, result_id, blob, meta) or build_entry(res['params'], (res.get('assumptions') or {}).get('exclude_codes'), res['summary'], panel,
                                 _sem.normalize_template((meta or {}).get('statement_template') or ctx.get('statement_template')))
             ans = quick_answer(entry, panel, currency_of(meta))
         except Exception as exc:

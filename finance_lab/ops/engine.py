@@ -913,6 +913,7 @@ class _Runner:
     def __init__(self, panel: Panel, template: str, version: str = OPS_VERSION):
         self.panel = panel
         self.template = template
+        self.capture: dict | None = None
         self.version = version
         self.results: dict[str, dict[str, Any]] = {}
 
@@ -995,7 +996,10 @@ class _Runner:
         return self.panel.name(code, year)
 
     def metric_of(self, code: str, mid: str, year: int):  # 统一内核的取数接口
-        return self.panel.metric(code, mid, year)
+        value, reason = self.panel.metric(code, mid, year)
+        if self.capture is not None:
+            self.capture.setdefault('inputs', {})[code, mid, year] = (value, reason)
+        return value, reason
 
     # -- 各操作
     def op_peer_set(self, a: dict) -> tuple[dict, list]:
@@ -1037,7 +1041,10 @@ class _Runner:
         for m in a['metrics']:
             mid = canonical_metric_id(m)
             pts = []
-            for k in K.series_points(self.metric_of, code, mid, years):
+            points = K.series_points(self.metric_of, code, mid, years)
+            if self.capture is not None:
+                self.capture[code, mid, tuple(years)] = points
+            for k in points:
                 p: dict[str, Any] = {'year': k['year'], 'value': num(k['value']), 'reason': k['reason']}
                 if k['delta'] is not None:
                     p['delta_from_prev'] = num(k['delta'])
@@ -1069,6 +1076,9 @@ class _Runner:
         codes, period_info, period_sig = self.period_align(codes, year, target, a)
         excluded: dict[str, str] = {}
         cs = K.cross_section([(c, self.nm(c, year)) for c in codes], self.metric_of, mid, year, order, excluded=excluded)
+        if self.capture is not None:
+            self.capture['cross_section'] = cs
+            self.capture['excluded'] = excluded
         ranked = cs['ranked']
         out: dict[str, Any] = {
             'metric_id': mid, 'zh_name': get_metric(mid)['zh_name'], 'unit': get_metric(mid)['unit'],
@@ -1168,6 +1178,8 @@ class _Runner:
             by = a.get('base_year', year - 1)
             order = list(a.get('chain_order') or DEFAULT_DUPONT_CHAIN_ORDER)
             dec = evaluate_dupont_change(ymap, by, year, chain_order=order)
+            if self.capture is not None:
+                self.capture['dupont'] = dec
             out['base_year'] = by
             out['available'] = bool(dec.get('ok'))
             if not dec.get('ok'):
@@ -1236,6 +1248,9 @@ class _Runner:
         fr = K.screen_funnel([(c, self.nm(c, year)) for c in codes], self.metric_of, a['conditions'], year,
                              sort_by=a.get('sort_by'), top_n=top_n, excluded=excluded)
         eligible, sel, tie_ext = fr['eligible'], fr['selected'], fr['cutoff_tie_extended']
+        if self.capture is not None:
+            self.capture['screen'] = fr
+            self.capture['excluded'] = excluded
         sort_m, sort_o = fr['sort_metric'], fr['sort_order']
         funnel = [{'step': st['step'], 'metric': st['metric'], 'zh_name': get_metric(st['metric'])['zh_name'],
                    'op': st['op'], 'threshold': num(st['threshold']), 'input_count': len(st['input']),
@@ -1270,6 +1285,9 @@ class _Runner:
         rows = K.outcome_rows([(c, '') for c in codes], self.metric_of, group_metric=gm, op=gb['op'], threshold=th,
                               outcome_metric=om, horizon=horizon, event=event, year=year, excluded=excluded)
         gs = K.group_summary(rows, summary, seed=a.get('permutation_seed', 42), n_permutations=a.get('n_permutations', 2000))
+        if self.capture is not None:
+            self.capture['compare'] = (rows, gs)
+            self.capture['excluded'] = excluded
         groups = [{'in_group': g['in_group'], 'n': g['n'], 'event_count': g['event_count'],
                    'rate': num(Fraction(g['event_count'], g['n'])) if g['n'] else None,
                    'mean_change': num(g['change_sum'] / g['n']) if g['n'] else None, 'codes': g['codes']}
@@ -1753,7 +1771,7 @@ class _Runner:
 
 
 def run_program(program: dict, panel: Panel, *, template: str = 'general', version: str = OPS_VERSION,
-                progress=None, prior: list[dict] | None = None) -> dict[str, Any]:
+                progress=None, prior: list[dict] | None = None, capture: dict | None = None) -> dict[str, Any]:
     """校验并执行操作程序；非法程序抛出 OpsValidationError（含逐条原因）。version 用于按旧版本复算。"""
     if version not in SUPPORTED_OPS_VERSIONS:
         raise OpsValidationError([{'step': None, 'code': 'ops_version', 'message': f'不支持的操作集版本 {version}'}])
@@ -1767,6 +1785,7 @@ def run_program(program: dict, panel: Panel, *, template: str = 'general', versi
     if errors:
         raise OpsValidationError(errors)
     runner = _Runner(panel, _sem.normalize_template(template), version)
+    runner.capture = capture
     steps_out = []
     # Only independent, exact snapshot matches can be reused. Replay always runs without prior.
     reused = []

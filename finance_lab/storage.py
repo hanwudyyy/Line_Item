@@ -349,6 +349,14 @@ _DDL_STATEMENTS = (
     )
     """,
     """
+    CREATE TABLE IF NOT EXISTS quick_ops (
+        study_id VARCHAR NOT NULL,
+        result_id VARCHAR PRIMARY KEY,
+        payload VARCHAR NOT NULL,
+        digest VARCHAR NOT NULL
+    )
+    """,
+    """
     CREATE TABLE IF NOT EXISTS study_operations (
         operation_id VARCHAR PRIMARY KEY,
         study_id VARCHAR NOT NULL,

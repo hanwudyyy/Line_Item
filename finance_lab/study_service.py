@@ -910,6 +910,9 @@ class DuckDBStudyStore:
                         is_primary=(parent_plan_id is None),
                     )
                     committed_exec = deepcopy(execution)
+                    if '_ops' in committed_exec:
+                        from .ops.confirmed import save
+                        save(con, active_sid, reg['result_id'], committed_exec.pop('_ops'))
                     committed_exec['e1'] = reg
                     exec_json = json.dumps(committed_exec, sort_keys=True, ensure_ascii=False)
                     con.execute(
@@ -1365,6 +1368,7 @@ class StudyService:
         question: str | None = None,
         mode: str | None = None,
         study_id: str | None = None,
+        ops_source: tuple[bytes, dict | None] | None = None,
     ) -> dict[str, Any]:
         # 1. Authorize snapshot and fast-path operation idempotency check
         self.store.authorize_snapshot(session_id, snapshot_id=snapshot_id)
@@ -1397,6 +1401,14 @@ class StudyService:
 
         # 3. Compute deterministic query result OUTSIDE write lock/transaction
         source = self.store.get_execution_source(snapshot_id)
+        if ops_source is None and source.get('db_path') is not None:
+            from .samples import SAMPLES, load_sample
+            with _connect(source['db_path'], read_only=True) as con:
+                info = _authorize_snapshot(con, snapshot_id, session_id=session_id)
+            if info.get('sample_key') in SAMPLES:
+                raw, _, metadata = load_sample(info['sample_key'])
+                if hashlib.sha256(raw).hexdigest() == info['dataset_sha256']:
+                    ops_source = (raw, metadata)
         custom_executor = source.get('executor')
         if custom_executor is not None:
             execution = custom_executor(
@@ -1412,6 +1424,7 @@ class StudyService:
                 candidate,
                 confirmed=True,
                 context=context,
+                ops_source=ops_source,
                 db_path=source.get('db_path'),
                 blob=source.get('blob'),
                 snapshot_id=snapshot_id,
