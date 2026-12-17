@@ -37,6 +37,8 @@ class Panel:
         self.quarter_manifest: dict = {}
         # B7-6：跨市场样本各公司的原币（{code: 'USD'}）；单一币种样本为空
         self.currencies: dict[str, str] = {}
+        self.currency: str | None = None
+        self.accounting_standard: str | None = None
 
     @classmethod
     def from_blob(cls, blob: bytes, meta: dict | None = None) -> 'Panel':
@@ -70,6 +72,11 @@ class Panel:
                    for c, ys in ((meta or {}).get('periods') or {}).items()}
         panel = cls(hashlib.sha256(blob).hexdigest(), rows, value_fields, periods)
         panel.currencies = {str(c): str(v) for c, v in ((meta or {}).get('company_currency') or {}).items()}
+        if meta:  # G3-1：样本币种与会计准则（数值记录用；逐公司、逐年的登记优先）
+            from ..currency import normalize
+            from ..fin_values import _STANDARD_BY_KIND
+            panel.currency = normalize(str(meta.get('currency') or meta.get('unit') or ''))
+            panel.accounting_standard = meta.get('accounting_standard') or _STANDARD_BY_KIND.get(str(meta.get('kind') or ''))
         if meta and meta.get('kind') == 'edgar':
             panel.quarter_data = meta.get('quarter_v1', {})
             panel.edgar_ciks = {str(m['code']).split('.')[0]: str(m['cik']) for m in meta.get('members') or []

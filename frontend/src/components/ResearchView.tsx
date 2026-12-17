@@ -162,6 +162,9 @@ const SIGNAL_ZH: Record<string, string> = {
   fiscal_misaligned: '财年错位',
   low_base: '低基数',
   sample_changed: '样本构成变化',
+  insufficient_periods: '期数不足',
+  standard_switch: '准则切换',
+  mixed_standards: '准则不同',
 };
 
 /** 期间参数的中文说明：“季度 · 最近 8 个季度 · 单季 · 同比增速”。 */

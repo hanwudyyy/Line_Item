@@ -330,6 +330,8 @@ _LIMIT_TEMPLATES = {
     'fiscal_misaligned': '财年错位：{message}',
     'low_base': '低基数：{message}',
     'sample_changed': '样本构成变化：{message}',
+    'standard_switch': '会计准则切换：{message}',
+    'mixed_standards': '会计准则不同：{message}',
 }
 
 

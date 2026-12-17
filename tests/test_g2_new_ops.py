@@ -6,7 +6,7 @@ from fractions import Fraction
 import pytest
 
 from finance_lab.conclusion import build_catalog, rule_draft
-from finance_lab.ops.engine import OpsValidationError, replay_program, run_program
+from finance_lab.ops.engine import OPS_VERSION, OpsValidationError, replay_program, run_program
 from finance_lab.ops.panel import Panel
 from finance_lab.research import summarize_result
 from finance_lab.samples import load_sample
@@ -74,7 +74,7 @@ def test_new_ops_replay_catalog_draft_and_summaries(c15):
                {'op': 'metric_pair', 'args': {'x_metric': 'gross_margin_pct', 'y_metric': 'roe', 'year': 2024, 'target': '600519'}},
                {'op': 'threshold_sweep', 'args': {'year': 2024, 'metric': 'gross_margin_pct', 'op': 'ge', 'thresholds': [20, 50, 80]}},
                {'op': 'coverage', 'args': {'metric': 'roe', 'start_year': 2021, 'end_year': 2024}})
-    assert rec['ops_version'] == 'g1c-ops-v5'
+    assert rec['ops_version'] == OPS_VERSION
     assert replay_program(rec, blob, meta)['ok'] is True
     cat = build_catalog(rec['results'])
     assert 'R1:delta_roe' in cat and 'R2:quadrant_counts.high_x_high_y' in cat and 'R3:rows[0].passed_count' in cat

@@ -34,12 +34,14 @@ from .. import kernels as K
 from ..tasks.ranking import exact_quantiles, rank_metric_items
 from .panel import Panel
 
-OPS_VERSION = 'g1c-ops-v5'
+OPS_VERSION = 'g3-ops-v6'
 # v1：无期末对齐信息；v2：加入期末对齐；v3：加入多公司对比与三个研究专题操作（旧研究包按原版本复算）
-SUPPORTED_OPS_VERSIONS = ('g1c-ops-v1', 'g1c-ops-v2', 'g1c-ops-v3', 'g1c-ops-v4', 'g1c-ops-v5')
+SUPPORTED_OPS_VERSIONS = ('g1c-ops-v1', 'g1c-ops-v2', 'g1c-ops-v3', 'g1c-ops-v4', 'g1c-ops-v5', 'g3-ops-v6')
 # v4（G2-7）：与快速回答共用指标可用性校验，所需字段在样本中没有数据的指标直接拒绝；计算与输出同 v3
 # v5（G2-12 阶段 3）：新增 dupont_gap、metric_pair、threshold_sweep、coverage；已有操作的计算与输出同 v4
-DATA_CHECK_VERSIONS = frozenset({'g1c-ops-v4', 'g1c-ops-v5'})
+DATA_CHECK_VERSIONS = frozenset({'g1c-ops-v4', 'g1c-ops-v5', 'g3-ops-v6'})
+# G3-1：结果带逐值记录（指标、单位、币种、期间、口径、可得日、准则、证据）与口径摘要的版本
+VALUE_VERSIONS = frozenset({'g3-ops-v6'})
 V3_OPS = frozenset({'company_compare', 'cash_quality', 'peer_persistence'})
 V5_OPS = frozenset({'dupont_gap', 'metric_pair', 'threshold_sweep', 'coverage'})
 MAX_SWEEP_THRESHOLDS = 15
@@ -293,6 +295,8 @@ def op_catalog() -> dict[str, Any]:
             'fiscal_misaligned': '比较对象的财年期末日期相差超过 92 天',
             'low_base': '上年利润非正或很小，利润增速被低基数放大',
             'sample_changed': '逐年同行样本的构成发生变化',
+            'standard_switch': '所取期间内会计准则有切换，前后口径可能不一致',
+            'mixed_standards': '比较对象采用不同会计准则',
         },
     }
 
@@ -586,10 +590,8 @@ class _Validator:
         codes = scope_codes(self.panel, op, args, self.ref_codes)
         kinds = sorted({cur.get(c, '?') for c in (codes or cur)})
         if len(kinds) > 1:
-            self.err('mixed_currency',
-                     f'{"、".join(dict.fromkeys(amounts))}是金额，所涉公司币种不同（{"、".join(kinds)}），不做汇率换算，'
-                     '不能跨币种比较大小、排名、筛选或合计。可改问比率（如营业利润率、净利率）或增速。',
-                     currencies=kinds)
+            from ..fin_values import money_conflict_message
+            self.err('mixed_currency', money_conflict_message(amounts, kinds), currencies=kinds)
 
     def diff_checks(self, args: dict) -> None:
         """diff_results 两侧须是同一种量：同一操作、同一指标（因而同一单位）、同一期间口径与变换、同一参照范围、同一币种。"""
@@ -629,8 +631,10 @@ class _Validator:
         if cur and amounts:
             kinds = sorted({cur.get(c, '?') for x in (ab, at) for c in (scope_codes(self.panel, ob, x, self.ref_codes) or cur)})
             if len(kinds) > 1:
-                self.err('mixed_currency', f'{rb} 与 {rt} 的金额币种不同（{"、".join(kinds)}），不做汇率换算，不能相减。'
-                                           '可改为比较比率或增速', currencies=kinds)
+                from ..fin_values import money_conflict_message
+                self.err('mixed_currency', f'{rb} 与 {rt}：' + money_conflict_message(
+                    [get_metric(canonical_metric_id(m))['zh_name'] for m in amounts],
+                    kinds, what='相减'), currencies=kinds)
 
     def cross_checks(self, op: str, args: dict) -> None:
         if op == 'diff_results':
@@ -792,19 +796,41 @@ class _Validator:
                          missing_years=miss)
 
 
+def size_near_codes(panel: Panel, year: int, sn: dict) -> list[str]:
+    """规模相近的同业：锚定公司所在行业里，指定字段（默认营收）最接近的 k 家，加上锚定公司本身。"""
+    field, k, anchor = sn.get('metric', 'revenue'), sn.get('k', 5), sn['company']
+    ind = panel.industry(anchor, year)
+    pool = panel.members(year, ind) if ind else []
+    av = panel.raw(anchor, field, year)
+    if av is None:
+        return []
+    cand = [(abs(panel.raw(c, field, year) - av), c) for c in pool
+            if c != anchor and panel.raw(c, field, year) is not None]
+    return sorted([anchor] + [c for _, c in sorted(cand)[:k]])
+
+
 def scope_codes(panel: Panel, op: str | None, args: dict, ref_codes=None) -> list[str] | None:
-    """一步操作所涉的公司；无法确定（全样本、size_near）时返回 None。ref_codes(rid) 解析引用的 peer_set。"""
+    """一步操作实际所涉的公司（G3-1：先按执行时的规则解析引用与成员，再判断可比性）。
+
+    与执行一致：未给同业时取基准年第一个行业，size_near 按数据算出名单。无法确定时返回 None。
+    ref_codes(rid) 解析引用的 peer_set。"""
     if not isinstance(args, dict):
         return None
     year = args.get('year') if type(args.get('year')) is int else (max(panel.years) if panel.years else None)
+    if year is None:
+        return None
     if op == 'peer_set':
         if isinstance(args.get('codes'), list):
             return [c for c in args['codes'] if isinstance(c, str)]
+        if isinstance(args.get('size_near'), dict) and isinstance(args['size_near'].get('company'), str):
+            try:
+                return size_near_codes(panel, year, args['size_near'])
+            except (KeyError, TypeError):
+                return None
         if isinstance(args.get('industry'), str):
             return panel.members(year, args['industry'])
-        if 'size_near' not in args and len(panel.industries(year)) == 1:
-            return panel.members(year, panel.industries(year)[0])
-        return None
+        inds = panel.industries(year)
+        return panel.members(year, inds[0]) if inds else None
     if op == 'diff_results':
         return None
     own = [args.get(k) for k in ('company', 'base_company', 'target')] + list(args.get('companies') or [])
@@ -819,8 +845,8 @@ def scope_codes(panel: Panel, op: str | None, args: dict, ref_codes=None) -> lis
     elif isinstance(peers, str):
         group = panel.members(year, peers)
     elif op in _CROSS_COMPANY_OPS and op != 'company_compare':
-        inds = panel.industries(year)
-        group = panel.members(year, inds[0]) if len(inds) == 1 else None
+        inds = panel.industries(year)  # 与执行一致：未指定时取第一个行业
+        group = panel.members(year, inds[0]) if inds else None
     if group is None:
         return None
     return sorted(set(own + group)) or None
@@ -982,16 +1008,8 @@ class _Runner:
         elif 'size_near' in a:
             sn = a['size_near']
             field, k, anchor = sn.get('metric', 'revenue'), sn.get('k', 5), sn['company']
-            ind = self.panel.industry(anchor, year)
-            pool = self.panel.members(year, ind) if ind else []
-            av = self.panel.raw(anchor, field, year)
             missing_year = []
-            if av is None:
-                codes = []
-            else:
-                cand = [(abs(self.panel.raw(c, field, year) - av), c) for c in pool
-                        if c != anchor and self.panel.raw(c, field, year) is not None]
-                codes = sorted([anchor] + [c for _, c in sorted(cand)[:k]])
+            codes = size_near_codes(self.panel, year, sn)
             mode, basis = 'size_near', f'与 {self.nm(anchor, year)} 同行业、{year} 年{get_metric(field)["zh_name"]}最接近的 {k} 家'
         else:
             ind = a.get('industry') or self.panel.industries(year)[0]
@@ -1743,7 +1761,7 @@ def run_program(program: dict, panel: Panel, *, template: str = 'general', versi
     if version != OPS_VERSION and isinstance(program, dict):
         for i, st in enumerate(program.get('steps') or []):
             if isinstance(st, dict) and ((st.get('op') in V3_OPS and version in ('g1c-ops-v1', 'g1c-ops-v2'))
-                                         or (st.get('op') in V5_OPS and version != 'g1c-ops-v5')):
+                                         or (st.get('op') in V5_OPS and version not in ('g1c-ops-v5', 'g3-ops-v6'))):
                 errors.append({'step': st.get('id') or f'第 {i + 1} 步', 'code': 'ops_version',
                                'message': f'操作 {st["op"]} 在 {version} 中不存在'})
     if errors:
@@ -1781,6 +1799,9 @@ def run_program(program: dict, panel: Panel, *, template: str = 'general', versi
             reused.append({'result_id': step['id'], 'parent_result_id': cached['result_id']})
         else:
             out, sig = getattr(runner, f'op_{step["op"]}')(step['args'])
+        if version in VALUE_VERSIONS:
+            from .values import attach
+            out, sig = attach(panel, step, out, sig, runner.results)
         body = {'op': step['op'], 'args': deepcopy(step['args']), 'output': out, 'signals': sig}
         res = {'result_id': step['id'], **body, 'reason': step.get('reason'),
                'digest': _digest({**body, 'dataset': panel.dataset_sha256, 'ops_version': version})}
