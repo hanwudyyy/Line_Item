@@ -129,6 +129,11 @@ def _side_label(plan: dict, fields: set[str], names: dict[str, str]) -> str:
         parts.append(f"{plan['year']}年")
     if 'company_code' in fields:
         parts.append(names.get(str(plan.get('company_code')), str(plan.get('company_code'))))
+    if fields & {'peer_codes', 'sub_industry'} or plan.get('sub_industry') or plan.get('peer_codes'):
+        if plan.get('peer_codes'):
+            parts.append('自选 ' + '、'.join(names.get(c, c) for c in plan['peer_codes']))
+        else:
+            parts.append(plan.get('sub_industry') or '全行业')
     if 'metric' in fields:
         parts.append(_metric(plan.get('metric'))['zh_name'])
     if 'outcome.metric' in fields:
@@ -212,6 +217,14 @@ def _peer(b: dict, t: dict, fields: set[str], labels: tuple[str, str]) -> tuple[
         )
     else:
         txt = f"{tname}按{labels[0]}排第 {rank_b} 位，按{labels[1]}排第 {rank_t} 位（共 {gt.get('n')} 家）。不同指标的数值不能直接相减，只比较排名。"
+    if any(p.get('sub_industry') or p.get('peer_codes') for p in (b['plan'], t['plan'])):
+        items[-2]['label'] = '范围内排名'
+        if same_metric:
+            items[1]['label'] = '范围内中位数'
+        txt = txt.replace('行业排名', '范围内排名').replace('同期行业中位数', '范围内中位数')
+        if fields & {'peer_codes', 'sub_industry'}:
+            txt = (f"{labels[0]}中，{bname}排第 {rank_b}/{gb['n']}；"
+                   f"{labels[1]}中，{tname}排第 {rank_t}/{gt['n']}。比较范围改变，名次不能直接反映财务表现变化。")
     return items, txt
 
 

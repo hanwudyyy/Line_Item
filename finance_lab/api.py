@@ -116,10 +116,18 @@ _TASK_CATALOG: list[dict[str, Any]] = [
         'description': '按年份列出指定公司的指标值、同比变化与整体趋势，缺失年份明确标注原因，不以零补齐。',
         'requires': [],
     },
+    {
+        'task': 'financial_checks',
+        'title': '五项财务变化检查',
+        'tagline': '查看单家公司的五项年度变化与原始依据',
+        'description': '采用合并净利润，逐项检查收入、利润、经营现金流、应收、存货和三年资产负债率。',
+        'requires': [],
+    },
 ]
 
 _EXAMPLES: dict[str, list[dict[str, str]]] = {
     'c15': [
+        {'task': 'financial_checks', 'question': '帮我看看口子窖 2024 年的财务表现有哪些值得注意的变化。'},
         {'task': 'compare', 'question': '2023年应收比营收增速快，次年ROA更容易下降吗'},
         {'task': 'peer_compare', 'question': '2024年贵州茅台的毛利率在同业中处于什么分位'},
         {'task': 'screen', 'question': '筛选2024年酒、饮料和精制茶制造业中毛利率高于60%且资产负债率低于30%的公司'},
@@ -618,7 +626,8 @@ def create_app(
     def ops_compile(req: _OpsCompileReq, request: Request, response: Response) -> dict[str, Any]:
         _get_or_issue_session(request, response)
         try:
-            return {'program': compile_task_plan(req.plan)}
+            panel = _ops_panel(req.sample)[0] if req.plan.get('sub_industry') or req.plan.get('peer_codes') else None
+            return {'program': compile_task_plan(req.plan, panel=panel)}
         except (KeyError, ValueError, TypeError) as exc:
             raise HTTPException(status_code=400, detail={'code': 'bad_plan', 'message': f'无法编译该方案：{exc}'}) from exc
 
@@ -960,7 +969,9 @@ def create_app(
                 'field_count': len(fields),
             },
             'companies': [
-                {'code': c.get('code'), 'name': c.get('name'), 'sub_industry': c.get('sub_industry'), 'years': c.get('years') or []}
+                {'code': c.get('code'), 'name': c.get('name'), 'sub_industry': c.get('sub_industry'),
+                 'industry_by_year': c.get('industry_by_year'), 'sub_industry_by_year': c.get('sub_industry_by_year'),
+                 'years': c.get('years') or []}
                 for c in (ctx.get('companies') or [])
             ],
             'metrics': _metric_catalog(fields, ctx.get('statement_template') or 'general'),
@@ -1230,13 +1241,13 @@ def create_app(
     def confirm_and_execute(req: _ConfirmReq, request: Request) -> dict[str, Any]:
         session_id = _require_session(request)
         try:
-            snap_id, dataset_key, ctx, _, _ = _build_sample_context(_resolve_db_path(), sample=req.sample, session_id=session_id)
+            snap_id, dataset_key, ctx, blob, meta = _build_sample_context(_resolve_db_path(), sample=req.sample, session_id=session_id)
             svc = _service()
             out = svc.confirm_and_execute(
                 session_id,
                 snapshot_id=snap_id,
                 dataset_key=dataset_key,
-                context=ctx,
+                context={**ctx, "_financial_checks_csv": blob, "_financial_checks_meta": meta},
                 study_id=req.study_id,
                 candidate_digest=req.candidate_digest,
                 operation_id=req.operation_id,

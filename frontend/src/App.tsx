@@ -508,6 +508,22 @@ export default function App() {
     void parse(q);
   };
 
+  const prefillFinancialChecks = () => {
+    const company = catalog?.companies.find((c) => sample === 'c15' && c.code === '603589') ?? catalog?.companies[0];
+    if (!company) return;
+    const year = Math.max(...company.years);
+    if (!Number.isFinite(year)) return;
+    const query = sample === 'c15' && company.code === '603589'
+      ? `帮我看看口子窖 ${year} 年的财务表现有哪些值得注意的变化。`
+      : `帮我检查 ${company.code} ${year} 年的五项财务变化。`;
+    setQuestion(query);
+    setParsed(null);
+    setStale(null);
+    setDepth('quick');
+    if (follow?.kind === 'research') setIntent('new');
+    composerRef.current?.focus();
+  };
+
   const pickFollowUp = (q: string) => {
     setIntent('followup');
     setQuestion(q);
@@ -632,6 +648,7 @@ export default function App() {
                     if (parsed) setParsed(null);
                   }}
                   onSubmit={submitQuestion}
+                  onPickFinancialChecks={catalog?.companies.length ? prefillFinancialChecks : undefined}
                   depth={depth}
                   onDepthChange={setDepth}
                   mode={effectiveMode}
@@ -887,19 +904,21 @@ export default function App() {
                       followUpList={fu}
                       onFollowUp={pickFollowUp}
                     />
-                    <RobustnessPanel
-                      target={selected}
-                      batches={batches}
-                      agentRun={agentRun}
-                      modelConfigured={activeModelConfigured}
-                      onOpenModelSettings={() => setModelOpen(true)}
-                      runningChecks={runningChecks}
-                      runningAgent={runningAgent}
-                      agentStatus={agentStatus}
-                      onRunChecks={runChecks}
-                      onRunAgent={runAgent}
-                      onCancelAgent={cancelAgent}
-                    />
+                    {selected.plan.task !== 'financial_checks' && (
+                      <RobustnessPanel
+                        target={selected}
+                        batches={batches}
+                        agentRun={agentRun}
+                        modelConfigured={activeModelConfigured}
+                        onOpenModelSettings={() => setModelOpen(true)}
+                        runningChecks={runningChecks}
+                        runningAgent={runningAgent}
+                        agentStatus={agentStatus}
+                        onRunChecks={runChecks}
+                        onRunAgent={runAgent}
+                        onCancelAgent={cancelAgent}
+                      />
+                    )}
                     <ExportPanel exported={exported} fresh={fresh} exporting={exporting} stepCount={steps.length} onExport={doExport} />
                   </>
                 )}

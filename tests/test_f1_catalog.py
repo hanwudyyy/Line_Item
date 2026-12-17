@@ -28,7 +28,7 @@ def test_catalog_describes_dataset_tasks_metrics_and_examples(tmp_path: Path) ->
     cat = client.get('/api/v1/catalog', params={'sample': 'c15'}).json()
     assert cat['coverage']['company_count'] == 36
     assert cat['coverage']['years'] == [2021, 2022, 2023, 2024]
-    assert {t['task'] for t in cat['tasks']} == {'compare', 'peer_compare', 'screen', 'dupont', 'company_lookup'}
+    assert {t['task'] for t in cat['tasks']} == {'compare', 'peer_compare', 'screen', 'dupont', 'company_lookup', 'financial_checks'}
     assert all(t['available'] for t in cat['tasks'])
     names = {m['metric_id']: m for m in cat['metrics']}
     assert names['gross_margin_pct']['zh_name'] == '毛利率' and names['gross_margin_pct']['available']

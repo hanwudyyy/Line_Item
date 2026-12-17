@@ -230,6 +230,12 @@ _EXTRA_COMPARE_METRIC_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
 
 def extract_mentioned_metrics(text: str, *, include_raw: bool = True) -> list[str]:
     """Extract canonical metric_ids mentioned in text, longest-alias-first without span overlaps."""
+    hits = find_metric_mentions(text, include_raw=include_raw)
+    return list(dict.fromkeys(mid for _, mid in hits))
+
+
+def find_metric_mentions(text: str, *, include_raw: bool = True) -> list[tuple[int, str]]:
+    """Return non-overlapping (start, metric_id) pairs in the stripped query, in text order."""
     norm = (text or '').strip()
     if not norm:
         return []
@@ -285,8 +291,4 @@ def extract_mentioned_metrics(text: str, *, include_raw: bool = True) -> list[st
             occupied.append((s_idx, e_idx))
             hits.append((s_idx, metric_id))
 
-    ordered: list[str] = []
-    for _, mid in sorted(hits, key=lambda x: x[0]):
-        if mid not in ordered:
-            ordered.append(mid)
-    return ordered
+    return sorted(hits, key=lambda x: x[0])

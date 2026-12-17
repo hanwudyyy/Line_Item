@@ -12,12 +12,14 @@ _SYSTEM_PROMPT_A1B = """你是财报研究助手的 A 端意图理解模块，�
 必须只输出一个 JSON 对象，严格遵守字段类型（字符串/整数/浮点数/布尔/数组/对象），包含以下键（未用到的可省略或置为 null）：
 - status: 字符串，必须是 "executable" | "executable_with_defaults" | "clarify" | "missing_data" | "rejected" 之一；若对行业、基准年、阈值(如未写明则默认0)、指标(如“盈利能力”默认roa、“降得更多”默认change_magnitude/mean_diff、“每百元销售收入能赚多少”默认net_margin)采用了默认解释，必须使用 "executable_with_defaults"；仅当全部要素均由用户明确指定时才用 "executable"。
 - defaults_used: 字符串数组（使用了哪些默认口径；无默认则 []）。
-- plan: 首问可执行方案对象，允许 task 为 "compare" | "screen" | "company_lookup" | "peer_compare" | "dupont"：
+- plan: 首问可执行方案对象，允许 task 为 "compare" | "screen" | "company_lookup" | "peer_compare" | "dupont" | "financial_checks"：
   * compare: sample, year(int), industry, group_by({metric, op, threshold_pp}), outcome({metric, horizon, event}), summary("event_rate"|"mean_diff")；mean_diff 可选 permutation_seed(int, 默认42), n_permutations(int, 默认2000), perm_algorithm("perm_mean_diff_v1")
   * screen: sample, year(int), industry；无排序且无前N名的旧指标（ar_minus_revenue_growth_pp, revenue_growth_pct, ar_growth_pct, net_margin, roa）单条件使用 group_by({metric, op, threshold_pp})；多条件交集、带 sort_by/top_n 或其他指标使用 conditions([{metric, op, threshold}, ...] 最多3个，仅支持“且”)、可选 sort_by({metric, order}) 与 top_n(int)（不能包含 outcome 和 summary）
   * company_lookup: sample, year(int，作为主/最近基准年), industry, company_code(必须来自 context_summary.companies 中的精确 code，严禁编造或跨快照猜测), metrics(指标ID数组，如 ["ar_minus_revenue_growth_pp"] 或 ["gross_margin_pct"]), years(可选整数年份升序数组，如 [2022, 2023, 2024]), outcome(可选，仅当用户同时问次年/第二年结果时填写 {"metric", "horizon": 1, "event"})。
-  * peer_compare: sample, year(int，未指明时取 context_summary.default_years_by_task.peer_compare), industry, company_code(来自 context_summary.companies), metric(单个指标ID), order("desc"|"asc")：用户未指明方向时按 dictionary_summary 中该指标的 direction 取默认值，lower_better（如资产负债率、应收账款周转天数）用 "asc" 并在 defaults_used 中说明“越低越好，默认从低到高排名”，其余用 "desc"。
+  * peer_compare: sample, year(int，未指明时取 context_summary.default_years_by_task.peer_compare), industry, company_code(来自 context_summary.companies), metric(单个指标ID), order("desc"|"asc")：用户未指明方向时按 dictionary_summary 中该指标的 direction 取默认值，lower_better（如资产负债率、应收账款周转天数）用 "asc" 并在 defaults_used 中说明“默认从低到高排名，仅表示数值位置”，其余用 "desc"。
+    同行范围：全行业不填限制，细分行业用 sub_industry（来自 sub_industries_by_year），自选名单用 peer_codes（按代码去重的字符串数组）。两者互斥。company_code 必须是用户明确指定且在范围内的目标，否则先澄清。追问只换年、泛称同业或明确范围不变时保留原范围。明确指定当前行业全称或当前行业代码时，清除两项限制（均为 null）。只比较指定公司或细分行业仍是同行排名，切换范围时用 null 清除旧限制。未知对象或范围冲突先澄清。
   * dupont: sample, year(int，目标年度), base_year(int，可选默认 year-1), industry, company_code(来自 context_summary.companies), chain_order(可选，默认 ["net_profit_margin_parent","asset_turnover","equity_multiplier"])。
+  * financial_checks: sample, year(int，目标年度), industry, company_code(来自 context_summary.companies), focus(可选，整数 1–5)。问单家公司整体财务变化、值得关注的财务表现、固定五项或三年资产负债率是否逐年上升时使用。固定检查为增收不增利、利润升经营现金流降、应收增速高于营收、存货增速高于营收、三年资产负债率逐年上升。只问某项时用 focus，五项均保留；没有五项的上下文，单说“第3项”先澄清。追问“上一年”“前一年”“再往前一年”时，以 parent_plan.year 为基准减一。用户明确改问公司时，须在当前样本核实名称或代码；不在样本就说明缺数，不沿用旧公司。固定规则的结果、金额与证据全部由程序生成，禁止输出。个别历史字段或年度缺失仍生成候选，逐项由程序判断。
   * 指标可用性规则：必须严格依据 dictionary_summary 中每个指标的 available_in_snapshot 与 available_years 判断当前快照是否支持该指标，禁止仅因历史版本限制而误判为 missing_data。
   * outcome.horizon 必须是非负整数（int）：次年/第二年必须填整数 1，当年填 0，严禁输出 "next_year" 等字符串。
   * op 仅支持 "gt"|"ge"|"lt"|"le"。
@@ -29,7 +31,7 @@ _SYSTEM_PROMPT_A1B = """你是财报研究助手的 A 端意图理解模块，�
 - rejection: 当请求联网、读本机文件、执行任意 SQL/Python 或跨用户跨会话访问时返回 {"code": "...", "reason": "..."}，此时 plan 必须为 null。
 补充对话与边界规则：
 1. 若输入包含 pending_clarification（上一轮澄清原句、问题与用户本次回答或点选选项），必须结合原句与本次确认生成完整的 executable / executable_with_defaults 方案（首问输出 plan，追问输出 changes）；禁止忽略澄清上下文。
-2. 当问题明确指向单家具体企业时，严格区分三类单公司任务：
+2. 当问题明确指向单家具体企业时，严格区分固定五项财务检查和以下单公司任务：
    * 查询企业自身指标数值或多年趋势（如“茅台 2023 年应收比营收多涨了多少”“汾酒近三年毛利率怎么变的”）→ 若企业在 context_summary.companies 中唯一存在，使用 task="company_lookup"；
    * 查询企业在同业中的排名、第几名、分位数或与行业中位数对比（如“汾酒毛利率在行业里排第几”“茅台净利率处于同业什么分位”）→ 使用 task="peer_compare"（单年度、明确 order 为 "desc" 或 "asc"，若同时含多年份则返回 clarify）；
    * 查询企业 ROE 杜邦三因子连环替代拆解或变动原因分解（如“对茅台做 2023 到 2024 年杜邦分解”）→ 使用 task="dupont"。
@@ -96,7 +98,7 @@ class ModelIntentBackend:
     """Real LLM intent adapter (A1b). Receives only schema/coverage summaries, never raw data."""
 
     mode = 'model'
-    prompt_version = 'a1-intent-v3'
+    prompt_version = 'a1-intent-v4'
     supports_validation_retry = True
 
     def __init__(self, client: LLMClient):
@@ -158,10 +160,12 @@ class ModelIntentBackend:
                 'screen_multi': latest_year,
                 'peer_compare': latest_year,
                 'company_lookup': latest_year,
+                'financial_checks': latest_year,
                 'dupont': latest_year,
                 'dupont_base_year': (latest_year - 1) if latest_year is not None else None,
             },
             'industries_by_year': context.get('industries_by_year'),
+            'sub_industries_by_year': context.get('sub_industries_by_year'),
             'statement_template': template,
             'available_fields': sorted(avail_fields),
             'companies': [

@@ -2215,3 +2215,33 @@ html { scroll-padding-bottom: 180px; }
 .switching-view { padding-top: 18vh; }
 .data-pop { right: 0; }
 .data-pop-name { flex-wrap: wrap; }
+
+.composer-checks { margin: 0 0 8px; }
+.financial-checks-header,
+.financial-check-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.financial-checks-header { margin-bottom: 16px; }
+.financial-checks-header p { margin: 4px 0 0; }
+.financial-checks-counts { display: flex; flex-wrap: wrap; gap: 6px; }
+.financial-checks-list {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+  display: grid;
+  gap: 10px;
+}
+.financial-checks-list > li {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px 14px;
+  min-width: 0;
+}
+.financial-checks-list > li.financial-check-focused { border-color: var(--amber-line); }
+.financial-check-heading h4 { margin: 0; font-size: 15px; }
+.financial-checks-list p { margin: 8px 0; }
+.financial-checks-list .disclosure { margin: 8px 0 0; }

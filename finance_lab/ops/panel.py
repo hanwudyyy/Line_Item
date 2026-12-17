@@ -27,8 +27,10 @@ class Panel:
         self.dataset_sha256 = dataset_sha256
         self._rows = rows
         self.fields = list(fields)
+        self.sub_industries: dict[tuple[str, int], str] = {}
         # D-01：各公司各财年的期末日期与披露日期（样本元数据提供；内置样本没有）
         self.periods = periods or {}
+        self.metadata: dict = {}
         self.edgar_ciks: dict[str, str] = {}
 
     @classmethod
@@ -36,6 +38,7 @@ class Panel:
         reader = csv.DictReader(io.StringIO(decode_csv_bytes(blob)))
         _is_v2, _has_sub, value_fields = _detect_csv_layout(reader.fieldnames)
         rows: dict[str, dict[int, tuple[str, str, YearRow]]] = {}
+        labels = {}
         for n, row in enumerate(reader, 2):
             if None in row or None in row.values():
                 raise ValueError(f'第 {n} 行列数有误')
@@ -43,6 +46,8 @@ class Panel:
             year = int(row['year'].strip())
             if year in rows.get(code, {}):
                 raise ValueError('重复公司年度，请先核对版本')
+            if label := (row.get('sub_industry') or '').strip():
+                labels[code, year] = label
             vals: YearRow = {}
             for f in value_fields:
                 s = (row[f] or '').strip()
@@ -62,6 +67,8 @@ class Panel:
         periods = {str(c): {int(y): dict(v) for y, v in ys.items()}
                    for c, ys in ((meta or {}).get('periods') or {}).items()}
         panel = cls(hashlib.sha256(blob).hexdigest(), rows, value_fields, periods)
+        panel.sub_industries = labels
+        panel.metadata = dict(meta or {})
         if meta and meta.get('kind') == 'edgar':
             panel.edgar_ciks = {str(m['code']).split('.')[0]: str(m['cik']) for m in meta.get('members') or []
                                 if isinstance(m, dict) and m.get('code') and m.get('cik')}

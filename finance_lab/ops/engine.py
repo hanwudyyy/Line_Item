@@ -91,6 +91,13 @@ def _signal(code: str, message: str, **extra: Any) -> dict[str, Any]:
 
 # 参数类型：'int' 'str' 'metric' 'metrics' 'company' 'years' 'order' 'peers' 'ref' 'conditions' 'expr' 'enum:a|b'
 OP_SPECS: dict[str, dict[str, Any]] = {
+    'financial_checks': {
+        'zh': '公司五项年度财务变化检查',
+        'required': {'company': 'company', 'year': 'int'},
+        'optional': {'focus': 'int'},
+        'produces': 'financial_checks',
+        'description': '以合并年度原始数据执行五项固定规则，逐项输出状态、公式与依据。聚焦编号为 1–5。',
+    },
     'peer_set': {
         'zh': '定义比较对象',
         'required': {'year': 'int'},
@@ -286,6 +293,8 @@ class _Validator:
                 self.year(v, key)
             elif type(v) is not int or v <= 0:
                 self.err('bad_type', f'{key} 必须为正整数')
+            elif key == 'focus' and v > 5:
+                self.err('bad_value', '聚焦编号不能大于 5')
             elif key == 'top_n' and v > 100:
                 self.err('bad_value', 'top_n 不能超过 100')
             elif key == 'n_permutations' and not 500 <= v <= 10000:
@@ -431,6 +440,9 @@ class _Validator:
             self.produced[sid] = spec['produces']
 
     def cross_checks(self, op: str, args: dict) -> None:
+        if op == 'financial_checks' and 'company' in args and 'year' in args:
+            if not self.panel.has_year(args['company'], args['year']):
+                self.err('missing_data', f'{args["company"]} 缺少 {args["year"]} 年的报表')
         if op in ('cross_section', 'screen', 'group_compare', 'derive') and 'peers' not in args:
             if len(self.panel.industries(args['year'])) != 1:
                 self.err('missing_arg', f'{op} 需要 peers（行业名称或 peer_set 结果）：该年有多个行业')
@@ -1025,6 +1037,17 @@ class _Runner:
                     '存货构成与跌价准备',
                     '非经常性损益与公允价值变动、投资收益明细')
 
+    def op_financial_checks(self, a: dict) -> tuple[dict, list]:
+        from ..tasks.financial_checks import calculate_checks
+
+        code, year = a['company'], a['year']
+        meta = {**self.panel.metadata, 'statement_template': self.template}
+        record = calculate_checks(
+            code, self.panel.name(code, year), year, self.panel.industry(code, year),
+            self.panel.year_map(code), lambda mid, y: self.panel.metric(code, mid, y), meta, a.get('focus'),
+        )
+        return record, []
+
     def op_cash_quality(self, a: dict) -> tuple[dict, list]:
         code, y0, y1 = a['company'], a['start_year'], a['end_year']
 
@@ -1231,7 +1254,10 @@ def run_program(program: dict, panel: Panel, *, template: str = 'general', versi
     errors = validate_program(program, panel, template=template, version=version)
     if version != OPS_VERSION and isinstance(program, dict):
         for i, st in enumerate(program.get('steps') or []):
-            if isinstance(st, dict) and st.get('op') in V3_OPS and version in ('g1c-ops-v1', 'g1c-ops-v2'):
+            if not isinstance(st, dict):
+                continue
+            introduced_later = st.get('op') in V3_OPS and version in ('g1c-ops-v1', 'g1c-ops-v2')
+            if introduced_later or st.get('op') == 'financial_checks':
                 errors.append({'step': st.get('id') or f'第 {i + 1} 步', 'code': 'ops_version',
                                'message': f'操作 {st["op"]} 在 {version} 中不存在'})
     if errors:

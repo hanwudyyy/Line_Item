@@ -424,6 +424,16 @@ def test_q3b_review_fixes_and_clarification_continuations(tmp_path):
     )
     assert q_my_pc_cont['status'].startswith('executable') and q_my_pc_cont['plan']['year'] == 2024
 
+    range_question = '2022到2024年贵州茅台的毛利率在行业里排第几？'
+    range_clarification = interpret_question(range_question, ctx, backend=rb)
+    assert range_clarification['clarification']['kind'] == 'multi_year_single_year_task'
+    range_answer = interpret_question(
+        '仅分析 2024 年', ctx, backend=rb,
+        pending_clarification={**range_clarification['clarification'], 'original_question': range_question},
+    )
+    assert range_answer['requires_confirmation']
+    assert range_answer['plan']['company_code'] == '600519' and range_answer['plan']['year'] == 2024
+
     # 5. peer_compare ascending order (rank=31 for 600809 in 2024) & conflicting order clarify
     parsed_asc = svc.parse_question('s_fix', snapshot_id=sid, dataset_key='c15', context=ctx, question='汾酒毛利率升序排名第几', mode='rule')
     assert parsed_asc['candidate']['plan']['order'] == 'asc'

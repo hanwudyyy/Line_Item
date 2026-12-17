@@ -88,6 +88,14 @@ def _recompute_from_csv_and_plan(
 ) -> dict:
     ex_set = {str(c).strip() for c in (exclude_codes or []) if str(c).strip()}
     task = plan.get('task') or 'compare'
+    if task == 'financial_checks':
+        sample = plan.get('sample')
+        try:
+            raw, _, meta = load_sample(sample)
+        except (KeyError, ValueError, OSError, TypeError):
+            meta = None
+        return get_task(task, version=task_version).recompute_from_csv(
+            blob, plan, exclude_codes=ex_set, meta=meta if meta and raw == blob else None)
     return get_task(task, version=task_version).recompute_from_csv(blob, plan, exclude_codes=ex_set)
 
 
@@ -1600,6 +1608,8 @@ def verify_bundle(bundle_path: Path | str, *, csv_path: Path | str | None = None
             for p in (plans_data.get('plans') or [])
             if isinstance(p, dict) and 'plan_id' in p
         }
+        requires_quick_ops = any((p.get('params') or {}).get('task') == 'financial_checks' for p in plans_by_id.values())
+        bundle_meta = _resolve_bundle_meta(reader, manifest) if requires_quick_ops or manifest.get('quick_ops_format') else None
         members_rows = list(csv.DictReader(io.StringIO(members_csv_text)))
 
         recomputed_by_rid: dict[str, dict] = {}
@@ -1803,7 +1813,8 @@ def verify_bundle(bundle_path: Path | str, *, csv_path: Path | str | None = None
 
             exclude_codes = (plan_rec.get('assumptions') or {}).get('exclude_codes') or res_entry.get('exclude_codes') or []
             ex_set = {str(c).strip() for c in exclude_codes if str(c).strip()}
-            exp_res = versioned_plugin.recompute_from_csv(csv_blob, plan_params, exclude_codes=ex_set)
+            recheck_meta = {'meta': bundle_meta} if task_id == 'financial_checks' else {}
+            exp_res = versioned_plugin.recompute_from_csv(csv_blob, plan_params, exclude_codes=ex_set, **recheck_meta)
             recomputed_by_rid[rid] = exp_res
             plan_id_by_rid[rid] = pid
             call_id_by_rid[rid] = cid
@@ -2088,7 +2099,7 @@ def verify_bundle(bundle_path: Path | str, *, csv_path: Path | str | None = None
 
         # G2-7：按操作程序复算（manifest 声明了才检查；旧包没有该记录，仍只按任务插件复算）
         quick_ops: dict | None = None
-        if manifest.get('quick_ops_format'):
+        if requires_quick_ops or manifest.get('quick_ops_format'):
             from .ops.quick_record import verify_ops_file
 
             if not reader.exists('ops.json'):
@@ -2099,7 +2110,9 @@ def verify_bundle(bundle_path: Path | str, *, csv_path: Path | str | None = None
             else:
                 ops_bad, quick_ops = verify_ops_file(
                     reader.read_json('ops.json'), plans_data.get('plans') or [], results_data.get('results') or [],
-                    csv_blob, _resolve_bundle_meta(reader, manifest))
+                    csv_blob, bundle_meta)
+                if requires_quick_ops and quick_ops.get('skipped'):
+                    ops_bad.append({'file': 'ops.json', 'field': 'meta_sha256', 'message': quick_ops['skipped']})
                 for m in ops_bad:
                     semantic_mismatches.append({'snapshot_id': snapshot_id, 'call_id': None, 'tool_name': None,
                                                 'claim_id': None, 'expected': None, 'actual': None, **m})

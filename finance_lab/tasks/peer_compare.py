@@ -16,12 +16,91 @@ from .ranking import delta_unit_label, exact_quantiles, rank_metric_items, unit_
 _SCOPE_NOTE = '排名仅适用于本次同业快照中的有效样本（含目标公司，按未舍入精确分数排序）'
 
 
+def _scope_error(scope: dict) -> str | None:
+    sub = scope.get('sub_industry')
+    codes = scope.get('peer_codes')
+    if sub is not None and (not isinstance(sub, str) or not sub.strip()):
+        return '请指定非空细分行业名称'
+    if codes is not None:
+        if not isinstance(codes, list) or not codes or any(not isinstance(c, str) or not c.strip() for c in codes):
+            return '自选公司须为非空公司代码列表'
+        if sub is not None:
+            return '细分行业和自选公司不能同时指定，请选择一种比较范围'
+    return None
+
+
+def peer_members(plan: dict, labels: dict[str, str | None], excluded: dict | None = None) -> set[str]:
+    """Resolve the scope against the target year's industry, before evaluating any metrics."""
+    error = _scope_error(plan)
+    if error:
+        raise ValueError(error)
+    year = plan['year']
+    target = plan['company_code'].strip()
+    sub = plan.get('sub_industry')
+    if plan.get('peer_codes') is not None:
+        codes = {c.strip() for c in plan['peer_codes']}
+        unknown = codes.difference(labels)
+        if unknown:
+            raise ValueError(f"{year} 年所选行业无以下公司数据：{'、'.join(sorted(unknown))}")
+        if target not in codes:
+            raise ValueError(f'目标公司 {target} 不在自选名单中，请将其加入名单或更换目标')
+        return codes
+    if target not in labels:
+        raise ValueError(f'目标公司 {target} 不在 {year} 年所选行业中')
+    if sub is None:
+        return set(labels)
+    if not labels[target]:
+        raise ValueError(f'目标公司 {target} 在 {year} 年缺少细分行业标签，无法确定范围')
+    members = {code for code, label in labels.items() if label == sub.strip()}
+    if not members:
+        raise ValueError(f'{year} 年所选行业中没有标为“{sub}”的公司')
+    if target not in members:
+        raise ValueError(f'目标公司 {target} 在 {year} 年属于“{labels[target]}”，不在“{sub}”范围内')
+    if excluded is not None:
+        for code, label in labels.items():
+            if not label:
+                excluded[code] = f'{year} 年缺少细分行业标签'
+    return members
+
+
+def peer_target_issue(plan: dict, context: dict) -> str | None:
+    """Preflight a validated peer plan without computing metrics or rankings."""
+    if plan.get('task') != 'peer_compare' or '_peer_input_issues' not in context:
+        return None
+    code = plan['company_code'].strip()
+    target = next((c for c in context.get('companies', []) if c['code'] == code), None)
+    if not target:
+        return None
+    metric = canonical_metric_id(plan['metric'])
+    spec = get_metric(metric)
+    issues = context['_peer_input_issues'].get(code, {})
+    years = {int(y) for y in target['years']}
+    required = (spec.get('expr_spec') or {}).get('required', [(metric, [0])])
+    for field, offsets in required:
+        for offset in offsets:
+            year = plan['year'] + offset
+            if year not in years:
+                return f"{target['name']} 缺少 {year} 年数据，无法计算{spec['zh_name']}排名。"
+            issue = issues.get(str(year), {}).get(field)
+            if issue == 'missing':
+                return f"{target['name']} {year} 年缺少{get_metric(field)['zh_name']}，无法计算{spec['zh_name']}排名。"
+            if metric == 'debt_to_assets' and field == 'assets' and issue == 'nonpositive':
+                return f"{target['name']} {year} 年总资产非正，无法计算资产负债率排名。"
+    return None
+
+
+def _scope_label(plan: dict) -> str:
+    if plan.get('peer_codes'):
+        return '自选公司 ' + '、'.join(dict.fromkeys(plan['peer_codes']))
+    return f"细分行业 · {plan['sub_industry']}" if plan.get('sub_industry') else '当前行业全部公司'
+
+
 class PeerCompareTask(TaskPlugin):
     task_id = 'peer_compare'
     task_version = '0.1.0'
     tool_name = 'group_compare'
     allowed_plan_keys = frozenset(
-        {'task', 'sample', 'year', 'industry', 'company_code', 'metric', 'order', 'sub_industry'}
+        {'task', 'sample', 'year', 'industry', 'company_code', 'metric', 'order', 'sub_industry', 'peer_codes'}
     )
     allowed_change_keys = allowed_plan_keys
 
@@ -82,8 +161,22 @@ class PeerCompareTask(TaskPlugin):
         if order not in ('desc', 'asc'):
             return {'ok': False, 'status': 'invalid_plan', 'error': f'order 仅支持 desc 或 asc: {order!r}'}
 
-        if plan.get('sub_industry') is not None and not isinstance(plan.get('sub_industry'), str):
-            return {'ok': False, 'status': 'invalid_plan', 'error': 'sub_industry 必须为字符串'}
+        error = _scope_error(plan)
+        if not error and ctx_companies:
+            year = str(plan['year'])
+            labels = {
+                str(c['code']): (c.get('sub_industry_by_year') or {}).get(year)
+                for c in ctx_companies
+                if any(str(y) == year for y in c.get('years') or [])
+                and (c.get('industry_by_year') or {}).get(year, c.get('industry', plan['industry'])) == plan['industry']
+            }
+            try:
+                peer_members(plan, labels)
+            except ValueError as exc:
+                error = str(exc)
+        if error:
+            return {'ok': False, 'status': 'missing_data', 'missing': {'reason': error, 'kind': 'peer_scope'},
+                    'alternatives': []}
         return None
 
     def validate_change_fields(self, changes: dict) -> str | None:
@@ -96,9 +189,7 @@ class PeerCompareTask(TaskPlugin):
             return '追问 changes.metric 必须为非空字符串'
         if 'order' in changes and changes['order'] not in ('desc', 'asc'):
             return '追问 changes.order 必须为 desc 或 asc'
-        if 'sub_industry' in changes and changes['sub_industry'] is not None and not isinstance(changes['sub_industry'], str):
-            return '追问 changes.sub_industry 必须为字符串或 null'
-        return None
+        return _scope_error(changes)
 
     def canonical_params_view(self, params: dict) -> dict:
         view = super().canonical_params_view(params)
@@ -112,6 +203,12 @@ class PeerCompareTask(TaskPlugin):
         view['order'] = str(raw_ord) if raw_ord is not None else 'desc'
         if raw_sub is not None:
             view['sub_industry'] = str(raw_sub)
+        raw_peers = extra.pop('peer_codes', params.get('peer_codes'))
+        if raw_peers is not None:
+            error = _scope_error({'peer_codes': raw_peers, 'sub_industry': raw_sub})
+            if error:
+                raise ValueError(error)
+            view['peer_codes'] = list(dict.fromkeys(c.strip() for c in raw_peers))
         if extra:
             view['_extra'] = extra
         else:
@@ -283,13 +380,15 @@ class PeerCompareTask(TaskPlugin):
                 failed.append('denominator')
             ti = stats['target_item']
             q = stats['quantiles']
+            if g0.get('target_available') != (ti is not None):
+                failed.append('target_available')
+            if g0.get('median_fraction') != (fraction_str(q['median']) if q else None):
+                failed.append('median')
             if ti is not None and q is not None:
                 if g0.get('rank') != ti['rank']:
                     failed.append('rank')
                 if g0.get('tie_count') != ti['tie_count']:
                     failed.append('tie_count')
-                if g0.get('median_fraction') != fraction_str(q['median']):
-                    failed.append('median')
                 if g0.get('diff_vs_median_fraction') != fraction_str(stats['diff_vs_median_frac']):
                     failed.append('diff_vs_median')
             if g0.get('low_sample_warning') != (stats['peer_n'] < 10):
@@ -413,7 +512,10 @@ class PeerCompareTask(TaskPlugin):
         u_lbl = unit_label(g0.get('unit', ''))
         d_lbl = delta_unit_label(g0.get('unit', ''))
         diff_v = float(g0['diff_vs_median'])
-        cmp_zh = f'高于行业中位数 {diff_v:.2f}{d_lbl}' if diff_v > 0 else (f'低于行业中位数 {abs(diff_v):.2f}{d_lbl}' if diff_v < 0 else '等于行业中位数')
+        # Rendered claims are compared byte-for-byte when replaying pre-scope bundles.
+        params = result.get('params') or {}
+        ref = '样本中位数' if params.get('sub_industry') or params.get('peer_codes') else '行业中位数'
+        cmp_zh = f'高于{ref} {diff_v:.2f}{d_lbl}' if diff_v > 0 else (f'低于{ref} {abs(diff_v):.2f}{d_lbl}' if diff_v < 0 else f'等于{ref}')
         warn = '（注意：有效同业不足 10 家，分位不稳定）' if g0.get('low_sample_warning') else ''
         rendered = (
             f"{g0['target_name']}({g0['company_code']}) 的{g0['zh_name']}为 {g0['target_value']:.2f}{u_lbl}，"
@@ -448,7 +550,7 @@ class PeerCompareTask(TaskPlugin):
         cm = canonical_metric_id(str(plan.get('metric') or 'roa'))
         zh = get_metric(cm)['zh_name']
         ord_zh = '升序' if plan.get('order') == 'asc' else '降序'
-        out = f"同业对比 `{plan.get('company_code')}`（{plan.get('year')} 年 {zh}，{ord_zh}）"
+        out = f"同业对比 `{plan.get('company_code')}`（{plan.get('year')} 年 {zh}，{ord_zh}，{_scope_label(plan)}）"
         if exclude_codes:
             out += f"（移除 {','.join(exclude_codes)}）"
         return out
@@ -466,26 +568,32 @@ class PeerCompareTask(TaskPlugin):
 
     def render_primary_lines(self, primary: dict, summary: dict, recomp: dict) -> list[str]:
         g0 = (summary.get('groups') or [{}])[0]
-        if not g0.get('target_available'):
-            return ['- **同业对比结果**：目标企业当前指标不可用。']
         u_lbl = unit_label(g0.get('unit', ''))
         d_lbl = delta_unit_label(g0.get('unit', ''))
         lines = [
-            f"- **范围声明**：{_SCOPE_NOTE}",
+            '- **排名规则**：排名仅适用于本次同业快照中的有效样本。按未舍入值排序，相等并列且占用名次（如 1、2、2、4）。'
+            '数值高低不代表财务表现优劣。',
             f"- **指标口径（`{g0['metric_id']}` · {g0['zh_name']}）**：`{g0['formula']}`（单位：{g0['unit']}）",
         ]
+        if not g0.get('n'):
+            return lines + ['- 本范围没有有效指标值，无法计算排名和中位数。']
         if g0.get('low_sample_warning'):
             lines.append(f"- **小样本提示**：当前有效同业仅 `{g0['n']}` 家（少于 10 家），分位结果不稳定，仅供描述参考。")
+        if not g0.get('target_available'):
+            lines.append(f"- 目标公司指标不可用，无法排名。其余 {g0['n']} 家的中位数为 {g0['median']:.2f}{u_lbl}。")
+        else:
+            lines.extend([
+                '',
+                '| 指标项 | 数值 / 结果 | 精确分数 |',
+                '|---|---:|---|',
+                f"| 目标企业 `{g0['target_name']}({g0['company_code']})` | `{g0['target_value']:.2f}{u_lbl}` | `{g0['target_fraction']}` |",
+                f"| 样本排名（共 `{g0['n']}` 家，同分并列 `{g0['tie_count']}` 家） | 第 `{g0['rank']}` 名 | - |",
+                f"| 经验分位 | `{g0['percentile']:.2f}%` | `{g0['percentile_fraction']}` |",
+                f"| 样本中位数 | `{g0['median']:.2f}{u_lbl}` | `{g0['median_fraction']}` |",
+                f"| 较样本中位数差值 | `{g0['diff_vs_median']:+.2f}{d_lbl}` | `{g0['diff_vs_median_fraction']}` |",
+                f"| 下四分位数 (Q1) / 上四分位数 (Q3) | `{g0['q1']:.2f}{u_lbl}` / `{g0['q3']:.2f}{u_lbl}` | `{g0['q1_fraction']}` / `{g0['q3_fraction']}` |",
+            ])
         lines.extend([
-            '',
-            '| 指标项 | 数值 / 结果 | 精确分数 |',
-            '|---|---:|---|',
-            f"| 目标企业 `{g0['target_name']}({g0['company_code']})` | `{g0['target_value']:.2f}{u_lbl}` | `{g0['target_fraction']}` |",
-            f"| 行业排名（共 `{g0['n']}` 家，同分并列 `{g0['tie_count']}` 家） | 第 `{g0['rank']}` 名 | - |",
-            f"| 经验分位 | `{g0['percentile']:.2f}%` | `{g0['percentile_fraction']}` |",
-            f"| 行业中位数 | `{g0['median']:.2f}{u_lbl}` | `{g0['median_fraction']}` |",
-            f"| 较行业中位数差值 | `{g0['diff_vs_median']:+.2f}{d_lbl}` | `{g0['diff_vs_median_fraction']}` |",
-            f"| 下四分位数 (Q1) / 上四分位数 (Q3) | `{g0['q1']:.2f}{u_lbl}` / `{g0['q3']:.2f}{u_lbl}` | `{g0['q1_fraction']}` / `{g0['q3_fraction']}` |",
             '',
             '| 排名 | 代码 | 企业 | 指标值 | 精确分数 | 分位 | 角色 |',
             '|---:|---|---|---:|---|---:|---|',

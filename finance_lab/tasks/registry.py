@@ -5,6 +5,7 @@ from .base import TaskPlugin
 from .company_lookup import CompanyLookupTask
 from .compare import CompareTask
 from .dupont import DupontTask
+from .financial_checks import FinancialChecksTask
 from .peer_compare import PeerCompareTask
 from .screen import ScreenTask
 
@@ -110,3 +111,4 @@ register_task(ScreenTask())
 register_task(CompanyLookupTask())
 register_task(PeerCompareTask())
 register_task(DupontTask())
+register_task(FinancialChecksTask())

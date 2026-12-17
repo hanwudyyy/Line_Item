@@ -222,7 +222,8 @@ class TaskPlugin:
         years_needed = sorted(self.required_years(plan))
         excluded: dict[str, str] = {}
         dataset_sha256, selected = _load_panel_from_blob(
-            blob, year, industry, years_needed, pre_excluded=excluded
+            blob, year, industry, years_needed, pre_excluded=excluded,
+            peer_plan=plan if self.task_id == 'peer_compare' else None,
         )
         if not selected:
             raise ValueError('基准年或行业无数据')

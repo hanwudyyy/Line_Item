@@ -10,6 +10,7 @@ interface Props {
   value: string;
   onChange: (v: string) => void;
   onSubmit: () => void;
+  onPickFinancialChecks?: () => void;
   depth: 'quick' | 'research';
   onDepthChange: (d: 'quick' | 'research') => void;
   mode: 'rule' | 'model';
@@ -41,7 +42,7 @@ export interface FollowTarget {
 }
 
 export const Composer = forwardRef<HTMLTextAreaElement, Props>(function Composer(
-  { value, onChange, onSubmit, depth, onDepthChange, mode, onModeChange, modelConfigured, modelName, onOpenModelSettings, parsing, follow, intent, onIntentChange, docked, hint },
+  { value, onChange, onSubmit, onPickFinancialChecks, depth, onDepthChange, mode, onModeChange, modelConfigured, modelName, onOpenModelSettings, parsing, follow, intent, onIntentChange, docked, hint },
   ref,
 ) {
   const cat = useCatalog();
@@ -110,6 +111,13 @@ export const Composer = forwardRef<HTMLTextAreaElement, Props>(function Composer
           </span>
         )}
       </div>
+      {onPickFinancialChecks && !researchOn && (
+        <div className="composer-checks">
+          <button type="button" className="chip-btn" onClick={onPickFinancialChecks} disabled={parsing}>
+            五项财务变化检查
+          </button>
+        </div>
+      )}
       {hint && (
         <div className="composer-note" role="status">
           <span>{hint.text}</span>

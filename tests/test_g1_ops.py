@@ -59,7 +59,7 @@ def test_catalog_lists_all_ops() -> None:
     cat = op_catalog()
     assert set(cat['ops']) == set(OP_SPECS) == {
         'peer_set', 'series', 'cross_section', 'trend', 'decompose', 'screen', 'group_compare', 'derive', 'diff_results',
-        'company_compare', 'cash_quality', 'peer_persistence'}  # G2-3 新增
+        'company_compare', 'cash_quality', 'peer_persistence', 'financial_checks'}
     assert 'single_point' in cat['signals']
 
 

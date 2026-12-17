@@ -320,7 +320,7 @@ def default_rank_note(metric_id: str) -> str | None:
     if direction_of(metric_id) != LOWER:
         return None
     zh = SEMANTICS[canonical_metric_id(metric_id)]['zh_name']
-    return f'{zh}越低越好，默认从低到高排名（第 1 名为最低值）'
+    return f'{zh}默认从低到高排名（第 1 名为最低值），数值位置不代表财务表现优劣'
 
 
 def normalize_template(template: Any) -> str:

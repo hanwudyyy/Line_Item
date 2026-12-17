@@ -17,7 +17,7 @@ from .panel import Panel
 
 QUICK_OPS_FORMAT = 'g2-7-quick-ops-v1'
 REMOVED_REASON = '已按指定条件移除'
-_TARGET_TASKS = ('company_lookup', 'dupont', 'peer_compare')
+_TARGET_TASKS = ('company_lookup', 'dupont', 'peer_compare', 'financial_checks')
 
 
 def meta_digest(meta: dict | None) -> str | None:
@@ -28,7 +28,7 @@ def meta_digest(meta: dict | None) -> str | None:
 
 def compile_quick_plan(plan: dict, exclude_codes: list[str] | None, panel: Panel) -> dict:
     """把快速回答的方案编译成操作程序；用户移除的公司改写为同业集合的显式名单。"""
-    prog = compile_task_plan(plan)
+    prog = compile_task_plan(plan, panel=panel)
     excl = {str(c) for c in exclude_codes or []}
     if excl:
         if plan['task'] in _TARGET_TASKS and str(plan.get('company_code')) in excl:
@@ -36,7 +36,10 @@ def compile_quick_plan(plan: dict, exclude_codes: list[str] | None, panel: Panel
         for st in prog['steps']:
             if st['op'] == 'peer_set':
                 y = st['args']['year']
-                st['args'] = {'year': y, 'codes': [c for c in panel.members(y, st['args']['industry']) if c not in excl]}
+                members = st['args'].get('codes')
+                if members is None:
+                    members = panel.members(y, st['args']['industry'])
+                st['args'] = {'year': y, 'codes': [c for c in members if c not in excl]}
     return prog
 
 
@@ -144,6 +147,9 @@ def verify_ops_file(ops_file: Any, plans: list[dict], results: list[dict], blob:
         if e is None or e.get('plan_id') != pid or pid not in by_plan:
             add(rid, pid, 'entries', '缺少该结果的操作程序记录')
             continue
+        if (by_plan[pid].get('params') or {}).get('task') == 'financial_checks' and e.get('status') != 'replayable':
+            add(rid, pid, 'status', '五项财务检查须有已核对且可复算的操作记录')
+            continue
         if e.get('status') == 'not_compiled':
             stats['not_compiled'] += 1
             continue
@@ -166,6 +172,11 @@ def quick_evidence(plan: dict, exclude_codes: list[str] | None, task_result: dic
     if entry['status'] != 'replayable':
         return base
     rec = entry['record']
+    if plan['task'] == 'financial_checks':
+        record = rec['results'][0]['output']
+        base.update(operation='financial_checks', ops_version=rec['ops_version'],
+                    financial_checks=record['checks'])
+        return base
     results = [{**r, 'summary': summarize_result(r, currency)} for r in rec['results'] if r['op'] != 'peer_set']
     fake = {'results': results, 'currency': currency, 'snapshot': {'id': base['snapshot']}, 'dataset': rec['dataset']}
     for r in results:

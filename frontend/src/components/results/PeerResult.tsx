@@ -1,8 +1,9 @@
 import { useCatalog } from '../../lib/catalog';
 import { fmtNum, fmtSigned, fmtValue, isNum, unitSuffix } from '../../lib/format';
+import { peerScopeLabel } from '../../lib/plan';
 import type { Dict, Execution } from '../../types';
 import { RankStrip } from '../charts';
-import { Callout, Stat, Term } from '../ui';
+import { Callout, Disclosure, Stat, Term } from '../ui';
 import { Excluded, Headline, TableWrap } from './common';
 
 export function PeerSummary({ ex }: { ex: Execution }) {
@@ -15,12 +16,24 @@ export function PeerSummary({ ex }: { ex: Execution }) {
   const metricName = g.zh_name || cat.metricName(plan.metric);
   const asc = (g.order || plan.order) === 'asc';
   const records: Dict[] = res.records || [];
+  const diff = Number(g.diff_vs_median);
+  const diffUnit = unit === '%' ? ' 个百分点' : unitSuffix(unit);
+
+  const scope = (
+    <Disclosure summary={`${peerScopeLabel(plan)} · 有效 ${records.length} 家（查看名单）`}>
+      <p>{records.map((r) => `${r.name}（${r.code}）`).join('、') || '没有有效公司'}</p>
+      <Excluded excluded={res.excluded} />
+    </Disclosure>
+  );
 
   if (!g.target_available) {
     return (
       <div className="result-body">
+        {scope}
         <Callout tone="warn" title={`${name} 在 ${plan.year} 年缺少计算${metricName}所需的数据`}>
-          同业其他 {g.n ?? records.length} 家公司已完成计算，可在“明细数据”中查看。
+          {res.excluded?.[plan.company_code] && `${res.excluded[plan.company_code]}。`}{records.length
+            ? `其余 ${records.length} 家的中位数为 ${fmtValue(g.median, unit)}，可在“明细数据”中查看。`
+            : '范围内没有有效指标值，无法计算排名和中位数。'}
         </Callout>
       </div>
     );
@@ -28,21 +41,22 @@ export function PeerSummary({ ex }: { ex: Execution }) {
 
   return (
     <div className="result-body">
+      {scope}
       <Headline>
         {plan.year} 年 <b>{name}</b> 的{metricName}为 <b>{fmtValue(g.target_value, unit)}</b>，在 {g.n} 家同业中
         {asc ? '（从低到高）' : '（从高到低）'}排第 <b className="txt-accent">{g.rank}</b> 位
-        {Number(g.tie_count) > 1 ? `（与 ${Number(g.tie_count) - 1} 家并列）` : ''}；行业中位数为 {fmtValue(g.median, unit)}，
-        {name}比中位数{Number(g.diff_vs_median) >= 0 ? '高' : '低'} {fmtNum(Math.abs(g.diff_vs_median))}
-        {unit === '%' ? ' 个百分点' : unitSuffix(unit)}。
+        {Number(g.tie_count) > 1 ? `（与 ${Number(g.tie_count) - 1} 家并列）` : ''}。样本中位数为 {fmtValue(g.median, unit)}，
+        {diff === 0 ? `${name}与中位数相同` :
+          `${name}比中位数${diff > 0 ? '高' : '低'} ${Math.abs(diff) < 0.005 ? '不足 0.005' : fmtNum(Math.abs(diff))}${diffUnit}`}。
       </Headline>
       <div className="stat-row">
         <Stat label="同业排名" value={`${g.rank} / ${g.n}`} sub={asc ? '数值越小越靠前' : '数值越大越靠前'} tone="accent" />
         <Stat
-          label={<Term tip="把同业按排名方向排好后，目标公司所处的位置。接近 100 表示排在最前面，50 左右表示处于中间。">百分位</Term>}
+          label={<Term tip="数值低于目标的公司数，加上同值公司数的一半，再除以有效公司数并乘以 100。切换排名方向不会改变百分位。">百分位</Term>}
           value={fmtNum(g.percentile, 1)}
           sub="0–100，数值越高百分位越高"
         />
-        <Stat label="行业中位数" value={fmtValue(g.median, unit)} sub={`与中位数差 ${fmtSigned(g.diff_vs_median)}${unit === '%' ? ' pp' : unitSuffix(unit)}`} />
+        <Stat label="样本中位数" value={fmtValue(g.median, unit)} sub={`与中位数差 ${fmtSigned(g.diff_vs_median)}${unit === '%' ? ' pp' : unitSuffix(unit)}`} />
         <Stat label="四分位区间" value={`${fmtNum(g.q1, 1)} – ${fmtNum(g.q3, 1)}`} sub="中间 50% 公司的范围" />
       </div>
       <RankStrip
@@ -60,7 +74,7 @@ export function PeerSummary({ ex }: { ex: Execution }) {
           有效样本少于 10 家，排名和分位数会因个别公司变化而明显波动。
         </Callout>
       )}
-      {g.scope_note && <p className="footnote">{g.scope_note}</p>}
+      <p className="footnote">排名和中位数使用同一份有效名单。按未舍入值排序，同值并列并占用名次（如 1、2、2、4）。数值高低不代表财务表现优劣。</p>
     </div>
   );
 }
@@ -73,6 +87,7 @@ export function PeerDetail({ ex }: { ex: Execution }) {
   const records: Dict[] = [...(res.records || [])].sort((a, b) => (a.rank ?? 1e9) - (b.rank ?? 1e9));
   return (
     <div className="result-body">
+      <p className="footnote">{ex.plan.year} 年 · {peerScopeLabel(ex.plan)} · {records.length} 家有效公司 · {g.order === 'asc' ? '从低到高' : '从高到低'}</p>
       <TableWrap caption="同业排名明细">
         <thead>
           <tr>

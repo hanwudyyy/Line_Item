@@ -72,11 +72,12 @@ def _load_panel_from_snapshot(
     session_id: str | None,
     *,
     pre_excluded: dict[str, str] | None = None,
+    peer_plan: dict | None = None,
 ) -> tuple[str, list[tuple[str, str, dict[int, dict[str, Fraction | None]]]]]:
     with _connect(db_path, read_only=True) as con:
         info = _authorize_snapshot(con, snapshot_id, session_id=session_id)
         base_rows = con.execute(
-            '''SELECT c.code, t.company_id, t.display_name, t.industry_name
+            '''SELECT c.code, t.company_id, t.display_name, t.industry_name, t.sub_industry
                FROM financial_periods t
                JOIN companies c ON c.company_id = t.company_id
                WHERE t.snapshot_id = ? AND t.year = ?
@@ -112,17 +113,19 @@ def _load_panel_from_snapshot(
         frow[field] = Fraction(amount)
 
     ordered: list[tuple[str, str, dict[int, dict[str, Fraction | None]]]] = []
-    for code, comp_id, display_name, sector in base_rows:
+    labels = {}
+    for code, comp_id, display_name, sector, sub in base_rows:
         if sector != industry:
             if pre_excluded is not None and code not in pre_excluded:
                 pre_excluded[code] = f'基准年行业为 {sector}，与所选 {industry} 不符'
             continue
         ymap: dict[int, dict[str, Fraction | None]] = {}
+        labels[code] = sub
         comp_vals = by_comp_values.get(comp_id, {})
         for yr in sorted(by_comp_periods.get(comp_id, ())):
             ymap[yr] = dict(comp_vals.get(yr, {}))
         ordered.append((code, display_name, ymap))
-    return info['dataset_sha256'], ordered
+    return info['dataset_sha256'], _select_peers(ordered, labels, peer_plan, pre_excluded)
 
 
 def _load_panel_from_blob(
@@ -132,11 +135,13 @@ def _load_panel_from_blob(
     years_needed: list[int],
     *,
     pre_excluded: dict[str, str] | None = None,
+    peer_plan: dict | None = None,
 ) -> tuple[str, list[tuple[str, str, dict[int, dict[str, Fraction | None]]]]]:
     rows = csv.DictReader(io.StringIO(decode_csv_bytes(blob)))
     _is_v2, _has_sub, value_fields = _detect_csv_layout(rows.fieldnames)
 
     records_by_code: dict[str, dict[int, tuple[str, str, dict[str, Fraction | None]]]] = {}
+    labels = {}
     seen_keys: set[tuple[str, int]] = set()
     row_count = 0
     for n, row in enumerate(rows, 2):
@@ -155,6 +160,8 @@ def _load_panel_from_blob(
         if (code, yr) in seen_keys:
             raise ValueError('重复公司年度，请先核对版本')
         seen_keys.add((code, yr))
+        if yr == year and sector == industry:
+            labels[code] = (row.get('sub_industry') or '').strip() or None
 
         field_vals: dict[str, Fraction | None] = {}
         for field in value_fields:
@@ -197,7 +204,16 @@ def _load_panel_from_blob(
             if yr in years_set:
                 ymap[yr] = dict(vals)
         ordered.append((code, label, ymap))
-    return dataset_sha256, ordered
+    return dataset_sha256, _select_peers(ordered, labels, peer_plan, pre_excluded)
+
+
+def _select_peers(ordered, labels: dict[str, str | None], plan: dict | None, excluded: dict | None):
+    if plan is None:
+        return ordered
+    from .tasks.peer_compare import peer_members
+
+    codes = peer_members(plan, labels, excluded)
+    return [row for row in ordered if row[0] in codes]
 
 
 def _compute_metric(
@@ -220,6 +236,7 @@ def _execute_extended_dsl(
     snapshot_id: str | None,
     session_id: str | None,
     exclude_set: set[str],
+    meta: dict | None = None,
 ) -> dict:
     task = plan['task']
     plugin = get_task(task)
@@ -228,13 +245,17 @@ def _execute_extended_dsl(
     years_needed = sorted(plugin.required_years(plan))
 
     excluded: dict[str, str] = {}
-    if db_path is not None and snapshot_id is not None:
+    peer_plan = plan if task == 'peer_compare' else None
+    # DuckDB stores imported amounts at a fixed scale. Check thresholds against the
+    # original decimal amounts when the authorized snapshot supplies its CSV.
+    use_source_csv = task == 'financial_checks' and blob is not None
+    if db_path is not None and snapshot_id is not None and not use_source_csv:
         dataset_sha256, selected = _load_panel_from_snapshot(
-            db_path, snapshot_id, year, industry, years_needed, session_id, pre_excluded=excluded
+            db_path, snapshot_id, year, industry, years_needed, session_id, pre_excluded=excluded, peer_plan=peer_plan
         )
     elif blob is not None:
         dataset_sha256, selected = _load_panel_from_blob(
-            blob, year, industry, years_needed, pre_excluded=excluded
+            blob, year, industry, years_needed, pre_excluded=excluded, peer_plan=peer_plan
         )
     else:
         raise ValueError('缺少数据源：需提供 blob 或 db_path+snapshot_id')
@@ -250,6 +271,7 @@ def _execute_extended_dsl(
         excluded=excluded,
         compute_metric=_compute_metric,
         rule_version=RULE_VERSION,
+        **({'meta': meta} if task == 'financial_checks' else {}),
     )
 
 
@@ -318,6 +340,14 @@ def execute_confirmed_plan(
         else:
             raise ValueError('缺少数据源：需提供 blob 或 db_path+snapshot_id')
     else:
+        meta = None
+        if validated_plan['task'] == 'financial_checks':
+            blob = context.get('_financial_checks_csv', blob)
+            meta = context.get('_financial_checks_meta')
+            if meta is None:
+                meta = {k: context.get(k) for k in ('scope', 'unit', 'currency', 'statement_template')}
+                if blob is None and meta['unit'] == '万元':
+                    meta['unit'] = '元'  # Imported snapshot amounts are stored in yuan.
         result = _execute_extended_dsl(
             validated_plan,
             blob=blob,
@@ -325,6 +355,7 @@ def execute_confirmed_plan(
             snapshot_id=effective_snapshot_id,
             session_id=session_id,
             exclude_set=exclude_set,
+            meta=meta,
         )
 
     universe_digest = _compute_universe_digest(

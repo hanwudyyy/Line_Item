@@ -1446,6 +1446,19 @@ def _render_report_markdown(
                 f"| {ex['round_no']} | `{ex['plan_id']}` / `{ex['result_id']}` | {cond} | {obs_s} | {ctrl_s} | {diff_s} | {'；'.join(change_parts) or '无'} |"
             )
 
+    # 追问可切换同行范围，保留每步的有效名单和同口径统计，避免只看到首问明细。
+    for ex in extra_execs:
+        rc = ex['recomp']
+        if rc['canon_plan']['task'] not in ('peer_compare', 'financial_checks') or ex.get('exclude_codes'):
+            continue
+        plan = rc['canon_plan']
+        detail_title = '同业明细' if plan['task'] == 'peer_compare' else '五项财务检查明细'
+        lines.extend(['', f"### {detail_title} · {ex['result_id']}",
+                      _format_plan_condition_zh(plan, task_version=rc.get('task_version')), ''])
+        lines.extend(get_task(plan['task'], version=rc.get('task_version')).render_primary_lines(ex, ex['summary'], rc))
+        for code, reason in (ex['summary'].get('excluded') or {}).items():
+            lines.append(f"- 排除 `{code}`（{reason}）")
+
     if mandatory_runs:
         lines.append('')
         lines.append(f'### 必跑检查清单（版本 `{MANDATORY_CHECKS_VERSION}`）')

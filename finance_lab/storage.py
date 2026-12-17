@@ -1528,10 +1528,24 @@ def get_snapshot_coverage(
             )
             entry['name'] = r_name
             entry['industry'] = r_ind
+            entry.setdefault('industry_by_year', {})[str(r_yr)] = r_ind
+            entry.setdefault('sub_industry_by_year', {})[str(r_yr)] = r_sub
             if r_sub is not None:
                 entry['sub_industry'] = r_sub
             entry['years'].append(int(r_yr))
         companies_list = sorted(comp_map.values(), key=lambda c: c['code'])
+
+        # Imports include a row for each supplied field, even when the amount is missing.
+        # Keep only exceptional inputs, without exposing balances in the intent context.
+        peer_input_issues: dict[str, dict[str, dict[str, str]]] = {}
+        for code, year, field, missing in con.execute(
+            '''SELECT c.code, v.year, v.field, v.amount IS NULL
+               FROM financial_values v JOIN companies c ON c.company_id = v.company_id
+               WHERE v.snapshot_id = ? AND (v.amount IS NULL OR (v.field = 'assets' AND v.amount <= 0))''',
+            [snapshot_id],
+        ).fetchall():
+            issues = peer_input_issues.setdefault(code, {}).setdefault(str(year), {})
+            issues[field] = 'missing' if missing else 'nonpositive'
 
     return {
         'snapshot_id': info['snapshot_id'],
@@ -1544,6 +1558,7 @@ def get_snapshot_coverage(
         'available_fields': available_fields,
         'company_count': int(company_count),
         'companies': companies_list,
+        '_peer_input_issues': peer_input_issues,
         'unit': info['unit'],
         'scope': info['scope'],
         'industry_standard': info['industry_standard'],

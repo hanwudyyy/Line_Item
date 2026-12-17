@@ -10,12 +10,30 @@ from fractions import Fraction
 from typing import Any
 
 from ..dictionary import canonical_metric_id
+from ..tasks.peer_compare import peer_members
+from .panel import Panel
 
 
-def compile_task_plan(plan: dict) -> dict:
+def _peer_args(plan: dict, panel: Panel | None) -> dict:
+    """把当年细分标签解析为明确的代码集合，供证据与离线重算独立核对。"""
+    year, industry = int(plan['year']), plan['industry']
+    if all(plan.get(k) is None for k in ('sub_industry', 'peer_codes')):
+        return {'year': year, 'industry': industry}
+    if panel is None:
+        raise ValueError('按指定同行范围编译需要提供年度样本')
+    labels = {c: panel.sub_industries.get((c, year)) for c in panel.members(year, industry)}
+    return {'year': year, 'codes': sorted(peer_members(plan, labels))}
+
+
+def compile_task_plan(plan: dict, *, panel: Panel | None = None) -> dict:
     task = plan['task']
     year = int(plan['year'])
     industry = plan.get('industry')
+    if task == 'financial_checks':
+        args = {'company': plan['company_code'], 'year': year}
+        if 'focus' in plan:
+            args['focus'] = plan['focus']
+        return {'steps': [{'id': 'R1', 'op': 'financial_checks', 'args': args}]}
     if task == 'company_lookup':
         years = list(plan.get('years') or [year])
         steps = [{'id': 'R1', 'op': 'series', 'args': {
@@ -28,7 +46,7 @@ def compile_task_plan(plan: dict) -> dict:
         return {'steps': steps}
     if task == 'peer_compare':
         return {'steps': [
-            {'id': 'R1', 'op': 'peer_set', 'args': {'year': year, 'industry': industry}},
+            {'id': 'R1', 'op': 'peer_set', 'args': _peer_args(plan, panel)},
             {'id': 'R2', 'op': 'cross_section', 'args': {
                 'metric': canonical_metric_id(plan['metric']), 'year': year, 'peers': {'ref': 'R1'},
                 'target': plan['company_code'], 'order': plan.get('order') or 'desc'}},
@@ -78,7 +96,8 @@ def _f(x: Any) -> Fraction | None:
 
 
 def _excl(task_result: dict) -> set[str]:
-    return {c for c, r in (task_result.get('excluded') or {}).items() if not str(r).startswith('基准年行业为')}
+    return {c for c, r in (task_result.get('excluded') or {}).items() if not str(r).startswith('基准年行业为')
+            and not str(r).endswith('年缺少细分行业标签')}
 
 
 def check_equivalence(plan: dict, task_result: dict, ops_result: dict) -> list[str]:
@@ -91,6 +110,12 @@ def check_equivalence(plan: dict, task_result: dict, ops_result: dict) -> list[s
         if a != b:
             bad.append(f'{label}：任务 {a!r} ≠ 操作 {b!r}')
 
+    if task == 'financial_checks':
+        record = res['R1']
+        eq('公司、报告期、状态、解释及依据', task_result['records'], [record])
+        eq('状态计数', task_result['groups'], [dict(n=1, company_code=record['code'], **record['counts'])])
+        eq('排除名单', _excl(task_result), set())
+        return bad
     if task == 'company_lookup':
         rec = task_result['records'][0]
         ser = {m['metric_id']: {p['year']: p for p in m['points']} for m in res['R1']['metrics']}

@@ -2,12 +2,13 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { useCatalog, useReadableSummary } from '../../lib/catalog';
 import { TASK_LABEL } from '../../lib/format';
 import { diffText, planRows } from '../../lib/plan';
-import type { Dict, Execution, TaskId } from '../../types';
+import type { CompanyInfo, Dict, Execution, TaskId } from '../../types';
 import { Tabs } from '../ui';
 import { QuickEvidence } from '../ResearchEvidence';
 import { Comparison, ComparisonTrace } from './Comparison';
 import { CompareDetail, CompareSummary } from './CompareResult';
 import { DupontDetail, DupontSummary } from './DupontResult';
+import { FinancialChecksDetail, FinancialChecksSummary } from './FinancialChecksResult';
 import { LookupDetail, LookupSummary } from './LookupResult';
 import { PeerDetail, PeerSummary } from './PeerResult';
 import { ScreenDetail, ScreenSummary } from './ScreenResult';
@@ -18,6 +19,7 @@ const VIEWS: Record<TaskId, { Summary: (p: { ex: Execution }) => ReactNode; Deta
   screen: { Summary: ScreenSummary, Detail: ScreenDetail },
   dupont: { Summary: DupontSummary, Detail: DupontDetail },
   company_lookup: { Summary: LookupSummary, Detail: LookupDetail },
+  financial_checks: { Summary: FinancialChecksSummary, Detail: FinancialChecksDetail },
 };
 
 type Tab = 'summary' | 'detail' | 'trace';
@@ -35,7 +37,7 @@ function planMetricIds(plan: Dict): string[] {
 }
 
 /** Follow-up phrasings that the offline rule parser is known to handle. */
-export function followUps(ex: Execution, years: number[], adjacent: number[], companies: Array<{ code: string; name: string }>, sample: string): string[] {
+export function followUps(ex: Execution, years: number[], adjacent: number[], companies: CompanyInfo[], sample: string): string[] {
   const p = ex.plan;
   const out: string[] = [];
   const otherYear = (pool: number[]) => pool.filter((y) => y !== Number(p.year)).sort((a, b) => b - a)[0];
@@ -49,6 +51,9 @@ export function followUps(ex: Execution, years: number[], adjacent: number[], co
       break;
     }
     case 'peer_compare': {
+      const sub = companies.find((c) => c.code === p.company_code)?.sub_industry_by_year?.[p.year];
+      if (p.sub_industry || p.peer_codes) out.push('恢复全部行业');
+      else if (sub) out.push(`只看${sub}企业`);
       out.push(p.metric === 'roe' ? '改成资产负债率' : '换成ROE');
       const y = otherYear(years);
       if (y) out.push(`换成${y}年`);
@@ -64,6 +69,14 @@ export function followUps(ex: Execution, years: number[], adjacent: number[], co
       if ((p.chain_order || [])[0] !== 'equity_multiplier') out.push('用逆序替代');
       const by = Number(p.base_year ?? Number(p.year) - 1);
       if (years.includes(by - 1)) out.push(`改成${by - 1}到${by}年`);
+      break;
+    }
+    case 'financial_checks': {
+      const year = otherYear(years);
+      if (year) out.push(`换成${year}年，还是看这五项`);
+      const preferred = companies.find((c) => sample === 'c15' && c.code === '000858' && c.code !== p.company_code);
+      const other = preferred ?? companies.find((c) => c.code !== p.company_code && c.years.includes(Number(p.year)));
+      if (other) out.push(`换成${other.name}`);
       break;
     }
     case 'company_lookup': {
@@ -148,21 +161,27 @@ export function ResultView({
                 相对上一步的改动：{diffs.map((d) => `${d.field} ${d.from} → ${d.to}`).join('；')}
               </p>
             )}
-            <h3 className="sub-title">指标定义</h3>
-            <ul className="formula-list">
-              {planMetricIds(ex.plan).map((id) => {
-                const m = cat.metric(id);
-                return (
-                  <li key={id}>
-                    <b>{m.zh_name}</b>
-                    <span>= {cat.prettyFormula(m.formula) || '—'}</span>
-                  </li>
-                );
-              })}
-            </ul>
-            <h3 className="sub-title">计算依据</h3>
-            <p className="small muted">与深入研究使用同一套证据：每个数字的口径、公式、所用原始字段和精确值。</p>
-            <QuickEvidence ex={ex} />
+            {task === 'financial_checks' ? (
+              <p className="small muted">在「明细数据」逐项查看公式、原始报表金额和本次使用的年度。</p>
+            ) : (
+              <>
+                <h3 className="sub-title">指标定义</h3>
+                <ul className="formula-list">
+                  {planMetricIds(ex.plan).map((id) => {
+                    const m = cat.metric(id);
+                    return (
+                      <li key={id}>
+                        <b>{m.zh_name}</b>
+                        <span>= {cat.prettyFormula(m.formula) || '—'}</span>
+                      </li>
+                    );
+                  })}
+                </ul>
+                <h3 className="sub-title">计算依据</h3>
+                <p className="small muted">与深入研究使用同一套证据：每个数字的口径、公式、所用原始字段和精确值。</p>
+                <QuickEvidence ex={ex} />
+              </>
+            )}
             {ex.step_comparison && <ComparisonTrace cmp={ex.step_comparison} parentStep={parentStep} />}
             <h3 className="sub-title">溯源编号</h3>
             <p className="small muted">

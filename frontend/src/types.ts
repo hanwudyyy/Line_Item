@@ -72,6 +72,8 @@ export interface CompanyInfo {
   code: string;
   name: string;
   sub_industry: string | null;
+  industry_by_year?: Record<string, string>;
+  sub_industry_by_year?: Record<string, string | null>;
   years: number[];
 }
 
@@ -140,7 +142,7 @@ export interface ModelTestResponse {
   model: string | null;
 }
 
-export type TaskId = 'compare' | 'peer_compare' | 'screen' | 'dupont' | 'company_lookup';
+export type TaskId = 'compare' | 'peer_compare' | 'screen' | 'dupont' | 'company_lookup' | 'financial_checks';
 
 export type CandidateStatus =
   | 'executable'

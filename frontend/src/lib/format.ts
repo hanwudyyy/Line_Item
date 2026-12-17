@@ -6,6 +6,7 @@ export const TASK_LABEL: Record<TaskId, string> = {
   screen: '条件筛选',
   dupont: '杜邦分解',
   company_lookup: '单公司查询',
+  financial_checks: '五项财务变化检查',
 };
 
 export const TASK_ICON: Record<TaskId, string> = {
@@ -14,6 +15,7 @@ export const TASK_ICON: Record<TaskId, string> = {
   screen: '⊻',
   dupont: '∏',
   company_lookup: '◷',
+  financial_checks: '✓',
 };
 
 export const OP_ZH: Record<string, string> = { gt: '高于', ge: '不低于', lt: '低于', le: '不高于' };

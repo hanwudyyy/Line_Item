@@ -10,7 +10,10 @@ from copy import deepcopy
 from fractions import Fraction
 from typing import Any, Protocol
 
-from .company_resolver import extract_mentioned_metrics, resolve_company_mentions
+from .peer_scope import (
+    ASC_CUES, DESC_CUES, ASC_EXTRA, DESC_EXTRA, SCOPE_KEYS, is_peer_question, normalize_scope, split_peer_scope,
+)
+from .company_resolver import extract_mentioned_metrics, find_metric_mentions, resolve_company_mentions
 from .dictionary import INDICATOR_DICTIONARY, canonical_metric_id, check_metric_availability, get_metric
 from . import semantics as _sem
 from .intent_model import (
@@ -22,6 +25,8 @@ from .intent_model import (
     _normalize_model_candidate,
 )
 from .llm_client import LLMClient, LLMServiceError
+from .tasks.peer_compare import peer_target_issue
+from .tasks.financial_checks import CHECKS, FORMULAS
 from .tasks import (
     ALLOWED_EVENTS,
     ALLOWED_OPS,
@@ -42,7 +47,7 @@ _ALLOWED_CANDIDATE_KEYS = {
 }
 _ALLOWED_PLAN_KEYS = {
     'task', 'sample', 'year', 'base_year', 'industry', 'group_by', 'outcome', 'summary',
-    'company_code', 'metrics', 'years', 'metric', 'order', 'sub_industry',
+    'company_code', 'metrics', 'years', 'metric', 'order', 'sub_industry', 'peer_codes',
     'conditions', 'sort_by', 'top_n', 'chain_order',
     'permutation_seed', 'n_permutations', 'perm_algorithm',
 }
@@ -51,7 +56,7 @@ _ALLOWED_OUTCOME_KEYS = {'metric', 'horizon', 'event'}
 
 _UNIVERSE_FIELDS = (
     'sample', 'year', 'industry', 'task', 'outcome.metric', 'outcome.horizon',
-    'company_code', 'years', 'sub_industry',
+    'company_code', 'years', 'sub_industry', 'peer_codes',
 )
 
 _CN_DIGITS = {
@@ -260,12 +265,8 @@ def _extract_permutation_params(norm_text: str) -> dict[str, Any]:
 
 
 def _extract_rank_order(norm_text: str, *, strict_only: bool = False) -> tuple[str | None, bool]:
-    if strict_only:
-        asc_cues = ('升序', '从低到高', '由低到高', '从小到大', '由小到大', '正序')
-        desc_cues = ('降序', '从高到低', '由高到低', '从大到小', '由大到小')
-    else:
-        asc_cues = ('升序', '从低到高', '由低到高', '从小到大', '由小到大', '正序', '最低', '最少', '最小', '倒数')
-        desc_cues = ('降序', '从高到低', '由高到低', '从大到小', '由大到小', '最高', '最多', '最大')
+    asc_cues = ASC_CUES if strict_only else ASC_CUES + ASC_EXTRA
+    desc_cues = DESC_CUES if strict_only else DESC_CUES + DESC_EXTRA
     has_asc = any(tok in norm_text for tok in asc_cues)
     has_desc = any(tok in norm_text for tok in desc_cues)
     if has_asc and has_desc:
@@ -504,6 +505,10 @@ def apply_plan_changes(parent_plan: dict, changes: dict) -> tuple[dict, list[dic
                 dst[k] = deepcopy(v)
 
     _merge(merged, changes)
+    if merged.get('task') == 'financial_checks' and merged.get('focus') is None:
+        merged.pop('focus', None)
+    if merged.get('task') == 'peer_compare':
+        normalize_scope(merged)
     if merged.get('task') == 'compare':
         if merged.get('summary') == 'event_rate':
             for pk in ('permutation_seed', 'n_permutations', 'perm_algorithm'):
@@ -650,6 +655,8 @@ def validate_plan(plan: dict, context: dict) -> dict:
         }
 
     norm_plan = deepcopy(plan)
+    if task == 'peer_compare':
+        normalize_scope(norm_plan)
     if task == 'dupont':
         norm_plan.setdefault('base_year', int(norm_plan['year']) - 1)
         if norm_plan.get('chain_order') is None:
@@ -841,6 +848,11 @@ def _identify_grouping_metric(norm_text: str, task: str) -> str:
 
 
 def _build_explanation(plan: dict, defaults_used: list[str]) -> dict:
+    if plan.get('task') == 'financial_checks':
+        year = plan['year']
+        return {'formulas': {check[0]: formula for check, formula in zip(CHECKS, FORMULAS)},
+                'defaults_used': defaults_used, 'editable_fields': ['company_code', 'year', 'focus'],
+                'years': list(range(year - 2, year + 1)), 'profit_scope': '合并净利润'}
     if plan.get('task') == 'dupont':
         return {
             'formulas': {
@@ -857,7 +869,7 @@ def _build_explanation(plan: dict, defaults_used: list[str]) -> dict:
         return {
             'formulas': {cm: get_metric(cm)['formula']},
             'defaults_used': defaults_used,
-            'editable_fields': ['company_code', 'metric', 'year', 'order'],
+            'editable_fields': ['company_code', 'metric', 'year', 'order', *SCOPE_KEYS],
         }
     if plan.get('task') == 'company_lookup':
         formulas: dict[str, str] = {}
@@ -902,6 +914,11 @@ def _build_explanation(plan: dict, defaults_used: list[str]) -> dict:
 
 
 def _summarize_plan_zh(plan: dict) -> str:
+    if plan.get('task') == 'financial_checks':
+        year = plan['year']
+        focus = f"本轮聚焦第 {plan['focus']} 项。" if plan.get('focus') else ''
+        return (f"检查企业 {plan['company_code']} {year} 年的五项财务变化。"
+                f"使用 {year - 2}、{year - 1}、{year} 年数据，利润采用合并净利润。{focus}")
     if plan.get('task') == 'dupont':
         ty = int(plan['year'])
         by = int(plan['base_year']) if plan.get('base_year') is not None else (ty - 1)
@@ -912,7 +929,8 @@ def _summarize_plan_zh(plan: dict) -> str:
         cm = canonical_metric_id(str(plan['metric']))
         m_name = get_metric(cm)['zh_name']
         ord_zh = '升序' if plan.get('order') == 'asc' else '降序'
-        return f"在 {plan['year']} 年{plan['industry']}同业中，按{m_name}{ord_zh}计算企业 `{plan['company_code']}` 的行业排名、分位数与中位数对比。"
+        group = plan.get('sub_industry') or ('自选名单 ' + '、'.join(plan['peer_codes']) if plan.get('peer_codes') else '全部公司')
+        return f"在 {plan['year']} 年{plan['industry']}（{group}）中，按{m_name}{ord_zh}计算企业 `{plan['company_code']}` 的排名、分位数与中位数对比。"
     if plan.get('task') == 'company_lookup':
         yrs = plan.get('years') or [plan['year']]
         yr_txt = f"{yrs[0]} 年" if len(yrs) == 1 else f"{yrs[0]}–{yrs[-1]} 年"
@@ -999,6 +1017,18 @@ def _combine_clarification_question(
         return question
     ans = _normalize_text(question)
     kind = str(pending_clarification.get('kind') or '').strip()
+    if kind == 'financial_checks_profit_scope':
+        if _plain_company_query(ans):
+            return ans
+        if '继续' in ans:
+            cleaned = _CHECK_FOCUS_FORM.sub('', orig_q)
+            return f'{cleaned} 继续五项财务检查'
+    if kind == 'peer_scope':
+        # Replace the disputed restriction instead of appending two contradictory groups.
+        base = pending_clarification.get('target_question')
+        if base and not is_peer_question(ans) and re.match(r'^(?:恢复|只|仅|改为|换成|全行业)', ans):
+            return f'{ans}，{base}'
+        return ans
     if kind in ('ambiguous_unit', 'unit_mismatch'):
         if '百分点' in ans or 'pp' in ans.lower():
             rewritten = re.sub(r'百分之\s*', '', orig_q)
@@ -1046,7 +1076,10 @@ def _combine_clarification_question(
                     ) and not any(tok in rebuilt for tok in ('筛选', '找出', '列出')):
                         rebuilt = f'筛选 {rebuilt}'
                     return rebuilt
-            cleaned_q = re.sub(r'(?<!\d)(?:19|20)\d{2}(?!\d)\s*年?(?:[和与及、]\s*)?', '', orig_q).strip()
+            year = r'(?<!\d)(?:19|20)\d{2}(?!\d)\s*年?'
+            # Drop the connector together with the selected range so it cannot
+            # become part of the company name in the reconstructed question.
+            cleaned_q = re.sub(rf'{year}(?:\s*[和与及、到至~～–—-]\s*{year})*', '', orig_q).strip()
             return f'{chosen_y}年 {cleaned_q}'.strip()
     if kind == 'too_many_conditions':
         if any(tok in ans for tok in ('前 3 个', '前3个', '前三个')):
@@ -1073,23 +1106,215 @@ def _combine_clarification_question(
     return f'{orig_q} {ans}'.strip()
 
 
+_CHECKS_TASK = 'financial_checks'
+_CHECK_ID = r'[1-5一二三四五]'
+_CHECK_NUMBER = re.compile(rf'第\s*({_CHECK_ID})\s*(?:项|条)')
+_CHECK_WINDOW = re.compile(r'连续(?:三个|三|3个|3)年|(?:近|过去)(?:三个|三|3个|3)年|逐年')
+_CHECK_EDIT = re.compile(r'换成|换到|换个|改查|改为|改成|改看|切换到')
+_CHECK_PREVIOUS_YEAR = r'(?:再?往前一|再前一|上一|前一|上个)年(?:度)?|去年|上年'
+_CHECK_SUBJECT_BOUNDARY = re.compile(
+    rf'[，,。？?；;！!：:]|(?<!\d)(?:19|20)\d{{2}}(?!\d)(?:\s*年(?:度)?)?|{_CHECK_PREVIOUS_YEAR}|'
+    rf'第\s*{_CHECK_ID}\s*(?:项|条)|(?:这|那)?(?:五|5)\s*(?:项|个|条)'
+    r'(?:固定)?(?:财务(?:变化)?(?:检查|提醒)?|检查|变化|提醒|异常|规则)?')
+
+
+def _check_focus(text: str, *, has_parent: bool) -> int | None:
+    label = _CHECK_NUMBER.search(text)
+    if label:
+        n = label[1]
+        return int(n) if n.isdigit() else '一二三四五'.index(n) + 1
+    if '资产负债率' in text and _CHECK_WINDOW.search(text) and re.search(r'升|提高|增加|走高', text):
+        return 5
+    if has_parent and re.search(r'触发|依据|为什么|百分点|快多少', text):
+        if '应收' in text:
+            return 3
+        if '存货' in text or '库存' in text:
+            return 4
+        if '现金流' in text:
+            return 2
+        if '增收不增利' in text:
+            return 1
+        if '资产负债率' in text:
+            return 5
+    return None
+
+
+def _explicit_financial_checks(text: str) -> bool:
+    return bool(
+        re.search(r'(?:五|5)(?:个|项|条)(?:固定)?(?:财务|检查|变化|提醒|异常|规则)|(?:这|那)(?:五|5)项|的(?:五|5)项(?=[。！!?？\s]*$)', text)
+        or re.search(r'财(?:报|务)(?:表现|数据|信号|状况)?.{0,20}(?:值得关注|值得注意|异常变化|变化检查|变化提醒)', text)
+        or re.search(r'(?:检查|查看|看看|核对).{0,12}财务变化', text)
+        or ('资产负债率' in text and _CHECK_WINDOW.search(text) and _check_focus(text, has_parent=False) == 5)
+    )
+
+
+def _plain_company_query(text: str) -> bool:
+    return bool(re.search(r'是多少|有多少|多少(?:元|万|亿)?[?？。]?$|数值|单查|单独查', text)
+                and extract_mentioned_metrics(text) and '百分点' not in text)
+
+
+_CHECK_REQUEST_PREFIX = re.compile(
+    r'^(?:(?:(?:继续|还是|仍然?|就|只|再)(?:看看|查看|看|查一下|查|做|核对)|'
+    r'麻烦|请|帮我|我想|想知道|想了解|想看|看一下|看看|看下|也看|查一下|查看|检查|核对|分析|了解|'
+    r'说说|查询|查|看|的|在|用|那(?:么)?(?!(?:五|5)项))\s*)+')
+_CHECK_SUBJECT_END = re.compile(r'(?:的)?(?:财报|财务|资产负债率)')
+_CHECK_SUBJECT_TAIL = re.compile(r'(?:的|呢|吧|呀|啊|吗|如何|怎么样|如何看)+$')
+_CHECK_EXPLANATION_PREFIX = re.compile(
+    r'^(?:(?:能否|能不能|能|可以)\s*)?(?:(?:解释|说明|解读)(?:一下)?|说(?:一下|一说)|讲(?:一下|一讲))')
+_CHECK_EVIDENCE_ONLY = re.compile(
+    r'(?:为什么|为何|(?:是)?(?:怎么|怎样|如何))?(?:会|没有|没)?'
+    r'(?:触发|判定|判断|计算|算出来|算)(?:的)?|'
+    r'(?:为什么|为何|怎么回事|比多少|快多少|差多少)(?:个?百分点)?|'
+    r'(?:的)?(?:计算|触发|判断)?(?:口径|依据|原始数据|数据|证据|公式|代入|差值|原因)(?:是什么)?')
+_CHECK_EVIDENCE_SUFFIX = re.compile(
+    r'(?:是)?(?:怎么|怎样|如何)(?:触发|判定|判断|计算|算出来|算)(?:的)?$|'
+    r'(?:为什么|为何)(?:会|没有|没)?(?:触发|判定|判断)$|'
+    r'的(?:计算|触发|判断)?(?:口径|依据|证据|公式|原因)(?:是什么)?$')
+_CHECK_SAME_SUBJECT = re.compile(
+    r'(?:这|该|本|原来?的?|同一)(?:家|个)?(?:公司|企业)|(?:它|他)|'
+    r'(?:还是|继续|仍)[看做查]?|一遍|再看一遍|(?:与|和)?(?:同比|相比|比一比)')
+_CHECK_FOCUS_FORM = re.compile(
+    r'(?:用|换成|改成|改用|按|替换为|替换成|以).{0,8}(?:归母|归属(?:于)?母公司|营业利润)|'
+    r'(?:归母(?:净)?利润|归属(?:于)?母公司(?:的)?净利润|营业利润).{0,6}(?:替换|替代|代替)')
+
+
+def _check_company_fragments(text: str, *, evidence: bool) -> list[str]:
+    # Retain both sides of a check number or year so a trailing company stays in scope.
+    parts = []
+    for segment in _CHECK_SUBJECT_BOUNDARY.split(text):
+        fragment = _CHECK_EDIT.split(segment)[-1].strip()
+        fragment = _CHECK_REQUEST_PREFIX.sub('', fragment).strip()
+        fragment = _CHECK_SUBJECT_END.split(fragment, maxsplit=1)[0].strip()
+        if evidence:
+            fragment = _CHECK_EXPLANATION_PREFIX.sub('', fragment, count=1).strip()
+        fragment = _CHECK_SUBJECT_TAIL.sub('', fragment).strip()
+        if evidence:
+            if _CHECK_EVIDENCE_ONLY.fullmatch(fragment):
+                continue
+            fragment = _CHECK_EVIDENCE_SUFFIX.sub('', fragment).removesuffix('的').strip()
+        if len(fragment) < 2 or _CHECK_SAME_SUBJECT.fullmatch(fragment):
+            continue
+        parts.append(fragment)
+    return parts
+
+
+def _financial_company_issue(text: str, companies: list[dict], *, focus: int | None) -> dict | None:
+    for name in _check_company_fragments(text, evidence=focus is not None):
+        if focus:
+            # Keep the company portion of a combined company-and-evidence prompt.
+            mentions = find_metric_mentions(name)
+            if mentions:
+                name = name[:mentions[0][0]].removesuffix('的').strip()
+                if name in ('', '比', '较', '和', '与'):
+                    continue
+        identified = resolve_company_mentions(name, companies)
+        if identified['status'] == 'ambiguous':
+            return {
+                'status': 'clarify',
+                'clarification': {'kind': 'ambiguous_company',
+                                  'question': '请确认要检查的公司。',
+                                  'options': [f'{c["name"]}（{c["code"]}）' for c in identified['candidates']]},
+            }
+        matched = str(identified.get('matched_term') or '').casefold()
+        exact = identified['status'] == 'resolved' and re.fullmatch(
+            rf'{re.escape(matched)}(?:集团|公司|企业|股份|有限公司|股份有限公司)?', name.casefold())
+        if exact:
+            continue
+        if re.fullmatch(r'[\w·().（）-]+', name):
+            return {'status': 'missing_data', 'missing': {'reason': f'当前样本中未找到企业“{name}”。'}}
+        return {'status': 'clarify', 'clarification': {
+            'kind': 'ambiguous_company', 'question': f'请确认“{name}”中要查询的公司。', 'options': []}}
+    return None
+
+
+def _financial_candidate(text, context, parent, *, proposal=None):
+    """Bind the requested company, year and focus to current sample coverage."""
+    had_checks = (parent or {}).get('task') == _CHECKS_TASK
+    focus = _check_focus(text, has_parent=had_checks)
+    explicit = _explicit_financial_checks(text)
+    model_checks = (proposal or {}).get('task') == _CHECKS_TASK
+    if is_peer_question(text) or '杜邦' in text or _plain_company_query(text):
+        return None
+    if not (had_checks or explicit or focus or model_checks):
+        return None
+
+    if _CHECK_FOCUS_FORM.search(text):
+        return {'status': 'clarify', 'clarification': {'kind': 'financial_checks_profit_scope',
+                'question': '五项财务检查的第 1、2 项固定采用合并净利润。请确认继续五项检查，或单独查询你指定的利润指标。',
+                'options': ['继续五项财务检查', '单独查看归母净利润']}}
+
+    companies = context.get('companies') or []
+    resolved = resolve_company_mentions(text, companies)
+    turns = _extract_all_years(text)
+    if len(turns) > 1:
+        return {'status': 'clarify', 'clarification': {'kind': 'multi_year_single_year_task',
+                'question': '请确认要检查哪一个目标年度，程序会使用该年度及前两个连续年度。', 'options': []}}
+    edit = _CHECK_EDIT.search(text)
+    relative_year = bool(re.search(_CHECK_PREVIOUS_YEAR, text))
+    # Verify any named subject before falling back to the last confirmed company.
+    issue = _financial_company_issue(text, companies, focus=focus)
+    if issue:
+        return issue
+    if relative_year and not turns and not had_checks:
+        return {'status': 'clarify', 'clarification': {'kind': 'missing_year',
+                'question': '请写明目标年度，或先确认要比较的基准年度。', 'options': []}}
+    options = []
+    if resolved['status'] == 'ambiguous':
+        options = [f'{c["name"]}（{c["code"]}）' for c in resolved['candidates']]
+    if resolved['status'] == 'not_in_snapshot':
+        return {'status': 'missing_data', 'missing': {'reason': f'当前样本中未找到企业“{resolved["matched_term"]}”。'}}
+
+    company = resolved['company']
+    if not company and re.search(r'(?<!\d)\d{6}(?!\d)|[\u4e00-\u9fff]{2,}(?:酒业|股份|有限公司)', text):
+        return {'status': 'missing_data', 'missing': {'reason': '当前样本中未找到所写企业，请核对全称或股票代码。'}}
+
+    if not company and resolved['status'] != 'ambiguous' and had_checks:
+        if not (turns or relative_year or focus or explicit or model_checks):
+            return None
+        company = next((c for c in companies if c['code'] == parent['company_code']), None)
+    if not company or (focus and not had_checks and not explicit):
+        return {'status': 'clarify', 'clarification': {'kind': 'ambiguous_company',
+                'question': '请写明要做五项财务检查的公司名称或股票代码。', 'options': options}}
+
+    years = context.get('years') or []
+    year = turns[0] if turns else parent['year'] - int(relative_year) if had_checks else max(years, default=None)
+    industry = _year_industry(company, year)
+    if year is None or year not in company.get('years', years):
+        return {'status': 'missing_data', 'missing': {
+            'reason': f'{company["name"]} 在当前样本中缺少 {year} 年报表。', 'missing_years': [year] if year else []}}
+    plan = dict(task=_CHECKS_TASK, sample=context.get('sample') or context.get('sample_key') or 'demo',
+                year=year, industry=industry, company_code=company['code'])
+    if focus:
+        plan['focus'] = focus
+    elif model_checks and not explicit and proposal and type(proposal.get('focus')) is int and (
+            not had_checks or (not turns and not relative_year and not edit and not resolved['company'])):
+        plan['focus'] = proposal['focus']
+    defaults = [f'默认采用样本最近年度 {year} 年'] if not turns and not had_checks else []
+    result = dict(status='executable_with_defaults' if defaults else 'executable',
+                  defaults_used=defaults, plan=plan, scope='followup' if had_checks else 'new')
+    # A repeated request to inspect an already-focused check still uses its current confirmed parameters.
+    if had_checks and plan == parent:
+        result['reuse_parent_plan'] = True
+    return result
+
+
 def _looks_like_new_question(norm_text: str, context: dict, parent_plan: dict) -> bool:
     """Detect when a user asks a complete new question of another task type inside an active study."""
     parent_task = str(parent_plan.get('task') or '')
     if not parent_task:
         return False
 
+    if _explicit_financial_checks(norm_text) and not is_peer_question(norm_text):
+        return parent_task != _CHECKS_TASK
+    if parent_task == _CHECKS_TASK and _plain_company_query(norm_text):
+        return True
     if '杜邦' in norm_text and parent_task != 'dupont':
         return True
 
     comp_res = resolve_company_mentions(norm_text, context.get('companies'))
     has_company = comp_res.get('status') in ('resolved', 'ambiguous', 'not_in_snapshot')
-    is_peer_cue = any(
-        tok in norm_text
-        for tok in ('排第几', '第几名', '排名', '分位', '行业中位数', '中位数高', '中位数低', '同业', '行业里排', '业内排')
-    )
-    if is_peer_cue and has_company and parent_task != 'peer_compare':
-        return True
+    if is_peer_question(norm_text) and (has_company or parent_task == _CHECKS_TASK):
+        return parent_task != 'peer_compare'
 
     is_screen_cue = any(tok in norm_text for tok in ('筛选', '找出', '列出', '有哪些', '哪几家'))
     if is_screen_cue and parent_task != 'screen':
@@ -1098,6 +1323,12 @@ def _looks_like_new_question(norm_text: str, context: dict, parent_plan: dict) -
     is_compare_cue = any(
         tok in norm_text for tok in ('更容易', '对比', '比较', '两组', '观察组', '对照组', '降得更多', '第二年', '次年', '是否更')
     )
+    if parent_task == 'peer_compare':
+        # A year plus “比较” may just specify the ranking universe. Only a
+        # grouping or outcome cue establishes a switch to a comparison study.
+        is_compare_cue = any(word in norm_text for word in (
+            '分组', '更容易', '两组', '观察组', '对照组', '降得更多', '第二年', '次年', '是否更',
+        ))
     if is_compare_cue and parent_task != 'compare' and (_extract_year(norm_text) is not None or '应收' in norm_text):
         return True
 
@@ -1106,6 +1337,15 @@ def _looks_like_new_question(norm_text: str, context: dict, parent_plan: dict) -
         return True
 
     return False
+
+
+def _peer_issue(reason: str, target_question: str = '') -> dict:
+    return {'kind': 'peer_scope', 'question': reason, 'target_question': target_question,
+            'options': ['恢复全部行业'] if target_question else []}
+
+
+def _year_industry(company: dict, year: int) -> str | None:
+    return (company.get('industry_by_year') or {}).get(str(year), company.get('industry'))
 
 
 class RuleIntentBackend:
@@ -1151,6 +1391,14 @@ class RuleIntentBackend:
         effective_parent = None if is_new_scope else parent_plan
         effective_parent_id = None if is_new_scope else parent_plan_id
 
+        checks = _financial_candidate(norm_text, context, effective_parent)
+        if checks is not None:
+            return checks
+        if (effective_parent or {}).get('task') == _CHECKS_TASK:
+            return _clarify_result({'kind': 'unrecognized_followup',
+                                    'question': '请指定公司、年度或要查看依据的项目编号。', 'options': []},
+                                   effective_parent_id, self.mode)
+
         clarification = _detect_clarification(norm_text, parent_plan=effective_parent)
         if clarification is not None:
             return _clarify_result(clarification, effective_parent_id, self.mode)
@@ -1161,13 +1409,34 @@ class RuleIntentBackend:
         explicit_year = _extract_year(norm_text)
         target_year = explicit_year if explicit_year is not None else (effective_parent['year'] if effective_parent else default_year)
 
+        scope = None
+        if is_peer_question(norm_text) or (effective_parent or {}).get('task') == 'peer_compare':
+            # A year range can resemble a peer-scope edit. Resolve its ambiguity
+            # before the scope parser tries to interpret the range as a company.
+            peer_years = _extract_all_years(norm_text)
+            if len(peer_years) > 1:
+                years_label = '、'.join(f'{year} 年' for year in peer_years)
+                return _clarify_result({
+                    'kind': 'multi_year_single_year_task',
+                    'preserved_task': 'peer_compare',
+                    'question': f'同业排名对比仅支持一个年度，检测到多个年份（{years_label}），请确认要分析哪一年。',
+                    'options': [f'仅分析 {year} 年' for year in peer_years],
+                }, effective_parent_id, self.mode)
+            try:
+                norm_text, scope = split_peer_scope(norm_text, context, effective_parent)
+            except ValueError as exc:
+                return _clarify_result(_peer_issue(str(exc)), effective_parent_id, self.mode)
+            if (effective_parent is None and context.get('companies')
+                    and resolve_company_mentions(norm_text, context['companies'])['status'] == 'none'):
+                return _clarify_result(_peer_issue('请在比较范围之外明确写出要查询名次的目标公司和指标。'), None, self.mode)
+
         if effective_parent is not None:
             if effective_parent.get('task') == 'dupont':
                 res = self._parse_dupont_followup(norm_text, context, effective_parent, effective_parent_id)
                 res['scope'] = 'followup'
                 return res
             if effective_parent.get('task') == 'peer_compare':
-                res = self._parse_peer_compare_followup(norm_text, context, effective_parent, effective_parent_id)
+                res = self._parse_peer_compare_followup(norm_text, context, effective_parent, effective_parent_id, scope)
                 res['scope'] = 'followup'
                 return res
             if effective_parent.get('task') == 'company_lookup':
@@ -1201,6 +1470,8 @@ class RuleIntentBackend:
 
         comp_lookup_res = self._try_parse_company_lookup(norm_text, context, default_year=default_year)
         if comp_lookup_res is not None:
+            if scope and (comp_lookup_res.get('plan') or {}).get('task') == 'peer_compare':
+                comp_lookup_res['plan'].update(scope)
             if is_new_scope:
                 comp_lookup_res['scope'] = 'new'
             return comp_lookup_res
@@ -1447,11 +1718,7 @@ class RuleIntentBackend:
                 'rejection': None,
             }
 
-        is_peer_cue = any(
-            tok in norm_text
-            for tok in ('排第几', '第几名', '排名', '分位', '行业中位数', '中位数高', '中位数低', '同业', '行业里排', '业内排')
-        )
-        if is_peer_cue:
+        if is_peer_question(norm_text):
             peer_years = _extract_all_years(norm_text)
             if len(peer_years) >= 2:
                 yr_str = '、'.join(f'{y} 年' for y in peer_years)
@@ -1495,7 +1762,7 @@ class RuleIntentBackend:
             if ord_val is None and _sem.default_rank_note(p_metric):
                 p_defaults.append(_sem.default_rank_note(p_metric))
             year_industries = _get_industries_for_year(context, peer_year)
-            industry = comp.get('industry') or (year_industries[0] if year_industries else '制造业')
+            industry = _year_industry(comp, peer_year) or (year_industries[0] if year_industries else '制造业')
             if any(tok in norm_text for tok in ('白酒', '茅台', '汾酒')) and 'annual' in (context.get('allowed_samples') or ()):
                 sample = 'annual'
             plan_pc: dict[str, Any] = {
@@ -1877,10 +2144,15 @@ class RuleIntentBackend:
         context: dict,
         parent_plan: dict,
         parent_plan_id: str | None,
+        scope: dict | None,
     ) -> dict:
         changes: dict[str, Any] = {}
+        if scope is not None:
+            changes.update({k: scope.get(k) for k in SCOPE_KEYS if k in scope or k in parent_plan})
         companies = context.get('companies')
         comp_res = resolve_company_mentions(norm_text, companies)
+        if comp_res['status'] == 'not_in_snapshot':
+            return _clarify_result(_peer_issue(f"当前样本没有“{comp_res['matched_term']}”，请核对目标公司。"), parent_plan_id, self.mode)
         if comp_res['status'] == 'ambiguous':
             opts = [f"{c['name']}（{c['code']}）" for c in comp_res['candidates']]
             return _clarify_result(
@@ -1894,8 +2166,6 @@ class RuleIntentBackend:
             )
         if comp_res['status'] == 'resolved' and comp_res['company']['code'] != parent_plan.get('company_code'):
             changes['company_code'] = comp_res['company']['code']
-            if comp_res['company'].get('industry') and comp_res['company']['industry'] != parent_plan.get('industry'):
-                changes['industry'] = comp_res['company']['industry']
 
         yrs = _extract_all_years(norm_text)
         if len(yrs) >= 2:
@@ -1910,8 +2180,15 @@ class RuleIntentBackend:
                 self.mode,
             )
         yr = yrs[0] if yrs else None
+        if yr is None and re.search(r'去年|上一年|上年', norm_text):
+            yr = parent_plan['year'] - 1
         if yr is not None and yr != parent_plan.get('year'):
             changes['year'] = yr
+        target = changes.get('company_code', parent_plan['company_code'])
+        company = next((c for c in companies or [] if c['code'] == target), {})
+        industry = _year_industry(company, yr or parent_plan['year'])
+        if industry and industry != parent_plan.get('industry'):
+            changes['industry'] = industry
         ms = extract_mentioned_metrics(norm_text, include_raw=True)
         if ms and ms[0] != parent_plan.get('metric'):
             changes['metric'] = ms[0]
@@ -2662,6 +2939,8 @@ def _compute_programmatic_field_sources_and_defaults(
         field_sources['year'] = 'inherited'
     else:
         has_explicit_yr = yr is not None and int(yr) in q_years
+        if task == _CHECKS_TASK and is_followup and not q_years and re.search(_CHECK_PREVIOUS_YEAR, norm_q):
+            has_explicit_yr = yr == parent_copy['year'] - 1
         if has_explicit_yr:
             field_sources['year'] = 'explicit'
         elif isinstance(pending_clarification, dict) and pending_clarification.get('kind') == 'missing_year':
@@ -2673,7 +2952,7 @@ def _compute_programmatic_field_sources_and_defaults(
     # 2. industry
     if is_followup and 'industry' not in changed_fields:
         field_sources['industry'] = 'inherited'
-    elif task in ('company_lookup', 'peer_compare', 'dupont'):
+    elif task in ('company_lookup', 'peer_compare', 'dupont', _CHECKS_TASK):
         field_sources['industry'] = 'explicit'
     else:
         known_inds = _get_industries_for_year(context, yr) if type(yr) is int else []
@@ -2755,11 +3034,14 @@ def _compute_programmatic_field_sources_and_defaults(
                 field_sources['summary'] = 'explicit'
 
     # 5. single-company fields
-    if task in ('company_lookup', 'peer_compare', 'dupont'):
+    if task in ('company_lookup', 'peer_compare', 'dupont', _CHECKS_TASK):
         field_sources['company_code'] = (
             'inherited' if (is_followup and 'company_code' not in changed_fields) else 'explicit'
         )
     if task == 'peer_compare':
+        for key in SCOPE_KEYS:
+            if key in final_plan or key in changed_fields:
+                field_sources[key] = 'inherited' if is_followup and key not in changed_fields else 'explicit'
         if is_followup and 'order' not in changed_fields:
             field_sources['order'] = 'inherited'
         elif _extract_rank_order(norm_q, strict_only=False)[0] is not None:
@@ -3009,6 +3291,58 @@ def _reconcile_model_plan_with_question(
     return fixed, None
 
 
+def _reconcile_model_peers(candidate: dict, text: str, context: dict, parent: dict | None) -> str:
+    """Bind both full plans and incremental edits to the user's actual scope."""
+    text, scope = split_peer_scope(text, context, parent)
+    incremental = parent is not None and candidate.get('changes') is not None
+    patch = candidate.get('changes' if incremental else 'plan')
+    if not isinstance(patch, dict) or patch.get('task', 'peer_compare') != 'peer_compare':
+        return text
+    prior = parent or {}
+    if parent and not incremental:
+        patch.setdefault('task', parent['task'])
+        patch.setdefault('sample', parent['sample'])
+    for key in SCOPE_KEYS:
+        proposed = patch.pop(key, None)
+        if scope is None and proposed is not None and proposed != prior.get(key):
+            raise ValueError('未能核实模型提出的比较范围，请明确写出细分行业或自选名单。')
+        requested = prior if scope is None else scope
+        if key in requested:
+            patch[key] = requested[key]
+        elif incremental and key in prior:
+            patch[key] = None
+
+    order, conflict = _extract_rank_order(text)
+    if conflict:
+        raise ValueError('请明确使用升序还是降序。')
+    if order:
+        patch['order'] = order
+    metrics = extract_mentioned_metrics(text)
+    if metrics:
+        patch['metric'] = metrics[0]
+    if not parent:
+        return text
+
+    # A model may echo fields from another plan on a year-only or scope-only edit.
+    years = _extract_all_years(text)
+    if len(years) > 1:
+        raise ValueError('请只指定一个排名年份。')
+    year = parent['year'] - int(bool(re.search(r'去年|上一年|上年', text)))
+    patch['year'] = years[0] if years else year
+    if not metrics:
+        patch['metric'] = parent['metric']
+    if not order and patch['metric'] == parent['metric']:
+        patch['order'] = parent.get('order', 'desc')
+    companies = context.get('companies') or []
+    match = resolve_company_mentions(text, companies)
+    if match['status'] in ('ambiguous', 'not_in_snapshot'):
+        raise ValueError('请核对要查询排名的目标公司。')
+    company = match['company'] or next((c for c in companies if c['code'] == parent['company_code']), {})
+    patch['company_code'] = company.get('code', parent['company_code'])
+    patch['industry'] = _year_industry(company, patch['year']) or parent['industry']
+    return text
+
+
 def _finalize_candidate_output(
     raw_res: Any,
     *,
@@ -3236,16 +3570,98 @@ def _finalize_candidate_output(
             'raw_response': raw_response,
         }
 
+    if mode == 'model':
+        text = _normalize_text(_combine_clarification_question(question, pending_clarification))
+        proposed = raw_res.get('changes') if raw_res.get('changes') is not None else raw_res.get('plan')
+        proposed = proposed if isinstance(proposed, dict) else {}
+        prior_checks = (parent_copy or {}).get('task') == _CHECKS_TASK
+        if (_explicit_financial_checks(text) or prior_checks or proposed.get('task') == _CHECKS_TASK
+                or _CHECK_NUMBER.search(text) and not is_peer_question(text)):
+            permitted = get_task(_CHECKS_TASK).allowed_plan_keys
+            # Stale fields from a different task may be removed, but arbitrary factual fields cannot enter a plan.
+            known = set().union(*(get_task(task).allowed_plan_keys for task in allowed_task_ids()))
+            unauthorized = set(proposed) - known
+            if unauthorized:
+                return _invalid_candidate_response(f'候选包含未授权字段：{sorted(unauthorized)}', mode=mode,
+                                                   parent_plan_id=parent_plan_id, raw_response=raw_response)
+            if proposed.get('task') == _CHECKS_TASK or prior_checks:
+                err = get_task(_CHECKS_TASK).validate_change_fields({k: v for k, v in proposed.items() if k in permitted})
+                if err:
+                    return _invalid_candidate_response(err, mode=mode, parent_plan_id=parent_plan_id,
+                                                       raw_response=raw_response)
+            switch_context = parent_copy if prior_checks else {'task': _CHECKS_TASK}
+            recognized_switch = _looks_like_new_question(text, context, switch_context)
+            switch_plan = RuleIntentBackend().parse(text, context) if recognized_switch else {}
+            switch_task = (switch_plan.get('plan') or {}).get('task')
+            direct_switch = _plain_company_query(text) or is_peer_question(text) or '杜邦' in text
+            if switch_task in ('compare', 'screen') or (direct_switch and switch_task and switch_task != _CHECKS_TASK):
+                if proposed.get('task') != switch_task or raw_res.get('changes') is not None:
+                    raw_res = {**switch_plan, 'model_version': model_version,
+                               'prompt_version': prompt_version, 'raw_response': raw_response}
+                    raw_defaults = raw_res.get('defaults_used')
+                    status = raw_res['status']
+                parent_copy = None
+                parent_plan_id = None
+            else:
+                check_result = _financial_candidate(text, context, parent_copy, proposal=proposed)
+                if check_result:
+                    if check_result['status'] not in ('executable', 'executable_with_defaults'):
+                        return _finalize_candidate_output(check_result, context=context, mode='rule',
+                                                          parent_copy=parent_copy, parent_plan_id=parent_plan_id,
+                                                          question=question) | {
+                            'mode': mode, 'model_version': model_version,
+                            'prompt_version': prompt_version, 'raw_response': raw_response}
+                    raw_res = {**check_result, 'model_version': model_version,
+                               'prompt_version': prompt_version, 'raw_response': raw_response}
+                    raw_defaults = check_result['defaults_used']
+                    status = check_result['status']
+                    if check_result['scope'] == 'new':
+                        parent_copy = None
+                        parent_plan_id = None
     defaults_used = list(raw_defaults) if raw_defaults is not None else []
     raw_model_labels = {
         'raw_status': status,
         'raw_defaults_used': list(defaults_used),
     }
 
+    is_peer = (parent_copy or {}).get('task') == 'peer_compare' or (
+        isinstance(raw_res.get('plan'), dict) and raw_res['plan'].get('task') == 'peer_compare')
+    peer_text = _normalize_text(_combine_clarification_question(question, pending_clarification)) if is_peer else ''
+
+    def peer_clarification(reason: str, target: str = '') -> dict:
+        return {**_clarify_result(_peer_issue(reason, target), parent_plan_id, mode),
+                'requires_confirmation': False, 'confirmed': False,
+                'validation': {'ok': False, 'status': 'clarify'},
+                'model_version': model_version, 'prompt_version': prompt_version, 'raw_response': raw_response}
+
+    if mode == 'model' and is_peer and (raw_res.get('plan') or {}).get('task') != _CHECKS_TASK:
+        raw_res = deepcopy(raw_res)
+        if parent_copy and parent_copy.get('task') == 'peer_compare':
+            proposed = raw_res.get('changes') if raw_res.get('changes') is not None else raw_res.get('plan')
+            if isinstance(proposed, dict):
+                wants_new = _looks_like_new_question(peer_text, context, parent_copy)
+                changes_task = proposed.get('task', 'peer_compare') != 'peer_compare'
+                if wants_new != changes_task or (changes_task and raw_res.get('changes') is not None):
+                    return peer_clarification('请确认是继续同行排名，还是切换到其他分析任务。')
+                if changes_task:
+                    parent_copy = None
+                    parent_plan_id = None
+                    raw_res['scope'] = 'new'
+                    is_peer = False
+                else:
+                    raw_res['scope'] = 'followup'
+        try:
+            if is_peer:
+                peer_text = _reconcile_model_peers(raw_res, peer_text, context, parent_copy)
+        except ValueError as exc:
+            return peer_clarification(str(exc))
+
     # M2: programmatic ambiguity guard, conflict reconciliation, and company resolution for model backend
     if mode == 'model' and parent_copy is None and isinstance(raw_res.get('plan'), dict):
         orig_q = str(pending_clarification.get('original_question') or '').strip() if isinstance(pending_clarification, dict) else ''
         comp_q = f'{orig_q} {question}'.strip() if orig_q else str(question or '')
+        if is_peer:
+            comp_q = peer_text
         norm_comp_q = _normalize_text(comp_q)
         reconciled_plan, clar_hit = _reconcile_model_plan_with_question(
             comp_q,
@@ -3313,8 +3729,11 @@ def _finalize_candidate_output(
                 }
             if comp_res['status'] == 'resolved' and comp_res.get('company'):
                 raw_res['plan']['company_code'] = comp_res['company']['code']
-                if comp_res['company'].get('industry'):
-                    raw_res['plan']['industry'] = comp_res['company']['industry']
+                industry = _year_industry(comp_res['company'], raw_res['plan'].get('year'))
+                if industry:
+                    raw_res['plan']['industry'] = industry
+            elif is_peer and context.get('companies'):
+                return peer_clarification('请明确写出要查询名次的目标公司。')
 
     if parent_copy is not None and raw_res.get('scope') == 'new':
         parent_copy = None
@@ -3376,6 +3795,8 @@ def _finalize_candidate_output(
         elif isinstance(raw_res.get('plan'), dict):
             pre_val = validate_plan(raw_res['plan'], context)
             if not pre_val['ok']:
+                if pre_val.get('missing', {}).get('kind') == 'peer_scope':
+                    return peer_clarification(pre_val['missing']['reason'], peer_text)
                 return _invalid_candidate_response(
                     pre_val.get('missing', {}).get('reason') or pre_val.get('error', '参数校验失败'),
                     mode=mode,
@@ -3386,7 +3807,7 @@ def _finalize_candidate_output(
                     prompt_version=prompt_version,
                     raw_response=raw_response,
                 )
-            candidate_plan = deepcopy(raw_res['plan'])
+            candidate_plan = pre_val['plan']
             diffs = _diff_dicts(parent_copy, candidate_plan)
             if not diffs:
                 clarification = {
@@ -3445,6 +3866,10 @@ def _finalize_candidate_output(
 
     validation = validate_plan(candidate_plan, context)
     if not validation['ok']:
+        if validation.get('missing', {}).get('kind') == 'peer_scope':
+            if mode == 'rule':
+                peer_text, _ = split_peer_scope(peer_text, context, parent_copy)
+            return peer_clarification(validation['missing']['reason'], peer_text)
         return _invalid_candidate_response(
             validation.get('missing', {}).get('reason') or validation.get('error', '参数校验失败'),
             mode=mode,
@@ -3457,6 +3882,8 @@ def _finalize_candidate_output(
         )
 
     final_plan = validation['plan']
+    if issue := peer_target_issue(final_plan, context):
+        return peer_clarification(issue + '请更换公司、指标或年份。')
     field_sources, prog_defaults = _compute_programmatic_field_sources_and_defaults(
         question=question,
         context=context,

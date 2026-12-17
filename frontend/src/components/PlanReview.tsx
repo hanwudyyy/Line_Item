@@ -1,7 +1,7 @@
 import { useCatalog, useReadableSummary } from '../lib/catalog';
 import { SOURCE_LABEL, STATUS_META, TASK_LABEL } from '../lib/format';
 import { diffText, formulaList, planRows } from '../lib/plan';
-import type { ParseResponse, TaskId } from '../types';
+import type { Dict, ParseResponse, TaskId } from '../types';
 import { Badge, Callout, Disclosure, Spinner } from './ui';
 import { ScopeAdvice } from './ScopeAdvice';
 
@@ -18,6 +18,29 @@ interface Props {
   onSwitchSample: (sample: string, question: string) => void;
   onAsk: (question: string) => void;
   onImport: () => void;
+}
+
+function PeerPreview({ plan }: { plan: Dict }) {
+  const cat = useCatalog();
+  const codes = plan.peer_codes && new Set<string>(plan.peer_codes);
+  const eligible = (cat.catalog?.companies || []).filter((c) =>
+    c.years.includes(plan.year) && c.industry_by_year?.[plan.year] === plan.industry,
+  );
+  const members = eligible.filter((c) => codes ? codes.has(c.code)
+    : !plan.sub_industry || c.sub_industry_by_year?.[plan.year] === plan.sub_industry);
+  const unlabeled = plan.sub_industry ? eligible.filter((c) => !c.sub_industry_by_year?.[plan.year]) : [];
+  return (
+    <>
+      <Disclosure summary={`核对候选名单 · ${members.length} 家（含目标公司）`} defaultOpen={Boolean(codes)}>
+        <p>{members.map((c) => cat.companyLabel(c.code)).join('、')}</p>
+        {unlabeled.length > 0 && <p>当年缺少细分标签，未纳入：{unlabeled.map((c) => cat.companyLabel(c.code)).join('、')}</p>}
+      </Disclosure>
+      <p className="footnote">
+        按代码去重，缺少有效指标的公司不参与排名和中位数计算。按未舍入值排序，同值并列，名次不代表表现优劣。
+        {plan.sample === 'c15' && '可在问题中写“只看白酒企业”或“只选汾酒、茅台、五粮液”。'}
+      </p>
+    </>
+  );
 }
 
 export function PlanReview({ parsed, question, stale, confirming, onConfirm, onDiscard, onAnswer, onEdit, onAskAsNew, onSwitchSample, onAsk, onImport }: Props) {
@@ -115,6 +138,7 @@ export function PlanReview({ parsed, question, stale, confirming, onConfirm, onD
               );
             })}
           </dl>
+          {task === 'peer_compare' && cand.plan && <PeerPreview plan={cand.plan} />}
 
           {defaults.length > 0 && (
             <Callout tone="warn" title="以下设置是系统替你补上的，请确认是否符合你的本意">

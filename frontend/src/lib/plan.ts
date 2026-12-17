@@ -26,6 +26,11 @@ function condText(c: Dict, cat: CatalogApi): string {
   return `${m.zh_name} ${OP_ZH[c.op] || c.op} ${th}${unitSuffix(m.unit)}`;
 }
 
+export function peerScopeLabel(plan: Dict) {
+  if (Array.isArray(plan.peer_codes)) return `自选 ${new Set(plan.peer_codes).size} 家公司`;
+  return plan.sub_industry ? `细分行业 · ${plan.sub_industry}` : '当前行业全部公司';
+}
+
 /** Turn a validated plan into human-readable rows tagged with where each value came from. */
 export function planRows(plan: Dict | null | undefined, cat: CatalogApi, fs?: Record<string, string>): PlanRow[] {
   if (!plan) return [];
@@ -59,7 +64,11 @@ export function planRows(plan: Dict | null | undefined, cat: CatalogApi, fs?: Re
     const m = cat.metric(plan.metric);
     rows.push({ label: '目标公司', value: cat.companyLabel(plan.company_code), source: src(fs, 'company_code') });
     rows.push({ label: '年份', value: `${plan.year} 年`, source: src(fs, 'year') });
-    rows.push(industry);
+    rows.push({
+      label: '比较范围',
+      value: `${peerScopeLabel(plan)}（${industry.value}）`,
+      source: src(fs, 'peer_codes', 'sub_industry', 'industry'),
+    });
     rows.push({ label: '比较指标', value: m.zh_name, source: src(fs, 'metric') });
     const orderSrc = src(fs, 'order');
     const isDefaultOrder = orderSrc === 'task_default' || orderSrc === 'default';
@@ -105,6 +114,16 @@ export function planRows(plan: Dict | null | undefined, cat: CatalogApi, fs?: Re
       value: order.map((f) => cat.metricName(f)).join(' → ') || '默认',
       source: src(fs, 'chain_order'),
     });
+  } else if (task === 'financial_checks') {
+    rows.push({ label: '目标公司', value: cat.companyLabel(plan.company_code), source: src(fs, 'company_code') });
+    rows.push({ label: '目标年', value: `${plan.year} 年`, source: src(fs, 'year') });
+    rows.push({ label: '使用期间', value: `${Number(plan.year) - 2}–${plan.year} 年，前两年按项目使用` });
+    rows.push({ label: '报表口径', value: '合并报表，净利润使用合并净利润' });
+    rows.push({
+      label: '固定五项',
+      value: '增收不增利、利润升现金流降、应收增速高于营收、存货增速高于营收、负债率连续三年上升',
+    });
+    if (plan.focus) rows.push({ label: '本次重点', value: `展开第 ${plan.focus} 项依据，仍保留五项` });
   } else if (task === 'company_lookup') {
     const yrs = (plan.years || [plan.year]) as number[];
     rows.push({ label: '目标公司', value: cat.companyLabel(plan.company_code), source: src(fs, 'company_code') });
@@ -129,6 +148,8 @@ const FIELD_ZH: Record<string, string> = {
   base_year: '起始年',
   industry: '行业',
   company_code: '公司',
+  peer_codes: '自选公司',
+  sub_industry: '细分行业',
   metric: '指标',
   metrics: '指标',
   years: '年份',
@@ -137,6 +158,7 @@ const FIELD_ZH: Record<string, string> = {
   conditions: '筛选条件',
   sort_by: '排序',
   top_n: '数量上限',
+  focus: '重点查看项目',
   'group_by.threshold_pp': '分组门槛',
   'group_by.op': '比较方式',
   'group_by.metric': '分组指标',
@@ -151,7 +173,7 @@ export function diffText(d: { field: string; old: unknown; new: unknown }, cat: 
     if (Array.isArray(v)) return v.map(fmt).join('、');
     if (typeof v === 'object') return JSON.stringify(v);
     const s = String(v);
-    if (d.field === 'company_code') return cat.companyLabel(s);
+    if (d.field === 'company_code' || d.field === 'peer_codes') return cat.companyLabel(s);
     if (/metric|chain_order|metrics/.test(d.field)) return cat.metricName(s);
     if (d.field.includes('op')) return OP_ZH[s] || s;
     if (d.field.includes('event')) return EVENT_ZH[s] || s;
@@ -170,7 +192,9 @@ export function shortTitle(plan: Dict | null | undefined, cat: CatalogApi): stri
   const co = plan.company_code ? cat.companyName(plan.company_code) : '';
   switch (plan.task) {
     case 'peer_compare':
-      return [co, cat.metricName(plan.metric), `${plan.year}`].filter(Boolean).join(' · ');
+      return [co, cat.metricName(plan.metric), `${plan.year}`, plan.sub_industry || (plan.peer_codes && peerScopeLabel(plan))].filter(Boolean).join(' · ');
+    case 'financial_checks':
+      return [co, '五项财务变化', plan.year].filter(Boolean).join(' · ');
     case 'company_lookup': {
       const yrs = (plan.years || [plan.year]) as number[];
       const span = yrs.length > 1 ? `${yrs[0]}–${yrs[yrs.length - 1]}` : `${yrs[0]}`;

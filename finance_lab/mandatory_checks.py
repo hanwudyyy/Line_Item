@@ -1102,6 +1102,8 @@ def run_task_mandatory_checks(
             primary_plan=primary_plan,
             primary_result=primary_result,
         )
+    elif task_id == 'financial_checks':
+        checks = []
     else:
         checks = [
             _check_entry(

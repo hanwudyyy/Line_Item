@@ -145,7 +145,7 @@ def test_peer_rank_default_follows_direction() -> None:
     res = interpret_question('摩根大通2024年资产负债率在同行业排第几', _ctx())
     assert res['plan']['order'] == 'asc'
     assert res['status'] == 'executable_with_defaults'
-    assert any('越低越好' in d for d in res['explanation']['defaults_used'])
+    assert any('从低到高' in d and '不代表财务表现优劣' in d for d in res['explanation']['defaults_used'])
     assert res['explanation']['field_sources']['order'] == 'task_default'
 
     explicit = interpret_question('摩根大通2024年资产负债率从高到低在同行业排第几', _ctx())
