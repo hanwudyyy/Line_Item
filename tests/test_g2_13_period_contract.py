@@ -184,8 +184,13 @@ def test_as_of_hides_later_filings(pilot):
     _, res = _run(p, 'series', company='TSLA', metrics=['revenue'],
                   period={**Q8, 'range': {'type': 'latest', 'count': 2}, 'as_of': '2025-10-15'})
     vals = _values(res)
-    assert list(vals) == ['2025Q2', '2025Q3']  # 共同日历按期末日截止；2025Q3 已结束但 11-01 才披露
-    assert vals['2025Q2'][0] == 230 * 10**6 and vals['2025Q3'][0] is None and '尚未披露' in vals['2025Q3'][1]
+    # B5 起“最近 N 期”按截止日时已披露的财季取：2025Q3 已结束但 11-01 才披露，不占位
+    assert list(vals) == ['2025Q1', '2025Q2']
+    assert vals['2025Q2'][0] == 230 * 10**6
+    _, res = _run(p, 'series', company='TSLA', metrics=['revenue'],
+                  period={**Q8, 'range': {'type': 'list', 'periods': ['2025Q3']}, 'as_of': '2025-10-15'})
+    v = _values(res)['2025Q3']
+    assert v[0] is None and '尚未披露' in v[1]  # 明确点名时说明尚未披露
 
 
 def test_real_pilot_values_match_b4_quarter_series(pilot):

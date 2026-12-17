@@ -36,7 +36,7 @@ from .research_progress import checkpoint, current
 from .hypotheses import STATUS_ZH as HYP_STATUS_ZH, evaluate as evaluate_hypotheses, guide_catalog, required_steps, validate_hypotheses
 
 RESEARCH_VERSION = 'g2-research-v2'
-PLANNER_PROMPT_VERSION = 'g2-planner-v4'
+PLANNER_PROMPT_VERSION = 'g2-planner-v5'
 REVIEWER_PROMPT_VERSION = 'g2-reviewer-v2'
 # 默认 5 次模型调用：规划 1 + 审视 2 + 写结论 1 + 重写被拒条目 1（G2-13 盲读排查：默认 4 次时重写几乎没有额度）
 DEFAULT_BUDGET = {'model_calls': 5, 'op_steps': 20, 'review_rounds': 3}
@@ -157,7 +157,8 @@ def summarize_result(res: dict, currency: str = 'CNY') -> list[str]:
     lines: list[str] = []
     from .period_values import period_note, period_shaped
     if period_shaped(o):
-        return _summarize_period(rid, op, o, currency) + ([f'{rid} 口径：{period_note(o)}'] if period_note(o) else [])
+        return (_summarize_period(rid, op, o, currency) + ([f'{rid} 口径：{period_note(o)}'] if period_note(o) else [])
+                + ([f'{rid} 版本：{o["version_note"]}'] if o.get('version_note') else []))
     if op == 'peer_set':
         lines.append(f'{rid} 比较对象：{o["basis"]}，{o["year"]} 年共 {o["n"]} 家')
     elif op == 'quarter_series':
@@ -531,7 +532,10 @@ _PLANNER_SYSTEM = """你是财报研究助手的研究规划模块。你的任�
    “同比增速”是 transform={type: growth_rate, comparison: yoy}；“环比”是 previous；“增减额/差额”用 difference；比率指标（毛利率、净利率等）只能用 difference。
    流量（营收、利润、现金流）季度口径用 basis=single（单季）、ttm（滚动四季）或 ytd（年初至今）；资产、负债只能取季末值（basis 省略）。
 11. 给了 previous_plan 时这是追问：在上一轮已确认的步骤上只改用户这次要求改变的条件（如“换成滚动四季”只改 period.basis，
-   “再加上通用”只在公司列表里加一家，“切回年度”把 frequency 改为 annual），其余公司、指标、期间范围和变换原样保留，用同一个操作。"""
+   “再加上通用”只在公司列表里加一家，“切回年度”把 frequency 改为 annual），其余公司、指标、期间范围和变换原样保留，用同一个操作。
+12. 问“谁更稳定、波动更小”时：目前没有已注册的稳定性统计方法，照常取逐期数值（如逐季同比增速），在 sub_questions 里注明只能展示
+   逐期数值和可比较的范围、不能判断谁更稳定。“截至某日能看到什么”用 period.as_of，不要改用更早的期间范围。
+   context.quarters.coverage 给出每家公司各字段可算的单季期数和滚动四季期数，据此判断可比较的范围。"""
 
 _REVIEWER_SYSTEM = """你是财报研究助手的研究审视模块。你会看到用户问题、子问题、已执行步骤的结果摘要（由程序计算）和充分性信号。
 请判断现有结果是否足以回答各个子问题，并决定下一步。只输出一个 JSON 对象：
@@ -581,10 +585,18 @@ def _quarter_context(panel: Panel) -> dict[str, Any] | None:
     """有季度数据时告诉模型：哪些公司、哪些财年有季度披露，哪些指标能按季度算。"""
     if not panel.quarter_data:
         return None
+    from .period_store import MARKET_NOTE
     from .period_values import quarter_metrics
-    return {'companies': {c: sorted(ys) for c, ys in panel.quarter_data.items()},
-            'metrics': quarter_metrics(),
-            'note': '季度值来自冻结的 10-Q/10-K 原始披露；单季由累计值差分，第四季度＝全年−前三季累计。'}
+    man = panel.quarter_manifest or {}
+    out = {'companies': {c: sorted(ys) for c, ys in panel.quarter_data.items()},
+           'metrics': quarter_metrics(),
+           'note': man.get('note') or MARKET_NOTE['us']}
+    if man.get('currency'):
+        out['currency'] = man['currency']
+    if man.get('coverage'):  # 每家公司各字段可算的单季和滚动四季期数，供规划时判断可比较的范围
+        out['coverage'] = {c: {f: [v['single_computable'], v['ttm_computable']] for f, v in d['fields'].items()}
+                           for c, d in man['coverage']['companies'].items()}
+    return out
 
 
 def tmpl_ok(mid: str, template: str) -> bool:

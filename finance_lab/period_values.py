@@ -22,7 +22,8 @@ from .periods import (PeriodError, decode, key_from_index, key_index, key_of, me
                       transform_unit)
 from .quarters import single_quarter, trailing_flow
 
-QUARTER_FIELDS = ('revenue', 'cost_of_revenue', 'profit', 'operating_cash_flow', 'assets', 'total_liabilities')
+QUARTER_FIELDS = ('revenue', 'cost_of_revenue', 'profit', 'parent_profit', 'operating_cash_flow', 'assets',
+                  'total_liabilities')
 STOCK_FIELDS = {'assets', 'total_liabilities'}
 
 
@@ -99,7 +100,10 @@ class QuarterBook:
     def __init__(self, panel, code: str, as_of: str | None):
         self.panel, self.code, self.as_of = panel, code, as_of
         self.data = (panel.quarter_data or {}).get(code, {})
-        self.cik = f'SEC:{int(panel.edgar_ciks[code]):010d}' if code in panel.edgar_ciks else None
+        ent = panel.quarter_entities.get(code) or {}
+        self.cik, self.currency = ent.get('company_id'), ent.get('currency')
+        self.blocked = (panel.quarter_blocked or {}).get(code, {})
+        self.revised: dict[str, str] = {}  # 截止日之后被来源更新过的输入：申报编号 → 更新日
         self._obs: dict[tuple[str, int], dict] = {}
         self._cache: dict[tuple, Any] = {}
 
@@ -115,13 +119,16 @@ class QuarterBook:
                     continue
                 f = decode(json.dumps(raw))
                 p = f.period
-                if (p.company_id != self.cik or p.fiscal_year != fy or not f.filed_at or f.currency != 'USD' or f.unit != 'USD'
-                        or f.basis != 'reported'):
+                if (p.company_id != self.cik or p.fiscal_year != fy or not f.filed_at or f.currency != self.currency
+                        or f.unit != self.currency or f.basis != 'reported'):
                     raise ValueError('披露与公司、财年或币种不符')
                 slot = (p.fiscal_quarter or 4, p.period_type)
                 if slot in got or slot in late:
                     raise ValueError('同一期间多条披露')
                 (late if self.as_of and f.filed_at > self.as_of else got)[slot] = f
+                upd = f.revision_id[3:] if f.revision_id.startswith('em@') else None
+                if self.as_of and upd and f.filed_at <= self.as_of < upd:
+                    self.revised[f.accession] = upd
             self._obs[k] = {'got': got, 'late': late}
         return self._obs[k]
 
@@ -141,6 +148,9 @@ class QuarterBook:
                 raise hit
             return hit
         try:
+            why = self.blocked.get(f'{fy}Q{q}:{fld}')
+            if why:
+                raise ValueError(f'来源之间存在冲突，暂不取值：{why}')
             obs = self.obs(fld, fy)['got']
             if fld in STOCK_FIELDS:
                 slot = (q, 'FY' if q == 4 else 'Q')
@@ -178,17 +188,32 @@ class QuarterBook:
         try:
             if fld in STOCK_FIELDS or basis == 'single':
                 p = self.single(fld, fy, q)
-                return Value(p.value, start=p.start, end=p.end, filed=p.available_on, method=p.method,
-                             evidence=[_ev(p)])
+                return self._mark(Value(p.value, start=p.start, end=p.end, filed=p.available_on, method=p.method,
+                                        evidence=[_ev(p)]))
             if basis == 'ytd':
                 p = self.ytd(fld, fy, q)
-                return Value(p.value, start=p.start, end=p.end, filed=p.available_on, method='reported_ytd',
-                             evidence=[_ev(p)])
+                return self._mark(Value(p.value, start=p.start, end=p.end, filed=p.available_on, method='reported_ytd',
+                                        evidence=[_ev(p)]))
             pts, total = self.ttm(fld, fy, q)
-            return Value(total, start=pts[0].start, end=pts[-1].end, filed=max(x.available_on for x in pts),
-                         method='sum_four_quarters', evidence=[_ev(x) for x in pts])
+            return self._mark(Value(total, start=pts[0].start, end=pts[-1].end, filed=max(x.available_on for x in pts),
+                                    method='sum_four_quarters', evidence=[_ev(x) for x in pts]))
         except ValueError as exc:
             return Value(None, reason=str(exc))
+
+    def _mark(self, v: Value) -> Value:
+        """截止日之后被来源更新过的输入：在证据上注明更新日。"""
+        if self.revised:
+            for e in v.evidence:
+                ds = [self.revised[a] for a in e.get('filings') or [] if a in self.revised]
+                if ds:
+                    e['updated_after_as_of'] = max(ds)
+        return v
+
+    def first_filed(self, fy: int, q: int) -> str | None:
+        """该财季最早一份披露的日期。"""
+        ds = [r['filed_at'] for r in self.data.get(str(fy), [])
+              if (r['period'].get('fiscal_quarter') or 4) == q and r.get('filed_at')]
+        return min(ds) if ds else None
 
     def end_of(self, fy: int, q: int) -> tuple[str | None, str | None]:
         """财季起止日：期末取该季任一披露的期末；期初为财年起始日（第一季）或上一季期末的次日。"""
@@ -282,19 +307,21 @@ class PeriodEngine:
         for c in codes:
             if self.freq == 'annual':
                 for y in self.panel.year_map(c):
-                    pe = str((self.panel.period(c, y) or {}).get('period_end') or '')[:10]
-                    if not cut or not pe or pe <= cut:
+                    per = self.panel.period(c, y) or {}
+                    seen = str(per.get('filed') or per.get('period_end') or '')[:10]  # 截止日按披露日判断
+                    if not cut or not seen or seen <= cut:
                         keys.add(y)
                 continue
             b = self.book(c)
             for fy in b.years():
                 for fq in range(1, 5):
                     s, e = b.end_of(fy, fq)
-                    if cut and e and e > cut:
+                    if not e:  # 没有任何披露的财季（如尚未发布的年报）不进入日历
+                        continue
+                    if cut and (b.first_filed(fy, fq) or e) > cut:  # 截止日时还没有披露的财季不占“最近 N 期”
                         continue
                     if self.period['alignment'] == 'calendar':
-                        if e:
-                            keys.add(key_index(*_cal_key(s, e)))
+                        keys.add(key_index(*_cal_key(s, e)))
                     else:
                         keys.add(key_index(fy, fq))
         return [key_from_index(i, self.freq) for i in sorted(keys)]
@@ -332,7 +359,7 @@ class PeriodEngine:
             return Value(v, reason=None if v is not None else err, end=per.get('period_end'), filed=per.get('filed'),
                          method='annual', evidence=[{'year': fy, 'method': 'annual', 'filings': [per['accn']]}]
                          if per.get('accn') else [])
-        if code not in self.panel.edgar_ciks or not self.book(code).data:
+        if code not in self.panel.quarter_entities or not self.book(code).data:
             return Value(None, reason='快照没有这家公司的季度数据')
         parts = {f: self.book(code).window(f, fy, q, self.period['basis']) for f in self.fields}
         bad = next((p for p in parts.values() if p.value is None), None)

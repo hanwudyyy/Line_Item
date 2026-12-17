@@ -31,6 +31,10 @@ class Panel:
         self.periods = periods or {}
         self.quarter_data = {}
         self.edgar_ciks: dict[str, str] = {}
+        # 季度主体与币种（B5-1）：{code: {'company_id', 'currency'}}；阻断值 {code: {'2025Q2:revenue': 原因}}
+        self.quarter_entities: dict[str, dict] = {}
+        self.quarter_blocked: dict[str, dict] = {}
+        self.quarter_manifest: dict = {}
 
     @classmethod
     def from_blob(cls, blob: bytes, meta: dict | None = None) -> 'Panel':
@@ -67,6 +71,15 @@ class Panel:
             panel.quarter_data = meta.get('quarter_v1', {})
             panel.edgar_ciks = {str(m['code']).split('.')[0]: str(m['cik']) for m in meta.get('members') or []
                                 if isinstance(m, dict) and m.get('code') and m.get('cik')}
+            panel.quarter_entities = {c: {'company_id': f'SEC:{int(k):010d}', 'currency': 'USD'}
+                                      for c, k in panel.edgar_ciks.items()}
+        q2 = (meta or {}).get('quarter_v2')
+        if q2:  # 按期间清单挂载（任意市场）；同一主体、币种由清单给出
+            panel.quarter_data = q2['companies']
+            cur = q2['manifest']['currency']
+            panel.quarter_entities = {c: {'company_id': e['company_id'], 'currency': cur} for c, e in q2['entities'].items()}
+            panel.quarter_blocked = q2.get('blocked') or {}
+            panel.quarter_manifest = q2['manifest']
         return panel
 
     # ---- 基本信息 ----

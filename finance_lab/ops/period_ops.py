@@ -217,3 +217,27 @@ def trend(r, a: dict) -> tuple[dict, list]:
     if len(avail) < len(raw):
         sig.append(_signal('high_missing', f'区间内 {len(raw) - len(avail)} 期无法计算'))
     return out, sig
+
+
+def _walk_evidence(o, acc: list) -> None:
+    if isinstance(o, dict):
+        for e in o.get('evidence') or []:
+            if isinstance(e, dict) and e.get('updated_after_as_of'):
+                acc.append(e['updated_after_as_of'])
+        for k, v in o.items():
+            if k != 'evidence':
+                _walk_evidence(v, acc)
+    elif isinstance(o, list):
+        for v in o:
+            _walk_evidence(v, acc)
+
+
+def annotate_versions(out: dict, sig: list) -> tuple[dict, list]:
+    """B6-2：带截止日的查询里，若有输入在截止日之后被来源更新过，写明取的是来源当前版本。"""
+    acc: list[str] = []
+    if ((out.get('period') or {}).get('as_of')):
+        _walk_evidence(out, acc)
+    if acc:
+        out['version_note'] = (f'有 {len(acc)} 个输入值在截止日之后被来源更新过（最晚 {max(acc)}），这里取来源当前版本；'
+                               '截止日当时公布的原值未能核实。')
+    return out, sig

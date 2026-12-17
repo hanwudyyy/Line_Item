@@ -118,6 +118,7 @@ function PeriodSources({ rows }: { rows: Array<{ head: string; p: Dict }> }) {
                 <div key={j} className="muted">
                   {e.quarter ? `${e.year} Q${e.quarter}` : `${e.year} 年`} · {e.field ? `${e.field} · ` : ''}{METHOD_ZH[e.method] || e.method} · {(e.filings || []).join(' − ')}
                   {e.rounding && ` · 累计差分与直接披露相差 ${fmtNum((n(e.rounding.difference) ?? 0) / 1e4, 0)} 万美元，在披露取整范围内，取直接披露值`}
+                  {e.updated_after_as_of && ` · 来源于 ${e.updated_after_as_of} 更新过，取当前版本`}
                 </div>
               ))}
             </div>
@@ -135,7 +136,7 @@ function PeriodLine({ out, spec }: OpProps) {
   const sc = scaleFor(rows.map((p) => n(p.value)).filter(isNum), m.unit);
   const avail = rows.filter((p) => p.value != null).length;
   return (
-    <Titled title={`${shortName(out.name)} · ${m.zh_name}`} note={[sc.label, periodNote(out), `有效 ${avail}/${rows.length} 期`].filter(Boolean).join(' · ')}>
+    <Titled title={`${shortName(out.name)} · ${m.zh_name}`} note={[sc.label, periodNote(out), `有效 ${avail}/${rows.length} 期`, out.version_note].filter(Boolean).join(' · ')}>
       {avail > 1 ? (
         <LineChart
           label={`${out.name}${m.zh_name}走势`}
@@ -171,7 +172,7 @@ function PeriodCompare({ out, spec }: OpProps) {
   );
   const full = by.filter((e) => (e.rows || []).length === companies.length).length;
   return (
-    <Titled title={m.zh_name} note={[sc.label, periodNote(out), `${full}/${by.length} 期各家都有值`].filter(Boolean).join(' · ')}>
+    <Titled title={m.zh_name} note={[sc.label, periodNote(out), `${full}/${by.length} 期各家都有值`, out.version_note].filter(Boolean).join(' · ')}>
       {by.length > 1 ? (
         <MultiLine
           label={`${companies.map((c) => c.name).join('、')}${m.zh_name}`}

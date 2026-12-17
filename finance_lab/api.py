@@ -647,8 +647,8 @@ def create_app(
 
     def _research_engine(session_id: str, sample: str, engine_kind: str) -> tuple[ResearchEngine, dict]:
         _, _, ctx, blob, meta = _build_sample_context(_resolve_db_path(), sample=sample, session_id=session_id)
-        from .quarter_research import attach_pilot
-        meta = attach_pilot(sample, blob, meta)
+        from .period_store import attach
+        meta = attach(sample, blob, meta)
         eng = _engine_from(session_id, blob, meta, engine_kind, ctx.get('unit'))
         eng.snapshot_blob, eng.snapshot_meta = blob, meta
         return eng, ctx
@@ -974,8 +974,9 @@ def create_app(
             raise _map_domain_error(exc) from exc
         fields = set(ctx.get('available_fields') or [])
         info = _sample_info(sample)
-        from .quarter_research import attach_pilot
-        quarterly = (attach_pilot(sample, blob, meta) or {}).get('quarter_v1', {})
+        from .period_store import attach, quarter_summary
+        qsum = quarter_summary(attach(sample, blob, meta))
+        quarterly = qsum['companies']
         tasks = [
             {**{k: v for k, v in t.items() if k != 'requires'}, 'available': all(f in fields for f in t['requires'])}
             for t in _TASK_CATALOG

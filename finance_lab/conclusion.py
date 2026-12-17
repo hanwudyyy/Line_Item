@@ -50,8 +50,11 @@ HIGHER_WORDS = ('高于', '超过', '大于', '领先', '优于', '多于', '强
 LOWER_WORDS = ('低于', '少于', '小于', '落后', '弱于', '不及', '逊于')
 
 
+_NEUTRAL_TERMS = re.compile(r'绝对额|绝对值|绝对数|绝对金额|绝对水平')  # 财务术语，不是语气词
+
+
 def wording_hits(text: str, words: tuple[str, ...]) -> list[str]:
-    low = (text or '').lower()
+    low = _NEUTRAL_TERMS.sub('', (text or '').lower())
     return [w for w in words if w.lower() in low]
 
 
@@ -195,6 +198,15 @@ def build_catalog(results: list[dict], currency: str = 'CNY') -> dict[str, dict[
 
     from .period_values import period_shaped
 
+    def gap(rid: str, path: str, label: str, names: list[str], reason: str, *, years, metrics, periods, m: dict) -> None:
+        """B5-3：缺失也是可引用的证据（公司、期间、原因），只能用来说明“无法计算”，不能支撑任何数字。"""
+        cat[f'{rid}:{path}'] = {'value': None, 'unit': 'missing', 'label': label, 'display': f'无法计算（{reason}）',
+                                'names': names, 'kind': 'missing', 'currency': currency, 'reason': reason,
+                                # 原因里提到的基期年份也属于这条缺失证据
+                                'years': sorted(set(years) | extract_years(reason)), 'metrics': sorted(set(metrics)),
+                                'periods': periods,
+                                'basis_zh': m.get('zh_name') or ''}
+
     def tag(ref: str, labels: list[str], o: dict) -> None:
         """期间结果的数值记下期间 label 与口径，核对时财季、单季/滚动四季、同比/环比要与引用一致。"""
         if ref in cat:
@@ -217,6 +229,9 @@ def build_catalog(results: list[dict], currency: str = 'CNY') -> dict[str, dict[
                             'change' if o['period']['transform']['type'] != 'level' else 'level',
                             years=[p['fiscal_year']], metrics={m['metric_id']})
                         tag(f'{rid}:{ref}', [p['label']], m)
+                        if p['value'] is None and p.get('reason'):
+                            gap(rid, ref, f'{o["name"]} {p["label"]}{m["zh_name"]}', [o['name']], p['reason'],
+                                years=[p['fiscal_year']], metrics={m['metric_id']}, periods=[p['label']], m=m)
             elif op == 'company_compare':
                 for i, m in enumerate(o['metrics']):
                     for j, e in enumerate(m['by_period']):
@@ -226,6 +241,10 @@ def build_catalog(results: list[dict], currency: str = 'CNY') -> dict[str, dict[
                                 'change' if o['period']['transform']['type'] != 'level' else 'level',
                                 years=[e['fiscal_year']], metrics={m['metric_id']})
                             tag(f'{rid}:{ref}', [e['label']], m)
+                        for k, x in enumerate(e.get('missing') or []):
+                            gap(rid, f'metrics[{i}].by_period[{j}].missing[{k}]', f'{x["name"]} {e["label"]}{m["zh_name"]}',
+                                [x['name']], x.get('reason') or '无法计算', years=[e['fiscal_year']],
+                                metrics={m['metric_id']}, periods=[e['label']], m=m)
             elif op == 'cross_section':
                 yr, mids, lab = [o['year']], {o['metric_id']}, o['label']
                 for k, zh in (('median', '中位数'), ('q1', '下四分位'), ('q3', '上四分位')):
@@ -248,6 +267,9 @@ def build_catalog(results: list[dict], currency: str = 'CNY') -> dict[str, dict[
                     put(rid, f'points[{j}].value', p['value'], o['unit'], f'{o["name"]} {p["label"]}{o["zh_name"]}', nm,
                         years=[p['fiscal_year']], metrics=mids)
                     tag(f'{rid}:points[{j}].value', [p['label']], o)
+                    if p['value'] is None and p.get('reason'):
+                        gap(rid, f'points[{j}].value', f'{o["name"]} {p["label"]}{o["zh_name"]}', nm, p['reason'],
+                            years=[p['fiscal_year']], metrics=mids, periods=[p['label']], m=o)
                 ys = [o['points'][0]['fiscal_year'], o['points'][-1]['fiscal_year']]
                 for k, zh, u in (('start', o['start_label'], o['unit']), ('end', o['end_label'], o['unit'])):
                     put(rid, k, o.get(k), u, f'{o["name"]} {zh}{o["zh_name"]}', nm, years=[ys[0] if k == 'start' else ys[1]], metrics=mids)
@@ -514,7 +536,7 @@ _UNIT_OK: dict[str, set[str]] = {
 
 def extract_numbers(text: str) -> list[dict[str, Any]]:
     out = []
-    for m in _NUM_RE.finditer(text or ''):
+    for m in _NUM_RE.finditer(_mask_dates(text)):
         raw, scale_word, cur, unit = m.group(1), m.group(2), m.group(3), m.group(4)
         digits = raw.replace(',', '')
         if unit == '年' or (re.fullmatch(r'(19|20)\d{2}', digits) and not scale_word and not cur
@@ -549,7 +571,15 @@ def _shared_unit_variants(nums: list[dict[str, Any]], text: str) -> list[dict[st
 
 
 def extract_years(text: str) -> set[int]:
-    return {int(y) for y in _YEAR_RE.findall(text or '')}
+    return {int(y) for y in _YEAR_RE.findall(_mask_dates(text))}
+
+
+_DATE_RE = re.compile(r'(?:19|20)\d{2}-\d{1,2}-\d{1,2}|(?:19|20)\d{2}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日')
+
+
+def _mask_dates(text: str | None) -> str:
+    """截止日、披露日等具体日期不是数据：同长度遮住，数字与年份核对都跳过（位置不变）。"""
+    return _DATE_RE.sub(lambda m: '＿' * len(m.group(0)), text or '')
 
 
 _YEAR_SPAN_RE = re.compile(r'((?:19|20)\d{2})\s*年?\s*[–\-—~至到]\s*((?:19|20)\d{2})')
@@ -566,6 +596,8 @@ def _span_years(text: str) -> set[int]:
 
 
 def _unit_ok(num: dict[str, Any], entry: dict[str, Any]) -> bool:
+    if entry.get('kind') == 'missing':  # 缺失项不能支撑任何数字
+        return False
     unit = entry['unit']
     if unit == '元':
         if num['unit'] not in ('',):
@@ -602,7 +634,9 @@ def _clause_context(clause: str, company_names: list[str]) -> dict[str, Any]:
     if 'roe' in metrics:
         metrics.add('dupont_roe')
     # 列举多年数值（“2022–2024 年……依次为 a、b、c”）时，中间年份的数值也属于这句话
-    return {'companies': companies, 'years': extract_years(clause) | _span_years(clause), 'metrics': metrics,
+    # 季度区间（“2024 年第四季度至 2026 年第三季度”）中间各年也属于这句话
+    return {'companies': companies, 'years': extract_years(clause) | _span_years(clause)
+            | {y for y, _ in _quarter_seq(clause)}, 'metrics': metrics,
             'peer': any(c in clause for c in _PEER_CUES)}
 
 
@@ -670,12 +704,53 @@ _Q_TEXT = re.compile(r'(\d{4})\s*(财)?年\s*第?\s*([一二三四1-4])\s*(?:季
 _PERIOD_WORDS = ('单季', '滚动四季', '年初至今', '季末', '同比', '环比')
 
 
-def _quarters_in(s: str) -> set[tuple[int, int]]:
-    out = set()
-    for m in _Q_TEXT.finditer(s):
-        y, q = (m.group(1), m.group(3)) if m.group(1) else (m.group(4), m.group(5))
-        out.add((int(y), int(q) if q.isdigit() else '一二三四'.index(q) + 1))
+def _q_of(m) -> tuple[int, int]:
+    y, q = (m.group(1), m.group(3)) if m.group(1) else (m.group(4), m.group(5))
+    return int(y), int(q) if q.isdigit() else '一二三四'.index(q) + 1
+
+
+_RANGE_SEP = re.compile(r'^\s*(?:至|到|~|～|—|–|-)\s*$')
+
+
+def _quarter_seq(s: str) -> list[tuple[int, int]]:
+    """按出现顺序列出文中的季度；“2024 年第四季度至 2026 年第三季度”展开为其间每一季。"""
+    ms = list(_Q_TEXT.finditer(s))
+    out: list[tuple[int, int]] = []
+    i = 0
+    while i < len(ms):
+        a = _q_of(ms[i])
+        if i + 1 < len(ms) and _RANGE_SEP.match(s[ms[i].end():ms[i + 1].start()]):
+            b = _q_of(ms[i + 1])
+            ia, ib = a[0] * 4 + a[1] - 1, b[0] * 4 + b[1] - 1
+            if 0 < ib - ia <= 40:
+                out += [(k // 4, k % 4 + 1) for k in range(ia, ib + 1)]
+                i += 2
+                continue
+        out.append(a)
+        i += 1
     return out
+
+
+def _quarters_in(s: str) -> set[tuple[int, int]]:
+    return set(_quarter_seq(s))
+
+
+_NO_VERSION = re.compile(r'(?:未|没有|无)(?:附带?|标注|给出|提供)?(?:任何)?(?:版本说明|版本信息|更正标记|修订说明)')
+_MISSING_WORDS = re.compile(r'无法计算|无法比较|缺失|缺少|未披露|没有数据|暂无数据|算不出|不可得|空缺|尚未披露|口径不一致')
+# 只拦“谁更稳定”这类比较；“比较稳定”“相对稳定”是程度描述（如持续性发现“每年都好于中位数，优势比较稳定”）
+_STABLE_RE = re.compile(r'(?:更|(?<!比)较为?|最)(?:为)?(?:稳定|平稳|稳健|不稳定|不稳)|波动(?:幅度)?(?:更|(?<!比)较|最)(?:小|大|低|高|剧烈)'
+                        r'|稳定性(?:更|(?<!比)较|最)(?:好|强|高|差|弱|低)|(?:更|(?<!比)较)(?:为)?(?:剧烈|起伏)')
+_HEDGE_STABLE = re.compile(r'(?:无法|不能|难以|尚不能|不足以|未能|没有办法|不宜)[^，。；]{0,12}$')
+
+
+def stability_claim_errors(text: Any) -> list[str]:
+    """没有已注册的稳定性统计方法：不能宣称谁更稳定、波动更小（说明“无法判断谁更稳定”不受限）。"""
+    if not isinstance(text, str):
+        return []
+    for m in _STABLE_RE.finditer(text):
+        if not _HEDGE_STABLE.search(text[:m.start()]):
+            return [f'“{m.group(0)}”需要稳定性统计，当前没有已注册的方法；请列出逐期数值、正负期数或取值范围，不要判断谁更稳定']
+    return []
 
 
 def period_claim_errors(text: str, entries: list[dict]) -> list[str]:
@@ -695,9 +770,16 @@ def period_claim_errors(text: str, entries: list[dict]) -> list[str]:
             continue
         pool = [e for e in entries if _quarters_in(' '.join(e.get('periods') or [])) & qs]
         nums = extract_numbers(clause)
-        for num, alt in zip(nums, _shared_unit_variants(nums, clause)):
+        seq = _quarter_seq(clause)
+        pairs = list(zip(nums, _shared_unit_variants(nums, clause)))
+        vals = [(n, a) for n, a in pairs if n['raw'] not in {str(y) for y, _ in seq}]
+        ordered = '依次' in clause and len(seq) == len(vals) > 1
+        for k, (num, alt) in enumerate(vals if ordered else pairs):
+            cand = pool
+            if ordered:  # “依次为”：第 k 个数必须是第 k 个季度的值
+                cand = [e for e in pool if seq[k] in _quarters_in(' '.join(e.get('periods') or []))]
             if not any(_unit_ok(x, e) and _value_ok(x, e['value'], clause)
-                       for x in (num, alt) if x is not None for e in pool):
+                       for x in (num, alt) if x is not None for e in cand):
                 errs.append(f'“{num["raw"]}”不是所写季度的数值')
     bases = ' '.join(e.get('basis_zh') or '' for e in entries)
     for w in _PERIOD_WORDS:
@@ -716,7 +798,7 @@ def _period_facts(rid: str, op: str, o: dict, cat: dict, start: int) -> list[dic
         facts.append({'id': f'F{start + len(facts) + 1}', 'text': text, 'refs': refs})
 
     def listing(name: str, zh: str, items: list[tuple[str, str]]) -> None:
-        items = [(lab, ref) for lab, ref in items if ref in cat]
+        items = [(lab, ref) for lab, ref in items if ref in cat and cat[ref]['value'] is not None]
         if not items:
             return
         if len(items) == 1:
@@ -766,11 +848,19 @@ def verify_fact(fact: Any, cat: dict[str, dict[str, Any]], results: list[dict], 
     periodic = [cat[k] for k in refs if k in cat and cat[k].get('periods')]
     if periodic:
         errs += period_claim_errors(text, periodic)
+    rids = {k.split(':')[0] for k in refs}
+    noted = [r['output']['version_note'] for r in results if r.get('result_id') in rids and (r.get('output') or {}).get('version_note')]
+    if noted and _NO_VERSION.search(text):
+        errs.append('所引用的结果附有版本说明：' + noted[0])
+    gaps = [cat[k] for k in refs if k in cat and cat[k].get('kind') == 'missing']
+    if gaps and not _MISSING_WORDS.search(text):
+        errs.append('引用的是缺失项，只能说明无法计算及原因：' + '、'.join(g['label'] for g in gaps[:3]))
     hits = wording_hits(text, DISALLOWED_FACT)
     if hits:
         errs.append(f'含禁止措辞：{"、".join(hits)}')
     errs += check_text(text, refs, cat, company_names)
     errs += unproven_claim_errors(text, guards)
+    errs += stability_claim_errors(text)
     if robust:
         errs += robust_claim_errors(text, refs, cat)
     if causes:
@@ -786,6 +876,9 @@ def verify_fact(fact: Any, cat: dict[str, dict[str, Any]], results: list[dict], 
             errs.append('compare 必须给出 left、right 两个已引用的数值编号')
         else:
             a, b = cat[cmp_['left']]['value'], cat[cmp_['right']]['value']
+            if a is None or b is None:
+                errs.append('缺失项不能参与比较')
+                a = b = 0
             rel = 'gt' if a > b else 'lt' if a < b else 'eq'
             if cmp_['left'] not in refs or cmp_['right'] not in refs:
                 errs.append('compare 中的数值必须同时出现在 refs 中')
@@ -824,6 +917,7 @@ def verify_interpretation(item: Any, facts_ok: dict[str, dict], cat: dict[str, d
     refs = [r for b in based if b in facts_ok for r in facts_ok[b]['refs']]
     errs += [e.replace('数字与所引用', '解读中的数字与所依据事实') for e in check_text(item['text'], refs, cat, company_names or [])]
     errs += unproven_claim_errors(item['text'], guards)
+    errs += stability_claim_errors(item['text'])
     if robust:
         errs += robust_claim_errors(item['text'], refs, cat)
     if causes:
@@ -857,6 +951,7 @@ def verify_plain(item: Any, facts_ok: dict[str, dict], interps_ok: dict[str, dic
     refs = [r for f in fact_ids for r in facts_ok[f]['refs']]
     errs += [e.replace('数字与所引用', '大白话中的数字与所依据事实') for e in check_text(text, refs, cat, company_names or [])]
     errs += unproven_claim_errors(text, guards)
+    errs += stability_claim_errors(text)
     if robust:
         errs += robust_claim_errors(text, refs, cat)
     if causes:
@@ -1273,7 +1368,11 @@ def write_conclusion(record: dict, client: Any, company_names: list[str]) -> dic
         payload = {
             'question': record['question'],
             'sub_questions': record.get('sub_questions') or [],
-            'results': [{'result_id': r['result_id'], 'summary': (r.get('summary') or [])[:3]} for r in results],
+            # 口径和版本说明行（期间结果在末尾）总要给模型，否则模型会以为没有
+            'results': [{'result_id': r['result_id'],
+                         'summary': (r.get('summary') or [])[:3] + [x for x in (r.get('summary') or [])[3:]
+                                                                    if ' 口径：' in x or ' 版本：' in x]}
+                        for r in results],
             # 发现的数值只给出交给模型的那几条，避免清单过长
             'citable_values': catalog_for_model({k: v for k, v in cat.items()
                                                  if not k.startswith('X') or k.split(':')[0] in shown_findings}),

@@ -852,8 +852,8 @@ class _Runner:
 
     def op_series(self, a: dict) -> tuple[dict, list]:
         if 'period' in a:  # B4-R3：按期间参数计算
-            from .period_ops import series as _p
-            return _p(self, a)
+            from .period_ops import series as _p, annotate_versions
+            return annotate_versions(*_p(self, a))
         code, years = a['company'], a['years']
         metrics_out, sig = [], []
         for m in a['metrics']:
@@ -879,8 +879,8 @@ class _Runner:
 
     def op_cross_section(self, a: dict) -> tuple[dict, list]:
         if 'period' in a:  # B4-R3：按期间参数计算
-            from .period_ops import cross_section as _p
-            return _p(self, a)
+            from .period_ops import cross_section as _p, annotate_versions
+            return annotate_versions(*_p(self, a))
         mid, year = canonical_metric_id(a['metric']), a['year']
         order = a.get('order') or _sem.default_rank_order(mid)
         codes, basis = self.peer_codes(a.get('peers'), year)
@@ -939,8 +939,8 @@ class _Runner:
 
     def op_trend(self, a: dict) -> tuple[dict, list]:
         if 'period' in a:  # B4-R3：按期间参数计算
-            from .period_ops import trend as _p
-            return _p(self, a)
+            from .period_ops import trend as _p, annotate_versions
+            return annotate_versions(*_p(self, a))
         code, mid = a['company'], canonical_metric_id(a['metric'])
         y0, y1 = a['start_year'], a['end_year']
         pts = []
@@ -1150,8 +1150,8 @@ class _Runner:
     # -- G2-3 多公司对比
     def op_company_compare(self, a: dict) -> tuple[dict, list]:
         if 'period' in a:  # B4-R3：按期间参数计算
-            from .period_ops import company_compare as _p
-            return _p(self, a)
+            from .period_ops import company_compare as _p, annotate_versions
+            return annotate_versions(*_p(self, a))
         codes, years = list(a['companies']), a['years']
         sig: list[dict[str, Any]] = []
         metrics_out = []

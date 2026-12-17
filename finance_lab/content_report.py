@@ -128,7 +128,7 @@ def _period_evidence_lines(r: dict) -> list[str]:
         rows = [(f'{row["name"]} {e["label"]}', row) for m in o['metrics'] for e in m['by_period'] for row in e['rows']]
     elif r['op'] == 'cross_section':
         rows = [(f'{x["name"]} {o["label"]}', x) for x in o['members']]
-    out = []
+    out = [f'   - 版本说明：{o["version_note"]}'] if o.get('version_note') else []
     zh = {'difference': '累计差分', 'reported': '直接披露', 'reported_ytd': '年初至今披露', 'annual': '年报'}
     for head, p in rows:
         ev = p.get('evidence') or []
@@ -137,7 +137,8 @@ def _period_evidence_lines(r: dict) -> list[str]:
         parts = []
         for e in ev:
             if e.get('quarter'):
-                parts.append(f'{e["year"]} Q{e["quarter"]} {_metric_zh(e["field"])} {zh.get(e["method"], e["method"])} ' + ' − '.join(e['filings']))
+                parts.append(f'{e["year"]} Q{e["quarter"]} {_metric_zh(e["field"])} {zh.get(e["method"], e["method"])} ' + ' − '.join(e['filings'])
+                             + (f'（{e["updated_after_as_of"]} 来源更新）' if e.get('updated_after_as_of') else ''))
             else:
                 parts.append(f'{e["year"]} 年报 ' + '、'.join(e['filings']))
         out.append(f'   - {head} 依据：' + '；'.join(parts))
