@@ -966,6 +966,9 @@ def extract_findings(results: list[dict], currency: str = 'CNY', hypotheses: lis
     if version not in (FINDINGS_V1, FINDINGS_VERSION):
         raise ValueError(f'未知的发现版本：{version}')
     v1 = version == FINDINGS_V1
+    from .period_values import period_shaped
+    # B4-R：按期间结构输出的结果（季度、变化率）这一轮不提取发现，只写程序事实
+    results = [r for r in results if r.get('op') != 'quarter_series' and not period_shaped(r.get('output'))]
     reg = _Registry(results, currency)
     tracks = _tracks(results)
     raw: list[dict[str, Any]] = []

@@ -56,8 +56,12 @@ def single_quarter(current: Disclosure, previous: Disclosure | None = None,
         if previous or direct:
             raise ValueError('时点、单季或首季不做差分')
     else:
-        if not previous or not start or _series(previous) != _series(current):
+        if not previous or not start:
             raise ValueError('缺少同口径前期累计值')
+        if _series(previous) != _series(current):
+            a, b = _series(previous), _series(current)
+            what = '科目标签' if a[7] != b[7] and a[:7] == b[:7] else '口径'
+            raise ValueError(f'缺少同口径前期累计值：前期累计与本期{what}不一致（{a[7]} 与 {b[7]}）')
         prev = previous.period
         if abs(_days(start, p.period_end) - q*91) > 16 or abs(_days(start, prev.period_end) - (q-1)*91) > 16:
             raise ValueError('累计期间跨度异常')

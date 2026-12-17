@@ -2,7 +2,7 @@
 import re
 from .company_resolver import extract_mentioned_metrics
 from .conclusion import build_catalog
-from .continuation import plan_continuation, state_of
+from .continuation import is_summary, plan_continuation, state_of
 from .dictionary import get_metric
 from .intent import _detect_out_of_bounds, _normalize_text
 from .topics import resolve_companies
@@ -13,10 +13,26 @@ def plan_branch(eng, rec, parent, chain=None):
     q = rec['question']
     if _detect_out_of_bounds(_normalize_text(q)):
         return eng.plan(rec, {})
-    from .quarter_research import plan as quarter_plan
-    planned = quarter_plan(eng, rec, parent)
-    if planned is not None:
-        return planned
+    from .quarter_research import REQUEST, plan as quarter_plan
+    if eng.client is None:
+        planned = quarter_plan(eng, rec, parent)
+        if planned is not None:
+            return planned
+    else:
+        st = state_of(parent) or {}
+        if st.get('period') or REQUEST.search(q) or any(s['op'] == 'quarter_series' for s in parent.get('steps') or []):
+            # B4-R4/R5：配置了模型时，期间相关的追问由模型在上一轮计划的基础上修改，程序校验后执行
+            if st.get('period') and is_summary(q):
+                raise ValueError('总结暂不支持按季度或变化率计算的研究。可在侧栏回看各轮结果，或新建研究查询年度数据后再总结。')
+            if parent['status'] == 'needs_clarification':
+                rec['question'] = parent['question'] + '（' + q + '）'
+            prev = {'question': parent['question'],
+                    'steps': [{'op': s['op'], 'args': s['args']} for s in parent.get('steps') or []
+                              if s['op'] != 'quarter_series'] or
+                             [{'op': 'quarter_series（旧版，请改用 series / company_compare 的 period）', 'args': s['args']}
+                              for s in parent.get('steps') or []],
+                    'state': st}
+            return eng.plan(rec, {'previous': prev})
     if parent['status'] != 'needs_clarification':
         # G2-13 A6：去掉年份、总结刚才的发现
         planned = plan_continuation(eng, rec, parent, chain if chain is not None else [])

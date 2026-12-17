@@ -42,8 +42,11 @@ def state_of(rec: dict) -> dict[str, Any] | None:
     companies: list[str] = []
     years: set[int] = set()
     metrics: list[str] = []
+    period = transform = None
     for s in rec.get('steps') or []:
         a = s.get('args') or {}
+        if a.get('period') and period is None:
+            period, transform = a['period'], a.get('transform') or {'type': 'level'}
         codes = a.get('companies') or [a.get('company') or a.get('target')]
         codes = [c for c in codes if c]
         if not codes:
@@ -56,9 +59,12 @@ def state_of(rec: dict) -> dict[str, Any] | None:
         for m in a.get('metrics') or ([a['metric']] if a.get('metric') else []):
             if m not in metrics:
                 metrics.append(m)
-    if not companies or not years or not metrics:
+    if not companies or not metrics or (not years and period is None):
         return None
-    return {'companies': companies, 'years': sorted(years), 'metrics': metrics}
+    out = {'companies': companies, 'years': sorted(years), 'metrics': metrics}
+    if period is not None:  # B4-R5：期间和变换也是上下文，追问只改用户提到的项
+        out.update(period=period, transform=transform)
+    return out
 
 
 def _years_text(years: list[int]) -> str:
@@ -76,13 +82,50 @@ def _describe(panel, key: str, value: list) -> str:
     return '、'.join(get_metric(m)['zh_name'] for m in value)
 
 
-_LABEL = {'companies': '公司', 'years': '年份', 'metrics': '指标'}
+_LABEL = {'companies': '公司', 'years': '年份', 'metrics': '指标', 'period': '期间口径', 'transform': '计算方式'}
+
+
+def describe_period(p: dict | None, years: list[int] | None = None) -> str:
+    if not p:
+        return _years_text(years) if years else '年度'
+    from .periods import BASIS_ZH
+    r = p['range']
+    rng = (f'最近 {r["count"]} 个{"季度" if p["frequency"] == "quarter" else "财年"}' if r['type'] == 'latest'
+           else f'{r["start"]}–{r["end"]}' if r['type'] == 'span' else '、'.join(r['periods']))
+    bits = ['季度' if p['frequency'] == 'quarter' else '年度', rng]
+    if p['frequency'] == 'quarter':
+        bits.append(BASIS_ZH.get(p.get('basis') or 'reported') or '季末')
+        if p.get('alignment') == 'calendar':
+            bits.append('自然季度对齐')
+    if p.get('as_of'):
+        bits.append(f'截至 {p["as_of"]}')
+    return ' · '.join(b for b in bits if b)
+
+
+def describe_transform(t: dict | None, frequency: str = 'quarter') -> str:
+    t = t or {'type': 'level'}
+    if t['type'] == 'level':
+        return '原值'
+    comp = {'yoy': '同比', 'previous': '环比' if frequency == 'quarter' else '比上年', 'base_period': f'较 {t.get("base")}'}[t['comparison']]
+    return comp + ('增速' if t['type'] == 'growth_rate' else '差额')
 
 
 def changes(panel, before: dict, after: dict, *, metric_mode: str) -> list[dict[str, Any]]:
     """逐项写明沿用还是改变。metric_mode='switch' 表示本轮换看其他指标（原指标仍在研究链中）。"""
     out = []
-    for key in ('companies', 'years', 'metrics'):
+    keys = ['companies', 'years', 'metrics']
+    if before.get('period') or after.get('period'):
+        keys = ['companies', 'metrics', 'period', 'transform']
+    for key in keys:
+        if key in ('period', 'transform'):
+            if key == 'period':
+                b, a = describe_period(before.get('period'), before.get('years')), describe_period(after.get('period'), after.get('years'))
+            else:
+                fb = (before.get('period') or {}).get('frequency', 'annual')
+                fa = (after.get('period') or {}).get('frequency', 'annual')
+                b, a = describe_transform(before.get('transform'), fb), describe_transform(after.get('transform'), fa)
+            out.append({'item': _LABEL[key], 'key': key, 'before': b, 'after': a, 'status': 'kept' if a == b else 'changed'})
+            continue
         b, a = before[key], after[key]
         same = (sorted(b) == sorted(a)) if key != 'metrics' else b == a
         item = {'item': _LABEL[key], 'key': key, 'before': _describe(panel, key, b), 'after': _describe(panel, key, a),
@@ -126,6 +169,10 @@ def plan_continuation(eng, rec: dict, parent: dict, chain: list[dict]) -> dict |
     base = state_of(parent)
     if base is None:
         return None
+    if base.get('period'):
+        if is_summary(q):
+            raise ValueError('总结暂不支持按季度或变化率计算的研究。可在侧栏回看各轮结果，或新建研究查询年度数据后再总结。')
+        return None  # 期间研究的追问由模型（或无模型时的季度规则）规划
     if is_summary(q):
         metrics: list[str] = []
         for r in chain:
@@ -177,6 +224,13 @@ def record_state(panel, rec: dict, parent: dict | None) -> None:
     before, after = state_of(parent), state_of({'steps': (rec.get('pending') or {}).get('steps') or rec.get('steps') or []})
     if not before or not after:
         return
+    if before.get('period') or after.get('period'):
+        metric_mode = 'switch' if after['metrics'] != before['metrics'] else 'same'
+        rec['continuation'] = {'version': CONTINUATION_VERSION, 'kind': 'followup', 'state': after,
+                               'changes': changes(panel, before, after, metric_mode=metric_mode),
+                               'chain': [*((parent.get('continuation') or {}).get('chain') or []), parent['run_id']]}
+        return
+
     def period_label(steps):
         for step in steps:
             if step['op'] == 'quarter_series':

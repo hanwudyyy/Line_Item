@@ -48,7 +48,7 @@ def _figure_for_result(r: dict, metric: str | None = None) -> dict[str, Any] | N
     if op == 'decompose':
         comp = 'share_bars' if o.get('kind') == 'expense_structure' else 'waterfall'
     elif op == 'company_compare':
-        comp = 'multi_line' if len(o.get('years') or []) > 1 else 'multi_bar'
+        comp = 'multi_line' if len(o.get('years') or o.get('keys') or []) > 1 else 'multi_bar'
     else:
         comp = _OP_FIGURE.get(op or '')
     if not comp:

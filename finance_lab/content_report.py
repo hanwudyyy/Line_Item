@@ -116,6 +116,39 @@ def _plain_num(v) -> str:
     return f'{x:,.0f}' if isinstance(x, (int, float)) else str(x)
 
 
+def _period_evidence_lines(r: dict) -> list[str]:
+    """期间结果的计算来源：每个值用了哪几份申报、单季是直接披露还是累计差分、取整差异。"""
+    o = r['output']
+    rows: list[tuple[str, dict]] = []
+    if r['op'] == 'series':
+        rows = [(f'{o["name"]} {p["label"]}', p) for m in o['metrics'] for p in m['points']]
+    elif r['op'] == 'trend':
+        rows = [(f'{o["name"]} {p["label"]}', p) for p in o['points']]
+    elif r['op'] == 'company_compare':
+        rows = [(f'{row["name"]} {e["label"]}', row) for m in o['metrics'] for e in m['by_period'] for row in e['rows']]
+    elif r['op'] == 'cross_section':
+        rows = [(f'{x["name"]} {o["label"]}', x) for x in o['members']]
+    out = []
+    zh = {'difference': '累计差分', 'reported': '直接披露', 'reported_ytd': '年初至今披露', 'annual': '年报'}
+    for head, p in rows:
+        ev = p.get('evidence') or []
+        if not ev:
+            continue
+        parts = []
+        for e in ev:
+            if e.get('quarter'):
+                parts.append(f'{e["year"]} Q{e["quarter"]} {_metric_zh(e["field"])} {zh.get(e["method"], e["method"])} ' + ' − '.join(e['filings']))
+            else:
+                parts.append(f'{e["year"]} 年报 ' + '、'.join(e['filings']))
+        out.append(f'   - {head} 依据：' + '；'.join(parts))
+        for e in ev:
+            if e.get('rounding'):
+                rr = e['rounding']
+                out.append(f'     {e["year"]} Q{e["quarter"]} 累计差分为 {_plain_num(rr["calculated"])} 美元，与直接披露相差 '
+                           f'{_plain_num(rr["difference"])} 美元，在披露取整（{rr["unit"]:,} 美元）范围内，取直接披露值')
+    return out
+
+
 def render_report(record: dict) -> str:
     """由研究记录（完整记录或分享包里的 research.json）生成报告正文。"""
     from .conclusion import build_catalog
@@ -163,6 +196,8 @@ def render_report(record: dict) -> str:
         for r in results:
             lines.append(f'{step_no[r["result_id"]]}. {r["result_id"]} · {_op_zh(r.get("op") or "")}')
             lines += [f'   - {s}' for s in r.get('summary') or []]
+            if (r['output'].get('period') or {}).get('engine') == 'period':
+                lines += _period_evidence_lines(r)
             if r['op'] == 'quarter_series':
                 for point in r['output']['metrics'][0]['points']:
                     if point.get('conflict'):

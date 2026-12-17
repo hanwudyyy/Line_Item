@@ -107,19 +107,22 @@ OP_SPECS: dict[str, dict[str, Any]] = {
         'required': {'company': 'company', 'metric': 'metric', 'year': 'int',
                      'quarter': 'enum:1|2|3|4|all', 'mode': 'enum:level|ttm|yoy|qoq'},
         'optional': {}, 'produces': 'quarter_series',
-        'description': '仅限带季度披露的快照。单季、滚动四季、同比或环比增减额。',
+        'description': '（旧版，仅供复算 B4 试点的研究）仅限带季度披露的快照。新计划请用 series / company_compare 的 period 参数。',
+        'legacy': True,
     },
     'series': {
         'zh': '单公司多指标多年取值',
         'required': {'company': 'company', 'metrics': 'metrics', 'years': 'years'},
-        'optional': {},
+        'period_replaces': ('years',),
+        'optional': {'period': 'period', 'transform': 'transform', },
         'produces': 'series',
         'description': '最多 6 个指标；逐年取值与相邻年变化（精确分数）。',
     },
     'cross_section': {
         'zh': '某年某指标的同业分布与位置',
         'required': {'metric': 'metric', 'year': 'int'},
-        'optional': {'peers': 'peers', 'target': 'company', 'order': 'order', 'period_window_days': 'window', 'as_of': 'date'},
+        'period_replaces': ('year',),
+        'optional': {'period': 'period', 'transform': 'transform', 'peers': 'peers', 'target': 'company', 'order': 'order', 'period_window_days': 'window', 'as_of': 'date'},
         'produces': 'cross_section',
         'description': '中位数、四分位、极值、排名与分位；order 未给时按指标方向取默认（越低越好的指标从低到高）。'
                        '输出各公司该财年的期末日期跨度；period_window_days 只保留期末与目标公司（无目标时与中位期末）相差不超过该天数的公司，'
@@ -128,7 +131,8 @@ OP_SPECS: dict[str, dict[str, Any]] = {
     'trend': {
         'zh': '区间变化',
         'required': {'company': 'company', 'metric': 'metric', 'start_year': 'int', 'end_year': 'int'},
-        'optional': {},
+        'period_replaces': ('start_year', 'end_year'),
+        'optional': {'period': 'period', 'transform': 'transform', },
         'produces': 'trend',
         'description': '期初期末、变化量、变化率、逐年方向与连续增长判断；复合增速为近似值（开方无法精确表示）。',
     },
@@ -163,7 +167,8 @@ OP_SPECS: dict[str, dict[str, Any]] = {
     'company_compare': {
         'zh': '多家公司同口径对比',
         'required': {'companies': 'compare_companies', 'metrics': 'metrics', 'years': 'years'},
-        'optional': {},
+        'period_replaces': ('years',),
+        'optional': {'period': 'period', 'transform': 'transform', },
         'produces': 'company_compare',
         'description': '2–5 家公司、1–6 个指标、1–10 个年份逐项对比：各家数值与名次、最高与最低之差；'
                        '检查各公司同一财年的期末日期是否错位。只比较所列公司，不换成全行业排名。',
@@ -233,6 +238,29 @@ _GROUP_BY_KEYS = {'metric', 'op', 'threshold'}
 _OUTCOME_KEYS = {'metric', 'horizon', 'event'}
 
 
+def _period_contract_doc() -> dict[str, Any]:
+    from ..periods import PERIOD_CONTRACT, PERIOD_ERRORS, MAX_PERIOD_POINTS
+    return {
+        'version': PERIOD_CONTRACT,
+        'ops': [k for k, v in OP_SPECS.items() if v.get('period_replaces')],
+        'usage': ('给出 period 时不再给年份参数（period 取代 years / year / start_year+end_year）。'
+                  'period = {frequency: annual|quarter, basis, range, alignment, as_of}。'
+                  'frequency=annual 时 basis 只能是 reported；quarter 时流量取 single（单季，默认）、ytd（年初至今）或 ttm（滚动四季），'
+                  '资产负债等余额只能取 reported（季末）。'
+                  f'range = {{type: latest, count: N}}（共同报告日历上最近 N 期，最多 {MAX_PERIOD_POINTS}）| '
+                  '{type: span, start: "2024Q1", end: "2025Q4"} | {type: list, periods: ["2025Q2"]}；年度写 "2025"。'
+                  'alignment 默认 fiscal（财季），calendar 按自然季度对齐。as_of（YYYY-MM-DD）只用截至当日已披露的数据。'
+                  'transform = {type: level|difference|growth_rate, comparison: previous|yoy|base_period, base}；'
+                  'growth_rate 是百分比增速，difference 是差额（比率指标为百分点）；比率指标不能算增长率。'
+                  'cross_section 只能取一个期间；trend 至少两个期间。'),
+        'example': {'op': 'company_compare', 'args': {
+            'companies': ['TSLA', 'F'], 'metrics': ['revenue'],
+            'period': {'frequency': 'quarter', 'basis': 'single', 'range': {'type': 'latest', 'count': 8}},
+            'transform': {'type': 'growth_rate', 'comparison': 'yoy'}}},
+        'errors': PERIOD_ERRORS,
+    }
+
+
 def op_catalog() -> dict[str, Any]:
     """供模型与界面使用的操作说明（不含实现细节）。"""
     return {
@@ -245,8 +273,9 @@ def op_catalog() -> dict[str, Any]:
                 'optional': v['optional'],
                 'description': v['description'],
             }
-            for k, v in OP_SPECS.items()
+            for k, v in OP_SPECS.items() if not v.get('legacy')
         },
+        'period_contract': _period_contract_doc(),
         'ref_syntax': {'ref': 'R1'},
         'signals': {
             'single_point': '只有一个时间点，无法判断趋势',
@@ -445,6 +474,8 @@ class _Validator:
                 self.err('bad_type', f'{key} 必须为 2–{MAX_SWEEP_THRESHOLDS} 个有限数值')
             elif [Fraction(str(x)) for x in v] != sorted({Fraction(str(x)) for x in v}):
                 self.err('bad_value', f'{key} 必须升序且不重复')
+        elif typ in ('period', 'transform'):
+            pass  # 依赖指标类型，在 cross_checks 里统一校验
         elif typ == 'expr':
             if not isinstance(v, dict):
                 self.err('bad_type', 'expr 必须为表达式对象')
@@ -469,7 +500,12 @@ class _Validator:
             self.err('bad_args', 'args 必须为对象')
             return
         spec = OP_SPECS[op]
-        missing = [k for k in spec['required'] if k not in args]
+        replaced = (spec.get('period_replaces') or ()) if 'period' in args else ()
+        if replaced and any(k in args for k in replaced):
+            self.err('period_conflict', f'{op} 给了 period，就不要再给 {"、".join(k for k in replaced if k in args)}')
+        if 'transform' in args and 'period' not in args:
+            self.err('bad_transform', f'{op} 使用 transform 时必须同时给出 period')
+        missing = [k for k in spec['required'] if k not in args and k not in replaced]
         unknown = sorted(set(args) - set(spec['required']) - set(spec['optional']))
         if missing:
             self.err('missing_arg', f'{op} 缺少参数：{"、".join(missing)}')
@@ -477,14 +513,45 @@ class _Validator:
             self.err('unknown_arg', f'{op} 不接受参数：{"、".join(unknown)}')
         before = len(self.errors)
         for k, typ in {**spec['required'], **spec['optional']}.items():
-            if k in args:
+            if k in args and k not in replaced:
                 self.check_type(typ, args[k], k, args)
         if len(self.errors) == before:
             self.cross_checks(op, args)
         if isinstance(sid, str):
             self.produced[sid] = spec['produces']
 
+    def period_checks(self, op: str, args: dict) -> None:
+        from ..periods import PeriodError, normalize_period, normalize_transform, parse_key
+        from ..period_values import metric_kind
+        mids = [args['metric']] if 'metric' in args else list(args.get('metrics') or [])
+        try:
+            freq = (args['period'] or {}).get('frequency') if isinstance(args['period'], dict) else None
+            kinds = {metric_kind(m, freq) for m in mids} if freq in ('annual', 'quarter') else {'flow'}
+            period = normalize_period(args['period'], kinds=kinds)
+            for m in mids:
+                normalize_transform(args.get('transform'), period=period, unit=get_metric(m)['unit'])
+            if period['frequency'] == 'quarter' and not self.panel.quarter_data:
+                raise PeriodError('no_quarter_data', '当前快照没有季度数据，只能按年度查询', 'period.frequency', ['annual'])
+            rng = period['range']
+            n = {'latest': rng.get('count'), 'list': len(rng.get('periods') or [])}.get(rng['type'])
+            if rng['type'] == 'span':
+                a, b = (parse_key(rng[k], period['frequency']) for k in ('start', 'end'))
+                n = (a[0] * 4 + (a[1] or 0) != b[0] * 4 + (b[1] or 0)) + 1
+            if op == 'cross_section' and n != 1:
+                raise PeriodError('single_period_only', 'cross_section 只能取一个期间（如 latest 1 或 list 中一期）', 'period.range')
+            if op == 'trend' and n == 1:
+                raise PeriodError('bad_range', 'trend 至少需要两个期间', 'period.range')
+        except PeriodError as exc:
+            self.err(exc.code, exc.message, path=exc.path, **({'options': exc.options} if exc.options else {}))
+
     def cross_checks(self, op: str, args: dict) -> None:
+        if 'period' in args and OP_SPECS[op].get('period_replaces'):
+            self.period_checks(op, args)
+            if op == 'cross_section' and ({'as_of', 'period_window_days'} & set(args)):
+                self.err('period_conflict', 'cross_section 给了 period 时，截止日写在 period.as_of，不再用 as_of / period_window_days')
+            if op == 'cross_section' and 'peers' not in args and len(self.panel.industries()) != 1:
+                self.err('missing_arg', 'cross_section 需要 peers（行业名称或 peer_set 结果）：样本有多个行业')
+            return
         if op == 'quarter_series':
             from ..quarter_research import FIELDS, STOCKS
             if str(args['year']) not in self.panel.quarter_data.get(args['company'], {}):
@@ -784,6 +851,9 @@ class _Runner:
         return execute(self.panel, a)
 
     def op_series(self, a: dict) -> tuple[dict, list]:
+        if 'period' in a:  # B4-R3：按期间参数计算
+            from .period_ops import series as _p
+            return _p(self, a)
         code, years = a['company'], a['years']
         metrics_out, sig = [], []
         for m in a['metrics']:
@@ -808,6 +878,9 @@ class _Runner:
         return {'company': code, 'name': self.nm(code), 'years': years, 'metrics': metrics_out}, sig
 
     def op_cross_section(self, a: dict) -> tuple[dict, list]:
+        if 'period' in a:  # B4-R3：按期间参数计算
+            from .period_ops import cross_section as _p
+            return _p(self, a)
         mid, year = canonical_metric_id(a['metric']), a['year']
         order = a.get('order') or _sem.default_rank_order(mid)
         codes, basis = self.peer_codes(a.get('peers'), year)
@@ -865,6 +938,9 @@ class _Runner:
         return out, sig
 
     def op_trend(self, a: dict) -> tuple[dict, list]:
+        if 'period' in a:  # B4-R3：按期间参数计算
+            from .period_ops import trend as _p
+            return _p(self, a)
         code, mid = a['company'], canonical_metric_id(a['metric'])
         y0, y1 = a['start_year'], a['end_year']
         pts = []
@@ -1073,6 +1149,9 @@ class _Runner:
 
     # -- G2-3 多公司对比
     def op_company_compare(self, a: dict) -> tuple[dict, list]:
+        if 'period' in a:  # B4-R3：按期间参数计算
+            from .period_ops import company_compare as _p
+            return _p(self, a)
         codes, years = list(a['companies']), a['years']
         sig: list[dict[str, Any]] = []
         metrics_out = []
@@ -1523,12 +1602,13 @@ def run_program(program: dict, panel: Panel, *, template: str = 'general', versi
         cached = next((r for r in prior or [] if r['op'] in ('series', 'company_compare', 'cross_section')
                        and r['op'] == step['op'] and r['args'] == step['args']
                        and not isinstance(step['args'].get('peers'), dict)), None)
-        if not cached and step['op'] == 'series':
+        if not cached and step['op'] == 'series' and 'period' not in step['args']:
             # A subset with identical years has the same point values and deltas. Recompute if
             # any per-metric signals might need filtering.
             a = step['args']
             for old in prior or []:
-                if old['op'] != 'series' or old['signals'] or old['args']['company'] != a['company'] or old['args']['years'] != a['years']:
+                if (old['op'] != 'series' or old['signals'] or 'period' in old['args']
+                        or old['args']['company'] != a['company'] or old['args']['years'] != a['years']):
                     continue
                 by_metric = {m['metric_id']: m for m in old['output']['metrics']}
                 if all(m in by_metric for m in a['metrics']):

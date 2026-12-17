@@ -73,6 +73,8 @@ def collect(results: list[dict], panel: Panel) -> list[dict]:
         if result['op'] not in ('series', 'company_compare', 'cross_section'):
             continue
         out = result['output']
+        if (out.get('period') or {}).get('engine') == 'period':
+            continue  # 季度、变化率结果不关联年报原文
         for ref, fact in build_catalog([result], 'USD').items():
             if not ref.endswith('.value') or len(fact['years']) != 1 or len(fact['metrics']) != 1:
                 continue

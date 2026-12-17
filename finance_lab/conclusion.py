@@ -193,8 +193,72 @@ def build_catalog(results: list[dict], currency: str = 'CNY') -> dict[str, dict[
                                 'names': names or [], 'kind': kind, 'currency': currency,
                                 'years': sorted(set(years or [])), 'metrics': sorted(set(metrics or []))}
 
+    from .period_values import period_shaped
+
+    def tag(ref: str, labels: list[str], o: dict) -> None:
+        """期间结果的数值记下期间 label 与口径，核对时财季、单季/滚动四季、同比/环比要与引用一致。"""
+        if ref in cat:
+            cat[ref]['periods'] = labels
+            cat[ref]['basis_zh'] = o.get('zh_name') or ''
+            if '增速' in cat[ref]['basis_zh']:  # “营业收入同比增速”在文中会被识别为年度增速指标，同样接受
+                from .period_values import growth_base
+                from .dictionary import INDICATOR_DICTIONARY
+                extra = [m for mid in cat[ref]['metrics'] for m in INDICATOR_DICTIONARY if growth_base(m) == mid]
+                cat[ref]['metrics'] = sorted(set(cat[ref]['metrics']) | set(extra))
+
     for r in results:
         rid, op, o = r['result_id'], r['op'], r['output']
+        if period_shaped(o):
+            if op == 'series':
+                for i, m in enumerate(o['metrics']):
+                    for j, p in enumerate(m['points']):
+                        ref = f'metrics[{i}].points[{j}].value'
+                        put(rid, ref, p['value'], m['unit'], f'{o["name"]} {p["label"]}{m["zh_name"]}', [o['name']],
+                            'change' if o['period']['transform']['type'] != 'level' else 'level',
+                            years=[p['fiscal_year']], metrics={m['metric_id']})
+                        tag(f'{rid}:{ref}', [p['label']], m)
+            elif op == 'company_compare':
+                for i, m in enumerate(o['metrics']):
+                    for j, e in enumerate(m['by_period']):
+                        for k, row in enumerate(e['rows']):
+                            ref = f'metrics[{i}].by_period[{j}].rows[{k}].value'
+                            put(rid, ref, row['value'], m['unit'], f'{row["name"]} {e["label"]}{m["zh_name"]}', [row['name']],
+                                'change' if o['period']['transform']['type'] != 'level' else 'level',
+                                years=[e['fiscal_year']], metrics={m['metric_id']})
+                            tag(f'{rid}:{ref}', [e['label']], m)
+            elif op == 'cross_section':
+                yr, mids, lab = [o['year']], {o['metric_id']}, o['label']
+                for k, zh in (('median', '中位数'), ('q1', '下四分位'), ('q3', '上四分位')):
+                    put(rid, f'stats.{k}', (o.get('stats') or {}).get(k), o['unit'], f'{lab}{o["zh_name"]}同业{zh}', years=yr, metrics=mids)
+                    tag(f'{rid}:stats.{k}', [lab], o)
+                put(rid, 'n', o['n'], 'int', f'{lab}{o["zh_name"]}有效样本家数', years=yr, metrics=mids)
+                t = o.get('target') or {}
+                if t.get('available'):
+                    put(rid, 'target.value', t['value'], o['unit'], f'{t["name"]} {lab}{o["zh_name"]}', [t['name']], years=yr, metrics=mids)
+                    tag(f'{rid}:target.value', [lab], o)
+                    put(rid, 'target.rank', t['rank'], 'int', f'{t["name"]}{o["zh_name"]}排名（{"从低到高" if o["order"] == "asc" else "从高到低"}）',
+                        [t['name']], years=yr, metrics=mids)
+                for idx, m in enumerate(o['members']):
+                    put(rid, f'members[{idx}].value', m['value'], o['unit'], f'{m["name"]} {lab}{o["zh_name"]}（第 {m["rank"]} 名）',
+                        [m['name']], years=yr, metrics=mids)
+                    tag(f'{rid}:members[{idx}].value', [lab], o)
+            elif op == 'trend':
+                nm, mids = [o['name']], {o['metric_id']}
+                for j, p in enumerate(o['points']):
+                    put(rid, f'points[{j}].value', p['value'], o['unit'], f'{o["name"]} {p["label"]}{o["zh_name"]}', nm,
+                        years=[p['fiscal_year']], metrics=mids)
+                    tag(f'{rid}:points[{j}].value', [p['label']], o)
+                ys = [o['points'][0]['fiscal_year'], o['points'][-1]['fiscal_year']]
+                for k, zh, u in (('start', o['start_label'], o['unit']), ('end', o['end_label'], o['unit'])):
+                    put(rid, k, o.get(k), u, f'{o["name"]} {zh}{o["zh_name"]}', nm, years=[ys[0] if k == 'start' else ys[1]], metrics=mids)
+                    tag(f'{rid}:{k}', [zh], o)
+                put(rid, 'change', o.get('change'), _dunit(o['unit']), f'{o["name"]} {o["zh_name"]} {o["start_label"]}→{o["end_label"]}变化',
+                    nm, 'change', years=ys, metrics=mids)
+                tag(f'{rid}:change', [o['start_label'], o['end_label']], o)
+                put(rid, 'change_rate_pct', o.get('change_rate_pct'), '%', f'{o["name"]} {o["zh_name"]} {o["start_label"]}→{o["end_label"]}变化率',
+                    nm, 'change', years=ys, metrics=mids)
+                tag(f'{rid}:change_rate_pct', [o['start_label'], o['end_label']], o)
+            continue
         if op == 'peer_set':
             put(rid, 'n', o['n'], 'int', f'{o["year"]} 年比较对象家数', years=[o['year']])
         elif op == 'quarter_series':
@@ -602,6 +666,87 @@ def _strip_metric_names(text: str) -> str:
     return text
 
 
+_Q_TEXT = re.compile(r'(\d{4})\s*(财)?年\s*第?\s*([一二三四1-4])\s*(?:季度|季)|(\d{4})\s*Q([1-4])')
+_PERIOD_WORDS = ('单季', '滚动四季', '年初至今', '季末', '同比', '环比')
+
+
+def _quarters_in(s: str) -> set[tuple[int, int]]:
+    out = set()
+    for m in _Q_TEXT.finditer(s):
+        y, q = (m.group(1), m.group(3)) if m.group(1) else (m.group(4), m.group(5))
+        out.add((int(y), int(q) if q.isdigit() else '一二三四'.index(q) + 1))
+    return out
+
+
+def period_claim_errors(text: str, entries: list[dict]) -> list[str]:
+    """期间结果的声明：提到的财季必须在所引用的期间里；单季/滚动四季/年初至今/同比/环比要与引用的口径一致。"""
+    errs = []
+    labels = ' '.join(l for e in entries for l in e.get('periods') or [])
+    cited = _quarters_in(labels)
+    stray = sorted(_quarters_in(text) - cited)
+    if stray:
+        errs.append('提到的季度不在所引用的数据中：' + '、'.join(f'{y} 年第{"一二三四"[q - 1]}季度' for y, q in stray))
+    if cited and '财年第' in text and '财年第' not in labels:
+        errs.append('所引用的是自然季度，不能写成财年季度')
+    # 逐句绑定：句中写了哪个季度，句中的数字就必须来自该季度的引用值（防止把第一季度的数写到第二季度）
+    for clause in _CLAUSE_RE.split(text):
+        qs = _quarters_in(clause)
+        if not qs:
+            continue
+        pool = [e for e in entries if _quarters_in(' '.join(e.get('periods') or [])) & qs]
+        nums = extract_numbers(clause)
+        for num, alt in zip(nums, _shared_unit_variants(nums, clause)):
+            if not any(_unit_ok(x, e) and _value_ok(x, e['value'], clause)
+                       for x in (num, alt) if x is not None for e in pool):
+                errs.append(f'“{num["raw"]}”不是所写季度的数值')
+    bases = ' '.join(e.get('basis_zh') or '' for e in entries)
+    for w in _PERIOD_WORDS:
+        if w in text and w not in bases:
+            errs.append(f'“{w}”与所引用数值的口径不符')
+        elif w in bases and w not in text:
+            errs.append(f'所引用的数值是{w}口径，声明里必须写明“{w}”')
+    return errs
+
+
+def _period_facts(rid: str, op: str, o: dict, cat: dict, start: int) -> list[dict]:
+    """期间结果的程序事实：每家公司每个指标一句，逐期列出（只列能算出的期）。"""
+    facts: list[dict] = []
+
+    def add(text: str, refs: list[str]) -> None:
+        facts.append({'id': f'F{start + len(facts) + 1}', 'text': text, 'refs': refs})
+
+    def listing(name: str, zh: str, items: list[tuple[str, str]]) -> None:
+        items = [(lab, ref) for lab, ref in items if ref in cat]
+        if not items:
+            return
+        if len(items) == 1:
+            add(f'{name} {items[0][0]}{zh}为 {cat[items[0][1]]["display"]}。', [items[0][1]])
+        else:
+            add(f'{name}{zh}：' + '，'.join(f'{lab} {cat[ref]["display"]}' for lab, ref in items) + '。',
+                [ref for _, ref in items])
+
+    if op == 'series':
+        for i, m in enumerate(o['metrics']):
+            listing(o['name'], m['zh_name'], [(p['label'], f'{rid}:metrics[{i}].points[{j}].value')
+                                              for j, p in enumerate(m['points'])])
+    elif op == 'company_compare':
+        for i, m in enumerate(o['metrics']):
+            for c in o['companies']:
+                items = [(e['label'], f'{rid}:metrics[{i}].by_period[{j}].rows[{k}].value')
+                         for j, e in enumerate(m['by_period']) for k, row in enumerate(e['rows']) if row['code'] == c['code']]
+                listing(c['name'], m['zh_name'], items)
+    elif op == 'cross_section':
+        t = o.get('target') or {}
+        if t.get('available') and f'{rid}:stats.median' in cat:
+            add(f'{t["name"]} {o["label"]}{o["zh_name"]}为 {cat[f"{rid}:target.value"]["display"]}，同业中位数为 '
+                f'{cat[f"{rid}:stats.median"]["display"]}，在 {o["n"]} 家中排第 {t["rank"]} 位'
+                f'（{"从低到高" if o["order"] == "asc" else "从高到低"}）。',
+                [f'{rid}:target.value', f'{rid}:stats.median', f'{rid}:n', f'{rid}:target.rank'])
+    elif op == 'trend':
+        listing(o['name'], o['zh_name'], [(p['label'], f'{rid}:points[{j}].value') for j, p in enumerate(o['points'])])
+    return facts
+
+
 def verify_fact(fact: Any, cat: dict[str, dict[str, Any]], results: list[dict], company_names: list[str],
                 guards: list[dict] | None = None, robust: bool = False, causes: bool = False) -> dict[str, Any]:
     """核对一条事实声明；返回 {ok, errors[], numbers_checked}。"""
@@ -618,6 +763,9 @@ def verify_fact(fact: Any, cat: dict[str, dict[str, Any]], results: list[dict], 
     quarterly = [cat[k] for k in refs if k in cat and cat[k].get('quarter')]
     if quarterly and (len(refs) != 1 or text != f'{quarterly[0]["label"]}为 {quarterly[0]["display"]}。'):
         errs.append('季度声明的财季、口径和数值必须与引用一致')
+    periodic = [cat[k] for k in refs if k in cat and cat[k].get('periods')]
+    if periodic:
+        errs += period_claim_errors(text, periodic)
     hits = wording_hits(text, DISALLOWED_FACT)
     if hits:
         errs.append(f'含禁止措辞：{"、".join(hits)}')
@@ -738,8 +886,12 @@ def rule_draft(record: dict, cat: dict[str, dict[str, Any]], findings: list[dict
             facts.append({'id': f'F{len(facts) + 1}', 'refs': list(fd['refs']), 'text': fd['text'], 'finding': fd['id']})
     cc_seen: dict[tuple, tuple[str, str | None]] = {}
     cc_interp: dict[tuple, int] = {}
+    from .period_values import period_shaped
     for r in record.get('results') or []:
         rid, op, o = r['result_id'], r['op'], r['output']
+        if period_shaped(o):
+            facts += _period_facts(rid, op, o, cat, len(facts))
+            continue
         if op == 'quarter_series':
             # 问“各季度”时每个能算出的季度各写一句，按季度先后排列
             for j, p in enumerate(o['metrics'][0]['points']):

@@ -57,7 +57,9 @@ ALL_OPS_PROGRAM = [
 
 def test_catalog_lists_all_ops() -> None:
     cat = op_catalog()
-    assert set(cat['ops']) == set(OP_SPECS) == {
+    # quarter_series 只用于复算 B4 试点的旧研究，不再出现在给模型的目录里（B4-R7）
+    assert set(cat['ops']) == set(OP_SPECS) - {'quarter_series'}
+    assert set(OP_SPECS) == {
         'peer_set', 'series', 'quarter_series', 'cross_section', 'trend', 'decompose', 'screen', 'group_compare', 'derive', 'diff_results',
         'company_compare', 'cash_quality', 'peer_persistence',  # G2-3 新增
         'dupont_gap', 'metric_pair', 'threshold_sweep', 'coverage'}  # G2-12 阶段 3 新增

@@ -36,7 +36,7 @@ from .research_progress import checkpoint, current
 from .hypotheses import STATUS_ZH as HYP_STATUS_ZH, evaluate as evaluate_hypotheses, guide_catalog, required_steps, validate_hypotheses
 
 RESEARCH_VERSION = 'g2-research-v2'
-PLANNER_PROMPT_VERSION = 'g2-planner-v3'
+PLANNER_PROMPT_VERSION = 'g2-planner-v4'
 REVIEWER_PROMPT_VERSION = 'g2-reviewer-v2'
 # 默认 5 次模型调用：规划 1 + 审视 2 + 写结论 1 + 重写被拒条目 1（G2-13 盲读排查：默认 4 次时重写几乎没有额度）
 DEFAULT_BUDGET = {'model_calls': 5, 'op_steps': 20, 'review_rounds': 3}
@@ -109,11 +109,55 @@ def _period_lines(rid: str, o: dict) -> list[str]:
     return out
 
 
+def _summarize_period(rid: str, op: str, o: dict, currency: str) -> list[str]:
+    """按期间结构输出的结果（季度、变化率）：每期写 label，缺失写原因。"""
+    lines: list[str] = []
+
+    def val(p: dict, unit: str) -> str:
+        return _fmt(p['value'], unit, currency) if p.get('value') is not None else f'无法计算（{p.get("reason")}）'
+
+    if op == 'series':
+        for m in o['metrics']:
+            pts = '，'.join(f'{p["label"]} {val(p, m["unit"])}' for p in m['points'])
+            lines.append(f'{rid} {o["name"]} {m["zh_name"]}：{pts}')
+    elif op == 'company_compare':
+        for m in o['metrics']:
+            for e in m['by_period']:
+                vals = '，'.join(f'{r["name"]} {_fmt(r["value"], m["unit"], currency)}' for r in e['rows'])
+                s = f'{rid} {e["label"]}{m["zh_name"]}：{vals or "均无法计算"}'
+                if e['missing']:
+                    s += '；无法计算：' + '、'.join(f'{x["name"]}（{x["reason"]}）' for x in e['missing'])
+                lines.append(s)
+    elif op == 'cross_section':
+        st = o.get('stats') or {}
+        head = f'{rid} {o["label"]}{o["zh_name"]}（{o["basis"]}，有效 {o["n"]} 家）'
+        if st:
+            head += f'：中位数 {_fmt(st.get("median"), o["unit"], currency)}'
+        lines.append(head)
+        t = o.get('target')
+        if t and t.get('available'):
+            direction = '从低到高' if o['order'] == 'asc' else '从高到低'
+            lines.append(f'{rid} {t["name"]}为 {_fmt(t["value"], o["unit"], currency)}，{direction}排第 {t["rank"]}/{o["n"]}')
+        elif t:
+            lines.append(f'{rid} {t["name"]}的{o["zh_name"]}无法计算：{t.get("reason")}')
+        if o.get('excluded'):
+            lines.append(f'{rid} 无法计算 {len(o["excluded"])} 家：' + '、'.join(list(o['excluded'])[:6]))
+    elif op == 'trend':
+        pts = '，'.join(f'{p["label"]} {val(p, o["unit"])}' for p in o['points'])
+        lines.append(f'{rid} {o["name"]} {o["zh_name"]}：{pts}')
+        if o.get('change'):
+            lines.append(f'{rid} {o["start_label"]}→{o["end_label"]} 变化 {_fmt(o["change"], _delta_unit(o["unit"]), currency)}，{o.get("pattern")}')
+    return lines
+
+
 def summarize_result(res: dict, currency: str = 'CNY') -> list[str]:
     """把一个操作结果写成几行事实摘要（只引用结果里已有的数），供界面与模型审视使用。"""
     op, o = res['op'], res['output']
     rid = res['result_id']
     lines: list[str] = []
+    from .period_values import period_note, period_shaped
+    if period_shaped(o):
+        return _summarize_period(rid, op, o, currency) + ([f'{rid} 口径：{period_note(o)}'] if period_note(o) else [])
     if op == 'peer_set':
         lines.append(f'{rid} 比较对象：{o["basis"]}，{o["year"]} 年共 {o["n"]} 家')
     elif op == 'quarter_series':
@@ -343,6 +387,8 @@ def guard_steps(record: dict, panel: Panel) -> list[dict[str, Any]]:
     have_series: dict[tuple[str, str], set[int]] = {}
     have_cross: set[tuple[str, int]] = set()
     for s in steps:
+        if 'period' in s['args']:
+            continue  # 期间步骤（季度、变化率）不自动补年度参照
         if s['op'] == 'series':
             for m in s['args']['metrics']:
                 have_series.setdefault((s['args']['company'], canonical_metric_id(m)), set()).update(s['args']['years'])
@@ -351,7 +397,7 @@ def guard_steps(record: dict, panel: Panel) -> list[dict[str, Any]]:
     template = record['template']
     adds: list[dict[str, Any]] = []
     for res in record.get('results') or []:
-        if res['op'] != 'series':
+        if res['op'] != 'series' or 'period' in res['args']:
             continue
         code = res['args']['company']
         for sig in res['signals']:
@@ -478,7 +524,14 @@ _PLANNER_SYSTEM = """你是财报研究助手的研究规划模块。你的任�
    每个假设至少一个支持检验（role=support）和一个可能推翻它的反证检验（role=refute），检验只能用 check_kinds 中的类型；
    “先确认现象是否真的发生”写成 premise=true 的前提假设；需要财报以外证据的解释（售价、销量、市场份额、政策等）写成 scope=out_of_data，
    并用 forbidden_claims 登记在没有证据时不能断言的说法。程序会自动补上检验所需的步骤、判定每个假设的状态，你不要写状态。
-   method_guides 给出各类问题的方法、常见误区和停止条件，按问题选用，不必每题照搬。"""
+   method_guides 给出各类问题的方法、常见误区和停止条件，按问题选用，不必每题照搬。
+10. 季度、滚动四季、同比/环比增速、指定截止日的问题，用 series / company_compare / cross_section / trend 的 period 和 transform 参数（见 period_contract），
+   不要用年份参数凑。context.quarters 列出有季度数据的公司和财季；没有季度数据时不要用 frequency=quarter，status="clarify" 说明只能按年度查询。
+   “最近 N 个季度”用 range={type: latest, count: N}，程序按共同报告日历取，缺值留空，不要为每家公司各取最近一期。
+   “同比增速”是 transform={type: growth_rate, comparison: yoy}；“环比”是 previous；“增减额/差额”用 difference；比率指标（毛利率、净利率等）只能用 difference。
+   流量（营收、利润、现金流）季度口径用 basis=single（单季）、ttm（滚动四季）或 ytd（年初至今）；资产、负债只能取季末值（basis 省略）。
+11. 给了 previous_plan 时这是追问：在上一轮已确认的步骤上只改用户这次要求改变的条件（如“换成滚动四季”只改 period.basis，
+   “再加上通用”只在公司列表里加一家，“切回年度”把 frequency 改为 annual），其余公司、指标、期间范围和变换原样保留，用同一个操作。"""
 
 _REVIEWER_SYSTEM = """你是财报研究助手的研究审视模块。你会看到用户问题、子问题、已执行步骤的结果摘要（由程序计算）和充分性信号。
 请判断现有结果是否足以回答各个子问题，并决定下一步。只输出一个 JSON 对象：
@@ -517,9 +570,21 @@ def _context_for_model(question: str, panel: Panel, template: str, currency: str
         },
         'metrics': metrics,
         'op_catalog': op_catalog()['ops'],
+        'period_contract': op_catalog()['period_contract'],
+        'quarters': _quarter_context(panel),
         **guide_catalog(),
         'budget': budget,
     }
+
+
+def _quarter_context(panel: Panel) -> dict[str, Any] | None:
+    """有季度数据时告诉模型：哪些公司、哪些财年有季度披露，哪些指标能按季度算。"""
+    if not panel.quarter_data:
+        return None
+    from .period_values import quarter_metrics
+    return {'companies': {c: sorted(ys) for c, ys in panel.quarter_data.items()},
+            'metrics': quarter_metrics(),
+            'note': '季度值来自冻结的 10-Q/10-K 原始披露；单季由累计值差分，第四季度＝全年−前三季累计。'}
 
 
 def tmpl_ok(mid: str, template: str) -> bool:
@@ -537,6 +602,9 @@ def _clean_model_steps(raw_steps: Any) -> tuple[list[dict[str, Any]], list[str]]
     for i, s in enumerate(raw_steps):
         if not isinstance(s, dict) or s.get('op') not in OP_SPECS or not isinstance(s.get('args'), dict):
             notes.append(f'第 {i + 1} 个步骤格式不合法，已拒绝')
+            continue
+        if OP_SPECS[s['op']].get('legacy'):  # B4-R7：新计划不得生成旧版操作（只用于复算旧研究）
+            notes.append(f'第 {i + 1} 个步骤用了旧版操作 {s["op"]}，已拒绝；季度请用 series / company_compare 的 period 参数')
             continue
         reason = s.get('reason')
         if not isinstance(reason, str) or not reason.strip():
@@ -712,19 +780,22 @@ class ResearchEngine:
         if oob is not None:
             record.update(status='rejected', understanding={'source': 'guard', 'reason': oob['reason']})
             return record
-        from .quarter_research import plan as quarter_plan
-        planned = quarter_plan(self, record)
-        if planned is not None:
-            return planned
+        if self.client is None:
+            # 未配置模型：季度问法由规则兜底（生成带 period 的通用操作）
+            from .quarter_research import plan as quarter_plan
+            planned = quarter_plan(self, record)
+            if planned is not None:
+                return planned
         topic = detect_topic(q, self.panel, self.template)
-        if topic is not None and (self.client is None or topic['status'] == 'reject'):
+        if topic is not None and self.client is None:
             return self._apply_topic(record, topic)
         topic_plan = topic['plan'] if topic and topic['status'] == 'plan' else None
         rule = interpret_question(q, {**context, 'statement_template': self.template})
         conf = rule_confidence(rule)
         record['understanding'] = {'rule_status': rule.get('status'), 'rule_confidence': conf,
                                    'rule_summary': rule.get('summary_zh')}
-        use_model = self.client is not None and conf != 'high'
+        # B4-R4：配置了模型时首问一律由模型理解，规则只作提示；未配置模型才走规则
+        use_model = self.client is not None
         if not use_model and topic is not None:
             return self._apply_topic(record, topic)
         if not use_model:
@@ -741,7 +812,9 @@ class ResearchEngine:
                 record['understanding']['reason'] = '内置规则没能理解这个问题。请在“模型设置”里配置模型后重试，或换成示例中的问法。'
             return record
         payload = _context_for_model(q, self.panel, self.template, self.currency, record['budget'])
-        if conf == 'medium':
+        if context.get('previous'):
+            payload['previous_plan'] = context['previous']
+        if conf in ('high', 'medium') and not context.get('previous'):
             payload['rule_hint'] = {'summary': rule.get('summary_zh'), 'defaults_used': (rule.get('explanation') or {}).get('defaults_used')}
         if topic is not None:
             record['understanding']['topic'] = topic['topic']
@@ -758,18 +831,12 @@ class ResearchEngine:
                 parsed = self._call_model(record, _PLANNER_SYSTEM, payload, PLANNER_PROMPT_VERSION)
                 plan, status, notes = self._model_plan(parsed)
         except LLMServiceError as exc:
-            if topic_plan is not None:
-                record['understanding']['model_error'] = str(exc)
-                return self._accept_plan(record, topic_plan, source='rule_after_model_error')
-            if rule.get('status') in ('executable', 'executable_with_defaults'):
-                record['understanding']['model_error'] = str(exc)
-                return self._accept_plan(record, rule_plan(rule, self.panel, self.template), source='rule_after_model_error')
+            # 已配置模型但调用失败：保留问题，提示重试，不静默改用规则（B4-R4）
             record.update(status='failed')
-            record['understanding'].update(source='model', reason=f'模型服务不可用：{exc}')
+            record['understanding'].update(source='model', model_error=str(exc),
+                                           reason=f'模型服务不可用：{exc}。问题已保留，请稍后重试；'
+                                                  '如需离线回答，可在“模型设置”里关闭模型后用内置规则。')
             return record
-        if plan is None and status == 'failed' and topic_plan is not None:
-            record['understanding']['model_errors'] = notes
-            return self._accept_plan(record, topic_plan, source='rule_after_model_error')
         if plan is None:
             record['status'] = status
             pd = parsed if isinstance(parsed, dict) else {}

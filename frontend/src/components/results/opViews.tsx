@@ -54,6 +54,149 @@ export const shortName = (name: unknown): string => String(name ?? '').replace(/
 
 const DIR_NOTE: Record<string, string> = { lower_better: '越低越好', higher_better: '越高越好' };
 
+/* ---------- 期间结果（B4-R6）：季度、滚动四季、同比/环比增速 ---------- */
+
+export const isPeriodOut = (out: Dict | undefined): boolean => out?.period?.engine === 'period';
+const shortKey = (k: string) => (k.includes('Q') ? `${k.slice(2, 4)}Q${k.slice(-1)}` : k);
+const BASIS_NOTE: Record<string, string> = { single: '单季值', ytd: '年初至今累计', ttm: '滚动四季合计', reported: '季末余额' };
+
+/** 一句话口径：与后端 period_note 一致。 */
+export function periodNote(out: Dict): string {
+  const p: Dict = out.period || {};
+  const t: Dict = p.transform || {};
+  const bits: string[] = [];
+  if (p.frequency === 'quarter') {
+    bits.push(p.alignment === 'calendar' ? '自然季度对齐' : '按各公司财季');
+    bits.push(BASIS_NOTE[p.basis] || '');
+  }
+  if (p.as_of) bits.push(`只用截至 ${p.as_of} 已披露的数据`);
+  const q = p.frequency === 'quarter';
+  if (t.type === 'growth_rate')
+    bits.push({ yoy: '同比增速＝本期÷上年同期−1', previous: q ? '环比增速＝本期÷上一期−1' : '同比增速＝本年÷上年−1', base_period: `较基期 ${t.base} 的增速` }[t.comparison as string] || '');
+  if (t.type === 'difference')
+    bits.push({ yoy: '同比差额＝本期−上年同期', previous: q ? '环比差额＝本期−上一期' : '同比差额＝本年−上年', base_period: `较基期 ${t.base} 的差额` }[t.comparison as string] || '');
+  return bits.filter(Boolean).join('，');
+}
+
+const METHOD_ZH: Record<string, string> = { difference: '累计差分', reported: '直接披露', reported_ytd: '年初至今披露', annual: '年报' };
+
+/** 同一主体、同一原因的缺失期合并写一次：“福特汽车 2024 财年第一季度等 8 期（原因）”。 */
+function groupMissing(rows: Array<{ head: string; p: Dict }>): string[] {
+  const groups = new Map<string, string[]>();
+  for (const r of rows) {
+    const reason = String(r.p.reason || '').replace(/^基期[^：]*：/, '');
+    const who = r.head.split(' ')[0];
+    const key = `${who}\u0000${reason}`;
+    groups.set(key, [...(groups.get(key) || []), r.head.slice(who.length).trim()]);
+  }
+  return [...groups.entries()].map(([key, periods]) => {
+    const [who, reason] = key.split('\u0000');
+    const when = periods.length > 2 ? `${periods[0]}至${periods[periods.length - 1]}共 ${periods.length} 期` : periods.join('、');
+    return `${who} ${when}（${reason}）`;
+  });
+}
+
+/** 每期的实际起止日、可用日、缺失原因和申报编号（展开查看）。 */
+function PeriodSources({ rows }: { rows: Array<{ head: string; p: Dict }> }) {
+  const missing = rows.filter((r) => r.p.value == null && r.p.reason);
+  const shown = rows.filter((r) => r.p.value != null && (r.p.evidence || []).length);
+  if (!missing.length && !shown.length) return null;
+  return (
+    <>
+      {missing.length > 0 && (
+        <div className="small muted">
+          无法计算：{groupMissing(missing).join('；')}
+        </div>
+      )}
+      {shown.length > 0 && (
+        <Disclosure summary={`计算来源（${shown.length} 个值）`}>
+          {shown.map((r, i) => (
+            <div key={i} className="small">
+              <strong>{r.head}</strong>
+              {r.p.end && <span className="muted"> · {r.p.start ? `${r.p.start} 至 ` : '截至 '}{r.p.end}{r.p.filed ? ` · ${r.p.filed} 可用` : ''}</span>}
+              {(r.p.evidence || []).map((e: Dict, j: number) => (
+                <div key={j} className="muted">
+                  {e.quarter ? `${e.year} Q${e.quarter}` : `${e.year} 年`} · {e.field ? `${e.field} · ` : ''}{METHOD_ZH[e.method] || e.method} · {(e.filings || []).join(' − ')}
+                  {e.rounding && ` · 累计差分与直接披露相差 ${fmtNum((n(e.rounding.difference) ?? 0) / 1e4, 0)} 万美元，在披露取整范围内，取直接披露值`}
+                </div>
+              ))}
+            </div>
+          ))}
+        </Disclosure>
+      )}
+    </>
+  );
+}
+
+function PeriodLine({ out, spec }: OpProps) {
+  const m: Dict | undefined = out.metrics ? (out.metrics || []).find((x: Dict) => x.metric_id === spec.metric) || out.metrics[0] : out;
+  if (!m) return null;
+  const rows: Dict[] = m.points || [];
+  const sc = scaleFor(rows.map((p) => n(p.value)).filter(isNum), m.unit);
+  const avail = rows.filter((p) => p.value != null).length;
+  return (
+    <Titled title={`${shortName(out.name)} · ${m.zh_name}`} note={[sc.label, periodNote(out), `有效 ${avail}/${rows.length} 期`].filter(Boolean).join(' · ')}>
+      {avail > 1 ? (
+        <LineChart
+          label={`${out.name}${m.zh_name}走势`}
+          unit={sc.suffix}
+          width={spec.size === 'half' ? 440 : undefined}
+          points={rows.map((p, i) => ({ year: i, tick: shortKey(p.key), value: isNum(n(p.value)) ? (n(p.value) as number) / sc.div : null }))}
+        />
+      ) : (
+        rows.map((p) => (
+          <div key={p.key} className="small"><strong>{p.label} · {p.value == null ? '无法计算' : fmtNum((n(p.value) as number) / sc.div, 2) + sc.suffix}</strong></div>
+        ))
+      )}
+      <PeriodSources rows={rows.map((p) => ({ head: p.label, p }))} />
+    </Titled>
+  );
+}
+
+function PeriodCompare({ out, spec }: OpProps) {
+  const m: Dict | undefined = (out.metrics || []).find((x: Dict) => x.metric_id === spec.metric) || out.metrics?.[0];
+  if (!m) return null;
+  const companies: Dict[] = out.companies || [];
+  const by: Dict[] = m.by_period || [];
+  const val = (code: string, e: Dict) => n((e.rows || []).find((r: Dict) => r.code === code)?.value);
+  const raw = companies.map((c) => by.map((e) => val(c.code, e)));
+  const sc = scaleFor(raw.flat().filter(isNum), m.unit);
+  const ticks: Record<number, string> = Object.fromEntries(by.map((e, i) => [i, shortKey(e.key)]));
+  const rows = companies.flatMap((c) =>
+    by.map((e) => {
+      const row = (e.rows || []).find((r: Dict) => r.code === c.code);
+      const miss = (e.missing || []).find((x: Dict) => x.code === c.code);
+      return { head: `${shortName(c.name)} ${e.label}`, p: row || { value: null, reason: miss?.reason } };
+    }),
+  );
+  const full = by.filter((e) => (e.rows || []).length === companies.length).length;
+  return (
+    <Titled title={m.zh_name} note={[sc.label, periodNote(out), `${full}/${by.length} 期各家都有值`].filter(Boolean).join(' · ')}>
+      {by.length > 1 ? (
+        <MultiLine
+          label={`${companies.map((c) => c.name).join('、')}${m.zh_name}`}
+          unit={sc.suffix}
+          years={by.map((_, i) => i)}
+          tickLabels={ticks}
+          series={companies.map((c, i) => ({
+            key: c.code,
+            name: shortName(c.name),
+            points: by.map((_, k) => ({ year: k, value: isNum(raw[i][k]) ? (raw[i][k] as number) / sc.div : null })),
+          }))}
+        />
+      ) : (
+        <PairedBars
+          label={`${by[0]?.label}${m.zh_name}对比`}
+          unit={sc.suffix}
+          categories={companies.map((c) => shortName(c.name))}
+          series={[{ name: m.zh_name, values: raw.map((r) => (isNum(r[0]) ? (r[0] as number) / sc.div : null)) }]}
+        />
+      )}
+      <PeriodSources rows={rows} />
+    </Titled>
+  );
+}
+
 /* ---------- 单公司逐年：series（按 metric）与 trend ---------- */
 
 function QuarterLine({ out }: OpProps) {
@@ -129,7 +272,8 @@ function CrossSectionStrip({ out }: OpProps) {
     .filter((p: Dict) => isNum(p.value));
   if (!pts.length) return null;
   const note = [
-    `${out.year} 年 · ${out.n} 家`,
+    `${out.label || `${out.year} 年`} · ${out.n} 家`,
+    isPeriodOut(out) ? periodNote(out) : '',
     t.available ? `${t.name}第 ${t.rank} 名` : '',
     out.order === 'asc' ? '从低到高排名' : '',
   ]
@@ -529,14 +673,17 @@ const OP_COMPONENTS: Partial<Record<ViewId, (p: OpProps) => ReactNode>> = {
       })}
     </div>
   ),
-  line: (p) => p.out.metrics?.[0]?.points?.[0]?.quarter ? <QuarterLine {...p} /> : (p.spec.metric ? <SeriesLine {...p} /> : <TrendLine {...p} />),
+  line: (p) =>
+    isPeriodOut(p.out) ? <PeriodLine {...p} />
+      : p.out.metrics?.[0]?.points?.[0]?.quarter ? <QuarterLine {...p} />
+        : p.spec.metric ? <SeriesLine {...p} /> : <TrendLine {...p} />,
   rank_strip: (p) => <CrossSectionStrip {...p} />,
   waterfall: (p) => <DecomposeWaterfall {...p} />,
   share_bars: (p) => <ExpenseShares {...p} />,
   funnel: (p) => <ScreenFunnelBars {...p} />,
   group_bars: (p) => <GroupCompareBars {...p} />,
-  multi_line: (p) => <CompanyMultiLine {...p} />,
-  multi_bar: (p) => <CompanyBars {...p} />,
+  multi_line: (p) => (isPeriodOut(p.out) ? <PeriodCompare {...p} /> : <CompanyMultiLine {...p} />),
+  multi_bar: (p) => (isPeriodOut(p.out) ? <PeriodCompare {...p} /> : <CompanyBars {...p} />),
   cash_vs_profit: (p) => <CashVsProfit {...p} />,
   peer_gap: (p) => <PeerGap {...p} />,
   diff_bridge: (p) => <DupontGapBridge {...p} />,
@@ -553,6 +700,7 @@ export function defaultOpViews(r: ResearchResult): ViewSpec[] {
     case 'quarter_series':
       return [v('line', { metric: out.metrics[0].metric_id })];
     case 'series': {
+      if (isPeriodOut(out)) return (out.metrics || []).map((m: Dict) => v('line', { metric: m.metric_id }));
       const ms: Dict[] = (out.metrics || []).filter((m: Dict) => Number(m.available_n) > 1);
       if (ms.length <= 1) return ms.map((m) => v('line', { metric: m.metric_id }));
       return [v('grid', { children: ms.map((m) => v('line', { metric: m.metric_id, size: 'half' })) })];
@@ -568,7 +716,7 @@ export function defaultOpViews(r: ResearchResult): ViewSpec[] {
     case 'group_compare':
       return [v('group_bars')];
     case 'company_compare': {
-      const multiYear = (out.years || []).length > 1;
+      const multiYear = (out.years || out.keys || []).length > 1;
       return (out.metrics || []).map((m: Dict) => v(multiYear ? 'multi_line' : 'multi_bar', { metric: m.metric_id }));
     }
     case 'cash_quality':

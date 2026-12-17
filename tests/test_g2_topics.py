@@ -249,7 +249,7 @@ def test_rule_research_end_to_end(panel: Panel, q: str) -> None:
 
 
 class _FailingPlanner:
-    """模型给出不合法的计划：应退回专题计划，且模型请求里带着专题提示。"""
+    """模型给出不合法的计划：模型请求里带着专题提示；重试仍失败则停止。"""
 
     def __init__(self) -> None:
         self.payloads: list[dict] = []
@@ -260,15 +260,16 @@ class _FailingPlanner:
                 'meta': {'raw_text': '{}', 'model': 'fake'}}
 
 
-def test_model_mode_gets_topic_hint_and_falls_back(panel: Panel) -> None:
+def test_model_mode_gets_topic_hint_and_stops_after_retry(panel: Panel) -> None:
+    """模型计划不合法：带逐条原因重试一次，仍失败则停止并说明，不改用专题规则（B4-R4）。"""
     fake = _FailingPlanner()
     eng = _engine(panel, client=fake)
     rec = eng.new_record('青松电子利润增长，钱收回来了吗', 'synthetic', 'auto', None)
     eng.plan(rec, {})
     assert fake.payloads and fake.payloads[0]['topic_hint']['topic'] == 'cash_quality'
     assert fake.payloads[0]['topic_hint']['suggested_steps'][0]['op'] == 'cash_quality'
-    assert rec['status'] == 'awaiting_confirmation' and rec['understanding']['source'] == 'rule_after_model_error'
-    assert rec['pending']['steps'][0]['op'] == 'cash_quality'
+    assert len(fake.payloads) == 2 and fake.payloads[1]['validation_feedback']
+    assert rec['status'] == 'failed' and not rec['pending'] and rec['understanding']['source'] == 'model'
 
 
 def test_cash_falls_but_still_covers_profit_is_not_called_uncollected() -> None:

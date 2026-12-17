@@ -391,11 +391,14 @@ export function MultiLine({
   years,
   band,
   mark,
+  tickLabels,
 }: {
   series: LineSeries[];
   unit?: string;
   label: string;
   years: number[];
+  /** 横轴标签（期间结果用序号作横坐标，标签写 24Q1 等）。 */
+  tickLabels?: Record<number, string>;
   /** 在两条序列之间画浅色差距带（两者都有值的年份）。 */
   band?: { from: string; to: string };
   /** 标出的年份（如拐点），画竖线并加标注。 */
@@ -453,7 +456,7 @@ export function MultiLine({
         ))}
         {years.map((yr) => (
           <text key={yr} x={x(yr)} y={H - 10} className="c-label" textAnchor="middle">
-            {yr}
+            {tickLabels?.[yr] ?? yr}
           </text>
         ))}
         {series.map((s, i) => {

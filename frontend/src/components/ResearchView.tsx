@@ -164,12 +164,30 @@ const SIGNAL_ZH: Record<string, string> = {
   sample_changed: '样本构成变化',
 };
 
+/** 期间参数的中文说明：“季度 · 最近 8 个季度 · 单季 · 同比增速”。 */
+export function describePeriod(a: Record<string, any>): string {
+  const p = a.period;
+  if (!p) return '';
+  const r = p.range || { type: 'latest', count: 1 };
+  const q = p.frequency === 'quarter';
+  const rng = r.type === 'latest' ? `最近 ${r.count} 个${q ? '季度' : '财年'}` : r.type === 'span' ? `${r.start}–${r.end}` : (r.periods || []).join('、');
+  const basis = q ? ({ single: '单季', ytd: '年初至今', ttm: '滚动四季' } as Record<string, string>)[p.basis || 'single'] || '季末' : '';
+  const t = a.transform || { type: 'level' };
+  const tf = t.type === 'level' ? '' : `${({ yoy: '同比', previous: q ? '环比' : '同比', base_period: `较 ${t.base}` } as Record<string, string>)[t.comparison]}${t.type === 'growth_rate' ? '增速' : '差额'}`;
+  return [q ? '季度' : '年度', rng, basis, p.alignment === 'calendar' ? '自然季度对齐' : '', p.as_of ? `截至 ${p.as_of}` : '', tf].filter(Boolean).join(' · ');
+}
+
 function useDescribe() {
   const cat = useCatalog();
   return (step: Pick<ResearchStep, 'op' | 'args'>): string => {
     const a = step.args as Record<string, any>;
     const m = (id?: string) => (id ? cat.metricName(id) : '');
     const c = (code?: string) => (code ? cat.companyName(code) || code : '');
+    if (a.period) {
+      const who = a.companies ? (a.companies as string[]).map(c).join('、') : c(a.company || a.target);
+      const what = (a.metrics || [a.metric]).map(m).join('、');
+      return `${who ? who + '：' : ''}${what}${step.op === 'cross_section' ? '的同业分布' : ''}，${describePeriod(a)}`;
+    }
     const peers = (p: unknown) =>
       p && typeof p === 'object' ? `（${(p as { ref: string }).ref} 名单）` : typeof p === 'string' ? `（${p}）` : '';
     switch (step.op) {

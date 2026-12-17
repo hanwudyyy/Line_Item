@@ -238,21 +238,22 @@ def test_duplicate_steps_not_rerun() -> None:
     assert any('不重复执行' in n for n in act['notes'])
 
 
-def test_model_outage_falls_back_to_rule_plan() -> None:
+def test_model_outage_keeps_question_and_does_not_switch_to_rules() -> None:
+    """B4-R4：配置了模型但调用失败时保留问题、提示重试，不静默改用规则执行。"""
     fake = FakeModel(planner=[LLMServiceError('timeout', '模型服务超时')])
     c = _client(fake)
-    rec = _start(c, '筛选2024年毛利率高于60%的公司')  # 规则可执行但用了默认值 → 先问模型
-    assert rec['understanding']['rule_confidence'] == 'medium'
-    assert rec['understanding']['source'] == 'rule_after_model_error'
-    assert rec['status'] == 'awaiting_confirmation'
+    rec = _start(c, '筛选2024年毛利率高于60%的公司')
+    assert rec['status'] == 'failed' and not rec['pending']
+    assert rec['understanding']['source'] == 'model' and '重试' in rec['understanding']['reason']
 
 
-def test_high_confidence_rule_skips_model() -> None:
-    fake = FakeModel(planner=[])
+def test_configured_model_plans_even_clear_questions() -> None:
+    """B4-R4：配置了模型时，问法明确的问题也交给模型理解；规则结果只作为提示。"""
+    fake = FakeModel(planner=[_plan(_SERIES_ONE_YEAR, _CROSS)])
     c = _client(fake)
     rec = _start(c, '贵州茅台2024年毛利率')
-    assert rec['understanding']['source'] == 'rule_fast_path'
-    assert fake.payloads == []
+    assert rec['understanding']['source'] == 'model' and len(fake.payloads) >= 1
+    assert fake.payloads[0][1]['rule_hint']['summary']
 
 
 def test_model_reject_and_clarify() -> None:
