@@ -12,7 +12,7 @@ from typing import Any, Callable
 
 from ...core import ROOT
 from ...schema import ALL_REGISTERED_FIELDS
-from ..base import SEC_SIC_STANDARD, SEC_SIC_VERSION, CompanyYear, SourceError
+from ..base import FISCAL_YEAR_RULE, SEC_SIC_STANDARD, SEC_SIC_VERSION, CompanyYear, SourceError
 from .client import EdgarClient
 from .concepts import CONCEPTS
 from .extract import annual_filings, annual_filings_from_facts, extract_company_years, merge_filings
@@ -246,7 +246,7 @@ def _build_panel(sic, years, client, out_dir, progress, candidates, exclusions,
         'columns': {f: 'us-gaap 科目映射，逐值见 provenance.json' for f in fields},
         'value_states': value_states,
         'license_scope': 'public_domain_sec',
-        'fiscal_year_rule': '期末在 6 月及以后记为当年，否则记为上一年',
+        'fiscal_year_rule': FISCAL_YEAR_RULE,
         'value_rule': '取该财年原始 10-K 披露值（申报编号与期末日期匹配，流量项期间 350–380 天）；原始 10-K 未披露时取后续 10-K 比较期数据并注明；不采用 10-K/A 修订值',
         'selection_rules': [
             f'SEC 当前 SIC 代码为 {sic}，且申报过 10-K',
@@ -270,7 +270,11 @@ def _build_panel(sic, years, client, out_dir, progress, candidates, exclusions,
 
     if frozen:
         metadata['selection_as_of'] = frozen.get('selection_as_of')
-        metadata['selection_rules'] = ['固定原样本候选名单，保留所选区间内有可用财务数据的公司']
+        metadata['selection_rules'] = ['固定原样本候选名单，保留所选区间内有可用财务数据的公司',
+                                       *(f'原名单选样规则：{r}' for r in frozen.get('selection_rules') or []
+                                         if not r.startswith(('固定原样本', '原名单选样规则')))]
+        if frozen.get('exclusions_summary', {}).get('listed_count', 0) > len(candidates):
+            metadata['original_exclusions_summary'] = frozen['exclusions_summary']
         metadata['frozen_roster'] = [m['cik'] for m in candidates]
     for r in rows:
         metadata['periods'][r.code.split('.')[0]][str(r.year)] = {

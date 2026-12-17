@@ -1542,6 +1542,8 @@ class StudyService:
             (bundle.get('manifest') or {}).get('mandatory_checks_version'),
             files_sha.get('mandatory_checks.json'),
             files_sha.get('evidence.json'),
+            # B7 审阅 01：授权判定变化时不复用缓存里的旧包
+            json.dumps((bundle.get('manifest') or {}).get('data_packaging'), sort_keys=True, ensure_ascii=False),
         )
         with self._export_lock:
             cached = self._exports.get(study_id)

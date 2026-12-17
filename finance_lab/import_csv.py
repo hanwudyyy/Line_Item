@@ -58,7 +58,7 @@ def validate_metadata(metadata):
         if 'columns' in metadata and metadata['columns']:
             if kind == 'eastmoney':
                 validate_mapping(metadata['columns'])
-            elif kind not in ('manual', 'edgar', 'akshare_em') or not isinstance(metadata['columns'], dict):
+            elif kind not in ('manual', 'edgar', 'akshare_em', 'opendart', 'edinet', 'composite') or not isinstance(metadata['columns'], dict):
                 raise ValueError('未知来源类型')
         elif fields_list is not None:
             validated['columns'] = {f: FIELD_REGISTRY[f]['api_col'] for f in fields_list}

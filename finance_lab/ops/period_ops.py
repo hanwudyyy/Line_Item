@@ -45,6 +45,18 @@ def _signals(r, zh: str, pts: list[dict], mid: str) -> list[dict]:
     return sig
 
 
+def _no_period(r, eng, period: dict, transform: dict, mid: str, a: dict, *, basis: str) -> tuple[dict, list]:
+    from .engine import _signal
+    why = (f'截至 {period["as_of"]} ' if period.get('as_of') else '') + '所选范围内还没有已披露的期间'
+    out = {'metric_id': mid, 'zh_name': eng.zh, 'base_zh': get_metric(mid)['zh_name'], 'unit': eng.unit,
+           'year': None, 'key': None, 'label': None, 'period': describe_period(period, transform), 'basis': basis,
+           'order': a.get('order') or _sem.default_rank_order(mid), 'order_default': 'order' not in a,
+           'n': 0, 'excluded': {}, 'members': [], 'no_period': why}
+    if a.get('target'):
+        out['target'] = {'code': a['target'], 'name': r.nm(a['target']), 'available': False, 'reason': why}
+    return out, [_signal('insufficient_periods', why)]
+
+
 def series(r, a: dict) -> tuple[dict, list]:
     from .engine import num
     code = a['company']
@@ -128,14 +140,20 @@ def cross_section(r, a: dict) -> tuple[dict, list]:
         year_hint = parse_key((period['range'].get('periods') or [period['range'].get('start')])[0], eng.freq)[0]
     if _legacy(period, transform):
         legacy = {k: v for k, v in a.items() if k not in ('period', 'transform')}
-        codes0, _ = r.peer_codes(a.get('peers'), year_hint)
-        key = eng.keys(sorted(set(codes0 + ([target] if target else []))))[-1]
+        codes0, basis0 = r.peer_codes(a.get('peers'), year_hint)
+        keys0 = eng.keys(sorted(set(codes0 + ([target] if target else []))))
+        if not keys0:
+            return _no_period(r, eng, period, transform, mid, a, basis=basis0)
+        key = keys0[-1]
         out, sig = r.op_cross_section({**legacy, 'year': int(key)})
         return {**out, 'period': describe_period(period, transform, 'annual'), 'key': key, 'label': eng.label(key)}, sig
     codes, basis = r.peer_codes(a.get('peers'), year_hint if year_hint in r.panel.years else max(r.panel.years))
     if target and target not in codes:
         codes = sorted(codes + [target])
-    key = eng.keys(codes)[-1] if period['range']['type'] == 'latest' else eng.keys(codes)[0]
+    keys = eng.keys(codes)
+    if not keys:  # B7 审阅 07：截止日前还没有任何已披露的期间
+        return _no_period(r, eng, period, transform, mid, a, basis=basis)
+    key = keys[-1] if period['range']['type'] == 'latest' else keys[0]
     vals = {c: eng.value(c, key) for c in codes}
     excluded: dict[str, str] = {}
     order = a.get('order') or _sem.default_rank_order(mid)
@@ -180,14 +198,27 @@ def trend(r, a: dict) -> tuple[dict, list]:
     from .engine import _signal, num
     code, mid = a['company'], canonical_metric_id(a['metric'])
     period, transform = _norm(a, [mid])
+    eng = PeriodEngine(r.panel, period, transform, mid)
     if _legacy(period, transform):
         ys = _years(r, period, [code], mid)
-        out, sig = r.op_trend({'company': code, 'metric': mid, 'start_year': ys[0], 'end_year': ys[-1]})
-        return {**out, 'period': describe_period(period, transform, 'annual')}, sig
-    eng = PeriodEngine(r.panel, period, transform, mid)
+        if len(ys) >= 2:
+            out, sig = r.op_trend({'company': code, 'metric': mid, 'start_year': ys[0], 'end_year': ys[-1]})
+            return {**out, 'period': describe_period(period, transform, 'annual')}, sig
     keys = eng.keys([code])
     raw = [(k, *eng.value(code, k)) for k in keys]
     pts = [point_dict(eng, k, v, b, num) for k, v, b in raw]
+    if len(keys) < 2:  # B7 审阅 07：截止日后可用期间不足两期，不判断趋势、不给变化
+        why = (f'截至 {period["as_of"]} ' if period.get('as_of') else '') + (
+            f'只有 {eng.label(keys[0])} 一个期间' if keys else '还没有已披露的期间')
+        out = {'company': code, 'name': r.nm(code), 'metric_id': mid, 'zh_name': eng.zh,
+               'base_zh': get_metric(mid)['zh_name'], 'unit': eng.unit, 'period': describe_period(period, transform),
+               'keys': keys, 'points': pts, 'start': pts[0]['value'] if pts else None,
+               'end': pts[-1]['value'] if pts else None, 'change': None, 'change_rate_pct': None,
+               'directions': [], 'consecutive_increase': False, 'consecutive_decrease': False,
+               'pattern': '期数不足', 'insufficient_periods': why,
+               **({'start_key': keys[0], 'end_key': keys[0], 'start_label': eng.label(keys[0]),
+                   'end_label': eng.label(keys[0])} if keys else {})}
+        return out, [_signal('insufficient_periods', f'{why}，至少两期才能判断变化和趋势')]
     v0, v1 = raw[0][1].value, raw[-1][1].value
     out: dict[str, Any] = {'company': code, 'name': r.nm(code), 'metric_id': mid, 'zh_name': eng.zh,
                            'base_zh': get_metric(mid)['zh_name'], 'unit': eng.unit,

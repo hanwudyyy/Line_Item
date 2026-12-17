@@ -22,6 +22,19 @@ def sic_version_key(version: str) -> str:
     return version
 
 
+FISCAL_YEAR_RULE = '期末在 6 月及以后记为当年，否则记为上一年'
+
+
+def fiscal_year_label(period_end: str) -> int:
+    """全部市场共用的财年标签（B7-0 冻结）：财年多数月份所在的公历年。
+
+    12 月期末 → 当年；3 月期末（日本多数公司）→ 上一年，与日本「年度」习惯一致；
+    6 月期末 → 当年。页面始终同时显示起止日，跨市场按年对齐时注明各家财年截止月。
+    """
+    d = date.fromisoformat(period_end)
+    return d.year if d.month >= 6 else d.year - 1
+
+
 class SourceError(RuntimeError):
     """Structured failure from a data source (network, rate limit, missing data)."""
 

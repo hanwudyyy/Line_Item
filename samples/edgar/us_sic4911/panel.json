@@ -1,18 +1,23 @@
 {
  "schema_version": "2.0",
- "title": "美股·电力（SIC 4911） 2021–2025",
+ "title": "美股·电力（SIC 4911） 2016–2025",
  "source": "SEC EDGAR XBRL（companyfacts，10-K 原始披露值）",
  "kind": "edgar",
  "unit": "USD",
  "currency": "USD",
  "scope": "合并",
  "industry_standard": "SEC SIC（Standard Industrial Classification）",
- "industry_version": "2026-12-15",
+ "industry_version": "sec-sic-v1",
  "sic": "4911",
  "statement_template": "general",
  "as_of": "2025-12-31",
  "selection_as_of": "2026-12-15",
  "report_periods": [
+  "2016-12-31",
+  "2017-12-31",
+  "2018-12-31",
+  "2019-12-31",
+  "2020-12-31",
   "2021-12-31",
   "2022-12-31",
   "2023-12-31",
@@ -20,6 +25,471 @@
   "2025-12-31"
  ],
  "info_available_as_of": "2026-03-31",
+ "panel_mode": "unbalanced",
+ "requested_years": [
+  2016,
+  2017,
+  2018,
+  2019,
+  2020,
+  2021,
+  2022,
+  2023,
+  2024,
+  2025
+ ],
+ "coverage_by_year": {
+  "2016": {
+   "reports": 22,
+   "available": {
+    "cash": 22,
+    "notes_receivable": 0,
+    "ar": 19,
+    "inventory": 9,
+    "current_assets": 21,
+    "fixed_assets": 21,
+    "assets": 22,
+    "ap": 21,
+    "current_liabilities": 21,
+    "total_liabilities": 22,
+    "total_equity": 22,
+    "parent_equity": 22,
+    "revenue": 22,
+    "cost_of_revenue": 6,
+    "sales_expense": 0,
+    "admin_expense": 3,
+    "rd_expense": 1,
+    "finance_expense": 18,
+    "operating_profit": 21,
+    "profit": 22,
+    "parent_profit": 22,
+    "operating_cash_flow": 22,
+    "cash_for_long_term_assets": 21,
+    "sga_expense": 2,
+    "pretax_income": 20,
+    "income_tax": 22,
+    "depreciation_amortization": 22,
+    "goodwill": 14,
+    "intangible_assets": 10,
+    "short_term_debt": 17,
+    "long_term_debt": 22,
+    "dividends_paid": 21,
+    "share_repurchase": 6,
+    "retained_earnings": 21,
+    "deposits": 1,
+    "loans": 1,
+    "net_interest_income": 0,
+    "credit_loss_provision": 1,
+    "noninterest_expense": 0,
+    "noninterest_income": 0
+   }
+  },
+  "2017": {
+   "reports": 23,
+   "available": {
+    "cash": 23,
+    "notes_receivable": 0,
+    "ar": 20,
+    "inventory": 10,
+    "current_assets": 22,
+    "fixed_assets": 22,
+    "assets": 23,
+    "ap": 22,
+    "current_liabilities": 22,
+    "total_liabilities": 23,
+    "total_equity": 23,
+    "parent_equity": 23,
+    "revenue": 23,
+    "cost_of_revenue": 6,
+    "sales_expense": 0,
+    "admin_expense": 3,
+    "rd_expense": 1,
+    "finance_expense": 19,
+    "operating_profit": 22,
+    "profit": 23,
+    "parent_profit": 23,
+    "operating_cash_flow": 23,
+    "cash_for_long_term_assets": 22,
+    "sga_expense": 3,
+    "pretax_income": 22,
+    "income_tax": 23,
+    "depreciation_amortization": 23,
+    "goodwill": 15,
+    "intangible_assets": 11,
+    "short_term_debt": 18,
+    "long_term_debt": 23,
+    "dividends_paid": 22,
+    "share_repurchase": 7,
+    "retained_earnings": 22,
+    "deposits": 1,
+    "loans": 1,
+    "net_interest_income": 0,
+    "credit_loss_provision": 1,
+    "noninterest_expense": 0,
+    "noninterest_income": 0
+   }
+  },
+  "2018": {
+   "reports": 23,
+   "available": {
+    "cash": 23,
+    "notes_receivable": 0,
+    "ar": 20,
+    "inventory": 10,
+    "current_assets": 22,
+    "fixed_assets": 22,
+    "assets": 23,
+    "ap": 22,
+    "current_liabilities": 22,
+    "total_liabilities": 23,
+    "total_equity": 23,
+    "parent_equity": 23,
+    "revenue": 23,
+    "cost_of_revenue": 7,
+    "sales_expense": 0,
+    "admin_expense": 3,
+    "rd_expense": 1,
+    "finance_expense": 19,
+    "operating_profit": 22,
+    "profit": 23,
+    "parent_profit": 23,
+    "operating_cash_flow": 23,
+    "cash_for_long_term_assets": 22,
+    "sga_expense": 3,
+    "pretax_income": 22,
+    "income_tax": 23,
+    "depreciation_amortization": 23,
+    "goodwill": 15,
+    "intangible_assets": 11,
+    "short_term_debt": 20,
+    "long_term_debt": 23,
+    "dividends_paid": 22,
+    "share_repurchase": 6,
+    "retained_earnings": 22,
+    "deposits": 1,
+    "loans": 1,
+    "net_interest_income": 0,
+    "credit_loss_provision": 1,
+    "noninterest_expense": 0,
+    "noninterest_income": 0
+   }
+  },
+  "2019": {
+   "reports": 24,
+   "available": {
+    "cash": 24,
+    "notes_receivable": 0,
+    "ar": 21,
+    "inventory": 12,
+    "current_assets": 23,
+    "fixed_assets": 24,
+    "assets": 24,
+    "ap": 23,
+    "current_liabilities": 23,
+    "total_liabilities": 24,
+    "total_equity": 24,
+    "parent_equity": 24,
+    "revenue": 24,
+    "cost_of_revenue": 9,
+    "sales_expense": 0,
+    "admin_expense": 3,
+    "rd_expense": 2,
+    "finance_expense": 20,
+    "operating_profit": 23,
+    "profit": 23,
+    "parent_profit": 23,
+    "operating_cash_flow": 24,
+    "cash_for_long_term_assets": 24,
+    "sga_expense": 4,
+    "pretax_income": 22,
+    "income_tax": 23,
+    "depreciation_amortization": 24,
+    "goodwill": 16,
+    "intangible_assets": 12,
+    "short_term_debt": 21,
+    "long_term_debt": 24,
+    "dividends_paid": 21,
+    "share_repurchase": 8,
+    "retained_earnings": 23,
+    "deposits": 1,
+    "loans": 1,
+    "net_interest_income": 1,
+    "credit_loss_provision": 1,
+    "noninterest_expense": 0,
+    "noninterest_income": 0
+   }
+  },
+  "2020": {
+   "reports": 24,
+   "available": {
+    "cash": 24,
+    "notes_receivable": 0,
+    "ar": 20,
+    "inventory": 12,
+    "current_assets": 23,
+    "fixed_assets": 24,
+    "assets": 24,
+    "ap": 23,
+    "current_liabilities": 23,
+    "total_liabilities": 24,
+    "total_equity": 24,
+    "parent_equity": 24,
+    "revenue": 24,
+    "cost_of_revenue": 10,
+    "sales_expense": 0,
+    "admin_expense": 3,
+    "rd_expense": 2,
+    "finance_expense": 21,
+    "operating_profit": 24,
+    "profit": 23,
+    "parent_profit": 23,
+    "operating_cash_flow": 24,
+    "cash_for_long_term_assets": 23,
+    "sga_expense": 4,
+    "pretax_income": 22,
+    "income_tax": 23,
+    "depreciation_amortization": 24,
+    "goodwill": 16,
+    "intangible_assets": 12,
+    "short_term_debt": 21,
+    "long_term_debt": 24,
+    "dividends_paid": 21,
+    "share_repurchase": 9,
+    "retained_earnings": 23,
+    "deposits": 1,
+    "loans": 1,
+    "net_interest_income": 1,
+    "credit_loss_provision": 1,
+    "noninterest_expense": 0,
+    "noninterest_income": 0
+   }
+  },
+  "2021": {
+   "reports": 25,
+   "available": {
+    "cash": 25,
+    "notes_receivable": 0,
+    "ar": 21,
+    "inventory": 12,
+    "current_assets": 24,
+    "fixed_assets": 25,
+    "assets": 25,
+    "ap": 24,
+    "current_liabilities": 24,
+    "total_liabilities": 25,
+    "total_equity": 25,
+    "parent_equity": 25,
+    "revenue": 25,
+    "cost_of_revenue": 10,
+    "sales_expense": 0,
+    "admin_expense": 3,
+    "rd_expense": 1,
+    "finance_expense": 21,
+    "operating_profit": 25,
+    "profit": 24,
+    "parent_profit": 24,
+    "operating_cash_flow": 25,
+    "cash_for_long_term_assets": 23,
+    "sga_expense": 6,
+    "pretax_income": 23,
+    "income_tax": 24,
+    "depreciation_amortization": 25,
+    "goodwill": 16,
+    "intangible_assets": 12,
+    "short_term_debt": 21,
+    "long_term_debt": 25,
+    "dividends_paid": 22,
+    "share_repurchase": 8,
+    "retained_earnings": 24,
+    "deposits": 1,
+    "loans": 1,
+    "net_interest_income": 1,
+    "credit_loss_provision": 1,
+    "noninterest_expense": 0,
+    "noninterest_income": 0
+   }
+  },
+  "2022": {
+   "reports": 25,
+   "available": {
+    "cash": 25,
+    "notes_receivable": 0,
+    "ar": 21,
+    "inventory": 11,
+    "current_assets": 24,
+    "fixed_assets": 25,
+    "assets": 25,
+    "ap": 24,
+    "current_liabilities": 24,
+    "total_liabilities": 25,
+    "total_equity": 25,
+    "parent_equity": 25,
+    "revenue": 25,
+    "cost_of_revenue": 11,
+    "sales_expense": 0,
+    "admin_expense": 3,
+    "rd_expense": 0,
+    "finance_expense": 22,
+    "operating_profit": 25,
+    "profit": 24,
+    "parent_profit": 24,
+    "operating_cash_flow": 25,
+    "cash_for_long_term_assets": 23,
+    "sga_expense": 6,
+    "pretax_income": 22,
+    "income_tax": 24,
+    "depreciation_amortization": 25,
+    "goodwill": 17,
+    "intangible_assets": 12,
+    "short_term_debt": 22,
+    "long_term_debt": 25,
+    "dividends_paid": 21,
+    "share_repurchase": 11,
+    "retained_earnings": 24,
+    "deposits": 1,
+    "loans": 1,
+    "net_interest_income": 2,
+    "credit_loss_provision": 1,
+    "noninterest_expense": 0,
+    "noninterest_income": 0
+   }
+  },
+  "2023": {
+   "reports": 25,
+   "available": {
+    "cash": 25,
+    "notes_receivable": 0,
+    "ar": 20,
+    "inventory": 11,
+    "current_assets": 24,
+    "fixed_assets": 25,
+    "assets": 25,
+    "ap": 24,
+    "current_liabilities": 24,
+    "total_liabilities": 25,
+    "total_equity": 25,
+    "parent_equity": 25,
+    "revenue": 25,
+    "cost_of_revenue": 11,
+    "sales_expense": 0,
+    "admin_expense": 3,
+    "rd_expense": 0,
+    "finance_expense": 22,
+    "operating_profit": 25,
+    "profit": 24,
+    "parent_profit": 24,
+    "operating_cash_flow": 25,
+    "cash_for_long_term_assets": 24,
+    "sga_expense": 6,
+    "pretax_income": 23,
+    "income_tax": 24,
+    "depreciation_amortization": 25,
+    "goodwill": 17,
+    "intangible_assets": 11,
+    "short_term_debt": 23,
+    "long_term_debt": 25,
+    "dividends_paid": 21,
+    "share_repurchase": 10,
+    "retained_earnings": 24,
+    "deposits": 1,
+    "loans": 1,
+    "net_interest_income": 1,
+    "credit_loss_provision": 1,
+    "noninterest_expense": 0,
+    "noninterest_income": 0
+   }
+  },
+  "2024": {
+   "reports": 25,
+   "available": {
+    "cash": 25,
+    "notes_receivable": 0,
+    "ar": 20,
+    "inventory": 12,
+    "current_assets": 25,
+    "fixed_assets": 25,
+    "assets": 25,
+    "ap": 23,
+    "current_liabilities": 25,
+    "total_liabilities": 25,
+    "total_equity": 25,
+    "parent_equity": 25,
+    "revenue": 25,
+    "cost_of_revenue": 8,
+    "sales_expense": 0,
+    "admin_expense": 3,
+    "rd_expense": 0,
+    "finance_expense": 22,
+    "operating_profit": 25,
+    "profit": 24,
+    "parent_profit": 24,
+    "operating_cash_flow": 25,
+    "cash_for_long_term_assets": 24,
+    "sga_expense": 5,
+    "pretax_income": 23,
+    "income_tax": 24,
+    "depreciation_amortization": 25,
+    "goodwill": 16,
+    "intangible_assets": 11,
+    "short_term_debt": 23,
+    "long_term_debt": 25,
+    "dividends_paid": 21,
+    "share_repurchase": 8,
+    "retained_earnings": 24,
+    "deposits": 0,
+    "loans": 0,
+    "net_interest_income": 1,
+    "credit_loss_provision": 0,
+    "noninterest_expense": 0,
+    "noninterest_income": 0
+   }
+  },
+  "2025": {
+   "reports": 25,
+   "available": {
+    "cash": 25,
+    "notes_receivable": 0,
+    "ar": 20,
+    "inventory": 11,
+    "current_assets": 25,
+    "fixed_assets": 25,
+    "assets": 25,
+    "ap": 23,
+    "current_liabilities": 25,
+    "total_liabilities": 25,
+    "total_equity": 25,
+    "parent_equity": 25,
+    "revenue": 25,
+    "cost_of_revenue": 8,
+    "sales_expense": 0,
+    "admin_expense": 3,
+    "rd_expense": 0,
+    "finance_expense": 22,
+    "operating_profit": 25,
+    "profit": 24,
+    "parent_profit": 24,
+    "operating_cash_flow": 25,
+    "cash_for_long_term_assets": 24,
+    "sga_expense": 5,
+    "pretax_income": 23,
+    "income_tax": 25,
+    "depreciation_amortization": 25,
+    "goodwill": 15,
+    "intangible_assets": 11,
+    "short_term_debt": 23,
+    "long_term_debt": 25,
+    "dividends_paid": 21,
+    "share_repurchase": 7,
+    "retained_earnings": 24,
+    "deposits": 0,
+    "loans": 0,
+    "net_interest_income": 1,
+    "credit_loss_provision": 0,
+    "noninterest_expense": 0,
+    "noninterest_income": 0
+   }
+  }
+ },
  "point_in_time_note": "仅用于回顾性研究；各公司财年截止日不同，财年按期末日期标注（6 月及以后为当年，否则为上一年）。",
  "fields": [
   "cash",
@@ -106,6 +576,81 @@
   "noninterest_income": "us-gaap 科目映射，逐值见 provenance.json"
  },
  "value_states": {
+  "AEP.US|2016|notes_receivable": "not_separately_reported",
+  "AEP.US|2016|inventory": "not_separately_reported",
+  "AEP.US|2016|cost_of_revenue": "not_separately_reported",
+  "AEP.US|2016|sales_expense": "not_separately_reported",
+  "AEP.US|2016|admin_expense": "not_separately_reported",
+  "AEP.US|2016|rd_expense": "not_separately_reported",
+  "AEP.US|2016|sga_expense": "not_separately_reported",
+  "AEP.US|2016|intangible_assets": "not_separately_reported",
+  "AEP.US|2016|share_repurchase": "not_separately_reported",
+  "AEP.US|2016|deposits": "not_separately_reported",
+  "AEP.US|2016|loans": "not_separately_reported",
+  "AEP.US|2016|net_interest_income": "not_separately_reported",
+  "AEP.US|2016|credit_loss_provision": "not_separately_reported",
+  "AEP.US|2016|noninterest_expense": "not_separately_reported",
+  "AEP.US|2016|noninterest_income": "not_separately_reported",
+  "AEP.US|2017|notes_receivable": "not_separately_reported",
+  "AEP.US|2017|inventory": "not_separately_reported",
+  "AEP.US|2017|cost_of_revenue": "not_separately_reported",
+  "AEP.US|2017|sales_expense": "not_separately_reported",
+  "AEP.US|2017|admin_expense": "not_separately_reported",
+  "AEP.US|2017|rd_expense": "not_separately_reported",
+  "AEP.US|2017|sga_expense": "not_separately_reported",
+  "AEP.US|2017|intangible_assets": "not_separately_reported",
+  "AEP.US|2017|share_repurchase": "not_separately_reported",
+  "AEP.US|2017|deposits": "not_separately_reported",
+  "AEP.US|2017|loans": "not_separately_reported",
+  "AEP.US|2017|net_interest_income": "not_separately_reported",
+  "AEP.US|2017|credit_loss_provision": "not_separately_reported",
+  "AEP.US|2017|noninterest_expense": "not_separately_reported",
+  "AEP.US|2017|noninterest_income": "not_separately_reported",
+  "AEP.US|2018|notes_receivable": "not_separately_reported",
+  "AEP.US|2018|inventory": "not_separately_reported",
+  "AEP.US|2018|cost_of_revenue": "not_separately_reported",
+  "AEP.US|2018|sales_expense": "not_separately_reported",
+  "AEP.US|2018|admin_expense": "not_separately_reported",
+  "AEP.US|2018|rd_expense": "not_separately_reported",
+  "AEP.US|2018|sga_expense": "not_separately_reported",
+  "AEP.US|2018|intangible_assets": "not_separately_reported",
+  "AEP.US|2018|share_repurchase": "not_separately_reported",
+  "AEP.US|2018|deposits": "not_separately_reported",
+  "AEP.US|2018|loans": "not_separately_reported",
+  "AEP.US|2018|net_interest_income": "not_separately_reported",
+  "AEP.US|2018|credit_loss_provision": "not_separately_reported",
+  "AEP.US|2018|noninterest_expense": "not_separately_reported",
+  "AEP.US|2018|noninterest_income": "not_separately_reported",
+  "AEP.US|2019|notes_receivable": "not_separately_reported",
+  "AEP.US|2019|inventory": "not_separately_reported",
+  "AEP.US|2019|cost_of_revenue": "not_separately_reported",
+  "AEP.US|2019|sales_expense": "not_separately_reported",
+  "AEP.US|2019|admin_expense": "not_separately_reported",
+  "AEP.US|2019|rd_expense": "not_separately_reported",
+  "AEP.US|2019|sga_expense": "not_separately_reported",
+  "AEP.US|2019|intangible_assets": "not_separately_reported",
+  "AEP.US|2019|share_repurchase": "not_separately_reported",
+  "AEP.US|2019|deposits": "not_separately_reported",
+  "AEP.US|2019|loans": "not_separately_reported",
+  "AEP.US|2019|net_interest_income": "not_separately_reported",
+  "AEP.US|2019|credit_loss_provision": "not_separately_reported",
+  "AEP.US|2019|noninterest_expense": "not_separately_reported",
+  "AEP.US|2019|noninterest_income": "not_separately_reported",
+  "AEP.US|2020|notes_receivable": "not_separately_reported",
+  "AEP.US|2020|inventory": "not_separately_reported",
+  "AEP.US|2020|cost_of_revenue": "not_separately_reported",
+  "AEP.US|2020|sales_expense": "not_separately_reported",
+  "AEP.US|2020|admin_expense": "not_separately_reported",
+  "AEP.US|2020|rd_expense": "not_separately_reported",
+  "AEP.US|2020|sga_expense": "not_separately_reported",
+  "AEP.US|2020|intangible_assets": "not_separately_reported",
+  "AEP.US|2020|share_repurchase": "not_separately_reported",
+  "AEP.US|2020|deposits": "not_separately_reported",
+  "AEP.US|2020|loans": "not_separately_reported",
+  "AEP.US|2020|net_interest_income": "not_separately_reported",
+  "AEP.US|2020|credit_loss_provision": "not_separately_reported",
+  "AEP.US|2020|noninterest_expense": "not_separately_reported",
+  "AEP.US|2020|noninterest_income": "not_separately_reported",
   "AEP.US|2021|notes_receivable": "not_separately_reported",
   "AEP.US|2021|inventory": "not_separately_reported",
   "AEP.US|2021|cost_of_revenue": "not_separately_reported",
@@ -243,6 +788,76 @@
   "CEG.US|2025|credit_loss_provision": "not_separately_reported",
   "CEG.US|2025|noninterest_expense": "not_separately_reported",
   "CEG.US|2025|noninterest_income": "not_separately_reported",
+  "CNP.US|2016|notes_receivable": "not_separately_reported",
+  "CNP.US|2016|inventory": "not_separately_reported",
+  "CNP.US|2016|sales_expense": "not_separately_reported",
+  "CNP.US|2016|admin_expense": "not_separately_reported",
+  "CNP.US|2016|rd_expense": "not_separately_reported",
+  "CNP.US|2016|finance_expense": "not_separately_reported",
+  "CNP.US|2016|sga_expense": "not_separately_reported",
+  "CNP.US|2016|share_repurchase": "not_separately_reported",
+  "CNP.US|2016|deposits": "not_separately_reported",
+  "CNP.US|2016|loans": "not_separately_reported",
+  "CNP.US|2016|net_interest_income": "not_separately_reported",
+  "CNP.US|2016|credit_loss_provision": "not_separately_reported",
+  "CNP.US|2016|noninterest_expense": "not_separately_reported",
+  "CNP.US|2016|noninterest_income": "not_separately_reported",
+  "CNP.US|2017|notes_receivable": "not_separately_reported",
+  "CNP.US|2017|inventory": "not_separately_reported",
+  "CNP.US|2017|sales_expense": "not_separately_reported",
+  "CNP.US|2017|admin_expense": "not_separately_reported",
+  "CNP.US|2017|rd_expense": "not_separately_reported",
+  "CNP.US|2017|finance_expense": "not_separately_reported",
+  "CNP.US|2017|sga_expense": "not_separately_reported",
+  "CNP.US|2017|share_repurchase": "not_separately_reported",
+  "CNP.US|2017|deposits": "not_separately_reported",
+  "CNP.US|2017|loans": "not_separately_reported",
+  "CNP.US|2017|net_interest_income": "not_separately_reported",
+  "CNP.US|2017|credit_loss_provision": "not_separately_reported",
+  "CNP.US|2017|noninterest_expense": "not_separately_reported",
+  "CNP.US|2017|noninterest_income": "not_separately_reported",
+  "CNP.US|2018|notes_receivable": "not_separately_reported",
+  "CNP.US|2018|inventory": "not_separately_reported",
+  "CNP.US|2018|sales_expense": "not_separately_reported",
+  "CNP.US|2018|admin_expense": "not_separately_reported",
+  "CNP.US|2018|rd_expense": "not_separately_reported",
+  "CNP.US|2018|finance_expense": "not_separately_reported",
+  "CNP.US|2018|sga_expense": "not_separately_reported",
+  "CNP.US|2018|share_repurchase": "not_separately_reported",
+  "CNP.US|2018|deposits": "not_separately_reported",
+  "CNP.US|2018|loans": "not_separately_reported",
+  "CNP.US|2018|net_interest_income": "not_separately_reported",
+  "CNP.US|2018|credit_loss_provision": "not_separately_reported",
+  "CNP.US|2018|noninterest_expense": "not_separately_reported",
+  "CNP.US|2018|noninterest_income": "not_separately_reported",
+  "CNP.US|2019|notes_receivable": "not_separately_reported",
+  "CNP.US|2019|inventory": "not_separately_reported",
+  "CNP.US|2019|sales_expense": "not_separately_reported",
+  "CNP.US|2019|admin_expense": "not_separately_reported",
+  "CNP.US|2019|rd_expense": "not_separately_reported",
+  "CNP.US|2019|finance_expense": "not_separately_reported",
+  "CNP.US|2019|sga_expense": "not_separately_reported",
+  "CNP.US|2019|share_repurchase": "not_separately_reported",
+  "CNP.US|2019|deposits": "not_separately_reported",
+  "CNP.US|2019|loans": "not_separately_reported",
+  "CNP.US|2019|net_interest_income": "not_separately_reported",
+  "CNP.US|2019|credit_loss_provision": "not_separately_reported",
+  "CNP.US|2019|noninterest_expense": "not_separately_reported",
+  "CNP.US|2019|noninterest_income": "not_separately_reported",
+  "CNP.US|2020|notes_receivable": "not_separately_reported",
+  "CNP.US|2020|inventory": "not_separately_reported",
+  "CNP.US|2020|sales_expense": "not_separately_reported",
+  "CNP.US|2020|admin_expense": "not_separately_reported",
+  "CNP.US|2020|rd_expense": "not_separately_reported",
+  "CNP.US|2020|finance_expense": "not_separately_reported",
+  "CNP.US|2020|sga_expense": "not_separately_reported",
+  "CNP.US|2020|share_repurchase": "not_separately_reported",
+  "CNP.US|2020|deposits": "not_separately_reported",
+  "CNP.US|2020|loans": "not_separately_reported",
+  "CNP.US|2020|net_interest_income": "not_separately_reported",
+  "CNP.US|2020|credit_loss_provision": "not_separately_reported",
+  "CNP.US|2020|noninterest_expense": "not_separately_reported",
+  "CNP.US|2020|noninterest_income": "not_separately_reported",
   "CNP.US|2021|notes_receivable": "not_separately_reported",
   "CNP.US|2021|inventory": "not_separately_reported",
   "CNP.US|2021|sales_expense": "not_separately_reported",
@@ -308,6 +923,68 @@
   "CNP.US|2025|credit_loss_provision": "not_separately_reported",
   "CNP.US|2025|noninterest_expense": "not_separately_reported",
   "CNP.US|2025|noninterest_income": "not_separately_reported",
+  "CWEN.US|2016|notes_receivable": "not_separately_reported",
+  "CWEN.US|2016|sales_expense": "not_separately_reported",
+  "CWEN.US|2016|rd_expense": "not_separately_reported",
+  "CWEN.US|2016|sga_expense": "not_separately_reported",
+  "CWEN.US|2016|goodwill": "not_separately_reported",
+  "CWEN.US|2016|short_term_debt": "not_separately_reported",
+  "CWEN.US|2016|share_repurchase": "not_separately_reported",
+  "CWEN.US|2016|deposits": "not_separately_reported",
+  "CWEN.US|2016|loans": "not_separately_reported",
+  "CWEN.US|2016|net_interest_income": "not_separately_reported",
+  "CWEN.US|2016|credit_loss_provision": "not_separately_reported",
+  "CWEN.US|2016|noninterest_expense": "not_separately_reported",
+  "CWEN.US|2016|noninterest_income": "not_separately_reported",
+  "CWEN.US|2017|notes_receivable": "not_separately_reported",
+  "CWEN.US|2017|sales_expense": "not_separately_reported",
+  "CWEN.US|2017|rd_expense": "not_separately_reported",
+  "CWEN.US|2017|sga_expense": "not_separately_reported",
+  "CWEN.US|2017|goodwill": "not_separately_reported",
+  "CWEN.US|2017|short_term_debt": "not_separately_reported",
+  "CWEN.US|2017|share_repurchase": "not_separately_reported",
+  "CWEN.US|2017|deposits": "not_separately_reported",
+  "CWEN.US|2017|loans": "not_separately_reported",
+  "CWEN.US|2017|net_interest_income": "not_separately_reported",
+  "CWEN.US|2017|credit_loss_provision": "not_separately_reported",
+  "CWEN.US|2017|noninterest_expense": "not_separately_reported",
+  "CWEN.US|2017|noninterest_income": "not_separately_reported",
+  "CWEN.US|2018|notes_receivable": "not_separately_reported",
+  "CWEN.US|2018|sales_expense": "not_separately_reported",
+  "CWEN.US|2018|rd_expense": "not_separately_reported",
+  "CWEN.US|2018|sga_expense": "not_separately_reported",
+  "CWEN.US|2018|goodwill": "not_separately_reported",
+  "CWEN.US|2018|share_repurchase": "not_separately_reported",
+  "CWEN.US|2018|deposits": "not_separately_reported",
+  "CWEN.US|2018|loans": "not_separately_reported",
+  "CWEN.US|2018|net_interest_income": "not_separately_reported",
+  "CWEN.US|2018|credit_loss_provision": "not_separately_reported",
+  "CWEN.US|2018|noninterest_expense": "not_separately_reported",
+  "CWEN.US|2018|noninterest_income": "not_separately_reported",
+  "CWEN.US|2019|notes_receivable": "not_separately_reported",
+  "CWEN.US|2019|sales_expense": "not_separately_reported",
+  "CWEN.US|2019|rd_expense": "not_separately_reported",
+  "CWEN.US|2019|sga_expense": "not_separately_reported",
+  "CWEN.US|2019|goodwill": "not_separately_reported",
+  "CWEN.US|2019|share_repurchase": "not_separately_reported",
+  "CWEN.US|2019|deposits": "not_separately_reported",
+  "CWEN.US|2019|loans": "not_separately_reported",
+  "CWEN.US|2019|net_interest_income": "not_separately_reported",
+  "CWEN.US|2019|credit_loss_provision": "not_separately_reported",
+  "CWEN.US|2019|noninterest_expense": "not_separately_reported",
+  "CWEN.US|2019|noninterest_income": "not_separately_reported",
+  "CWEN.US|2020|notes_receivable": "not_separately_reported",
+  "CWEN.US|2020|sales_expense": "not_separately_reported",
+  "CWEN.US|2020|rd_expense": "not_separately_reported",
+  "CWEN.US|2020|sga_expense": "not_separately_reported",
+  "CWEN.US|2020|goodwill": "not_separately_reported",
+  "CWEN.US|2020|share_repurchase": "not_separately_reported",
+  "CWEN.US|2020|deposits": "not_separately_reported",
+  "CWEN.US|2020|loans": "not_separately_reported",
+  "CWEN.US|2020|net_interest_income": "not_separately_reported",
+  "CWEN.US|2020|credit_loss_provision": "not_separately_reported",
+  "CWEN.US|2020|noninterest_expense": "not_separately_reported",
+  "CWEN.US|2020|noninterest_income": "not_separately_reported",
   "CWEN.US|2021|notes_receivable": "not_separately_reported",
   "CWEN.US|2021|sales_expense": "not_separately_reported",
   "CWEN.US|2021|rd_expense": "not_separately_reported",
@@ -373,6 +1050,81 @@
   "CWEN.US|2025|credit_loss_provision": "not_separately_reported",
   "CWEN.US|2025|noninterest_expense": "not_separately_reported",
   "CWEN.US|2025|noninterest_income": "not_separately_reported",
+  "D.US|2016|notes_receivable": "not_separately_reported",
+  "D.US|2016|inventory": "not_separately_reported",
+  "D.US|2016|cost_of_revenue": "not_separately_reported",
+  "D.US|2016|sales_expense": "not_separately_reported",
+  "D.US|2016|admin_expense": "not_separately_reported",
+  "D.US|2016|rd_expense": "not_separately_reported",
+  "D.US|2016|finance_expense": "not_separately_reported",
+  "D.US|2016|sga_expense": "not_separately_reported",
+  "D.US|2016|share_repurchase": "not_separately_reported",
+  "D.US|2016|deposits": "not_separately_reported",
+  "D.US|2016|loans": "not_separately_reported",
+  "D.US|2016|net_interest_income": "not_separately_reported",
+  "D.US|2016|credit_loss_provision": "not_separately_reported",
+  "D.US|2016|noninterest_expense": "not_separately_reported",
+  "D.US|2016|noninterest_income": "not_separately_reported",
+  "D.US|2017|notes_receivable": "not_separately_reported",
+  "D.US|2017|inventory": "not_separately_reported",
+  "D.US|2017|cost_of_revenue": "not_separately_reported",
+  "D.US|2017|sales_expense": "not_separately_reported",
+  "D.US|2017|admin_expense": "not_separately_reported",
+  "D.US|2017|rd_expense": "not_separately_reported",
+  "D.US|2017|finance_expense": "not_separately_reported",
+  "D.US|2017|sga_expense": "not_separately_reported",
+  "D.US|2017|share_repurchase": "not_separately_reported",
+  "D.US|2017|deposits": "not_separately_reported",
+  "D.US|2017|loans": "not_separately_reported",
+  "D.US|2017|net_interest_income": "not_separately_reported",
+  "D.US|2017|credit_loss_provision": "not_separately_reported",
+  "D.US|2017|noninterest_expense": "not_separately_reported",
+  "D.US|2017|noninterest_income": "not_separately_reported",
+  "D.US|2018|notes_receivable": "not_separately_reported",
+  "D.US|2018|inventory": "not_separately_reported",
+  "D.US|2018|cost_of_revenue": "not_separately_reported",
+  "D.US|2018|sales_expense": "not_separately_reported",
+  "D.US|2018|admin_expense": "not_separately_reported",
+  "D.US|2018|rd_expense": "not_separately_reported",
+  "D.US|2018|finance_expense": "not_separately_reported",
+  "D.US|2018|sga_expense": "not_separately_reported",
+  "D.US|2018|share_repurchase": "not_separately_reported",
+  "D.US|2018|deposits": "not_separately_reported",
+  "D.US|2018|loans": "not_separately_reported",
+  "D.US|2018|net_interest_income": "not_separately_reported",
+  "D.US|2018|credit_loss_provision": "not_separately_reported",
+  "D.US|2018|noninterest_expense": "not_separately_reported",
+  "D.US|2018|noninterest_income": "not_separately_reported",
+  "D.US|2019|notes_receivable": "not_separately_reported",
+  "D.US|2019|inventory": "not_separately_reported",
+  "D.US|2019|cost_of_revenue": "not_separately_reported",
+  "D.US|2019|sales_expense": "not_separately_reported",
+  "D.US|2019|admin_expense": "not_separately_reported",
+  "D.US|2019|rd_expense": "not_separately_reported",
+  "D.US|2019|finance_expense": "not_separately_reported",
+  "D.US|2019|sga_expense": "not_separately_reported",
+  "D.US|2019|share_repurchase": "not_separately_reported",
+  "D.US|2019|deposits": "not_separately_reported",
+  "D.US|2019|loans": "not_separately_reported",
+  "D.US|2019|net_interest_income": "not_separately_reported",
+  "D.US|2019|credit_loss_provision": "not_separately_reported",
+  "D.US|2019|noninterest_expense": "not_separately_reported",
+  "D.US|2019|noninterest_income": "not_separately_reported",
+  "D.US|2020|notes_receivable": "not_separately_reported",
+  "D.US|2020|inventory": "not_separately_reported",
+  "D.US|2020|cost_of_revenue": "not_separately_reported",
+  "D.US|2020|sales_expense": "not_separately_reported",
+  "D.US|2020|admin_expense": "not_separately_reported",
+  "D.US|2020|rd_expense": "not_separately_reported",
+  "D.US|2020|finance_expense": "not_separately_reported",
+  "D.US|2020|cash_for_long_term_assets": "not_separately_reported",
+  "D.US|2020|sga_expense": "not_separately_reported",
+  "D.US|2020|deposits": "not_separately_reported",
+  "D.US|2020|loans": "not_separately_reported",
+  "D.US|2020|net_interest_income": "not_separately_reported",
+  "D.US|2020|credit_loss_provision": "not_separately_reported",
+  "D.US|2020|noninterest_expense": "not_separately_reported",
+  "D.US|2020|noninterest_income": "not_separately_reported",
   "D.US|2021|notes_receivable": "not_separately_reported",
   "D.US|2021|inventory": "not_separately_reported",
   "D.US|2021|cost_of_revenue": "not_separately_reported",
@@ -453,6 +1205,82 @@
   "D.US|2025|credit_loss_provision": "not_separately_reported",
   "D.US|2025|noninterest_expense": "not_separately_reported",
   "D.US|2025|noninterest_income": "not_separately_reported",
+  "EIX.US|2016|notes_receivable": "not_separately_reported",
+  "EIX.US|2016|cost_of_revenue": "not_separately_reported",
+  "EIX.US|2016|sales_expense": "not_separately_reported",
+  "EIX.US|2016|admin_expense": "not_separately_reported",
+  "EIX.US|2016|rd_expense": "not_separately_reported",
+  "EIX.US|2016|sga_expense": "not_separately_reported",
+  "EIX.US|2016|pretax_income": "not_separately_reported",
+  "EIX.US|2016|goodwill": "not_separately_reported",
+  "EIX.US|2016|intangible_assets": "not_separately_reported",
+  "EIX.US|2016|share_repurchase": "not_separately_reported",
+  "EIX.US|2016|deposits": "not_separately_reported",
+  "EIX.US|2016|loans": "not_separately_reported",
+  "EIX.US|2016|net_interest_income": "not_separately_reported",
+  "EIX.US|2016|credit_loss_provision": "not_separately_reported",
+  "EIX.US|2016|noninterest_expense": "not_separately_reported",
+  "EIX.US|2016|noninterest_income": "not_separately_reported",
+  "EIX.US|2017|notes_receivable": "not_separately_reported",
+  "EIX.US|2017|cost_of_revenue": "not_separately_reported",
+  "EIX.US|2017|sales_expense": "not_separately_reported",
+  "EIX.US|2017|admin_expense": "not_separately_reported",
+  "EIX.US|2017|rd_expense": "not_separately_reported",
+  "EIX.US|2017|sga_expense": "not_separately_reported",
+  "EIX.US|2017|goodwill": "not_separately_reported",
+  "EIX.US|2017|intangible_assets": "not_separately_reported",
+  "EIX.US|2017|share_repurchase": "not_separately_reported",
+  "EIX.US|2017|deposits": "not_separately_reported",
+  "EIX.US|2017|loans": "not_separately_reported",
+  "EIX.US|2017|net_interest_income": "not_separately_reported",
+  "EIX.US|2017|credit_loss_provision": "not_separately_reported",
+  "EIX.US|2017|noninterest_expense": "not_separately_reported",
+  "EIX.US|2017|noninterest_income": "not_separately_reported",
+  "EIX.US|2018|notes_receivable": "not_separately_reported",
+  "EIX.US|2018|cost_of_revenue": "not_separately_reported",
+  "EIX.US|2018|sales_expense": "not_separately_reported",
+  "EIX.US|2018|admin_expense": "not_separately_reported",
+  "EIX.US|2018|rd_expense": "not_separately_reported",
+  "EIX.US|2018|sga_expense": "not_separately_reported",
+  "EIX.US|2018|goodwill": "not_separately_reported",
+  "EIX.US|2018|intangible_assets": "not_separately_reported",
+  "EIX.US|2018|share_repurchase": "not_separately_reported",
+  "EIX.US|2018|deposits": "not_separately_reported",
+  "EIX.US|2018|loans": "not_separately_reported",
+  "EIX.US|2018|net_interest_income": "not_separately_reported",
+  "EIX.US|2018|credit_loss_provision": "not_separately_reported",
+  "EIX.US|2018|noninterest_expense": "not_separately_reported",
+  "EIX.US|2018|noninterest_income": "not_separately_reported",
+  "EIX.US|2019|notes_receivable": "not_separately_reported",
+  "EIX.US|2019|cost_of_revenue": "not_separately_reported",
+  "EIX.US|2019|sales_expense": "not_separately_reported",
+  "EIX.US|2019|admin_expense": "not_separately_reported",
+  "EIX.US|2019|rd_expense": "not_separately_reported",
+  "EIX.US|2019|sga_expense": "not_separately_reported",
+  "EIX.US|2019|goodwill": "not_separately_reported",
+  "EIX.US|2019|intangible_assets": "not_separately_reported",
+  "EIX.US|2019|share_repurchase": "not_separately_reported",
+  "EIX.US|2019|deposits": "not_separately_reported",
+  "EIX.US|2019|loans": "not_separately_reported",
+  "EIX.US|2019|net_interest_income": "not_separately_reported",
+  "EIX.US|2019|credit_loss_provision": "not_separately_reported",
+  "EIX.US|2019|noninterest_expense": "not_separately_reported",
+  "EIX.US|2019|noninterest_income": "not_separately_reported",
+  "EIX.US|2020|notes_receivable": "not_separately_reported",
+  "EIX.US|2020|cost_of_revenue": "not_separately_reported",
+  "EIX.US|2020|sales_expense": "not_separately_reported",
+  "EIX.US|2020|admin_expense": "not_separately_reported",
+  "EIX.US|2020|rd_expense": "not_separately_reported",
+  "EIX.US|2020|sga_expense": "not_separately_reported",
+  "EIX.US|2020|goodwill": "not_separately_reported",
+  "EIX.US|2020|intangible_assets": "not_separately_reported",
+  "EIX.US|2020|share_repurchase": "not_separately_reported",
+  "EIX.US|2020|deposits": "not_separately_reported",
+  "EIX.US|2020|loans": "not_separately_reported",
+  "EIX.US|2020|net_interest_income": "not_separately_reported",
+  "EIX.US|2020|credit_loss_provision": "not_separately_reported",
+  "EIX.US|2020|noninterest_expense": "not_separately_reported",
+  "EIX.US|2020|noninterest_income": "not_separately_reported",
   "EIX.US|2021|notes_receivable": "not_separately_reported",
   "EIX.US|2021|cost_of_revenue": "not_separately_reported",
   "EIX.US|2021|sales_expense": "not_separately_reported",
@@ -524,6 +1352,81 @@
   "EIX.US|2025|credit_loss_provision": "not_separately_reported",
   "EIX.US|2025|noninterest_expense": "not_separately_reported",
   "EIX.US|2025|noninterest_income": "not_separately_reported",
+  "ES.US|2016|notes_receivable": "not_separately_reported",
+  "ES.US|2016|inventory": "not_separately_reported",
+  "ES.US|2016|cost_of_revenue": "not_separately_reported",
+  "ES.US|2016|sales_expense": "not_separately_reported",
+  "ES.US|2016|admin_expense": "not_separately_reported",
+  "ES.US|2016|rd_expense": "not_separately_reported",
+  "ES.US|2016|sga_expense": "not_separately_reported",
+  "ES.US|2016|intangible_assets": "not_separately_reported",
+  "ES.US|2016|share_repurchase": "not_separately_reported",
+  "ES.US|2016|deposits": "not_separately_reported",
+  "ES.US|2016|loans": "not_separately_reported",
+  "ES.US|2016|net_interest_income": "not_separately_reported",
+  "ES.US|2016|credit_loss_provision": "not_separately_reported",
+  "ES.US|2016|noninterest_expense": "not_separately_reported",
+  "ES.US|2016|noninterest_income": "not_separately_reported",
+  "ES.US|2017|notes_receivable": "not_separately_reported",
+  "ES.US|2017|inventory": "not_separately_reported",
+  "ES.US|2017|cost_of_revenue": "not_separately_reported",
+  "ES.US|2017|sales_expense": "not_separately_reported",
+  "ES.US|2017|admin_expense": "not_separately_reported",
+  "ES.US|2017|rd_expense": "not_separately_reported",
+  "ES.US|2017|sga_expense": "not_separately_reported",
+  "ES.US|2017|intangible_assets": "not_separately_reported",
+  "ES.US|2017|share_repurchase": "not_separately_reported",
+  "ES.US|2017|deposits": "not_separately_reported",
+  "ES.US|2017|loans": "not_separately_reported",
+  "ES.US|2017|net_interest_income": "not_separately_reported",
+  "ES.US|2017|credit_loss_provision": "not_separately_reported",
+  "ES.US|2017|noninterest_expense": "not_separately_reported",
+  "ES.US|2017|noninterest_income": "not_separately_reported",
+  "ES.US|2018|notes_receivable": "not_separately_reported",
+  "ES.US|2018|inventory": "not_separately_reported",
+  "ES.US|2018|cost_of_revenue": "not_separately_reported",
+  "ES.US|2018|sales_expense": "not_separately_reported",
+  "ES.US|2018|admin_expense": "not_separately_reported",
+  "ES.US|2018|rd_expense": "not_separately_reported",
+  "ES.US|2018|sga_expense": "not_separately_reported",
+  "ES.US|2018|intangible_assets": "not_separately_reported",
+  "ES.US|2018|share_repurchase": "not_separately_reported",
+  "ES.US|2018|deposits": "not_separately_reported",
+  "ES.US|2018|loans": "not_separately_reported",
+  "ES.US|2018|net_interest_income": "not_separately_reported",
+  "ES.US|2018|credit_loss_provision": "not_separately_reported",
+  "ES.US|2018|noninterest_expense": "not_separately_reported",
+  "ES.US|2018|noninterest_income": "not_separately_reported",
+  "ES.US|2019|notes_receivable": "not_separately_reported",
+  "ES.US|2019|inventory": "not_separately_reported",
+  "ES.US|2019|cost_of_revenue": "not_separately_reported",
+  "ES.US|2019|sales_expense": "not_separately_reported",
+  "ES.US|2019|admin_expense": "not_separately_reported",
+  "ES.US|2019|rd_expense": "not_separately_reported",
+  "ES.US|2019|sga_expense": "not_separately_reported",
+  "ES.US|2019|intangible_assets": "not_separately_reported",
+  "ES.US|2019|share_repurchase": "not_separately_reported",
+  "ES.US|2019|deposits": "not_separately_reported",
+  "ES.US|2019|loans": "not_separately_reported",
+  "ES.US|2019|net_interest_income": "not_separately_reported",
+  "ES.US|2019|credit_loss_provision": "not_separately_reported",
+  "ES.US|2019|noninterest_expense": "not_separately_reported",
+  "ES.US|2019|noninterest_income": "not_separately_reported",
+  "ES.US|2020|notes_receivable": "not_separately_reported",
+  "ES.US|2020|inventory": "not_separately_reported",
+  "ES.US|2020|cost_of_revenue": "not_separately_reported",
+  "ES.US|2020|sales_expense": "not_separately_reported",
+  "ES.US|2020|admin_expense": "not_separately_reported",
+  "ES.US|2020|rd_expense": "not_separately_reported",
+  "ES.US|2020|sga_expense": "not_separately_reported",
+  "ES.US|2020|intangible_assets": "not_separately_reported",
+  "ES.US|2020|share_repurchase": "not_separately_reported",
+  "ES.US|2020|deposits": "not_separately_reported",
+  "ES.US|2020|loans": "not_separately_reported",
+  "ES.US|2020|net_interest_income": "not_separately_reported",
+  "ES.US|2020|credit_loss_provision": "not_separately_reported",
+  "ES.US|2020|noninterest_expense": "not_separately_reported",
+  "ES.US|2020|noninterest_income": "not_separately_reported",
   "ES.US|2021|notes_receivable": "not_separately_reported",
   "ES.US|2021|inventory": "not_separately_reported",
   "ES.US|2021|cost_of_revenue": "not_separately_reported",
@@ -599,6 +1502,79 @@
   "ES.US|2025|credit_loss_provision": "not_separately_reported",
   "ES.US|2025|noninterest_expense": "not_separately_reported",
   "ES.US|2025|noninterest_income": "not_separately_reported",
+  "ETR.US|2016|notes_receivable": "not_separately_reported",
+  "ETR.US|2016|inventory": "not_separately_reported",
+  "ETR.US|2016|cost_of_revenue": "not_separately_reported",
+  "ETR.US|2016|sales_expense": "not_separately_reported",
+  "ETR.US|2016|admin_expense": "not_separately_reported",
+  "ETR.US|2016|rd_expense": "not_separately_reported",
+  "ETR.US|2016|sga_expense": "not_separately_reported",
+  "ETR.US|2016|intangible_assets": "not_separately_reported",
+  "ETR.US|2016|deposits": "not_separately_reported",
+  "ETR.US|2016|loans": "not_separately_reported",
+  "ETR.US|2016|net_interest_income": "not_separately_reported",
+  "ETR.US|2016|credit_loss_provision": "not_separately_reported",
+  "ETR.US|2016|noninterest_expense": "not_separately_reported",
+  "ETR.US|2016|noninterest_income": "not_separately_reported",
+  "ETR.US|2017|notes_receivable": "not_separately_reported",
+  "ETR.US|2017|inventory": "not_separately_reported",
+  "ETR.US|2017|cost_of_revenue": "not_separately_reported",
+  "ETR.US|2017|sales_expense": "not_separately_reported",
+  "ETR.US|2017|admin_expense": "not_separately_reported",
+  "ETR.US|2017|rd_expense": "not_separately_reported",
+  "ETR.US|2017|sga_expense": "not_separately_reported",
+  "ETR.US|2017|intangible_assets": "not_separately_reported",
+  "ETR.US|2017|deposits": "not_separately_reported",
+  "ETR.US|2017|loans": "not_separately_reported",
+  "ETR.US|2017|net_interest_income": "not_separately_reported",
+  "ETR.US|2017|credit_loss_provision": "not_separately_reported",
+  "ETR.US|2017|noninterest_expense": "not_separately_reported",
+  "ETR.US|2017|noninterest_income": "not_separately_reported",
+  "ETR.US|2018|notes_receivable": "not_separately_reported",
+  "ETR.US|2018|inventory": "not_separately_reported",
+  "ETR.US|2018|cost_of_revenue": "not_separately_reported",
+  "ETR.US|2018|sales_expense": "not_separately_reported",
+  "ETR.US|2018|admin_expense": "not_separately_reported",
+  "ETR.US|2018|rd_expense": "not_separately_reported",
+  "ETR.US|2018|sga_expense": "not_separately_reported",
+  "ETR.US|2018|intangible_assets": "not_separately_reported",
+  "ETR.US|2018|share_repurchase": "not_separately_reported",
+  "ETR.US|2018|deposits": "not_separately_reported",
+  "ETR.US|2018|loans": "not_separately_reported",
+  "ETR.US|2018|net_interest_income": "not_separately_reported",
+  "ETR.US|2018|credit_loss_provision": "not_separately_reported",
+  "ETR.US|2018|noninterest_expense": "not_separately_reported",
+  "ETR.US|2018|noninterest_income": "not_separately_reported",
+  "ETR.US|2019|notes_receivable": "not_separately_reported",
+  "ETR.US|2019|inventory": "not_separately_reported",
+  "ETR.US|2019|cost_of_revenue": "not_separately_reported",
+  "ETR.US|2019|sales_expense": "not_separately_reported",
+  "ETR.US|2019|admin_expense": "not_separately_reported",
+  "ETR.US|2019|rd_expense": "not_separately_reported",
+  "ETR.US|2019|sga_expense": "not_separately_reported",
+  "ETR.US|2019|intangible_assets": "not_separately_reported",
+  "ETR.US|2019|share_repurchase": "not_separately_reported",
+  "ETR.US|2019|deposits": "not_separately_reported",
+  "ETR.US|2019|loans": "not_separately_reported",
+  "ETR.US|2019|net_interest_income": "not_separately_reported",
+  "ETR.US|2019|credit_loss_provision": "not_separately_reported",
+  "ETR.US|2019|noninterest_expense": "not_separately_reported",
+  "ETR.US|2019|noninterest_income": "not_separately_reported",
+  "ETR.US|2020|notes_receivable": "not_separately_reported",
+  "ETR.US|2020|inventory": "not_separately_reported",
+  "ETR.US|2020|cost_of_revenue": "not_separately_reported",
+  "ETR.US|2020|sales_expense": "not_separately_reported",
+  "ETR.US|2020|admin_expense": "not_separately_reported",
+  "ETR.US|2020|rd_expense": "not_separately_reported",
+  "ETR.US|2020|sga_expense": "not_separately_reported",
+  "ETR.US|2020|intangible_assets": "not_separately_reported",
+  "ETR.US|2020|share_repurchase": "not_separately_reported",
+  "ETR.US|2020|deposits": "not_separately_reported",
+  "ETR.US|2020|loans": "not_separately_reported",
+  "ETR.US|2020|net_interest_income": "not_separately_reported",
+  "ETR.US|2020|credit_loss_provision": "not_separately_reported",
+  "ETR.US|2020|noninterest_expense": "not_separately_reported",
+  "ETR.US|2020|noninterest_income": "not_separately_reported",
   "ETR.US|2021|notes_receivable": "not_separately_reported",
   "ETR.US|2021|inventory": "not_separately_reported",
   "ETR.US|2021|cost_of_revenue": "not_separately_reported",
@@ -674,6 +1650,71 @@
   "ETR.US|2025|credit_loss_provision": "not_separately_reported",
   "ETR.US|2025|noninterest_expense": "not_separately_reported",
   "ETR.US|2025|noninterest_income": "not_separately_reported",
+  "FE.US|2016|notes_receivable": "not_separately_reported",
+  "FE.US|2016|cost_of_revenue": "not_separately_reported",
+  "FE.US|2016|sales_expense": "not_separately_reported",
+  "FE.US|2016|admin_expense": "not_separately_reported",
+  "FE.US|2016|rd_expense": "not_separately_reported",
+  "FE.US|2016|sga_expense": "not_separately_reported",
+  "FE.US|2016|share_repurchase": "not_separately_reported",
+  "FE.US|2016|deposits": "not_separately_reported",
+  "FE.US|2016|loans": "not_separately_reported",
+  "FE.US|2016|net_interest_income": "not_separately_reported",
+  "FE.US|2016|credit_loss_provision": "not_separately_reported",
+  "FE.US|2016|noninterest_expense": "not_separately_reported",
+  "FE.US|2016|noninterest_income": "not_separately_reported",
+  "FE.US|2017|notes_receivable": "not_separately_reported",
+  "FE.US|2017|cost_of_revenue": "not_separately_reported",
+  "FE.US|2017|sales_expense": "not_separately_reported",
+  "FE.US|2017|admin_expense": "not_separately_reported",
+  "FE.US|2017|rd_expense": "not_separately_reported",
+  "FE.US|2017|sga_expense": "not_separately_reported",
+  "FE.US|2017|share_repurchase": "not_separately_reported",
+  "FE.US|2017|deposits": "not_separately_reported",
+  "FE.US|2017|loans": "not_separately_reported",
+  "FE.US|2017|net_interest_income": "not_separately_reported",
+  "FE.US|2017|credit_loss_provision": "not_separately_reported",
+  "FE.US|2017|noninterest_expense": "not_separately_reported",
+  "FE.US|2017|noninterest_income": "not_separately_reported",
+  "FE.US|2018|notes_receivable": "not_separately_reported",
+  "FE.US|2018|cost_of_revenue": "not_separately_reported",
+  "FE.US|2018|sales_expense": "not_separately_reported",
+  "FE.US|2018|admin_expense": "not_separately_reported",
+  "FE.US|2018|rd_expense": "not_separately_reported",
+  "FE.US|2018|sga_expense": "not_separately_reported",
+  "FE.US|2018|share_repurchase": "not_separately_reported",
+  "FE.US|2018|deposits": "not_separately_reported",
+  "FE.US|2018|loans": "not_separately_reported",
+  "FE.US|2018|net_interest_income": "not_separately_reported",
+  "FE.US|2018|credit_loss_provision": "not_separately_reported",
+  "FE.US|2018|noninterest_expense": "not_separately_reported",
+  "FE.US|2018|noninterest_income": "not_separately_reported",
+  "FE.US|2019|notes_receivable": "not_separately_reported",
+  "FE.US|2019|cost_of_revenue": "not_separately_reported",
+  "FE.US|2019|sales_expense": "not_separately_reported",
+  "FE.US|2019|admin_expense": "not_separately_reported",
+  "FE.US|2019|rd_expense": "not_separately_reported",
+  "FE.US|2019|sga_expense": "not_separately_reported",
+  "FE.US|2019|share_repurchase": "not_separately_reported",
+  "FE.US|2019|deposits": "not_separately_reported",
+  "FE.US|2019|loans": "not_separately_reported",
+  "FE.US|2019|net_interest_income": "not_separately_reported",
+  "FE.US|2019|credit_loss_provision": "not_separately_reported",
+  "FE.US|2019|noninterest_expense": "not_separately_reported",
+  "FE.US|2019|noninterest_income": "not_separately_reported",
+  "FE.US|2020|notes_receivable": "not_separately_reported",
+  "FE.US|2020|cost_of_revenue": "not_separately_reported",
+  "FE.US|2020|sales_expense": "not_separately_reported",
+  "FE.US|2020|admin_expense": "not_separately_reported",
+  "FE.US|2020|rd_expense": "not_separately_reported",
+  "FE.US|2020|sga_expense": "not_separately_reported",
+  "FE.US|2020|share_repurchase": "not_separately_reported",
+  "FE.US|2020|deposits": "not_separately_reported",
+  "FE.US|2020|loans": "not_separately_reported",
+  "FE.US|2020|net_interest_income": "not_separately_reported",
+  "FE.US|2020|credit_loss_provision": "not_separately_reported",
+  "FE.US|2020|noninterest_expense": "not_separately_reported",
+  "FE.US|2020|noninterest_income": "not_separately_reported",
   "FE.US|2021|notes_receivable": "not_separately_reported",
   "FE.US|2021|cost_of_revenue": "not_separately_reported",
   "FE.US|2021|sales_expense": "not_separately_reported",
@@ -744,6 +1785,91 @@
   "FE.US|2025|credit_loss_provision": "not_separately_reported",
   "FE.US|2025|noninterest_expense": "not_separately_reported",
   "FE.US|2025|noninterest_income": "not_separately_reported",
+  "HE.US|2016|notes_receivable": "not_separately_reported",
+  "HE.US|2016|ar": "not_separately_reported",
+  "HE.US|2016|inventory": "not_separately_reported",
+  "HE.US|2016|current_assets": "not_separately_reported",
+  "HE.US|2016|ap": "not_separately_reported",
+  "HE.US|2016|current_liabilities": "not_separately_reported",
+  "HE.US|2016|cost_of_revenue": "not_separately_reported",
+  "HE.US|2016|sales_expense": "not_separately_reported",
+  "HE.US|2016|admin_expense": "not_separately_reported",
+  "HE.US|2016|rd_expense": "not_separately_reported",
+  "HE.US|2016|sga_expense": "not_separately_reported",
+  "HE.US|2016|intangible_assets": "not_separately_reported",
+  "HE.US|2016|short_term_debt": "not_separately_reported",
+  "HE.US|2016|share_repurchase": "not_separately_reported",
+  "HE.US|2016|net_interest_income": "not_separately_reported",
+  "HE.US|2016|noninterest_expense": "not_separately_reported",
+  "HE.US|2016|noninterest_income": "not_separately_reported",
+  "HE.US|2017|notes_receivable": "not_separately_reported",
+  "HE.US|2017|ar": "not_separately_reported",
+  "HE.US|2017|inventory": "not_separately_reported",
+  "HE.US|2017|current_assets": "not_separately_reported",
+  "HE.US|2017|ap": "not_separately_reported",
+  "HE.US|2017|current_liabilities": "not_separately_reported",
+  "HE.US|2017|cost_of_revenue": "not_separately_reported",
+  "HE.US|2017|sales_expense": "not_separately_reported",
+  "HE.US|2017|admin_expense": "not_separately_reported",
+  "HE.US|2017|rd_expense": "not_separately_reported",
+  "HE.US|2017|sga_expense": "not_separately_reported",
+  "HE.US|2017|intangible_assets": "not_separately_reported",
+  "HE.US|2017|short_term_debt": "not_separately_reported",
+  "HE.US|2017|share_repurchase": "not_separately_reported",
+  "HE.US|2017|net_interest_income": "not_separately_reported",
+  "HE.US|2017|noninterest_expense": "not_separately_reported",
+  "HE.US|2017|noninterest_income": "not_separately_reported",
+  "HE.US|2018|notes_receivable": "not_separately_reported",
+  "HE.US|2018|ar": "not_separately_reported",
+  "HE.US|2018|inventory": "not_separately_reported",
+  "HE.US|2018|current_assets": "not_separately_reported",
+  "HE.US|2018|ap": "not_separately_reported",
+  "HE.US|2018|current_liabilities": "not_separately_reported",
+  "HE.US|2018|cost_of_revenue": "not_separately_reported",
+  "HE.US|2018|sales_expense": "not_separately_reported",
+  "HE.US|2018|admin_expense": "not_separately_reported",
+  "HE.US|2018|rd_expense": "not_separately_reported",
+  "HE.US|2018|sga_expense": "not_separately_reported",
+  "HE.US|2018|intangible_assets": "not_separately_reported",
+  "HE.US|2018|short_term_debt": "not_separately_reported",
+  "HE.US|2018|share_repurchase": "not_separately_reported",
+  "HE.US|2018|net_interest_income": "not_separately_reported",
+  "HE.US|2018|noninterest_expense": "not_separately_reported",
+  "HE.US|2018|noninterest_income": "not_separately_reported",
+  "HE.US|2019|notes_receivable": "not_separately_reported",
+  "HE.US|2019|ar": "not_separately_reported",
+  "HE.US|2019|inventory": "not_separately_reported",
+  "HE.US|2019|current_assets": "not_separately_reported",
+  "HE.US|2019|ap": "not_separately_reported",
+  "HE.US|2019|current_liabilities": "not_separately_reported",
+  "HE.US|2019|cost_of_revenue": "not_separately_reported",
+  "HE.US|2019|sales_expense": "not_separately_reported",
+  "HE.US|2019|admin_expense": "not_separately_reported",
+  "HE.US|2019|rd_expense": "not_separately_reported",
+  "HE.US|2019|sga_expense": "not_separately_reported",
+  "HE.US|2019|intangible_assets": "not_separately_reported",
+  "HE.US|2019|short_term_debt": "not_separately_reported",
+  "HE.US|2019|share_repurchase": "not_separately_reported",
+  "HE.US|2019|net_interest_income": "not_separately_reported",
+  "HE.US|2019|noninterest_expense": "not_separately_reported",
+  "HE.US|2019|noninterest_income": "not_separately_reported",
+  "HE.US|2020|notes_receivable": "not_separately_reported",
+  "HE.US|2020|ar": "not_separately_reported",
+  "HE.US|2020|inventory": "not_separately_reported",
+  "HE.US|2020|current_assets": "not_separately_reported",
+  "HE.US|2020|ap": "not_separately_reported",
+  "HE.US|2020|current_liabilities": "not_separately_reported",
+  "HE.US|2020|cost_of_revenue": "not_separately_reported",
+  "HE.US|2020|sales_expense": "not_separately_reported",
+  "HE.US|2020|admin_expense": "not_separately_reported",
+  "HE.US|2020|rd_expense": "not_separately_reported",
+  "HE.US|2020|sga_expense": "not_separately_reported",
+  "HE.US|2020|intangible_assets": "not_separately_reported",
+  "HE.US|2020|short_term_debt": "not_separately_reported",
+  "HE.US|2020|share_repurchase": "not_separately_reported",
+  "HE.US|2020|net_interest_income": "not_separately_reported",
+  "HE.US|2020|noninterest_expense": "not_separately_reported",
+  "HE.US|2020|noninterest_income": "not_separately_reported",
   "HE.US|2021|notes_receivable": "not_separately_reported",
   "HE.US|2021|ar": "not_separately_reported",
   "HE.US|2021|inventory": "not_separately_reported",
@@ -824,6 +1950,88 @@
   "HE.US|2025|credit_loss_provision": "not_separately_reported",
   "HE.US|2025|noninterest_expense": "not_separately_reported",
   "HE.US|2025|noninterest_income": "not_separately_reported",
+  "HNRG.US|2016|notes_receivable": "not_separately_reported",
+  "HNRG.US|2016|inventory": "not_separately_reported",
+  "HNRG.US|2016|fixed_assets": "not_separately_reported",
+  "HNRG.US|2016|cost_of_revenue": "not_separately_reported",
+  "HNRG.US|2016|sales_expense": "not_separately_reported",
+  "HNRG.US|2016|admin_expense": "not_separately_reported",
+  "HNRG.US|2016|rd_expense": "not_separately_reported",
+  "HNRG.US|2016|operating_profit": "not_separately_reported",
+  "HNRG.US|2016|cash_for_long_term_assets": "not_separately_reported",
+  "HNRG.US|2016|goodwill": "not_separately_reported",
+  "HNRG.US|2016|intangible_assets": "not_separately_reported",
+  "HNRG.US|2016|share_repurchase": "not_separately_reported",
+  "HNRG.US|2016|deposits": "not_separately_reported",
+  "HNRG.US|2016|loans": "not_separately_reported",
+  "HNRG.US|2016|net_interest_income": "not_separately_reported",
+  "HNRG.US|2016|credit_loss_provision": "not_separately_reported",
+  "HNRG.US|2016|noninterest_expense": "not_separately_reported",
+  "HNRG.US|2016|noninterest_income": "not_separately_reported",
+  "HNRG.US|2017|notes_receivable": "not_separately_reported",
+  "HNRG.US|2017|inventory": "not_separately_reported",
+  "HNRG.US|2017|fixed_assets": "not_separately_reported",
+  "HNRG.US|2017|cost_of_revenue": "not_separately_reported",
+  "HNRG.US|2017|sales_expense": "not_separately_reported",
+  "HNRG.US|2017|admin_expense": "not_separately_reported",
+  "HNRG.US|2017|rd_expense": "not_separately_reported",
+  "HNRG.US|2017|operating_profit": "not_separately_reported",
+  "HNRG.US|2017|cash_for_long_term_assets": "not_separately_reported",
+  "HNRG.US|2017|goodwill": "not_separately_reported",
+  "HNRG.US|2017|intangible_assets": "not_separately_reported",
+  "HNRG.US|2017|share_repurchase": "not_separately_reported",
+  "HNRG.US|2017|deposits": "not_separately_reported",
+  "HNRG.US|2017|loans": "not_separately_reported",
+  "HNRG.US|2017|net_interest_income": "not_separately_reported",
+  "HNRG.US|2017|credit_loss_provision": "not_separately_reported",
+  "HNRG.US|2017|noninterest_expense": "not_separately_reported",
+  "HNRG.US|2017|noninterest_income": "not_separately_reported",
+  "HNRG.US|2018|notes_receivable": "not_separately_reported",
+  "HNRG.US|2018|inventory": "not_separately_reported",
+  "HNRG.US|2018|fixed_assets": "not_separately_reported",
+  "HNRG.US|2018|sales_expense": "not_separately_reported",
+  "HNRG.US|2018|admin_expense": "not_separately_reported",
+  "HNRG.US|2018|rd_expense": "not_separately_reported",
+  "HNRG.US|2018|operating_profit": "not_separately_reported",
+  "HNRG.US|2018|cash_for_long_term_assets": "not_separately_reported",
+  "HNRG.US|2018|goodwill": "not_separately_reported",
+  "HNRG.US|2018|intangible_assets": "not_separately_reported",
+  "HNRG.US|2018|share_repurchase": "not_separately_reported",
+  "HNRG.US|2018|deposits": "not_separately_reported",
+  "HNRG.US|2018|loans": "not_separately_reported",
+  "HNRG.US|2018|net_interest_income": "not_separately_reported",
+  "HNRG.US|2018|credit_loss_provision": "not_separately_reported",
+  "HNRG.US|2018|noninterest_expense": "not_separately_reported",
+  "HNRG.US|2018|noninterest_income": "not_separately_reported",
+  "HNRG.US|2019|notes_receivable": "not_separately_reported",
+  "HNRG.US|2019|inventory": "not_separately_reported",
+  "HNRG.US|2019|sales_expense": "not_separately_reported",
+  "HNRG.US|2019|admin_expense": "not_separately_reported",
+  "HNRG.US|2019|rd_expense": "not_separately_reported",
+  "HNRG.US|2019|operating_profit": "not_separately_reported",
+  "HNRG.US|2019|goodwill": "not_separately_reported",
+  "HNRG.US|2019|intangible_assets": "not_separately_reported",
+  "HNRG.US|2019|share_repurchase": "not_separately_reported",
+  "HNRG.US|2019|deposits": "not_separately_reported",
+  "HNRG.US|2019|loans": "not_separately_reported",
+  "HNRG.US|2019|net_interest_income": "not_separately_reported",
+  "HNRG.US|2019|credit_loss_provision": "not_separately_reported",
+  "HNRG.US|2019|noninterest_expense": "not_separately_reported",
+  "HNRG.US|2019|noninterest_income": "not_separately_reported",
+  "HNRG.US|2020|notes_receivable": "not_separately_reported",
+  "HNRG.US|2020|inventory": "not_separately_reported",
+  "HNRG.US|2020|sales_expense": "not_separately_reported",
+  "HNRG.US|2020|admin_expense": "not_separately_reported",
+  "HNRG.US|2020|rd_expense": "not_separately_reported",
+  "HNRG.US|2020|goodwill": "not_separately_reported",
+  "HNRG.US|2020|intangible_assets": "not_separately_reported",
+  "HNRG.US|2020|share_repurchase": "not_separately_reported",
+  "HNRG.US|2020|deposits": "not_separately_reported",
+  "HNRG.US|2020|loans": "not_separately_reported",
+  "HNRG.US|2020|net_interest_income": "not_separately_reported",
+  "HNRG.US|2020|credit_loss_provision": "not_separately_reported",
+  "HNRG.US|2020|noninterest_expense": "not_separately_reported",
+  "HNRG.US|2020|noninterest_income": "not_separately_reported",
   "HNRG.US|2021|notes_receivable": "not_separately_reported",
   "HNRG.US|2021|inventory": "not_separately_reported",
   "HNRG.US|2021|sales_expense": "not_separately_reported",
@@ -900,6 +2108,71 @@
   "HNRG.US|2025|credit_loss_provision": "not_separately_reported",
   "HNRG.US|2025|noninterest_expense": "not_separately_reported",
   "HNRG.US|2025|noninterest_income": "not_separately_reported",
+  "HZN.US|2016|notes_receivable": "not_separately_reported",
+  "HZN.US|2016|cost_of_revenue": "not_separately_reported",
+  "HZN.US|2016|sales_expense": "not_separately_reported",
+  "HZN.US|2016|admin_expense": "not_separately_reported",
+  "HZN.US|2016|rd_expense": "not_separately_reported",
+  "HZN.US|2016|sga_expense": "not_separately_reported",
+  "HZN.US|2016|share_repurchase": "not_separately_reported",
+  "HZN.US|2016|deposits": "not_separately_reported",
+  "HZN.US|2016|loans": "not_separately_reported",
+  "HZN.US|2016|net_interest_income": "not_separately_reported",
+  "HZN.US|2016|credit_loss_provision": "not_separately_reported",
+  "HZN.US|2016|noninterest_expense": "not_separately_reported",
+  "HZN.US|2016|noninterest_income": "not_separately_reported",
+  "HZN.US|2017|notes_receivable": "not_separately_reported",
+  "HZN.US|2017|cost_of_revenue": "not_separately_reported",
+  "HZN.US|2017|sales_expense": "not_separately_reported",
+  "HZN.US|2017|admin_expense": "not_separately_reported",
+  "HZN.US|2017|rd_expense": "not_separately_reported",
+  "HZN.US|2017|sga_expense": "not_separately_reported",
+  "HZN.US|2017|share_repurchase": "not_separately_reported",
+  "HZN.US|2017|deposits": "not_separately_reported",
+  "HZN.US|2017|loans": "not_separately_reported",
+  "HZN.US|2017|net_interest_income": "not_separately_reported",
+  "HZN.US|2017|credit_loss_provision": "not_separately_reported",
+  "HZN.US|2017|noninterest_expense": "not_separately_reported",
+  "HZN.US|2017|noninterest_income": "not_separately_reported",
+  "HZN.US|2018|notes_receivable": "not_separately_reported",
+  "HZN.US|2018|cost_of_revenue": "not_separately_reported",
+  "HZN.US|2018|sales_expense": "not_separately_reported",
+  "HZN.US|2018|admin_expense": "not_separately_reported",
+  "HZN.US|2018|rd_expense": "not_separately_reported",
+  "HZN.US|2018|sga_expense": "not_separately_reported",
+  "HZN.US|2018|share_repurchase": "not_separately_reported",
+  "HZN.US|2018|deposits": "not_separately_reported",
+  "HZN.US|2018|loans": "not_separately_reported",
+  "HZN.US|2018|net_interest_income": "not_separately_reported",
+  "HZN.US|2018|credit_loss_provision": "not_separately_reported",
+  "HZN.US|2018|noninterest_expense": "not_separately_reported",
+  "HZN.US|2018|noninterest_income": "not_separately_reported",
+  "HZN.US|2019|notes_receivable": "not_separately_reported",
+  "HZN.US|2019|cost_of_revenue": "not_separately_reported",
+  "HZN.US|2019|sales_expense": "not_separately_reported",
+  "HZN.US|2019|admin_expense": "not_separately_reported",
+  "HZN.US|2019|rd_expense": "not_separately_reported",
+  "HZN.US|2019|sga_expense": "not_separately_reported",
+  "HZN.US|2019|share_repurchase": "not_separately_reported",
+  "HZN.US|2019|deposits": "not_separately_reported",
+  "HZN.US|2019|loans": "not_separately_reported",
+  "HZN.US|2019|net_interest_income": "not_separately_reported",
+  "HZN.US|2019|credit_loss_provision": "not_separately_reported",
+  "HZN.US|2019|noninterest_expense": "not_separately_reported",
+  "HZN.US|2019|noninterest_income": "not_separately_reported",
+  "HZN.US|2020|notes_receivable": "not_separately_reported",
+  "HZN.US|2020|cost_of_revenue": "not_separately_reported",
+  "HZN.US|2020|sales_expense": "not_separately_reported",
+  "HZN.US|2020|admin_expense": "not_separately_reported",
+  "HZN.US|2020|rd_expense": "not_separately_reported",
+  "HZN.US|2020|sga_expense": "not_separately_reported",
+  "HZN.US|2020|share_repurchase": "not_separately_reported",
+  "HZN.US|2020|deposits": "not_separately_reported",
+  "HZN.US|2020|loans": "not_separately_reported",
+  "HZN.US|2020|net_interest_income": "not_separately_reported",
+  "HZN.US|2020|credit_loss_provision": "not_separately_reported",
+  "HZN.US|2020|noninterest_expense": "not_separately_reported",
+  "HZN.US|2020|noninterest_income": "not_separately_reported",
   "HZN.US|2021|notes_receivable": "not_separately_reported",
   "HZN.US|2021|cost_of_revenue": "not_separately_reported",
   "HZN.US|2021|sales_expense": "not_separately_reported",
@@ -965,6 +2238,81 @@
   "HZN.US|2025|credit_loss_provision": "not_separately_reported",
   "HZN.US|2025|noninterest_expense": "not_separately_reported",
   "HZN.US|2025|noninterest_income": "not_separately_reported",
+  "IDA.US|2016|notes_receivable": "not_separately_reported",
+  "IDA.US|2016|inventory": "not_separately_reported",
+  "IDA.US|2016|cost_of_revenue": "not_separately_reported",
+  "IDA.US|2016|sales_expense": "not_separately_reported",
+  "IDA.US|2016|admin_expense": "not_separately_reported",
+  "IDA.US|2016|rd_expense": "not_separately_reported",
+  "IDA.US|2016|sga_expense": "not_separately_reported",
+  "IDA.US|2016|goodwill": "not_separately_reported",
+  "IDA.US|2016|intangible_assets": "not_separately_reported",
+  "IDA.US|2016|deposits": "not_separately_reported",
+  "IDA.US|2016|loans": "not_separately_reported",
+  "IDA.US|2016|net_interest_income": "not_separately_reported",
+  "IDA.US|2016|credit_loss_provision": "not_separately_reported",
+  "IDA.US|2016|noninterest_expense": "not_separately_reported",
+  "IDA.US|2016|noninterest_income": "not_separately_reported",
+  "IDA.US|2017|notes_receivable": "not_separately_reported",
+  "IDA.US|2017|inventory": "not_separately_reported",
+  "IDA.US|2017|cost_of_revenue": "not_separately_reported",
+  "IDA.US|2017|sales_expense": "not_separately_reported",
+  "IDA.US|2017|admin_expense": "not_separately_reported",
+  "IDA.US|2017|rd_expense": "not_separately_reported",
+  "IDA.US|2017|sga_expense": "not_separately_reported",
+  "IDA.US|2017|goodwill": "not_separately_reported",
+  "IDA.US|2017|intangible_assets": "not_separately_reported",
+  "IDA.US|2017|deposits": "not_separately_reported",
+  "IDA.US|2017|loans": "not_separately_reported",
+  "IDA.US|2017|net_interest_income": "not_separately_reported",
+  "IDA.US|2017|credit_loss_provision": "not_separately_reported",
+  "IDA.US|2017|noninterest_expense": "not_separately_reported",
+  "IDA.US|2017|noninterest_income": "not_separately_reported",
+  "IDA.US|2018|notes_receivable": "not_separately_reported",
+  "IDA.US|2018|inventory": "not_separately_reported",
+  "IDA.US|2018|cost_of_revenue": "not_separately_reported",
+  "IDA.US|2018|sales_expense": "not_separately_reported",
+  "IDA.US|2018|admin_expense": "not_separately_reported",
+  "IDA.US|2018|rd_expense": "not_separately_reported",
+  "IDA.US|2018|sga_expense": "not_separately_reported",
+  "IDA.US|2018|goodwill": "not_separately_reported",
+  "IDA.US|2018|intangible_assets": "not_separately_reported",
+  "IDA.US|2018|deposits": "not_separately_reported",
+  "IDA.US|2018|loans": "not_separately_reported",
+  "IDA.US|2018|net_interest_income": "not_separately_reported",
+  "IDA.US|2018|credit_loss_provision": "not_separately_reported",
+  "IDA.US|2018|noninterest_expense": "not_separately_reported",
+  "IDA.US|2018|noninterest_income": "not_separately_reported",
+  "IDA.US|2019|notes_receivable": "not_separately_reported",
+  "IDA.US|2019|inventory": "not_separately_reported",
+  "IDA.US|2019|cost_of_revenue": "not_separately_reported",
+  "IDA.US|2019|sales_expense": "not_separately_reported",
+  "IDA.US|2019|admin_expense": "not_separately_reported",
+  "IDA.US|2019|rd_expense": "not_separately_reported",
+  "IDA.US|2019|sga_expense": "not_separately_reported",
+  "IDA.US|2019|goodwill": "not_separately_reported",
+  "IDA.US|2019|intangible_assets": "not_separately_reported",
+  "IDA.US|2019|deposits": "not_separately_reported",
+  "IDA.US|2019|loans": "not_separately_reported",
+  "IDA.US|2019|net_interest_income": "not_separately_reported",
+  "IDA.US|2019|credit_loss_provision": "not_separately_reported",
+  "IDA.US|2019|noninterest_expense": "not_separately_reported",
+  "IDA.US|2019|noninterest_income": "not_separately_reported",
+  "IDA.US|2020|notes_receivable": "not_separately_reported",
+  "IDA.US|2020|inventory": "not_separately_reported",
+  "IDA.US|2020|cost_of_revenue": "not_separately_reported",
+  "IDA.US|2020|sales_expense": "not_separately_reported",
+  "IDA.US|2020|admin_expense": "not_separately_reported",
+  "IDA.US|2020|rd_expense": "not_separately_reported",
+  "IDA.US|2020|sga_expense": "not_separately_reported",
+  "IDA.US|2020|goodwill": "not_separately_reported",
+  "IDA.US|2020|intangible_assets": "not_separately_reported",
+  "IDA.US|2020|deposits": "not_separately_reported",
+  "IDA.US|2020|loans": "not_separately_reported",
+  "IDA.US|2020|net_interest_income": "not_separately_reported",
+  "IDA.US|2020|credit_loss_provision": "not_separately_reported",
+  "IDA.US|2020|noninterest_expense": "not_separately_reported",
+  "IDA.US|2020|noninterest_income": "not_separately_reported",
   "IDA.US|2021|notes_receivable": "not_separately_reported",
   "IDA.US|2021|inventory": "not_separately_reported",
   "IDA.US|2021|cost_of_revenue": "not_separately_reported",
@@ -1041,6 +2389,56 @@
   "IDA.US|2025|credit_loss_provision": "not_separately_reported",
   "IDA.US|2025|noninterest_expense": "not_separately_reported",
   "IDA.US|2025|noninterest_income": "not_separately_reported",
+  "NRG.US|2016|notes_receivable": "not_separately_reported",
+  "NRG.US|2016|sales_expense": "not_separately_reported",
+  "NRG.US|2016|admin_expense": "not_separately_reported",
+  "NRG.US|2016|short_term_debt": "not_separately_reported",
+  "NRG.US|2016|deposits": "not_separately_reported",
+  "NRG.US|2016|loans": "not_separately_reported",
+  "NRG.US|2016|net_interest_income": "not_separately_reported",
+  "NRG.US|2016|credit_loss_provision": "not_separately_reported",
+  "NRG.US|2016|noninterest_expense": "not_separately_reported",
+  "NRG.US|2016|noninterest_income": "not_separately_reported",
+  "NRG.US|2017|notes_receivable": "not_separately_reported",
+  "NRG.US|2017|sales_expense": "not_separately_reported",
+  "NRG.US|2017|admin_expense": "not_separately_reported",
+  "NRG.US|2017|short_term_debt": "not_separately_reported",
+  "NRG.US|2017|deposits": "not_separately_reported",
+  "NRG.US|2017|loans": "not_separately_reported",
+  "NRG.US|2017|net_interest_income": "not_separately_reported",
+  "NRG.US|2017|credit_loss_provision": "not_separately_reported",
+  "NRG.US|2017|noninterest_expense": "not_separately_reported",
+  "NRG.US|2017|noninterest_income": "not_separately_reported",
+  "NRG.US|2018|notes_receivable": "not_separately_reported",
+  "NRG.US|2018|sales_expense": "not_separately_reported",
+  "NRG.US|2018|admin_expense": "not_separately_reported",
+  "NRG.US|2018|short_term_debt": "not_separately_reported",
+  "NRG.US|2018|deposits": "not_separately_reported",
+  "NRG.US|2018|loans": "not_separately_reported",
+  "NRG.US|2018|net_interest_income": "not_separately_reported",
+  "NRG.US|2018|credit_loss_provision": "not_separately_reported",
+  "NRG.US|2018|noninterest_expense": "not_separately_reported",
+  "NRG.US|2018|noninterest_income": "not_separately_reported",
+  "NRG.US|2019|notes_receivable": "not_separately_reported",
+  "NRG.US|2019|sales_expense": "not_separately_reported",
+  "NRG.US|2019|admin_expense": "not_separately_reported",
+  "NRG.US|2019|short_term_debt": "not_separately_reported",
+  "NRG.US|2019|deposits": "not_separately_reported",
+  "NRG.US|2019|loans": "not_separately_reported",
+  "NRG.US|2019|net_interest_income": "not_separately_reported",
+  "NRG.US|2019|credit_loss_provision": "not_separately_reported",
+  "NRG.US|2019|noninterest_expense": "not_separately_reported",
+  "NRG.US|2019|noninterest_income": "not_separately_reported",
+  "NRG.US|2020|notes_receivable": "not_separately_reported",
+  "NRG.US|2020|sales_expense": "not_separately_reported",
+  "NRG.US|2020|admin_expense": "not_separately_reported",
+  "NRG.US|2020|short_term_debt": "not_separately_reported",
+  "NRG.US|2020|deposits": "not_separately_reported",
+  "NRG.US|2020|loans": "not_separately_reported",
+  "NRG.US|2020|net_interest_income": "not_separately_reported",
+  "NRG.US|2020|credit_loss_provision": "not_separately_reported",
+  "NRG.US|2020|noninterest_expense": "not_separately_reported",
+  "NRG.US|2020|noninterest_income": "not_separately_reported",
   "NRG.US|2021|notes_receivable": "not_separately_reported",
   "NRG.US|2021|sales_expense": "not_separately_reported",
   "NRG.US|2021|admin_expense": "not_separately_reported",
@@ -1096,6 +2494,73 @@
   "NRG.US|2025|credit_loss_provision": "not_separately_reported",
   "NRG.US|2025|noninterest_expense": "not_separately_reported",
   "NRG.US|2025|noninterest_income": "not_separately_reported",
+  "OGE.US|2016|notes_receivable": "not_separately_reported",
+  "OGE.US|2016|sales_expense": "not_separately_reported",
+  "OGE.US|2016|admin_expense": "not_separately_reported",
+  "OGE.US|2016|rd_expense": "not_separately_reported",
+  "OGE.US|2016|sga_expense": "not_separately_reported",
+  "OGE.US|2016|goodwill": "not_separately_reported",
+  "OGE.US|2016|intangible_assets": "not_separately_reported",
+  "OGE.US|2016|share_repurchase": "not_separately_reported",
+  "OGE.US|2016|deposits": "not_separately_reported",
+  "OGE.US|2016|loans": "not_separately_reported",
+  "OGE.US|2016|net_interest_income": "not_separately_reported",
+  "OGE.US|2016|credit_loss_provision": "not_separately_reported",
+  "OGE.US|2016|noninterest_expense": "not_separately_reported",
+  "OGE.US|2016|noninterest_income": "not_separately_reported",
+  "OGE.US|2017|notes_receivable": "not_separately_reported",
+  "OGE.US|2017|sales_expense": "not_separately_reported",
+  "OGE.US|2017|admin_expense": "not_separately_reported",
+  "OGE.US|2017|rd_expense": "not_separately_reported",
+  "OGE.US|2017|sga_expense": "not_separately_reported",
+  "OGE.US|2017|goodwill": "not_separately_reported",
+  "OGE.US|2017|intangible_assets": "not_separately_reported",
+  "OGE.US|2017|share_repurchase": "not_separately_reported",
+  "OGE.US|2017|deposits": "not_separately_reported",
+  "OGE.US|2017|loans": "not_separately_reported",
+  "OGE.US|2017|net_interest_income": "not_separately_reported",
+  "OGE.US|2017|credit_loss_provision": "not_separately_reported",
+  "OGE.US|2017|noninterest_expense": "not_separately_reported",
+  "OGE.US|2017|noninterest_income": "not_separately_reported",
+  "OGE.US|2018|notes_receivable": "not_separately_reported",
+  "OGE.US|2018|sales_expense": "not_separately_reported",
+  "OGE.US|2018|admin_expense": "not_separately_reported",
+  "OGE.US|2018|rd_expense": "not_separately_reported",
+  "OGE.US|2018|sga_expense": "not_separately_reported",
+  "OGE.US|2018|goodwill": "not_separately_reported",
+  "OGE.US|2018|intangible_assets": "not_separately_reported",
+  "OGE.US|2018|deposits": "not_separately_reported",
+  "OGE.US|2018|loans": "not_separately_reported",
+  "OGE.US|2018|net_interest_income": "not_separately_reported",
+  "OGE.US|2018|credit_loss_provision": "not_separately_reported",
+  "OGE.US|2018|noninterest_expense": "not_separately_reported",
+  "OGE.US|2018|noninterest_income": "not_separately_reported",
+  "OGE.US|2019|notes_receivable": "not_separately_reported",
+  "OGE.US|2019|sales_expense": "not_separately_reported",
+  "OGE.US|2019|admin_expense": "not_separately_reported",
+  "OGE.US|2019|rd_expense": "not_separately_reported",
+  "OGE.US|2019|sga_expense": "not_separately_reported",
+  "OGE.US|2019|goodwill": "not_separately_reported",
+  "OGE.US|2019|intangible_assets": "not_separately_reported",
+  "OGE.US|2019|deposits": "not_separately_reported",
+  "OGE.US|2019|loans": "not_separately_reported",
+  "OGE.US|2019|net_interest_income": "not_separately_reported",
+  "OGE.US|2019|credit_loss_provision": "not_separately_reported",
+  "OGE.US|2019|noninterest_expense": "not_separately_reported",
+  "OGE.US|2019|noninterest_income": "not_separately_reported",
+  "OGE.US|2020|notes_receivable": "not_separately_reported",
+  "OGE.US|2020|sales_expense": "not_separately_reported",
+  "OGE.US|2020|admin_expense": "not_separately_reported",
+  "OGE.US|2020|rd_expense": "not_separately_reported",
+  "OGE.US|2020|sga_expense": "not_separately_reported",
+  "OGE.US|2020|goodwill": "not_separately_reported",
+  "OGE.US|2020|intangible_assets": "not_separately_reported",
+  "OGE.US|2020|deposits": "not_separately_reported",
+  "OGE.US|2020|loans": "not_separately_reported",
+  "OGE.US|2020|net_interest_income": "not_separately_reported",
+  "OGE.US|2020|credit_loss_provision": "not_separately_reported",
+  "OGE.US|2020|noninterest_expense": "not_separately_reported",
+  "OGE.US|2020|noninterest_income": "not_separately_reported",
   "OGE.US|2021|notes_receivable": "not_separately_reported",
   "OGE.US|2021|sales_expense": "not_separately_reported",
   "OGE.US|2021|admin_expense": "not_separately_reported",
@@ -1161,6 +2626,69 @@
   "OGE.US|2025|credit_loss_provision": "not_separately_reported",
   "OGE.US|2025|noninterest_expense": "not_separately_reported",
   "OGE.US|2025|noninterest_income": "not_separately_reported",
+  "OTTR.US|2016|notes_receivable": "not_separately_reported",
+  "OTTR.US|2016|cost_of_revenue": "not_separately_reported",
+  "OTTR.US|2016|sales_expense": "not_separately_reported",
+  "OTTR.US|2016|admin_expense": "not_separately_reported",
+  "OTTR.US|2016|rd_expense": "not_separately_reported",
+  "OTTR.US|2016|finance_expense": "not_separately_reported",
+  "OTTR.US|2016|sga_expense": "not_separately_reported",
+  "OTTR.US|2016|deposits": "not_separately_reported",
+  "OTTR.US|2016|loans": "not_separately_reported",
+  "OTTR.US|2016|net_interest_income": "not_separately_reported",
+  "OTTR.US|2016|credit_loss_provision": "not_separately_reported",
+  "OTTR.US|2016|noninterest_expense": "not_separately_reported",
+  "OTTR.US|2016|noninterest_income": "not_separately_reported",
+  "OTTR.US|2017|notes_receivable": "not_separately_reported",
+  "OTTR.US|2017|cost_of_revenue": "not_separately_reported",
+  "OTTR.US|2017|sales_expense": "not_separately_reported",
+  "OTTR.US|2017|admin_expense": "not_separately_reported",
+  "OTTR.US|2017|rd_expense": "not_separately_reported",
+  "OTTR.US|2017|finance_expense": "not_separately_reported",
+  "OTTR.US|2017|sga_expense": "not_separately_reported",
+  "OTTR.US|2017|deposits": "not_separately_reported",
+  "OTTR.US|2017|loans": "not_separately_reported",
+  "OTTR.US|2017|net_interest_income": "not_separately_reported",
+  "OTTR.US|2017|credit_loss_provision": "not_separately_reported",
+  "OTTR.US|2017|noninterest_expense": "not_separately_reported",
+  "OTTR.US|2017|noninterest_income": "not_separately_reported",
+  "OTTR.US|2018|notes_receivable": "not_separately_reported",
+  "OTTR.US|2018|cost_of_revenue": "not_separately_reported",
+  "OTTR.US|2018|sales_expense": "not_separately_reported",
+  "OTTR.US|2018|admin_expense": "not_separately_reported",
+  "OTTR.US|2018|rd_expense": "not_separately_reported",
+  "OTTR.US|2018|finance_expense": "not_separately_reported",
+  "OTTR.US|2018|sga_expense": "not_separately_reported",
+  "OTTR.US|2018|deposits": "not_separately_reported",
+  "OTTR.US|2018|loans": "not_separately_reported",
+  "OTTR.US|2018|net_interest_income": "not_separately_reported",
+  "OTTR.US|2018|credit_loss_provision": "not_separately_reported",
+  "OTTR.US|2018|noninterest_expense": "not_separately_reported",
+  "OTTR.US|2018|noninterest_income": "not_separately_reported",
+  "OTTR.US|2019|notes_receivable": "not_separately_reported",
+  "OTTR.US|2019|sales_expense": "not_separately_reported",
+  "OTTR.US|2019|admin_expense": "not_separately_reported",
+  "OTTR.US|2019|rd_expense": "not_separately_reported",
+  "OTTR.US|2019|finance_expense": "not_separately_reported",
+  "OTTR.US|2019|sga_expense": "not_separately_reported",
+  "OTTR.US|2019|deposits": "not_separately_reported",
+  "OTTR.US|2019|loans": "not_separately_reported",
+  "OTTR.US|2019|net_interest_income": "not_separately_reported",
+  "OTTR.US|2019|credit_loss_provision": "not_separately_reported",
+  "OTTR.US|2019|noninterest_expense": "not_separately_reported",
+  "OTTR.US|2019|noninterest_income": "not_separately_reported",
+  "OTTR.US|2020|notes_receivable": "not_separately_reported",
+  "OTTR.US|2020|ar": "not_separately_reported",
+  "OTTR.US|2020|sales_expense": "not_separately_reported",
+  "OTTR.US|2020|admin_expense": "not_separately_reported",
+  "OTTR.US|2020|rd_expense": "not_separately_reported",
+  "OTTR.US|2020|sga_expense": "not_separately_reported",
+  "OTTR.US|2020|deposits": "not_separately_reported",
+  "OTTR.US|2020|loans": "not_separately_reported",
+  "OTTR.US|2020|net_interest_income": "not_separately_reported",
+  "OTTR.US|2020|credit_loss_provision": "not_separately_reported",
+  "OTTR.US|2020|noninterest_expense": "not_separately_reported",
+  "OTTR.US|2020|noninterest_income": "not_separately_reported",
   "OTTR.US|2021|notes_receivable": "not_separately_reported",
   "OTTR.US|2021|ar": "not_separately_reported",
   "OTTR.US|2021|sales_expense": "not_separately_reported",
@@ -1225,6 +2753,86 @@
   "OTTR.US|2025|credit_loss_provision": "not_separately_reported",
   "OTTR.US|2025|noninterest_expense": "not_separately_reported",
   "OTTR.US|2025|noninterest_income": "not_separately_reported",
+  "PNW.US|2016|notes_receivable": "not_separately_reported",
+  "PNW.US|2016|ar": "not_separately_reported",
+  "PNW.US|2016|inventory": "not_separately_reported",
+  "PNW.US|2016|sales_expense": "not_separately_reported",
+  "PNW.US|2016|admin_expense": "not_separately_reported",
+  "PNW.US|2016|rd_expense": "not_separately_reported",
+  "PNW.US|2016|sga_expense": "not_separately_reported",
+  "PNW.US|2016|pretax_income": "not_separately_reported",
+  "PNW.US|2016|goodwill": "not_separately_reported",
+  "PNW.US|2016|share_repurchase": "not_separately_reported",
+  "PNW.US|2016|deposits": "not_separately_reported",
+  "PNW.US|2016|loans": "not_separately_reported",
+  "PNW.US|2016|net_interest_income": "not_separately_reported",
+  "PNW.US|2016|credit_loss_provision": "not_separately_reported",
+  "PNW.US|2016|noninterest_expense": "not_separately_reported",
+  "PNW.US|2016|noninterest_income": "not_separately_reported",
+  "PNW.US|2017|notes_receivable": "not_separately_reported",
+  "PNW.US|2017|ar": "not_separately_reported",
+  "PNW.US|2017|inventory": "not_separately_reported",
+  "PNW.US|2017|sales_expense": "not_separately_reported",
+  "PNW.US|2017|admin_expense": "not_separately_reported",
+  "PNW.US|2017|rd_expense": "not_separately_reported",
+  "PNW.US|2017|sga_expense": "not_separately_reported",
+  "PNW.US|2017|pretax_income": "not_separately_reported",
+  "PNW.US|2017|goodwill": "not_separately_reported",
+  "PNW.US|2017|share_repurchase": "not_separately_reported",
+  "PNW.US|2017|deposits": "not_separately_reported",
+  "PNW.US|2017|loans": "not_separately_reported",
+  "PNW.US|2017|net_interest_income": "not_separately_reported",
+  "PNW.US|2017|credit_loss_provision": "not_separately_reported",
+  "PNW.US|2017|noninterest_expense": "not_separately_reported",
+  "PNW.US|2017|noninterest_income": "not_separately_reported",
+  "PNW.US|2018|notes_receivable": "not_separately_reported",
+  "PNW.US|2018|ar": "not_separately_reported",
+  "PNW.US|2018|inventory": "not_separately_reported",
+  "PNW.US|2018|sales_expense": "not_separately_reported",
+  "PNW.US|2018|admin_expense": "not_separately_reported",
+  "PNW.US|2018|rd_expense": "not_separately_reported",
+  "PNW.US|2018|sga_expense": "not_separately_reported",
+  "PNW.US|2018|pretax_income": "not_separately_reported",
+  "PNW.US|2018|goodwill": "not_separately_reported",
+  "PNW.US|2018|share_repurchase": "not_separately_reported",
+  "PNW.US|2018|deposits": "not_separately_reported",
+  "PNW.US|2018|loans": "not_separately_reported",
+  "PNW.US|2018|net_interest_income": "not_separately_reported",
+  "PNW.US|2018|credit_loss_provision": "not_separately_reported",
+  "PNW.US|2018|noninterest_expense": "not_separately_reported",
+  "PNW.US|2018|noninterest_income": "not_separately_reported",
+  "PNW.US|2019|notes_receivable": "not_separately_reported",
+  "PNW.US|2019|ar": "not_separately_reported",
+  "PNW.US|2019|inventory": "not_separately_reported",
+  "PNW.US|2019|sales_expense": "not_separately_reported",
+  "PNW.US|2019|admin_expense": "not_separately_reported",
+  "PNW.US|2019|rd_expense": "not_separately_reported",
+  "PNW.US|2019|sga_expense": "not_separately_reported",
+  "PNW.US|2019|pretax_income": "not_separately_reported",
+  "PNW.US|2019|goodwill": "not_separately_reported",
+  "PNW.US|2019|share_repurchase": "not_separately_reported",
+  "PNW.US|2019|deposits": "not_separately_reported",
+  "PNW.US|2019|loans": "not_separately_reported",
+  "PNW.US|2019|net_interest_income": "not_separately_reported",
+  "PNW.US|2019|credit_loss_provision": "not_separately_reported",
+  "PNW.US|2019|noninterest_expense": "not_separately_reported",
+  "PNW.US|2019|noninterest_income": "not_separately_reported",
+  "PNW.US|2020|notes_receivable": "not_separately_reported",
+  "PNW.US|2020|ar": "not_separately_reported",
+  "PNW.US|2020|inventory": "not_separately_reported",
+  "PNW.US|2020|sales_expense": "not_separately_reported",
+  "PNW.US|2020|admin_expense": "not_separately_reported",
+  "PNW.US|2020|rd_expense": "not_separately_reported",
+  "PNW.US|2020|sga_expense": "not_separately_reported",
+  "PNW.US|2020|pretax_income": "not_separately_reported",
+  "PNW.US|2020|goodwill": "not_separately_reported",
+  "PNW.US|2020|share_repurchase": "not_separately_reported",
+  "PNW.US|2020|deposits": "not_separately_reported",
+  "PNW.US|2020|loans": "not_separately_reported",
+  "PNW.US|2020|net_interest_income": "not_separately_reported",
+  "PNW.US|2020|credit_loss_provision": "not_separately_reported",
+  "PNW.US|2020|noninterest_expense": "not_separately_reported",
+  "PNW.US|2020|noninterest_income": "not_separately_reported",
   "PNW.US|2021|notes_receivable": "not_separately_reported",
   "PNW.US|2021|ar": "not_separately_reported",
   "PNW.US|2021|inventory": "not_separately_reported",
@@ -1300,6 +2908,81 @@
   "PNW.US|2025|credit_loss_provision": "not_separately_reported",
   "PNW.US|2025|noninterest_expense": "not_separately_reported",
   "PNW.US|2025|noninterest_income": "not_separately_reported",
+  "POR.US|2016|notes_receivable": "not_separately_reported",
+  "POR.US|2016|inventory": "not_separately_reported",
+  "POR.US|2016|cost_of_revenue": "not_separately_reported",
+  "POR.US|2016|sales_expense": "not_separately_reported",
+  "POR.US|2016|rd_expense": "not_separately_reported",
+  "POR.US|2016|sga_expense": "not_separately_reported",
+  "POR.US|2016|goodwill": "not_separately_reported",
+  "POR.US|2016|intangible_assets": "not_separately_reported",
+  "POR.US|2016|short_term_debt": "not_separately_reported",
+  "POR.US|2016|share_repurchase": "not_separately_reported",
+  "POR.US|2016|deposits": "not_separately_reported",
+  "POR.US|2016|loans": "not_separately_reported",
+  "POR.US|2016|net_interest_income": "not_separately_reported",
+  "POR.US|2016|credit_loss_provision": "not_separately_reported",
+  "POR.US|2016|noninterest_expense": "not_separately_reported",
+  "POR.US|2016|noninterest_income": "not_separately_reported",
+  "POR.US|2017|notes_receivable": "not_separately_reported",
+  "POR.US|2017|inventory": "not_separately_reported",
+  "POR.US|2017|cost_of_revenue": "not_separately_reported",
+  "POR.US|2017|sales_expense": "not_separately_reported",
+  "POR.US|2017|rd_expense": "not_separately_reported",
+  "POR.US|2017|sga_expense": "not_separately_reported",
+  "POR.US|2017|goodwill": "not_separately_reported",
+  "POR.US|2017|intangible_assets": "not_separately_reported",
+  "POR.US|2017|short_term_debt": "not_separately_reported",
+  "POR.US|2017|share_repurchase": "not_separately_reported",
+  "POR.US|2017|deposits": "not_separately_reported",
+  "POR.US|2017|loans": "not_separately_reported",
+  "POR.US|2017|net_interest_income": "not_separately_reported",
+  "POR.US|2017|credit_loss_provision": "not_separately_reported",
+  "POR.US|2017|noninterest_expense": "not_separately_reported",
+  "POR.US|2017|noninterest_income": "not_separately_reported",
+  "POR.US|2018|notes_receivable": "not_separately_reported",
+  "POR.US|2018|inventory": "not_separately_reported",
+  "POR.US|2018|cost_of_revenue": "not_separately_reported",
+  "POR.US|2018|sales_expense": "not_separately_reported",
+  "POR.US|2018|rd_expense": "not_separately_reported",
+  "POR.US|2018|sga_expense": "not_separately_reported",
+  "POR.US|2018|goodwill": "not_separately_reported",
+  "POR.US|2018|intangible_assets": "not_separately_reported",
+  "POR.US|2018|share_repurchase": "not_separately_reported",
+  "POR.US|2018|deposits": "not_separately_reported",
+  "POR.US|2018|loans": "not_separately_reported",
+  "POR.US|2018|net_interest_income": "not_separately_reported",
+  "POR.US|2018|credit_loss_provision": "not_separately_reported",
+  "POR.US|2018|noninterest_expense": "not_separately_reported",
+  "POR.US|2018|noninterest_income": "not_separately_reported",
+  "POR.US|2019|notes_receivable": "not_separately_reported",
+  "POR.US|2019|inventory": "not_separately_reported",
+  "POR.US|2019|cost_of_revenue": "not_separately_reported",
+  "POR.US|2019|sales_expense": "not_separately_reported",
+  "POR.US|2019|rd_expense": "not_separately_reported",
+  "POR.US|2019|sga_expense": "not_separately_reported",
+  "POR.US|2019|goodwill": "not_separately_reported",
+  "POR.US|2019|intangible_assets": "not_separately_reported",
+  "POR.US|2019|deposits": "not_separately_reported",
+  "POR.US|2019|loans": "not_separately_reported",
+  "POR.US|2019|net_interest_income": "not_separately_reported",
+  "POR.US|2019|credit_loss_provision": "not_separately_reported",
+  "POR.US|2019|noninterest_expense": "not_separately_reported",
+  "POR.US|2019|noninterest_income": "not_separately_reported",
+  "POR.US|2020|notes_receivable": "not_separately_reported",
+  "POR.US|2020|inventory": "not_separately_reported",
+  "POR.US|2020|cost_of_revenue": "not_separately_reported",
+  "POR.US|2020|sales_expense": "not_separately_reported",
+  "POR.US|2020|rd_expense": "not_separately_reported",
+  "POR.US|2020|sga_expense": "not_separately_reported",
+  "POR.US|2020|goodwill": "not_separately_reported",
+  "POR.US|2020|intangible_assets": "not_separately_reported",
+  "POR.US|2020|deposits": "not_separately_reported",
+  "POR.US|2020|loans": "not_separately_reported",
+  "POR.US|2020|net_interest_income": "not_separately_reported",
+  "POR.US|2020|credit_loss_provision": "not_separately_reported",
+  "POR.US|2020|noninterest_expense": "not_separately_reported",
+  "POR.US|2020|noninterest_income": "not_separately_reported",
   "POR.US|2021|notes_receivable": "not_separately_reported",
   "POR.US|2021|inventory": "not_separately_reported",
   "POR.US|2021|cost_of_revenue": "not_separately_reported",
@@ -1371,6 +3054,69 @@
   "POR.US|2025|credit_loss_provision": "not_separately_reported",
   "POR.US|2025|noninterest_expense": "not_separately_reported",
   "POR.US|2025|noninterest_income": "not_separately_reported",
+  "PPL.US|2016|notes_receivable": "not_separately_reported",
+  "PPL.US|2016|cost_of_revenue": "not_separately_reported",
+  "PPL.US|2016|sales_expense": "not_separately_reported",
+  "PPL.US|2016|admin_expense": "not_separately_reported",
+  "PPL.US|2016|rd_expense": "not_separately_reported",
+  "PPL.US|2016|sga_expense": "not_separately_reported",
+  "PPL.US|2016|share_repurchase": "not_separately_reported",
+  "PPL.US|2016|deposits": "not_separately_reported",
+  "PPL.US|2016|loans": "not_separately_reported",
+  "PPL.US|2016|net_interest_income": "not_separately_reported",
+  "PPL.US|2016|credit_loss_provision": "not_separately_reported",
+  "PPL.US|2016|noninterest_expense": "not_separately_reported",
+  "PPL.US|2016|noninterest_income": "not_separately_reported",
+  "PPL.US|2017|notes_receivable": "not_separately_reported",
+  "PPL.US|2017|cost_of_revenue": "not_separately_reported",
+  "PPL.US|2017|sales_expense": "not_separately_reported",
+  "PPL.US|2017|admin_expense": "not_separately_reported",
+  "PPL.US|2017|rd_expense": "not_separately_reported",
+  "PPL.US|2017|sga_expense": "not_separately_reported",
+  "PPL.US|2017|share_repurchase": "not_separately_reported",
+  "PPL.US|2017|deposits": "not_separately_reported",
+  "PPL.US|2017|loans": "not_separately_reported",
+  "PPL.US|2017|net_interest_income": "not_separately_reported",
+  "PPL.US|2017|credit_loss_provision": "not_separately_reported",
+  "PPL.US|2017|noninterest_expense": "not_separately_reported",
+  "PPL.US|2017|noninterest_income": "not_separately_reported",
+  "PPL.US|2018|notes_receivable": "not_separately_reported",
+  "PPL.US|2018|cost_of_revenue": "not_separately_reported",
+  "PPL.US|2018|sales_expense": "not_separately_reported",
+  "PPL.US|2018|admin_expense": "not_separately_reported",
+  "PPL.US|2018|rd_expense": "not_separately_reported",
+  "PPL.US|2018|sga_expense": "not_separately_reported",
+  "PPL.US|2018|share_repurchase": "not_separately_reported",
+  "PPL.US|2018|deposits": "not_separately_reported",
+  "PPL.US|2018|loans": "not_separately_reported",
+  "PPL.US|2018|net_interest_income": "not_separately_reported",
+  "PPL.US|2018|credit_loss_provision": "not_separately_reported",
+  "PPL.US|2018|noninterest_expense": "not_separately_reported",
+  "PPL.US|2018|noninterest_income": "not_separately_reported",
+  "PPL.US|2019|notes_receivable": "not_separately_reported",
+  "PPL.US|2019|cost_of_revenue": "not_separately_reported",
+  "PPL.US|2019|sales_expense": "not_separately_reported",
+  "PPL.US|2019|admin_expense": "not_separately_reported",
+  "PPL.US|2019|rd_expense": "not_separately_reported",
+  "PPL.US|2019|sga_expense": "not_separately_reported",
+  "PPL.US|2019|deposits": "not_separately_reported",
+  "PPL.US|2019|loans": "not_separately_reported",
+  "PPL.US|2019|net_interest_income": "not_separately_reported",
+  "PPL.US|2019|credit_loss_provision": "not_separately_reported",
+  "PPL.US|2019|noninterest_expense": "not_separately_reported",
+  "PPL.US|2019|noninterest_income": "not_separately_reported",
+  "PPL.US|2020|notes_receivable": "not_separately_reported",
+  "PPL.US|2020|cost_of_revenue": "not_separately_reported",
+  "PPL.US|2020|sales_expense": "not_separately_reported",
+  "PPL.US|2020|admin_expense": "not_separately_reported",
+  "PPL.US|2020|rd_expense": "not_separately_reported",
+  "PPL.US|2020|sga_expense": "not_separately_reported",
+  "PPL.US|2020|deposits": "not_separately_reported",
+  "PPL.US|2020|loans": "not_separately_reported",
+  "PPL.US|2020|net_interest_income": "not_separately_reported",
+  "PPL.US|2020|credit_loss_provision": "not_separately_reported",
+  "PPL.US|2020|noninterest_expense": "not_separately_reported",
+  "PPL.US|2020|noninterest_income": "not_separately_reported",
   "PPL.US|2021|notes_receivable": "not_separately_reported",
   "PPL.US|2021|cost_of_revenue": "not_separately_reported",
   "PPL.US|2021|sales_expense": "not_separately_reported",
@@ -1433,6 +3179,84 @@
   "PPL.US|2025|credit_loss_provision": "not_separately_reported",
   "PPL.US|2025|noninterest_expense": "not_separately_reported",
   "PPL.US|2025|noninterest_income": "not_separately_reported",
+  "SO.US|2016|notes_receivable": "not_separately_reported",
+  "SO.US|2016|ar": "not_separately_reported",
+  "SO.US|2016|inventory": "not_separately_reported",
+  "SO.US|2016|cost_of_revenue": "not_separately_reported",
+  "SO.US|2016|sales_expense": "not_separately_reported",
+  "SO.US|2016|admin_expense": "not_separately_reported",
+  "SO.US|2016|rd_expense": "not_separately_reported",
+  "SO.US|2016|finance_expense": "not_separately_reported",
+  "SO.US|2016|sga_expense": "not_separately_reported",
+  "SO.US|2016|deposits": "not_separately_reported",
+  "SO.US|2016|loans": "not_separately_reported",
+  "SO.US|2016|net_interest_income": "not_separately_reported",
+  "SO.US|2016|credit_loss_provision": "not_separately_reported",
+  "SO.US|2016|noninterest_expense": "not_separately_reported",
+  "SO.US|2016|noninterest_income": "not_separately_reported",
+  "SO.US|2017|notes_receivable": "not_separately_reported",
+  "SO.US|2017|ar": "not_separately_reported",
+  "SO.US|2017|inventory": "not_separately_reported",
+  "SO.US|2017|cost_of_revenue": "not_separately_reported",
+  "SO.US|2017|sales_expense": "not_separately_reported",
+  "SO.US|2017|admin_expense": "not_separately_reported",
+  "SO.US|2017|rd_expense": "not_separately_reported",
+  "SO.US|2017|finance_expense": "not_separately_reported",
+  "SO.US|2017|sga_expense": "not_separately_reported",
+  "SO.US|2017|deposits": "not_separately_reported",
+  "SO.US|2017|loans": "not_separately_reported",
+  "SO.US|2017|net_interest_income": "not_separately_reported",
+  "SO.US|2017|credit_loss_provision": "not_separately_reported",
+  "SO.US|2017|noninterest_expense": "not_separately_reported",
+  "SO.US|2017|noninterest_income": "not_separately_reported",
+  "SO.US|2018|notes_receivable": "not_separately_reported",
+  "SO.US|2018|ar": "not_separately_reported",
+  "SO.US|2018|inventory": "not_separately_reported",
+  "SO.US|2018|cost_of_revenue": "not_separately_reported",
+  "SO.US|2018|sales_expense": "not_separately_reported",
+  "SO.US|2018|admin_expense": "not_separately_reported",
+  "SO.US|2018|rd_expense": "not_separately_reported",
+  "SO.US|2018|finance_expense": "not_separately_reported",
+  "SO.US|2018|sga_expense": "not_separately_reported",
+  "SO.US|2018|share_repurchase": "not_separately_reported",
+  "SO.US|2018|deposits": "not_separately_reported",
+  "SO.US|2018|loans": "not_separately_reported",
+  "SO.US|2018|net_interest_income": "not_separately_reported",
+  "SO.US|2018|credit_loss_provision": "not_separately_reported",
+  "SO.US|2018|noninterest_expense": "not_separately_reported",
+  "SO.US|2018|noninterest_income": "not_separately_reported",
+  "SO.US|2019|notes_receivable": "not_separately_reported",
+  "SO.US|2019|ar": "not_separately_reported",
+  "SO.US|2019|inventory": "not_separately_reported",
+  "SO.US|2019|cost_of_revenue": "not_separately_reported",
+  "SO.US|2019|sales_expense": "not_separately_reported",
+  "SO.US|2019|admin_expense": "not_separately_reported",
+  "SO.US|2019|rd_expense": "not_separately_reported",
+  "SO.US|2019|finance_expense": "not_separately_reported",
+  "SO.US|2019|sga_expense": "not_separately_reported",
+  "SO.US|2019|share_repurchase": "not_separately_reported",
+  "SO.US|2019|deposits": "not_separately_reported",
+  "SO.US|2019|loans": "not_separately_reported",
+  "SO.US|2019|net_interest_income": "not_separately_reported",
+  "SO.US|2019|credit_loss_provision": "not_separately_reported",
+  "SO.US|2019|noninterest_expense": "not_separately_reported",
+  "SO.US|2019|noninterest_income": "not_separately_reported",
+  "SO.US|2020|notes_receivable": "not_separately_reported",
+  "SO.US|2020|ar": "not_separately_reported",
+  "SO.US|2020|inventory": "not_separately_reported",
+  "SO.US|2020|cost_of_revenue": "not_separately_reported",
+  "SO.US|2020|sales_expense": "not_separately_reported",
+  "SO.US|2020|admin_expense": "not_separately_reported",
+  "SO.US|2020|rd_expense": "not_separately_reported",
+  "SO.US|2020|finance_expense": "not_separately_reported",
+  "SO.US|2020|sga_expense": "not_separately_reported",
+  "SO.US|2020|share_repurchase": "not_separately_reported",
+  "SO.US|2020|deposits": "not_separately_reported",
+  "SO.US|2020|loans": "not_separately_reported",
+  "SO.US|2020|net_interest_income": "not_separately_reported",
+  "SO.US|2020|credit_loss_provision": "not_separately_reported",
+  "SO.US|2020|noninterest_expense": "not_separately_reported",
+  "SO.US|2020|noninterest_income": "not_separately_reported",
   "SO.US|2021|notes_receivable": "not_separately_reported",
   "SO.US|2021|ar": "not_separately_reported",
   "SO.US|2021|inventory": "not_separately_reported",
@@ -1513,6 +3337,30 @@
   "SO.US|2025|credit_loss_provision": "not_separately_reported",
   "SO.US|2025|noninterest_expense": "not_separately_reported",
   "SO.US|2025|noninterest_income": "not_separately_reported",
+  "SPRU.US|2019|notes_receivable": "not_separately_reported",
+  "SPRU.US|2019|sales_expense": "not_separately_reported",
+  "SPRU.US|2019|admin_expense": "not_separately_reported",
+  "SPRU.US|2019|pretax_income": "not_separately_reported",
+  "SPRU.US|2019|income_tax": "not_separately_reported",
+  "SPRU.US|2019|dividends_paid": "not_separately_reported",
+  "SPRU.US|2019|share_repurchase": "not_separately_reported",
+  "SPRU.US|2019|deposits": "not_separately_reported",
+  "SPRU.US|2019|loans": "not_separately_reported",
+  "SPRU.US|2019|credit_loss_provision": "not_separately_reported",
+  "SPRU.US|2019|noninterest_expense": "not_separately_reported",
+  "SPRU.US|2019|noninterest_income": "not_separately_reported",
+  "SPRU.US|2020|notes_receivable": "not_separately_reported",
+  "SPRU.US|2020|sales_expense": "not_separately_reported",
+  "SPRU.US|2020|admin_expense": "not_separately_reported",
+  "SPRU.US|2020|pretax_income": "not_separately_reported",
+  "SPRU.US|2020|income_tax": "not_separately_reported",
+  "SPRU.US|2020|dividends_paid": "not_separately_reported",
+  "SPRU.US|2020|share_repurchase": "not_separately_reported",
+  "SPRU.US|2020|deposits": "not_separately_reported",
+  "SPRU.US|2020|loans": "not_separately_reported",
+  "SPRU.US|2020|credit_loss_provision": "not_separately_reported",
+  "SPRU.US|2020|noninterest_expense": "not_separately_reported",
+  "SPRU.US|2020|noninterest_income": "not_separately_reported",
   "SPRU.US|2021|notes_receivable": "not_separately_reported",
   "SPRU.US|2021|sales_expense": "not_separately_reported",
   "SPRU.US|2021|admin_expense": "not_separately_reported",
@@ -1582,6 +3430,65 @@
   "SPRU.US|2025|credit_loss_provision": "not_separately_reported",
   "SPRU.US|2025|noninterest_expense": "not_separately_reported",
   "SPRU.US|2025|noninterest_income": "not_separately_reported",
+  "TXNM.US|2016|notes_receivable": "not_separately_reported",
+  "TXNM.US|2016|cost_of_revenue": "not_separately_reported",
+  "TXNM.US|2016|sales_expense": "not_separately_reported",
+  "TXNM.US|2016|rd_expense": "not_separately_reported",
+  "TXNM.US|2016|sga_expense": "not_separately_reported",
+  "TXNM.US|2016|intangible_assets": "not_separately_reported",
+  "TXNM.US|2016|deposits": "not_separately_reported",
+  "TXNM.US|2016|loans": "not_separately_reported",
+  "TXNM.US|2016|net_interest_income": "not_separately_reported",
+  "TXNM.US|2016|credit_loss_provision": "not_separately_reported",
+  "TXNM.US|2016|noninterest_expense": "not_separately_reported",
+  "TXNM.US|2016|noninterest_income": "not_separately_reported",
+  "TXNM.US|2017|notes_receivable": "not_separately_reported",
+  "TXNM.US|2017|cost_of_revenue": "not_separately_reported",
+  "TXNM.US|2017|sales_expense": "not_separately_reported",
+  "TXNM.US|2017|rd_expense": "not_separately_reported",
+  "TXNM.US|2017|sga_expense": "not_separately_reported",
+  "TXNM.US|2017|intangible_assets": "not_separately_reported",
+  "TXNM.US|2017|deposits": "not_separately_reported",
+  "TXNM.US|2017|loans": "not_separately_reported",
+  "TXNM.US|2017|net_interest_income": "not_separately_reported",
+  "TXNM.US|2017|credit_loss_provision": "not_separately_reported",
+  "TXNM.US|2017|noninterest_expense": "not_separately_reported",
+  "TXNM.US|2017|noninterest_income": "not_separately_reported",
+  "TXNM.US|2018|notes_receivable": "not_separately_reported",
+  "TXNM.US|2018|cost_of_revenue": "not_separately_reported",
+  "TXNM.US|2018|sales_expense": "not_separately_reported",
+  "TXNM.US|2018|rd_expense": "not_separately_reported",
+  "TXNM.US|2018|sga_expense": "not_separately_reported",
+  "TXNM.US|2018|intangible_assets": "not_separately_reported",
+  "TXNM.US|2018|deposits": "not_separately_reported",
+  "TXNM.US|2018|loans": "not_separately_reported",
+  "TXNM.US|2018|net_interest_income": "not_separately_reported",
+  "TXNM.US|2018|credit_loss_provision": "not_separately_reported",
+  "TXNM.US|2018|noninterest_expense": "not_separately_reported",
+  "TXNM.US|2018|noninterest_income": "not_separately_reported",
+  "TXNM.US|2019|notes_receivable": "not_separately_reported",
+  "TXNM.US|2019|cost_of_revenue": "not_separately_reported",
+  "TXNM.US|2019|sales_expense": "not_separately_reported",
+  "TXNM.US|2019|rd_expense": "not_separately_reported",
+  "TXNM.US|2019|sga_expense": "not_separately_reported",
+  "TXNM.US|2019|intangible_assets": "not_separately_reported",
+  "TXNM.US|2019|deposits": "not_separately_reported",
+  "TXNM.US|2019|loans": "not_separately_reported",
+  "TXNM.US|2019|net_interest_income": "not_separately_reported",
+  "TXNM.US|2019|credit_loss_provision": "not_separately_reported",
+  "TXNM.US|2019|noninterest_expense": "not_separately_reported",
+  "TXNM.US|2019|noninterest_income": "not_separately_reported",
+  "TXNM.US|2020|notes_receivable": "not_separately_reported",
+  "TXNM.US|2020|sales_expense": "not_separately_reported",
+  "TXNM.US|2020|rd_expense": "not_separately_reported",
+  "TXNM.US|2020|sga_expense": "not_separately_reported",
+  "TXNM.US|2020|intangible_assets": "not_separately_reported",
+  "TXNM.US|2020|deposits": "not_separately_reported",
+  "TXNM.US|2020|loans": "not_separately_reported",
+  "TXNM.US|2020|net_interest_income": "not_separately_reported",
+  "TXNM.US|2020|credit_loss_provision": "not_separately_reported",
+  "TXNM.US|2020|noninterest_expense": "not_separately_reported",
+  "TXNM.US|2020|noninterest_income": "not_separately_reported",
   "TXNM.US|2021|notes_receivable": "not_separately_reported",
   "TXNM.US|2021|sales_expense": "not_separately_reported",
   "TXNM.US|2021|rd_expense": "not_separately_reported",
@@ -1639,6 +3546,50 @@
   "TXNM.US|2025|credit_loss_provision": "not_separately_reported",
   "TXNM.US|2025|noninterest_expense": "not_separately_reported",
   "TXNM.US|2025|noninterest_income": "not_separately_reported",
+  "VST.US|2017|notes_receivable": "not_separately_reported",
+  "VST.US|2017|cost_of_revenue": "not_separately_reported",
+  "VST.US|2017|sales_expense": "not_separately_reported",
+  "VST.US|2017|admin_expense": "not_separately_reported",
+  "VST.US|2017|rd_expense": "not_separately_reported",
+  "VST.US|2017|deposits": "not_separately_reported",
+  "VST.US|2017|loans": "not_separately_reported",
+  "VST.US|2017|net_interest_income": "not_separately_reported",
+  "VST.US|2017|credit_loss_provision": "not_separately_reported",
+  "VST.US|2017|noninterest_expense": "not_separately_reported",
+  "VST.US|2017|noninterest_income": "not_separately_reported",
+  "VST.US|2018|notes_receivable": "not_separately_reported",
+  "VST.US|2018|cost_of_revenue": "not_separately_reported",
+  "VST.US|2018|sales_expense": "not_separately_reported",
+  "VST.US|2018|admin_expense": "not_separately_reported",
+  "VST.US|2018|rd_expense": "not_separately_reported",
+  "VST.US|2018|deposits": "not_separately_reported",
+  "VST.US|2018|loans": "not_separately_reported",
+  "VST.US|2018|net_interest_income": "not_separately_reported",
+  "VST.US|2018|credit_loss_provision": "not_separately_reported",
+  "VST.US|2018|noninterest_expense": "not_separately_reported",
+  "VST.US|2018|noninterest_income": "not_separately_reported",
+  "VST.US|2019|notes_receivable": "not_separately_reported",
+  "VST.US|2019|cost_of_revenue": "not_separately_reported",
+  "VST.US|2019|sales_expense": "not_separately_reported",
+  "VST.US|2019|admin_expense": "not_separately_reported",
+  "VST.US|2019|rd_expense": "not_separately_reported",
+  "VST.US|2019|deposits": "not_separately_reported",
+  "VST.US|2019|loans": "not_separately_reported",
+  "VST.US|2019|net_interest_income": "not_separately_reported",
+  "VST.US|2019|credit_loss_provision": "not_separately_reported",
+  "VST.US|2019|noninterest_expense": "not_separately_reported",
+  "VST.US|2019|noninterest_income": "not_separately_reported",
+  "VST.US|2020|notes_receivable": "not_separately_reported",
+  "VST.US|2020|cost_of_revenue": "not_separately_reported",
+  "VST.US|2020|sales_expense": "not_separately_reported",
+  "VST.US|2020|admin_expense": "not_separately_reported",
+  "VST.US|2020|rd_expense": "not_separately_reported",
+  "VST.US|2020|deposits": "not_separately_reported",
+  "VST.US|2020|loans": "not_separately_reported",
+  "VST.US|2020|net_interest_income": "not_separately_reported",
+  "VST.US|2020|credit_loss_provision": "not_separately_reported",
+  "VST.US|2020|noninterest_expense": "not_separately_reported",
+  "VST.US|2020|noninterest_income": "not_separately_reported",
   "VST.US|2021|notes_receivable": "not_separately_reported",
   "VST.US|2021|cost_of_revenue": "not_separately_reported",
   "VST.US|2021|sales_expense": "not_separately_reported",
@@ -1695,6 +3646,92 @@
   "VST.US|2025|credit_loss_provision": "not_separately_reported",
   "VST.US|2025|noninterest_expense": "not_separately_reported",
   "VST.US|2025|noninterest_income": "not_separately_reported",
+  "WELPM.US|2016|notes_receivable": "not_separately_reported",
+  "WELPM.US|2016|inventory": "not_separately_reported",
+  "WELPM.US|2016|sales_expense": "not_separately_reported",
+  "WELPM.US|2016|admin_expense": "not_separately_reported",
+  "WELPM.US|2016|rd_expense": "not_separately_reported",
+  "WELPM.US|2016|sga_expense": "not_separately_reported",
+  "WELPM.US|2016|goodwill": "not_separately_reported",
+  "WELPM.US|2016|intangible_assets": "not_separately_reported",
+  "WELPM.US|2016|short_term_debt": "not_separately_reported",
+  "WELPM.US|2016|share_repurchase": "not_separately_reported",
+  "WELPM.US|2016|deposits": "not_separately_reported",
+  "WELPM.US|2016|loans": "not_separately_reported",
+  "WELPM.US|2016|net_interest_income": "not_separately_reported",
+  "WELPM.US|2016|credit_loss_provision": "not_separately_reported",
+  "WELPM.US|2016|noninterest_expense": "not_separately_reported",
+  "WELPM.US|2016|noninterest_income": "not_separately_reported",
+  "WELPM.US|2017|notes_receivable": "not_separately_reported",
+  "WELPM.US|2017|inventory": "not_separately_reported",
+  "WELPM.US|2017|sales_expense": "not_separately_reported",
+  "WELPM.US|2017|admin_expense": "not_separately_reported",
+  "WELPM.US|2017|rd_expense": "not_separately_reported",
+  "WELPM.US|2017|sga_expense": "not_separately_reported",
+  "WELPM.US|2017|goodwill": "not_separately_reported",
+  "WELPM.US|2017|intangible_assets": "not_separately_reported",
+  "WELPM.US|2017|short_term_debt": "not_separately_reported",
+  "WELPM.US|2017|share_repurchase": "not_separately_reported",
+  "WELPM.US|2017|deposits": "not_separately_reported",
+  "WELPM.US|2017|loans": "not_separately_reported",
+  "WELPM.US|2017|net_interest_income": "not_separately_reported",
+  "WELPM.US|2017|credit_loss_provision": "not_separately_reported",
+  "WELPM.US|2017|noninterest_expense": "not_separately_reported",
+  "WELPM.US|2017|noninterest_income": "not_separately_reported",
+  "WELPM.US|2018|notes_receivable": "not_separately_reported",
+  "WELPM.US|2018|inventory": "not_separately_reported",
+  "WELPM.US|2018|sales_expense": "not_separately_reported",
+  "WELPM.US|2018|admin_expense": "not_separately_reported",
+  "WELPM.US|2018|rd_expense": "not_separately_reported",
+  "WELPM.US|2018|sga_expense": "not_separately_reported",
+  "WELPM.US|2018|goodwill": "not_separately_reported",
+  "WELPM.US|2018|intangible_assets": "not_separately_reported",
+  "WELPM.US|2018|short_term_debt": "not_separately_reported",
+  "WELPM.US|2018|share_repurchase": "not_separately_reported",
+  "WELPM.US|2018|deposits": "not_separately_reported",
+  "WELPM.US|2018|loans": "not_separately_reported",
+  "WELPM.US|2018|net_interest_income": "not_separately_reported",
+  "WELPM.US|2018|credit_loss_provision": "not_separately_reported",
+  "WELPM.US|2018|noninterest_expense": "not_separately_reported",
+  "WELPM.US|2018|noninterest_income": "not_separately_reported",
+  "WELPM.US|2019|notes_receivable": "not_separately_reported",
+  "WELPM.US|2019|inventory": "not_separately_reported",
+  "WELPM.US|2019|sales_expense": "not_separately_reported",
+  "WELPM.US|2019|admin_expense": "not_separately_reported",
+  "WELPM.US|2019|rd_expense": "not_separately_reported",
+  "WELPM.US|2019|profit": "not_separately_reported",
+  "WELPM.US|2019|parent_profit": "not_separately_reported",
+  "WELPM.US|2019|sga_expense": "not_separately_reported",
+  "WELPM.US|2019|goodwill": "not_separately_reported",
+  "WELPM.US|2019|intangible_assets": "not_separately_reported",
+  "WELPM.US|2019|short_term_debt": "not_separately_reported",
+  "WELPM.US|2019|dividends_paid": "not_separately_reported",
+  "WELPM.US|2019|share_repurchase": "not_separately_reported",
+  "WELPM.US|2019|deposits": "not_separately_reported",
+  "WELPM.US|2019|loans": "not_separately_reported",
+  "WELPM.US|2019|net_interest_income": "not_separately_reported",
+  "WELPM.US|2019|credit_loss_provision": "not_separately_reported",
+  "WELPM.US|2019|noninterest_expense": "not_separately_reported",
+  "WELPM.US|2019|noninterest_income": "not_separately_reported",
+  "WELPM.US|2020|notes_receivable": "not_separately_reported",
+  "WELPM.US|2020|inventory": "not_separately_reported",
+  "WELPM.US|2020|sales_expense": "not_separately_reported",
+  "WELPM.US|2020|admin_expense": "not_separately_reported",
+  "WELPM.US|2020|rd_expense": "not_separately_reported",
+  "WELPM.US|2020|profit": "not_separately_reported",
+  "WELPM.US|2020|parent_profit": "not_separately_reported",
+  "WELPM.US|2020|sga_expense": "not_separately_reported",
+  "WELPM.US|2020|goodwill": "not_separately_reported",
+  "WELPM.US|2020|intangible_assets": "not_separately_reported",
+  "WELPM.US|2020|short_term_debt": "not_separately_reported",
+  "WELPM.US|2020|dividends_paid": "not_separately_reported",
+  "WELPM.US|2020|share_repurchase": "not_separately_reported",
+  "WELPM.US|2020|deposits": "not_separately_reported",
+  "WELPM.US|2020|loans": "not_separately_reported",
+  "WELPM.US|2020|net_interest_income": "not_separately_reported",
+  "WELPM.US|2020|credit_loss_provision": "not_separately_reported",
+  "WELPM.US|2020|noninterest_expense": "not_separately_reported",
+  "WELPM.US|2020|noninterest_income": "not_separately_reported",
   "WELPM.US|2021|notes_receivable": "not_separately_reported",
   "WELPM.US|2021|inventory": "not_separately_reported",
   "WELPM.US|2021|sales_expense": "not_separately_reported",
@@ -1796,6 +3833,89 @@
   "WELPM.US|2025|credit_loss_provision": "not_separately_reported",
   "WELPM.US|2025|noninterest_expense": "not_separately_reported",
   "WELPM.US|2025|noninterest_income": "not_separately_reported",
+  "XIFR.US|2016|notes_receivable": "not_separately_reported",
+  "XIFR.US|2016|inventory": "not_separately_reported",
+  "XIFR.US|2016|cost_of_revenue": "not_separately_reported",
+  "XIFR.US|2016|sales_expense": "not_separately_reported",
+  "XIFR.US|2016|admin_expense": "not_separately_reported",
+  "XIFR.US|2016|rd_expense": "not_separately_reported",
+  "XIFR.US|2016|sga_expense": "not_separately_reported",
+  "XIFR.US|2016|intangible_assets": "not_separately_reported",
+  "XIFR.US|2016|dividends_paid": "not_separately_reported",
+  "XIFR.US|2016|share_repurchase": "not_separately_reported",
+  "XIFR.US|2016|retained_earnings": "not_separately_reported",
+  "XIFR.US|2016|deposits": "not_separately_reported",
+  "XIFR.US|2016|loans": "not_separately_reported",
+  "XIFR.US|2016|net_interest_income": "not_separately_reported",
+  "XIFR.US|2016|credit_loss_provision": "not_separately_reported",
+  "XIFR.US|2016|noninterest_expense": "not_separately_reported",
+  "XIFR.US|2016|noninterest_income": "not_separately_reported",
+  "XIFR.US|2017|notes_receivable": "not_separately_reported",
+  "XIFR.US|2017|inventory": "not_separately_reported",
+  "XIFR.US|2017|cost_of_revenue": "not_separately_reported",
+  "XIFR.US|2017|sales_expense": "not_separately_reported",
+  "XIFR.US|2017|admin_expense": "not_separately_reported",
+  "XIFR.US|2017|rd_expense": "not_separately_reported",
+  "XIFR.US|2017|sga_expense": "not_separately_reported",
+  "XIFR.US|2017|intangible_assets": "not_separately_reported",
+  "XIFR.US|2017|dividends_paid": "not_separately_reported",
+  "XIFR.US|2017|share_repurchase": "not_separately_reported",
+  "XIFR.US|2017|retained_earnings": "not_separately_reported",
+  "XIFR.US|2017|deposits": "not_separately_reported",
+  "XIFR.US|2017|loans": "not_separately_reported",
+  "XIFR.US|2017|net_interest_income": "not_separately_reported",
+  "XIFR.US|2017|credit_loss_provision": "not_separately_reported",
+  "XIFR.US|2017|noninterest_expense": "not_separately_reported",
+  "XIFR.US|2017|noninterest_income": "not_separately_reported",
+  "XIFR.US|2018|notes_receivable": "not_separately_reported",
+  "XIFR.US|2018|inventory": "not_separately_reported",
+  "XIFR.US|2018|cost_of_revenue": "not_separately_reported",
+  "XIFR.US|2018|sales_expense": "not_separately_reported",
+  "XIFR.US|2018|admin_expense": "not_separately_reported",
+  "XIFR.US|2018|rd_expense": "not_separately_reported",
+  "XIFR.US|2018|sga_expense": "not_separately_reported",
+  "XIFR.US|2018|intangible_assets": "not_separately_reported",
+  "XIFR.US|2018|dividends_paid": "not_separately_reported",
+  "XIFR.US|2018|share_repurchase": "not_separately_reported",
+  "XIFR.US|2018|retained_earnings": "not_separately_reported",
+  "XIFR.US|2018|deposits": "not_separately_reported",
+  "XIFR.US|2018|loans": "not_separately_reported",
+  "XIFR.US|2018|net_interest_income": "not_separately_reported",
+  "XIFR.US|2018|credit_loss_provision": "not_separately_reported",
+  "XIFR.US|2018|noninterest_expense": "not_separately_reported",
+  "XIFR.US|2018|noninterest_income": "not_separately_reported",
+  "XIFR.US|2019|notes_receivable": "not_separately_reported",
+  "XIFR.US|2019|cost_of_revenue": "not_separately_reported",
+  "XIFR.US|2019|sales_expense": "not_separately_reported",
+  "XIFR.US|2019|admin_expense": "not_separately_reported",
+  "XIFR.US|2019|rd_expense": "not_separately_reported",
+  "XIFR.US|2019|sga_expense": "not_separately_reported",
+  "XIFR.US|2019|intangible_assets": "not_separately_reported",
+  "XIFR.US|2019|dividends_paid": "not_separately_reported",
+  "XIFR.US|2019|share_repurchase": "not_separately_reported",
+  "XIFR.US|2019|retained_earnings": "not_separately_reported",
+  "XIFR.US|2019|deposits": "not_separately_reported",
+  "XIFR.US|2019|loans": "not_separately_reported",
+  "XIFR.US|2019|net_interest_income": "not_separately_reported",
+  "XIFR.US|2019|credit_loss_provision": "not_separately_reported",
+  "XIFR.US|2019|noninterest_expense": "not_separately_reported",
+  "XIFR.US|2019|noninterest_income": "not_separately_reported",
+  "XIFR.US|2020|notes_receivable": "not_separately_reported",
+  "XIFR.US|2020|cost_of_revenue": "not_separately_reported",
+  "XIFR.US|2020|sales_expense": "not_separately_reported",
+  "XIFR.US|2020|admin_expense": "not_separately_reported",
+  "XIFR.US|2020|rd_expense": "not_separately_reported",
+  "XIFR.US|2020|sga_expense": "not_separately_reported",
+  "XIFR.US|2020|intangible_assets": "not_separately_reported",
+  "XIFR.US|2020|dividends_paid": "not_separately_reported",
+  "XIFR.US|2020|share_repurchase": "not_separately_reported",
+  "XIFR.US|2020|retained_earnings": "not_separately_reported",
+  "XIFR.US|2020|deposits": "not_separately_reported",
+  "XIFR.US|2020|loans": "not_separately_reported",
+  "XIFR.US|2020|net_interest_income": "not_separately_reported",
+  "XIFR.US|2020|credit_loss_provision": "not_separately_reported",
+  "XIFR.US|2020|noninterest_expense": "not_separately_reported",
+  "XIFR.US|2020|noninterest_income": "not_separately_reported",
   "XIFR.US|2021|notes_receivable": "not_separately_reported",
   "XIFR.US|2021|cost_of_revenue": "not_separately_reported",
   "XIFR.US|2021|sales_expense": "not_separately_reported",
@@ -1886,13 +4006,2269 @@
  "fiscal_year_rule": "期末在 6 月及以后记为当年，否则记为上一年",
  "value_rule": "取该财年原始 10-K 披露值（申报编号与期末日期匹配，流量项期间 350–380 天）；原始 10-K 未披露时取后续 10-K 比较期数据并注明；不采用 10-K/A 修订值",
  "selection_rules": [
-  "SEC 当前 SIC 代码为 4911，且申报过 10-K",
-  "在 SEC 公司代码表中有交易代码",
-  "2025 或 2024 年营业收入不低于 1 亿美元（XBRL frames）",
-  "2021–2025 每个财年都有原始 10-K",
-  "营业收入与总资产每年均有披露"
+  "固定原样本候选名单，保留所选区间内有可用财务数据的公司",
+  "原名单选样规则：SEC 当前 SIC 代码为 4911，且申报过 10-K",
+  "原名单选样规则：在 SEC 公司代码表中有交易代码",
+  "原名单选样规则：2025 或 2024 年营业收入不低于 1 亿美元（XBRL frames）",
+  "原名单选样规则：2021–2025 每个财年都有原始 10-K",
+  "原名单选样规则：营业收入与总资产每年均有披露"
  ],
  "exclusions_summary": {
+  "listed_count": 25,
+  "member_count": 25,
+  "excluded_count": 0,
+  "by_reason": {},
+  "excluded": []
+ },
+ "members": [
+  {
+   "code": "NRG.US",
+   "ticker": "NRG",
+   "cik": 1013871,
+   "name": "NRG Energy",
+   "sec_name": "NRG ENERGY, INC.",
+   "aliases": [
+    "NRG Energy"
+   ],
+   "sic": "4911",
+   "sic_description": "Electric Services",
+   "fiscal_year_end": "1231",
+   "missing_years": []
+  },
+  {
+   "code": "SO.US",
+   "ticker": "SO",
+   "cik": 92122,
+   "name": "南方电力（Southern）",
+   "sec_name": "SOUTHERN CO",
+   "aliases": [
+    "南方电力",
+    "南方公司",
+    "Southern"
+   ],
+   "sic": "4911",
+   "sic_description": "Electric Services",
+   "fiscal_year_end": "1231",
+   "missing_years": []
+  },
+  {
+   "code": "CEG.US",
+   "ticker": "CEG",
+   "cik": 1868275,
+   "name": "Constellation Energy",
+   "sec_name": "Constellation Energy Corp",
+   "aliases": [
+    "Constellation Energy",
+    "Constellation"
+   ],
+   "sic": "4911",
+   "sic_description": "Electric Services",
+   "fiscal_year_end": "1231",
+   "missing_years": [
+    2016,
+    2017,
+    2018,
+    2019,
+    2020
+   ]
+  },
+  {
+   "code": "AEP.US",
+   "ticker": "AEP",
+   "cik": 4904,
+   "name": "美国电力（American Electric Power）",
+   "sec_name": "AMERICAN ELECTRIC POWER CO INC",
+   "aliases": [
+    "美国电力",
+    "American Electric Power"
+   ],
+   "sic": "4911",
+   "sic_description": "Electric Services",
+   "fiscal_year_end": "1231",
+   "missing_years": []
+  },
+  {
+   "code": "EIX.US",
+   "ticker": "EIX",
+   "cik": 827052,
+   "name": "爱迪生国际（Edison International）",
+   "sec_name": "EDISON INTERNATIONAL",
+   "aliases": [
+    "爱迪生国际",
+    "Edison International",
+    "Edison"
+   ],
+   "sic": "4911",
+   "sic_description": "Electric Services",
+   "fiscal_year_end": "1231",
+   "missing_years": []
+  },
+  {
+   "code": "VST.US",
+   "ticker": "VST",
+   "cik": 1692819,
+   "name": "Vistra",
+   "sec_name": "Vistra Corp.",
+   "aliases": [
+    "Vistra"
+   ],
+   "sic": "4911",
+   "sic_description": "Electric Services",
+   "fiscal_year_end": "1231",
+   "missing_years": [
+    2016
+   ]
+  },
+  {
+   "code": "D.US",
+   "ticker": "D",
+   "cik": 715957,
+   "name": "道明尼能源（Dominion Energy）",
+   "sec_name": "DOMINION ENERGY, INC",
+   "aliases": [
+    "道明尼能源",
+    "Dominion Energy",
+    "Dominion"
+   ],
+   "sic": "4911",
+   "sic_description": "Electric Services",
+   "fiscal_year_end": "1231",
+   "missing_years": []
+  },
+  {
+   "code": "FE.US",
+   "ticker": "FE",
+   "cik": 1031296,
+   "name": "FirstEnergy",
+   "sec_name": "FIRSTENERGY CORP",
+   "aliases": [
+    "FirstEnergy"
+   ],
+   "sic": "4911",
+   "sic_description": "Electric Services",
+   "fiscal_year_end": "1231",
+   "missing_years": []
+  },
+  {
+   "code": "ES.US",
+   "ticker": "ES",
+   "cik": 72741,
+   "name": "Eversource Energy",
+   "sec_name": "EVERSOURCE ENERGY",
+   "aliases": [
+    "Eversource Energy",
+    "Eversource"
+   ],
+   "sic": "4911",
+   "sic_description": "Electric Services",
+   "fiscal_year_end": "1231",
+   "missing_years": []
+  },
+  {
+   "code": "ETR.US",
+   "ticker": "ETR",
+   "cik": 65984,
+   "name": "安特吉（Entergy）",
+   "sec_name": "ENTERGY CORP /DE/",
+   "aliases": [
+    "安特吉",
+    "Entergy"
+   ],
+   "sic": "4911",
+   "sic_description": "Electric Services",
+   "fiscal_year_end": "1231",
+   "missing_years": []
+  },
+  {
+   "code": "CNP.US",
+   "ticker": "CNP",
+   "cik": 1130310,
+   "name": "CenterPoint Energy",
+   "sec_name": "CENTERPOINT ENERGY INC",
+   "aliases": [
+    "CenterPoint Energy",
+    "CenterPoint"
+   ],
+   "sic": "4911",
+   "sic_description": "Electric Services",
+   "fiscal_year_end": "1231",
+   "missing_years": []
+  },
+  {
+   "code": "PPL.US",
+   "ticker": "PPL",
+   "cik": 922224,
+   "name": "宾州电力（PPL）",
+   "sec_name": "PPL Corp",
+   "aliases": [
+    "宾州电力",
+    "PPL"
+   ],
+   "sic": "4911",
+   "sic_description": "Electric Services",
+   "fiscal_year_end": "1231",
+   "missing_years": []
+  },
+  {
+   "code": "PNW.US",
+   "ticker": "PNW",
+   "cik": 764622,
+   "name": "Pinnacle West Capital",
+   "sec_name": "PINNACLE WEST CAPITAL CORP",
+   "aliases": [
+    "Pinnacle West Capital",
+    "Pinnacle"
+   ],
+   "sic": "4911",
+   "sic_description": "Electric Services",
+   "fiscal_year_end": "1231",
+   "missing_years": []
+  },
+  {
+   "code": "WELPM.US",
+   "ticker": "WELPM",
+   "cik": 107815,
+   "name": "Wisconsin Electric Power",
+   "sec_name": "WISCONSIN ELECTRIC POWER CO",
+   "aliases": [
+    "Wisconsin Electric Power",
+    "Wisconsin"
+   ],
+   "sic": "4911",
+   "sic_description": "Electric Services",
+   "fiscal_year_end": "1231",
+   "missing_years": []
+  },
+  {
+   "code": "POR.US",
+   "ticker": "POR",
+   "cik": 784977,
+   "name": "Portland General Electric",
+   "sec_name": "PORTLAND GENERAL ELECTRIC CO /OR/",
+   "aliases": [
+    "Portland General Electric",
+    "Portland"
+   ],
+   "sic": "4911",
+   "sic_description": "Electric Services",
+   "fiscal_year_end": "1231",
+   "missing_years": []
+  },
+  {
+   "code": "OGE.US",
+   "ticker": "OGE",
+   "cik": 1021635,
+   "name": "Oge Energy",
+   "sec_name": "OGE ENERGY CORP.",
+   "aliases": [
+    "Oge Energy"
+   ],
+   "sic": "4911",
+   "sic_description": "Electric Services",
+   "fiscal_year_end": "1231",
+   "missing_years": []
+  },
+  {
+   "code": "HE.US",
+   "ticker": "HE",
+   "cik": 354707,
+   "name": "Hawaiian Electric Industries",
+   "sec_name": "HAWAIIAN ELECTRIC INDUSTRIES INC",
+   "aliases": [
+    "Hawaiian Electric Industries",
+    "Hawaiian"
+   ],
+   "sic": "4911",
+   "sic_description": "Electric Services",
+   "fiscal_year_end": "1231",
+   "missing_years": []
+  },
+  {
+   "code": "HZN.US",
+   "ticker": "HZN",
+   "cik": 1130464,
+   "name": "Bright Horizon Energy",
+   "sec_name": "Bright Horizon Energy Corp",
+   "aliases": [
+    "Bright Horizon Energy",
+    "Bright"
+   ],
+   "sic": "4911",
+   "sic_description": "Electric Services",
+   "fiscal_year_end": "1231",
+   "missing_years": []
+  },
+  {
+   "code": "TXNM.US",
+   "ticker": "TXNM",
+   "cik": 1108426,
+   "name": "Txnm Energy",
+   "sec_name": "TXNM ENERGY INC",
+   "aliases": [
+    "Txnm Energy",
+    "Txnm"
+   ],
+   "sic": "4911",
+   "sic_description": "Electric Services",
+   "fiscal_year_end": "1231",
+   "missing_years": []
+  },
+  {
+   "code": "IDA.US",
+   "ticker": "IDA",
+   "cik": 1057877,
+   "name": "Idacorp",
+   "sec_name": "IDACORP INC",
+   "aliases": [
+    "Idacorp"
+   ],
+   "sic": "4911",
+   "sic_description": "Electric Services",
+   "fiscal_year_end": "1231",
+   "missing_years": []
+  },
+  {
+   "code": "CWEN.US",
+   "ticker": "CWEN",
+   "cik": 1567683,
+   "name": "Clearway Energy",
+   "sec_name": "Clearway Energy, Inc.",
+   "aliases": [
+    "Clearway Energy",
+    "Clearway"
+   ],
+   "sic": "4911",
+   "sic_description": "Electric Services",
+   "fiscal_year_end": "1231",
+   "missing_years": []
+  },
+  {
+   "code": "OTTR.US",
+   "ticker": "OTTR",
+   "cik": 1466593,
+   "name": "Otter Tail",
+   "sec_name": "Otter Tail Corp",
+   "aliases": [
+    "Otter Tail",
+    "Otter"
+   ],
+   "sic": "4911",
+   "sic_description": "Electric Services",
+   "fiscal_year_end": "1231",
+   "missing_years": []
+  },
+  {
+   "code": "XIFR.US",
+   "ticker": "XIFR",
+   "cik": 1603145,
+   "name": "XPLR Infrastructure",
+   "sec_name": "XPLR Infrastructure, LP",
+   "aliases": [
+    "XPLR Infrastructure",
+    "XPLR"
+   ],
+   "sic": "4911",
+   "sic_description": "Electric Services",
+   "fiscal_year_end": "1231",
+   "missing_years": []
+  },
+  {
+   "code": "HNRG.US",
+   "ticker": "HNRG",
+   "cik": 788965,
+   "name": "Hallador Energy",
+   "sec_name": "HALLADOR ENERGY CO",
+   "aliases": [
+    "Hallador Energy",
+    "Hallador"
+   ],
+   "sic": "4911",
+   "sic_description": "Electric Services",
+   "fiscal_year_end": "1231",
+   "missing_years": []
+  },
+  {
+   "code": "SPRU.US",
+   "ticker": "SPRU",
+   "cik": 1772720,
+   "name": "Spruce Power",
+   "sec_name": "SPRUCE POWER HOLDING CORP",
+   "aliases": [
+    "Spruce Power",
+    "Spruce"
+   ],
+   "sic": "4911",
+   "sic_description": "Electric Services",
+   "fiscal_year_end": "1231",
+   "missing_years": [
+    2016,
+    2017,
+    2018
+   ]
+  }
+ ],
+ "periods": {
+  "NRG": {
+   "2016": {
+    "period_end": "2016-12-31",
+    "filed": "2017-02-28",
+    "accn": "0001013871-17-000007",
+    "field_filed": {}
+   },
+   "2017": {
+    "period_end": "2017-12-31",
+    "filed": "2018-03-01",
+    "accn": "0001013871-18-000011",
+    "field_filed": {}
+   },
+   "2018": {
+    "period_end": "2018-12-31",
+    "filed": "2019-02-28",
+    "accn": "0001013871-19-000007",
+    "field_filed": {}
+   },
+   "2019": {
+    "period_end": "2019-12-31",
+    "filed": "2020-02-27",
+    "accn": "0001013871-20-000013",
+    "field_filed": {}
+   },
+   "2020": {
+    "period_end": "2020-12-31",
+    "filed": "2021-03-01",
+    "accn": "0001013871-21-000005",
+    "field_filed": {}
+   },
+   "2021": {
+    "period_end": "2021-12-31",
+    "filed": "2022-02-24",
+    "accn": "0001013871-22-000010",
+    "field_filed": {}
+   },
+   "2022": {
+    "period_end": "2022-12-31",
+    "filed": "2023-02-23",
+    "accn": "0001013871-23-000004",
+    "field_filed": {}
+   },
+   "2023": {
+    "period_end": "2023-12-31",
+    "filed": "2024-02-28",
+    "accn": "0001013871-24-000005",
+    "field_filed": {}
+   },
+   "2024": {
+    "period_end": "2024-12-31",
+    "filed": "2025-02-26",
+    "accn": "0001013871-25-000006",
+    "field_filed": {}
+   },
+   "2025": {
+    "period_end": "2025-12-31",
+    "filed": "2026-02-24",
+    "accn": "0001013871-26-000004",
+    "field_filed": {}
+   }
+  },
+  "SO": {
+   "2016": {
+    "period_end": "2016-12-31",
+    "filed": "2017-02-22",
+    "accn": "0000092122-17-000007",
+    "field_filed": {}
+   },
+   "2017": {
+    "period_end": "2017-12-31",
+    "filed": "2018-02-21",
+    "accn": "0000092122-18-000012",
+    "field_filed": {}
+   },
+   "2018": {
+    "period_end": "2018-12-31",
+    "filed": "2019-02-20",
+    "accn": "0000092122-19-000006",
+    "field_filed": {
+     "revenue": "2021-02-18"
+    }
+   },
+   "2019": {
+    "period_end": "2019-12-31",
+    "filed": "2020-02-20",
+    "accn": "0000092122-20-000017",
+    "field_filed": {
+     "revenue": "2021-02-18"
+    }
+   },
+   "2020": {
+    "period_end": "2020-12-31",
+    "filed": "2021-02-18",
+    "accn": "0000092122-21-000006",
+    "field_filed": {}
+   },
+   "2021": {
+    "period_end": "2021-12-31",
+    "filed": "2022-02-17",
+    "accn": "0000092122-22-000003",
+    "field_filed": {}
+   },
+   "2022": {
+    "period_end": "2022-12-31",
+    "filed": "2023-02-16",
+    "accn": "0000092122-23-000012",
+    "field_filed": {}
+   },
+   "2023": {
+    "period_end": "2023-12-31",
+    "filed": "2024-02-15",
+    "accn": "0000092122-24-000009",
+    "field_filed": {
+     "parent_profit": "2026-02-19"
+    }
+   },
+   "2024": {
+    "period_end": "2024-12-31",
+    "filed": "2025-02-20",
+    "accn": "0000092122-25-000018",
+    "field_filed": {
+     "parent_profit": "2026-02-19"
+    }
+   },
+   "2025": {
+    "period_end": "2025-12-31",
+    "filed": "2026-02-19",
+    "accn": "0000092122-26-000006",
+    "field_filed": {}
+   }
+  },
+  "CEG": {
+   "2021": {
+    "period_end": "2021-12-31",
+    "filed": "2022-02-25",
+    "accn": "0001868275-22-000020",
+    "field_filed": {
+     "cash": "2023-02-16",
+     "ar": "2023-02-16",
+     "current_assets": "2023-02-16",
+     "fixed_assets": "2023-02-16",
+     "assets": "2023-02-16",
+     "ap": "2023-02-16",
+     "current_liabilities": "2023-02-16",
+     "total_liabilities": "2023-02-16",
+     "total_equity": "2023-02-16",
+     "parent_equity": "2023-02-16",
+     "revenue": "2023-02-16",
+     "finance_expense": "2023-02-16",
+     "operating_profit": "2023-02-16",
+     "profit": "2023-02-16",
+     "parent_profit": "2023-02-16",
+     "operating_cash_flow": "2023-02-16",
+     "cash_for_long_term_assets": "2023-02-16",
+     "pretax_income": "2023-02-16",
+     "income_tax": "2023-02-16",
+     "depreciation_amortization": "2023-02-16",
+     "intangible_assets": "2023-02-16",
+     "short_term_debt": "2023-02-16",
+     "long_term_debt": "2023-02-16",
+     "dividends_paid": "2023-02-16",
+     "share_repurchase": "2024-02-27",
+     "retained_earnings": "2023-02-16"
+    }
+   },
+   "2022": {
+    "period_end": "2022-12-31",
+    "filed": "2023-02-16",
+    "accn": "0001868275-23-000014",
+    "field_filed": {
+     "goodwill": "2024-02-27",
+     "share_repurchase": "2024-02-27"
+    }
+   },
+   "2023": {
+    "period_end": "2023-12-31",
+    "filed": "2024-02-27",
+    "accn": "0001868275-24-000014",
+    "field_filed": {}
+   },
+   "2024": {
+    "period_end": "2024-12-31",
+    "filed": "2025-02-18",
+    "accn": "0001868275-25-000023",
+    "field_filed": {
+     "inventory": "2026-02-24"
+    }
+   },
+   "2025": {
+    "period_end": "2025-12-31",
+    "filed": "2026-02-24",
+    "accn": "0001868275-26-000032",
+    "field_filed": {}
+   }
+  },
+  "AEP": {
+   "2016": {
+    "period_end": "2016-12-31",
+    "filed": "2017-02-28",
+    "accn": "0000004904-17-000019",
+    "field_filed": {}
+   },
+   "2017": {
+    "period_end": "2017-12-31",
+    "filed": "2018-02-23",
+    "accn": "0000004904-18-000009",
+    "field_filed": {
+     "operating_cash_flow": "2020-02-20"
+    }
+   },
+   "2018": {
+    "period_end": "2018-12-31",
+    "filed": "2019-02-21",
+    "accn": "0000004904-19-000009",
+    "field_filed": {
+     "operating_cash_flow": "2020-02-20"
+    }
+   },
+   "2019": {
+    "period_end": "2019-12-31",
+    "filed": "2020-02-20",
+    "accn": "0000004904-20-000007",
+    "field_filed": {}
+   },
+   "2020": {
+    "period_end": "2020-12-31",
+    "filed": "2021-02-25",
+    "accn": "0000004904-21-000010",
+    "field_filed": {}
+   },
+   "2021": {
+    "period_end": "2021-12-31",
+    "filed": "2022-02-24",
+    "accn": "0000004904-22-000024",
+    "field_filed": {}
+   },
+   "2022": {
+    "period_end": "2022-12-31",
+    "filed": "2023-02-23",
+    "accn": "0000004904-23-000011",
+    "field_filed": {
+     "cost_of_revenue": "2025-02-13",
+     "depreciation_amortization": "2025-02-13"
+    }
+   },
+   "2023": {
+    "period_end": "2023-12-31",
+    "filed": "2024-02-26",
+    "accn": "0000004904-24-000020",
+    "field_filed": {
+     "cost_of_revenue": "2025-02-13",
+     "cash_for_long_term_assets": "2026-02-12",
+     "depreciation_amortization": "2025-02-13"
+    }
+   },
+   "2024": {
+    "period_end": "2024-12-31",
+    "filed": "2025-02-13",
+    "accn": "0000004904-25-000027",
+    "field_filed": {
+     "cash_for_long_term_assets": "2026-02-12"
+    }
+   },
+   "2025": {
+    "period_end": "2025-12-31",
+    "filed": "2026-02-12",
+    "accn": "0000004904-26-000013",
+    "field_filed": {}
+   }
+  },
+  "EIX": {
+   "2016": {
+    "period_end": "2016-12-31",
+    "filed": "2017-02-21",
+    "accn": "0000827052-17-000033",
+    "field_filed": {
+     "parent_equity": "2018-02-22",
+     "depreciation_amortization": "2018-02-22"
+    }
+   },
+   "2017": {
+    "period_end": "2017-12-31",
+    "filed": "2018-02-22",
+    "accn": "0000827052-18-000046",
+    "field_filed": {
+     "parent_profit": "2020-02-27",
+     "pretax_income": "2020-02-27"
+    }
+   },
+   "2018": {
+    "period_end": "2018-12-31",
+    "filed": "2019-02-28",
+    "accn": "0000827052-19-000034",
+    "field_filed": {
+     "parent_profit": "2020-02-27",
+     "pretax_income": "2020-02-27"
+    }
+   },
+   "2019": {
+    "period_end": "2019-12-31",
+    "filed": "2020-02-27",
+    "accn": "0000827052-20-000026",
+    "field_filed": {
+     "ar": "2021-02-25"
+    }
+   },
+   "2020": {
+    "period_end": "2020-12-31",
+    "filed": "2021-02-25",
+    "accn": "0000827052-21-000019",
+    "field_filed": {
+     "parent_equity": "2022-02-24"
+    }
+   },
+   "2021": {
+    "period_end": "2021-12-31",
+    "filed": "2022-02-24",
+    "accn": "0000827052-22-000006",
+    "field_filed": {}
+   },
+   "2022": {
+    "period_end": "2022-12-31",
+    "filed": "2023-02-23",
+    "accn": "0000827052-23-000010",
+    "field_filed": {
+     "share_repurchase": "2025-02-27"
+    }
+   },
+   "2023": {
+    "period_end": "2023-12-31",
+    "filed": "2024-02-22",
+    "accn": "0000827052-24-000013",
+    "field_filed": {
+     "parent_profit": "2026-02-18",
+     "share_repurchase": "2025-02-27"
+    }
+   },
+   "2024": {
+    "period_end": "2024-12-31",
+    "filed": "2025-02-27",
+    "accn": "0000827052-25-000022",
+    "field_filed": {
+     "parent_profit": "2026-02-18"
+    }
+   },
+   "2025": {
+    "period_end": "2025-12-31",
+    "filed": "2026-02-18",
+    "accn": "0000827052-26-000012",
+    "field_filed": {}
+   }
+  },
+  "VST": {
+   "2017": {
+    "period_end": "2017-12-31",
+    "filed": "2018-02-26",
+    "accn": "0001692819-18-000018",
+    "field_filed": {
+     "total_equity": "2019-02-28",
+     "revenue": "2019-02-28",
+     "finance_expense": "2019-02-28",
+     "operating_profit": "2019-02-28",
+     "profit": "2019-02-28",
+     "parent_profit": "2020-02-28",
+     "operating_cash_flow": "2019-02-28",
+     "cash_for_long_term_assets": "2019-02-28",
+     "sga_expense": "2019-02-28",
+     "pretax_income": "2020-02-28",
+     "income_tax": "2019-02-28",
+     "depreciation_amortization": "2019-02-28",
+     "short_term_debt": "2019-02-28",
+     "dividends_paid": "2020-02-28",
+     "share_repurchase": "2020-02-28"
+    }
+   },
+   "2018": {
+    "period_end": "2018-12-31",
+    "filed": "2019-02-28",
+    "accn": "0001692819-19-000005",
+    "field_filed": {
+     "pretax_income": "2020-02-28",
+     "dividends_paid": "2020-02-28"
+    }
+   },
+   "2019": {
+    "period_end": "2019-12-31",
+    "filed": "2020-02-28",
+    "accn": "0001692819-20-000005",
+    "field_filed": {}
+   },
+   "2020": {
+    "period_end": "2020-12-31",
+    "filed": "2021-02-26",
+    "accn": "0001692819-21-000004",
+    "field_filed": {}
+   },
+   "2021": {
+    "period_end": "2021-12-31",
+    "filed": "2022-02-25",
+    "accn": "0001692819-22-000005",
+    "field_filed": {
+     "short_term_debt": "2023-03-01"
+    }
+   },
+   "2022": {
+    "period_end": "2022-12-31",
+    "filed": "2023-03-01",
+    "accn": "0001692819-23-000005",
+    "field_filed": {}
+   },
+   "2023": {
+    "period_end": "2023-12-31",
+    "filed": "2024-02-29",
+    "accn": "0001692819-24-000012",
+    "field_filed": {}
+   },
+   "2024": {
+    "period_end": "2024-12-31",
+    "filed": "2025-02-28",
+    "accn": "0001692819-25-000013",
+    "field_filed": {
+     "short_term_debt": "2026-02-27"
+    }
+   },
+   "2025": {
+    "period_end": "2025-12-31",
+    "filed": "2026-02-27",
+    "accn": "0001692819-26-000006",
+    "field_filed": {}
+   }
+  },
+  "D": {
+   "2016": {
+    "period_end": "2016-12-31",
+    "filed": "2017-02-28",
+    "accn": "0001193125-17-060413",
+    "field_filed": {
+     "revenue": "2019-02-28",
+     "depreciation_amortization": "2018-02-27"
+    }
+   },
+   "2017": {
+    "period_end": "2017-12-31",
+    "filed": "2018-02-27",
+    "accn": "0001193125-18-059578",
+    "field_filed": {
+     "revenue": "2019-02-28"
+    }
+   },
+   "2018": {
+    "period_end": "2018-12-31",
+    "filed": "2019-02-28",
+    "accn": "0001193125-19-057924",
+    "field_filed": {
+     "pretax_income": "2021-02-25"
+    }
+   },
+   "2019": {
+    "period_end": "2019-12-31",
+    "filed": "2020-02-28",
+    "accn": "0001193125-20-054469",
+    "field_filed": {
+     "pretax_income": "2021-02-25"
+    }
+   },
+   "2020": {
+    "period_end": "2020-12-31",
+    "filed": "2021-02-25",
+    "accn": "0001564590-21-008442",
+    "field_filed": {}
+   },
+   "2021": {
+    "period_end": "2021-12-31",
+    "filed": "2022-02-24",
+    "accn": "0001564590-22-006589",
+    "field_filed": {}
+   },
+   "2022": {
+    "period_end": "2022-12-31",
+    "filed": "2023-02-21",
+    "accn": "0000950170-23-003287",
+    "field_filed": {}
+   },
+   "2023": {
+    "period_end": "2023-12-31",
+    "filed": "2024-02-23",
+    "accn": "0000950170-24-019110",
+    "field_filed": {}
+   },
+   "2024": {
+    "period_end": "2024-12-31",
+    "filed": "2025-02-27",
+    "accn": "0000950170-25-028387",
+    "field_filed": {}
+   },
+   "2025": {
+    "period_end": "2025-12-31",
+    "filed": "2026-02-23",
+    "accn": "0001193125-26-063120",
+    "field_filed": {}
+   }
+  },
+  "FE": {
+   "2016": {
+    "period_end": "2016-12-31",
+    "filed": "2017-02-21",
+    "accn": "0001031296-17-000015",
+    "field_filed": {}
+   },
+   "2017": {
+    "period_end": "2017-12-31",
+    "filed": "2018-02-20",
+    "accn": "0001031296-18-000015",
+    "field_filed": {
+     "parent_equity": "2019-02-19",
+     "profit": "2019-02-19"
+    }
+   },
+   "2018": {
+    "period_end": "2018-12-31",
+    "filed": "2019-02-19",
+    "accn": "0001031296-19-000010",
+    "field_filed": {}
+   },
+   "2019": {
+    "period_end": "2019-12-31",
+    "filed": "2020-02-10",
+    "accn": "0001031296-20-000008",
+    "field_filed": {}
+   },
+   "2020": {
+    "period_end": "2020-12-31",
+    "filed": "2021-02-18",
+    "accn": "0001031296-21-000020",
+    "field_filed": {
+     "profit": "2023-02-13"
+    }
+   },
+   "2021": {
+    "period_end": "2021-12-31",
+    "filed": "2022-02-16",
+    "accn": "0001031296-22-000013",
+    "field_filed": {
+     "profit": "2023-02-13"
+    }
+   },
+   "2022": {
+    "period_end": "2022-12-31",
+    "filed": "2023-02-13",
+    "accn": "0001031296-23-000014",
+    "field_filed": {
+     "total_liabilities": "2024-02-13"
+    }
+   },
+   "2023": {
+    "period_end": "2023-12-31",
+    "filed": "2024-02-13",
+    "accn": "0001031296-24-000008",
+    "field_filed": {}
+   },
+   "2024": {
+    "period_end": "2024-12-31",
+    "filed": "2025-02-27",
+    "accn": "0001031296-25-000006",
+    "field_filed": {}
+   },
+   "2025": {
+    "period_end": "2025-12-31",
+    "filed": "2026-02-18",
+    "accn": "0001031296-26-000046",
+    "field_filed": {}
+   }
+  },
+  "ES": {
+   "2016": {
+    "period_end": "2016-12-31",
+    "filed": "2017-02-23",
+    "accn": "0000072741-17-000007",
+    "field_filed": {}
+   },
+   "2017": {
+    "period_end": "2017-12-31",
+    "filed": "2018-02-26",
+    "accn": "0000072741-18-000028",
+    "field_filed": {
+     "profit": "2020-02-27"
+    }
+   },
+   "2018": {
+    "period_end": "2018-12-31",
+    "filed": "2019-02-26",
+    "accn": "0000072741-19-000017",
+    "field_filed": {
+     "profit": "2020-02-27"
+    }
+   },
+   "2019": {
+    "period_end": "2019-12-31",
+    "filed": "2020-02-27",
+    "accn": "0000072741-20-000008",
+    "field_filed": {}
+   },
+   "2020": {
+    "period_end": "2020-12-31",
+    "filed": "2021-02-17",
+    "accn": "0000072741-21-000005",
+    "field_filed": {}
+   },
+   "2021": {
+    "period_end": "2021-12-31",
+    "filed": "2022-02-17",
+    "accn": "0000072741-22-000015",
+    "field_filed": {
+     "cash": "2023-02-15"
+    }
+   },
+   "2022": {
+    "period_end": "2022-12-31",
+    "filed": "2023-02-15",
+    "accn": "0000072741-23-000004",
+    "field_filed": {}
+   },
+   "2023": {
+    "period_end": "2023-12-31",
+    "filed": "2024-02-14",
+    "accn": "0000072741-24-000005",
+    "field_filed": {}
+   },
+   "2024": {
+    "period_end": "2024-12-31",
+    "filed": "2025-02-14",
+    "accn": "0000072741-25-000007",
+    "field_filed": {}
+   },
+   "2025": {
+    "period_end": "2025-12-31",
+    "filed": "2026-02-17",
+    "accn": "0001628280-26-008461",
+    "field_filed": {}
+   }
+  },
+  "ETR": {
+   "2016": {
+    "period_end": "2016-12-31",
+    "filed": "2017-02-24",
+    "accn": "0000065984-17-000067",
+    "field_filed": {
+     "revenue": "2019-02-26",
+     "pretax_income": "2019-02-26"
+    }
+   },
+   "2017": {
+    "period_end": "2017-12-31",
+    "filed": "2018-02-26",
+    "accn": "0000065984-18-000072",
+    "field_filed": {
+     "revenue": "2019-02-26",
+     "pretax_income": "2019-02-26",
+     "short_term_debt": "2019-02-26"
+    }
+   },
+   "2018": {
+    "period_end": "2018-12-31",
+    "filed": "2019-02-26",
+    "accn": "0000065984-19-000082",
+    "field_filed": {
+     "total_liabilities": "2020-02-21",
+     "total_equity": "2020-02-21"
+    }
+   },
+   "2019": {
+    "period_end": "2019-12-31",
+    "filed": "2020-02-21",
+    "accn": "0000065984-20-000069",
+    "field_filed": {}
+   },
+   "2020": {
+    "period_end": "2020-12-31",
+    "filed": "2021-02-26",
+    "accn": "0000065984-21-000096",
+    "field_filed": {
+     "cash_for_long_term_assets": "2023-02-24"
+    }
+   },
+   "2021": {
+    "period_end": "2021-12-31",
+    "filed": "2022-02-25",
+    "accn": "0000065984-22-000017",
+    "field_filed": {
+     "cash_for_long_term_assets": "2023-02-24",
+     "depreciation_amortization": "2024-02-23"
+    }
+   },
+   "2022": {
+    "period_end": "2022-12-31",
+    "filed": "2023-02-24",
+    "accn": "0000065984-23-000014",
+    "field_filed": {
+     "revenue": "2025-02-18",
+     "cash_for_long_term_assets": "2025-02-18",
+     "depreciation_amortization": "2024-02-23"
+    }
+   },
+   "2023": {
+    "period_end": "2023-12-31",
+    "filed": "2024-02-23",
+    "accn": "0000065984-24-000012",
+    "field_filed": {
+     "revenue": "2025-02-18",
+     "cash_for_long_term_assets": "2025-02-18"
+    }
+   },
+   "2024": {
+    "period_end": "2024-12-31",
+    "filed": "2025-02-18",
+    "accn": "0000065984-25-000012",
+    "field_filed": {}
+   },
+   "2025": {
+    "period_end": "2025-12-31",
+    "filed": "2026-02-19",
+    "accn": "0000065984-26-000174",
+    "field_filed": {}
+   }
+  },
+  "CNP": {
+   "2016": {
+    "period_end": "2016-12-31",
+    "filed": "2017-02-28",
+    "accn": "0001130310-17-000006",
+    "field_filed": {
+     "cost_of_revenue": "2019-02-28",
+     "operating_cash_flow": "2018-02-22",
+     "intangible_assets": "2018-02-22"
+    }
+   },
+   "2017": {
+    "period_end": "2017-12-31",
+    "filed": "2018-02-22",
+    "accn": "0001130310-18-000003",
+    "field_filed": {
+     "cost_of_revenue": "2019-02-28"
+    }
+   },
+   "2018": {
+    "period_end": "2018-12-31",
+    "filed": "2019-02-28",
+    "accn": "0001130310-19-000016",
+    "field_filed": {
+     "intangible_assets": "2020-02-27"
+    }
+   },
+   "2019": {
+    "period_end": "2019-12-31",
+    "filed": "2020-02-27",
+    "accn": "0001130310-20-000016",
+    "field_filed": {}
+   },
+   "2020": {
+    "period_end": "2020-12-31",
+    "filed": "2021-02-25",
+    "accn": "0001130310-21-000009",
+    "field_filed": {}
+   },
+   "2021": {
+    "period_end": "2021-12-31",
+    "filed": "2022-02-22",
+    "accn": "0001130310-22-000023",
+    "field_filed": {}
+   },
+   "2022": {
+    "period_end": "2022-12-31",
+    "filed": "2023-02-17",
+    "accn": "0001130310-23-000013",
+    "field_filed": {
+     "finance_expense": "2025-02-20",
+     "profit": "2024-02-20",
+     "net_interest_income": "2025-02-20"
+    }
+   },
+   "2023": {
+    "period_end": "2023-12-31",
+    "filed": "2024-02-20",
+    "accn": "0001130310-24-000010",
+    "field_filed": {
+     "finance_expense": "2025-02-20",
+     "cash_for_long_term_assets": "2026-02-19",
+     "net_interest_income": "2025-02-20"
+    }
+   },
+   "2024": {
+    "period_end": "2024-12-31",
+    "filed": "2025-02-20",
+    "accn": "0001130310-25-000040",
+    "field_filed": {
+     "cash_for_long_term_assets": "2026-02-19"
+    }
+   },
+   "2025": {
+    "period_end": "2025-12-31",
+    "filed": "2026-02-19",
+    "accn": "0001130310-26-000008",
+    "field_filed": {}
+   }
+  },
+  "PPL": {
+   "2016": {
+    "period_end": "2016-12-31",
+    "filed": "2017-02-17",
+    "accn": "0000922224-17-000010",
+    "field_filed": {
+     "parent_profit": "2019-02-14",
+     "pretax_income": "2019-02-14"
+    }
+   },
+   "2017": {
+    "period_end": "2017-12-31",
+    "filed": "2018-02-22",
+    "accn": "0000922224-18-000023",
+    "field_filed": {
+     "parent_profit": "2019-02-14",
+     "pretax_income": "2019-02-14"
+    }
+   },
+   "2018": {
+    "period_end": "2018-12-31",
+    "filed": "2019-02-14",
+    "accn": "0000922224-19-000015",
+    "field_filed": {}
+   },
+   "2019": {
+    "period_end": "2019-12-31",
+    "filed": "2020-02-14",
+    "accn": "0000922224-20-000005",
+    "field_filed": {
+     "total_liabilities": "2023-02-17",
+     "total_equity": "2023-02-17",
+     "share_repurchase": "2022-02-18"
+    }
+   },
+   "2020": {
+    "period_end": "2020-12-31",
+    "filed": "2021-02-18",
+    "accn": "0000922224-21-000006",
+    "field_filed": {
+     "total_liabilities": "2023-02-17",
+     "total_equity": "2023-02-17",
+     "share_repurchase": "2022-02-18"
+    }
+   },
+   "2021": {
+    "period_end": "2021-12-31",
+    "filed": "2022-02-18",
+    "accn": "0000922224-22-000005",
+    "field_filed": {
+     "total_liabilities": "2023-02-17",
+     "total_equity": "2023-02-17"
+    }
+   },
+   "2022": {
+    "period_end": "2022-12-31",
+    "filed": "2023-02-17",
+    "accn": "0000922224-23-000010",
+    "field_filed": {}
+   },
+   "2023": {
+    "period_end": "2023-12-31",
+    "filed": "2024-02-16",
+    "accn": "0000922224-24-000008",
+    "field_filed": {}
+   },
+   "2024": {
+    "period_end": "2024-12-31",
+    "filed": "2025-02-13",
+    "accn": "0000922224-25-000009",
+    "field_filed": {}
+   },
+   "2025": {
+    "period_end": "2025-12-31",
+    "filed": "2026-02-20",
+    "accn": "0000922224-26-000008",
+    "field_filed": {}
+   }
+  },
+  "PNW": {
+   "2016": {
+    "period_end": "2016-12-31",
+    "filed": "2017-02-24",
+    "accn": "0000764622-17-000010",
+    "field_filed": {
+     "revenue": "2019-02-22",
+     "cost_of_revenue": "2019-02-22"
+    }
+   },
+   "2017": {
+    "period_end": "2017-12-31",
+    "filed": "2018-02-23",
+    "accn": "0000764622-18-000018",
+    "field_filed": {
+     "revenue": "2019-02-22",
+     "cost_of_revenue": "2019-02-22"
+    }
+   },
+   "2018": {
+    "period_end": "2018-12-31",
+    "filed": "2019-02-22",
+    "accn": "0000764622-19-000019",
+    "field_filed": {}
+   },
+   "2019": {
+    "period_end": "2019-12-31",
+    "filed": "2020-02-21",
+    "accn": "0000764622-20-000017",
+    "field_filed": {}
+   },
+   "2020": {
+    "period_end": "2020-12-31",
+    "filed": "2021-02-24",
+    "accn": "0000764622-21-000013",
+    "field_filed": {}
+   },
+   "2021": {
+    "period_end": "2021-12-31",
+    "filed": "2022-02-25",
+    "accn": "0000764622-22-000014",
+    "field_filed": {}
+   },
+   "2022": {
+    "period_end": "2022-12-31",
+    "filed": "2023-02-27",
+    "accn": "0000764622-23-000023",
+    "field_filed": {
+     "share_repurchase": "2025-02-25"
+    }
+   },
+   "2023": {
+    "period_end": "2023-12-31",
+    "filed": "2024-02-27",
+    "accn": "0000764622-24-000016",
+    "field_filed": {
+     "pretax_income": "2026-02-25",
+     "short_term_debt": "2025-02-25",
+     "share_repurchase": "2025-02-25"
+    }
+   },
+   "2024": {
+    "period_end": "2024-12-31",
+    "filed": "2025-02-25",
+    "accn": "0000764622-25-000023",
+    "field_filed": {
+     "pretax_income": "2026-02-25"
+    }
+   },
+   "2025": {
+    "period_end": "2025-12-31",
+    "filed": "2026-02-25",
+    "accn": "0000764622-26-000011",
+    "field_filed": {}
+   }
+  },
+  "WELPM": {
+   "2016": {
+    "period_end": "2016-12-31",
+    "filed": "2017-02-28",
+    "accn": "0000107815-17-000106",
+    "field_filed": {
+     "pretax_income": "2018-02-28"
+    }
+   },
+   "2017": {
+    "period_end": "2017-12-31",
+    "filed": "2018-02-28",
+    "accn": "0000107815-18-000136",
+    "field_filed": {
+     "operating_cash_flow": "2020-02-27"
+    }
+   },
+   "2018": {
+    "period_end": "2018-12-31",
+    "filed": "2019-02-26",
+    "accn": "0000107815-19-000131",
+    "field_filed": {
+     "operating_cash_flow": "2020-02-27",
+     "long_term_debt": "2020-02-27"
+    }
+   },
+   "2019": {
+    "period_end": "2019-12-31",
+    "filed": "2020-02-27",
+    "accn": "0000107815-20-000091",
+    "field_filed": {}
+   },
+   "2020": {
+    "period_end": "2020-12-31",
+    "filed": "2021-02-25",
+    "accn": "0000107815-21-000081",
+    "field_filed": {}
+   },
+   "2021": {
+    "period_end": "2021-12-31",
+    "filed": "2022-02-24",
+    "accn": "0000107815-22-000118",
+    "field_filed": {}
+   },
+   "2022": {
+    "period_end": "2022-12-31",
+    "filed": "2023-02-23",
+    "accn": "0000107815-23-000102",
+    "field_filed": {}
+   },
+   "2023": {
+    "period_end": "2023-12-31",
+    "filed": "2024-02-22",
+    "accn": "0000107815-24-000097",
+    "field_filed": {}
+   },
+   "2024": {
+    "period_end": "2024-12-31",
+    "filed": "2025-02-21",
+    "accn": "0000107815-25-000105",
+    "field_filed": {}
+   },
+   "2025": {
+    "period_end": "2025-12-31",
+    "filed": "2026-02-20",
+    "accn": "0000107815-26-000003",
+    "field_filed": {}
+   }
+  },
+  "POR": {
+   "2016": {
+    "period_end": "2016-12-31",
+    "filed": "2017-02-17",
+    "accn": "0000784977-17-000006",
+    "field_filed": {
+     "revenue": "2019-02-15"
+    }
+   },
+   "2017": {
+    "period_end": "2017-12-31",
+    "filed": "2018-02-16",
+    "accn": "0000784977-18-000005",
+    "field_filed": {
+     "revenue": "2019-02-15"
+    }
+   },
+   "2018": {
+    "period_end": "2018-12-31",
+    "filed": "2019-02-15",
+    "accn": "0000784977-19-000010",
+    "field_filed": {
+     "fixed_assets": "2020-02-14",
+     "short_term_debt": "2021-02-19"
+    }
+   },
+   "2019": {
+    "period_end": "2019-12-31",
+    "filed": "2020-02-14",
+    "accn": "0000784977-20-000005",
+    "field_filed": {
+     "pretax_income": "2022-02-17",
+     "short_term_debt": "2021-02-19",
+     "share_repurchase": "2022-02-17"
+    }
+   },
+   "2020": {
+    "period_end": "2020-12-31",
+    "filed": "2021-02-19",
+    "accn": "0000784977-21-000007",
+    "field_filed": {
+     "pretax_income": "2022-02-17",
+     "share_repurchase": "2022-02-17"
+    }
+   },
+   "2021": {
+    "period_end": "2021-12-31",
+    "filed": "2022-02-17",
+    "accn": "0000784977-22-000009",
+    "field_filed": {}
+   },
+   "2022": {
+    "period_end": "2022-12-31",
+    "filed": "2023-02-16",
+    "accn": "0000784977-23-000005",
+    "field_filed": {
+     "short_term_debt": "2024-02-20"
+    }
+   },
+   "2023": {
+    "period_end": "2023-12-31",
+    "filed": "2024-02-20",
+    "accn": "0000784977-24-000034",
+    "field_filed": {}
+   },
+   "2024": {
+    "period_end": "2024-12-31",
+    "filed": "2025-02-14",
+    "accn": "0000784977-25-000012",
+    "field_filed": {
+     "ap": "2026-02-17"
+    }
+   },
+   "2025": {
+    "period_end": "2025-12-31",
+    "filed": "2026-02-17",
+    "accn": "0001193125-26-052750",
+    "field_filed": {}
+   }
+  },
+  "OGE": {
+   "2016": {
+    "period_end": "2016-12-31",
+    "filed": "2017-02-23",
+    "accn": "0001021635-17-000013",
+    "field_filed": {}
+   },
+   "2017": {
+    "period_end": "2017-12-31",
+    "filed": "2018-02-22",
+    "accn": "0001021635-18-000015",
+    "field_filed": {}
+   },
+   "2018": {
+    "period_end": "2018-12-31",
+    "filed": "2019-02-21",
+    "accn": "0001021635-19-000015",
+    "field_filed": {
+     "share_repurchase": "2021-02-25"
+    }
+   },
+   "2019": {
+    "period_end": "2019-12-31",
+    "filed": "2020-02-27",
+    "accn": "0001021635-20-000016",
+    "field_filed": {
+     "share_repurchase": "2021-02-25"
+    }
+   },
+   "2020": {
+    "period_end": "2020-12-31",
+    "filed": "2021-02-25",
+    "accn": "0001021635-21-000026",
+    "field_filed": {}
+   },
+   "2021": {
+    "period_end": "2021-12-31",
+    "filed": "2022-02-24",
+    "accn": "0001021635-22-000037",
+    "field_filed": {
+     "parent_profit": "2024-02-21",
+     "sga_expense": "2024-02-21"
+    }
+   },
+   "2022": {
+    "period_end": "2022-12-31",
+    "filed": "2023-02-23",
+    "accn": "0000950170-23-003858",
+    "field_filed": {
+     "parent_profit": "2024-02-21",
+     "sga_expense": "2024-02-21"
+    }
+   },
+   "2023": {
+    "period_end": "2023-12-31",
+    "filed": "2024-02-21",
+    "accn": "0000950170-24-017400",
+    "field_filed": {}
+   },
+   "2024": {
+    "period_end": "2024-12-31",
+    "filed": "2025-02-19",
+    "accn": "0000950170-25-022560",
+    "field_filed": {}
+   },
+   "2025": {
+    "period_end": "2025-12-31",
+    "filed": "2026-02-18",
+    "accn": "0001193125-26-055414",
+    "field_filed": {}
+   }
+  },
+  "HE": {
+   "2016": {
+    "period_end": "2016-12-31",
+    "filed": "2017-02-24",
+    "accn": "0000354707-17-000020",
+    "field_filed": {
+     "cash": "2020-02-28",
+     "operating_cash_flow": "2018-03-01"
+    }
+   },
+   "2017": {
+    "period_end": "2017-12-31",
+    "filed": "2018-03-01",
+    "accn": "0000354707-18-000024",
+    "field_filed": {
+     "cash": "2020-02-28"
+    }
+   },
+   "2018": {
+    "period_end": "2018-12-31",
+    "filed": "2019-02-28",
+    "accn": "0000354707-19-000043",
+    "field_filed": {
+     "cash": "2020-02-28"
+    }
+   },
+   "2019": {
+    "period_end": "2019-12-31",
+    "filed": "2020-02-28",
+    "accn": "0000354707-20-000045",
+    "field_filed": {}
+   },
+   "2020": {
+    "period_end": "2020-12-31",
+    "filed": "2021-02-26",
+    "accn": "0000354707-21-000036",
+    "field_filed": {
+     "parent_profit": "2023-02-27",
+     "loans": "2022-02-25"
+    }
+   },
+   "2021": {
+    "period_end": "2021-12-31",
+    "filed": "2022-02-25",
+    "accn": "0000354707-22-000049",
+    "field_filed": {
+     "parent_profit": "2023-02-27"
+    }
+   },
+   "2022": {
+    "period_end": "2022-12-31",
+    "filed": "2023-02-27",
+    "accn": "0000354707-23-000032",
+    "field_filed": {}
+   },
+   "2023": {
+    "period_end": "2023-12-31",
+    "filed": "2024-02-29",
+    "accn": "0000354707-24-000012",
+    "field_filed": {
+     "ar": "2025-02-24",
+     "ap": "2025-02-24",
+     "short_term_debt": "2025-02-24",
+     "long_term_debt": "2025-02-24"
+    }
+   },
+   "2024": {
+    "period_end": "2024-12-31",
+    "filed": "2025-02-24",
+    "accn": "0000354707-25-000013",
+    "field_filed": {
+     "current_assets": "2026-02-27",
+     "current_liabilities": "2026-02-27"
+    }
+   },
+   "2025": {
+    "period_end": "2025-12-31",
+    "filed": "2026-02-27",
+    "accn": "0000354707-26-000008",
+    "field_filed": {}
+   }
+  },
+  "HZN": {
+   "2016": {
+    "period_end": "2016-12-31",
+    "filed": "2017-02-27",
+    "accn": "0001130464-17-000010",
+    "field_filed": {
+     "revenue": "2019-02-19",
+     "parent_profit": "2018-02-26"
+    }
+   },
+   "2017": {
+    "period_end": "2017-12-31",
+    "filed": "2018-02-26",
+    "accn": "0001130464-18-000014",
+    "field_filed": {
+     "revenue": "2019-02-19"
+    }
+   },
+   "2018": {
+    "period_end": "2018-12-31",
+    "filed": "2019-02-19",
+    "accn": "0001130464-19-000012",
+    "field_filed": {}
+   },
+   "2019": {
+    "period_end": "2019-12-31",
+    "filed": "2020-02-14",
+    "accn": "0001130464-20-000006",
+    "field_filed": {
+     "pretax_income": "2022-02-15"
+    }
+   },
+   "2020": {
+    "period_end": "2020-12-31",
+    "filed": "2021-02-26",
+    "accn": "0001130464-21-000007",
+    "field_filed": {
+     "pretax_income": "2022-02-15"
+    }
+   },
+   "2021": {
+    "period_end": "2021-12-31",
+    "filed": "2022-02-15",
+    "accn": "0001130464-22-000004",
+    "field_filed": {}
+   },
+   "2022": {
+    "period_end": "2022-12-31",
+    "filed": "2023-02-14",
+    "accn": "0000950170-23-002759",
+    "field_filed": {}
+   },
+   "2023": {
+    "period_end": "2023-12-31",
+    "filed": "2024-02-14",
+    "accn": "0000950170-24-015090",
+    "field_filed": {}
+   },
+   "2024": {
+    "period_end": "2024-12-31",
+    "filed": "2025-02-12",
+    "accn": "0000950170-25-018647",
+    "field_filed": {}
+   },
+   "2025": {
+    "period_end": "2025-12-31",
+    "filed": "2026-02-11",
+    "accn": "0001193125-26-046028",
+    "field_filed": {}
+   }
+  },
+  "TXNM": {
+   "2016": {
+    "period_end": "2016-12-31",
+    "filed": "2017-02-28",
+    "accn": "0001108426-17-000006",
+    "field_filed": {
+     "revenue": "2019-03-01"
+    }
+   },
+   "2017": {
+    "period_end": "2017-12-31",
+    "filed": "2018-03-01",
+    "accn": "0001108426-18-000011",
+    "field_filed": {
+     "revenue": "2019-03-01",
+     "dividends_paid": "2020-03-02"
+    }
+   },
+   "2018": {
+    "period_end": "2018-12-31",
+    "filed": "2019-03-01",
+    "accn": "0001108426-19-000020",
+    "field_filed": {
+     "dividends_paid": "2020-03-02"
+    }
+   },
+   "2019": {
+    "period_end": "2019-12-31",
+    "filed": "2020-03-02",
+    "accn": "0001108426-20-000014",
+    "field_filed": {
+     "fixed_assets": "2021-03-01"
+    }
+   },
+   "2020": {
+    "period_end": "2020-12-31",
+    "filed": "2021-03-01",
+    "accn": "0001108426-21-000010",
+    "field_filed": {
+     "cost_of_revenue": "2023-02-28"
+    }
+   },
+   "2021": {
+    "period_end": "2021-12-31",
+    "filed": "2022-03-01",
+    "accn": "0001108426-22-000010",
+    "field_filed": {
+     "cost_of_revenue": "2023-02-28"
+    }
+   },
+   "2022": {
+    "period_end": "2022-12-31",
+    "filed": "2023-02-28",
+    "accn": "0001108426-23-000006",
+    "field_filed": {}
+   },
+   "2023": {
+    "period_end": "2023-12-31",
+    "filed": "2024-02-29",
+    "accn": "0001108426-24-000008",
+    "field_filed": {}
+   },
+   "2024": {
+    "period_end": "2024-12-31",
+    "filed": "2025-02-28",
+    "accn": "0001108426-25-000014",
+    "field_filed": {}
+   },
+   "2025": {
+    "period_end": "2025-12-31",
+    "filed": "2026-02-27",
+    "accn": "0001108426-26-000006",
+    "field_filed": {}
+   }
+  },
+  "IDA": {
+   "2016": {
+    "period_end": "2016-12-31",
+    "filed": "2017-02-23",
+    "accn": "0001057877-17-000035",
+    "field_filed": {
+     "revenue": "2019-02-21"
+    }
+   },
+   "2017": {
+    "period_end": "2017-12-31",
+    "filed": "2018-02-22",
+    "accn": "0001057877-18-000027",
+    "field_filed": {
+     "revenue": "2019-02-21"
+    }
+   },
+   "2018": {
+    "period_end": "2018-12-31",
+    "filed": "2019-02-21",
+    "accn": "0001057877-19-000024",
+    "field_filed": {
+     "short_term_debt": "2020-02-20"
+    }
+   },
+   "2019": {
+    "period_end": "2019-12-31",
+    "filed": "2020-02-20",
+    "accn": "0001057877-20-000040",
+    "field_filed": {}
+   },
+   "2020": {
+    "period_end": "2020-12-31",
+    "filed": "2021-02-18",
+    "accn": "0001057877-21-000036",
+    "field_filed": {}
+   },
+   "2021": {
+    "period_end": "2021-12-31",
+    "filed": "2022-02-17",
+    "accn": "0001057877-22-000014",
+    "field_filed": {}
+   },
+   "2022": {
+    "period_end": "2022-12-31",
+    "filed": "2023-02-16",
+    "accn": "0001057877-23-000007",
+    "field_filed": {
+     "short_term_debt": "2024-02-15"
+    }
+   },
+   "2023": {
+    "period_end": "2023-12-31",
+    "filed": "2024-02-15",
+    "accn": "0001057877-24-000005",
+    "field_filed": {}
+   },
+   "2024": {
+    "period_end": "2024-12-31",
+    "filed": "2025-02-20",
+    "accn": "0001057877-25-000014",
+    "field_filed": {}
+   },
+   "2025": {
+    "period_end": "2025-12-31",
+    "filed": "2026-02-19",
+    "accn": "0001057877-26-000028",
+    "field_filed": {}
+   }
+  },
+  "CWEN": {
+   "2016": {
+    "period_end": "2016-12-31",
+    "filed": "2017-02-28",
+    "accn": "0001567683-17-000010",
+    "field_filed": {}
+   },
+   "2017": {
+    "period_end": "2017-12-31",
+    "filed": "2018-03-01",
+    "accn": "0001567683-18-000008",
+    "field_filed": {
+     "parent_profit": "2020-03-02"
+    }
+   },
+   "2018": {
+    "period_end": "2018-12-31",
+    "filed": "2019-02-28",
+    "accn": "0001567683-19-000014",
+    "field_filed": {
+     "parent_profit": "2020-03-02",
+     "short_term_debt": "2020-03-02"
+    }
+   },
+   "2019": {
+    "period_end": "2019-12-31",
+    "filed": "2020-03-02",
+    "accn": "0001567683-20-000008",
+    "field_filed": {}
+   },
+   "2020": {
+    "period_end": "2020-12-31",
+    "filed": "2021-03-01",
+    "accn": "0001567683-21-000009",
+    "field_filed": {}
+   },
+   "2021": {
+    "period_end": "2021-12-31",
+    "filed": "2022-02-28",
+    "accn": "0001567683-22-000006",
+    "field_filed": {}
+   },
+   "2022": {
+    "period_end": "2022-12-31",
+    "filed": "2023-02-23",
+    "accn": "0001567683-23-000011",
+    "field_filed": {}
+   },
+   "2023": {
+    "period_end": "2023-12-31",
+    "filed": "2024-02-22",
+    "accn": "0001567683-24-000007",
+    "field_filed": {}
+   },
+   "2024": {
+    "period_end": "2024-12-31",
+    "filed": "2025-02-25",
+    "accn": "0001567683-25-000007",
+    "field_filed": {
+     "finance_expense": "2026-02-24"
+    }
+   },
+   "2025": {
+    "period_end": "2025-12-31",
+    "filed": "2026-02-24",
+    "accn": "0001628280-26-010952",
+    "field_filed": {}
+   }
+  },
+  "OTTR": {
+   "2016": {
+    "period_end": "2016-12-31",
+    "filed": "2017-02-22",
+    "accn": "0001571049-17-001533",
+    "field_filed": {
+     "cash": "2020-02-20"
+    }
+   },
+   "2017": {
+    "period_end": "2017-12-31",
+    "filed": "2018-02-20",
+    "accn": "0001437749-18-002843",
+    "field_filed": {
+     "dividends_paid": "2020-02-20"
+    }
+   },
+   "2018": {
+    "period_end": "2018-12-31",
+    "filed": "2019-02-22",
+    "accn": "0001437749-19-003150",
+    "field_filed": {
+     "revenue": "2021-02-19",
+     "dividends_paid": "2020-02-20"
+    }
+   },
+   "2019": {
+    "period_end": "2019-12-31",
+    "filed": "2020-02-20",
+    "accn": "0001437749-20-003157",
+    "field_filed": {
+     "revenue": "2021-02-19",
+     "cost_of_revenue": "2022-02-16"
+    }
+   },
+   "2020": {
+    "period_end": "2020-12-31",
+    "filed": "2021-02-19",
+    "accn": "0001466593-21-000011",
+    "field_filed": {
+     "cost_of_revenue": "2022-02-16",
+     "finance_expense": "2023-02-15"
+    }
+   },
+   "2021": {
+    "period_end": "2021-12-31",
+    "filed": "2022-02-16",
+    "accn": "0001466593-22-000010",
+    "field_filed": {
+     "finance_expense": "2023-02-15",
+     "sga_expense": "2024-02-14"
+    }
+   },
+   "2022": {
+    "period_end": "2022-12-31",
+    "filed": "2023-02-15",
+    "accn": "0001466593-23-000053",
+    "field_filed": {
+     "sga_expense": "2024-02-14"
+    }
+   },
+   "2023": {
+    "period_end": "2023-12-31",
+    "filed": "2024-02-14",
+    "accn": "0001466593-24-000039",
+    "field_filed": {}
+   },
+   "2024": {
+    "period_end": "2024-12-31",
+    "filed": "2025-02-19",
+    "accn": "0001466593-25-000034",
+    "field_filed": {
+     "short_term_debt": "2026-02-18",
+     "long_term_debt": "2026-02-18"
+    }
+   },
+   "2025": {
+    "period_end": "2025-12-31",
+    "filed": "2026-02-18",
+    "accn": "0001466593-26-000008",
+    "field_filed": {}
+   }
+  },
+  "XIFR": {
+   "2016": {
+    "period_end": "2016-12-31",
+    "filed": "2017-02-23",
+    "accn": "0001603145-17-000013",
+    "field_filed": {
+     "revenue": "2019-02-19"
+    }
+   },
+   "2017": {
+    "period_end": "2017-12-31",
+    "filed": "2018-02-21",
+    "accn": "0001603145-18-000007",
+    "field_filed": {
+     "revenue": "2019-02-19",
+     "operating_cash_flow": "2020-02-18"
+    }
+   },
+   "2018": {
+    "period_end": "2018-12-31",
+    "filed": "2019-02-19",
+    "accn": "0001603145-19-000014",
+    "field_filed": {
+     "operating_cash_flow": "2020-02-18",
+     "depreciation_amortization": "2020-02-18"
+    }
+   },
+   "2019": {
+    "period_end": "2019-12-31",
+    "filed": "2020-02-18",
+    "accn": "0001603145-20-000006",
+    "field_filed": {
+     "inventory": "2021-02-16"
+    }
+   },
+   "2020": {
+    "period_end": "2020-12-31",
+    "filed": "2021-02-16",
+    "accn": "0001603145-21-000008",
+    "field_filed": {}
+   },
+   "2021": {
+    "period_end": "2021-12-31",
+    "filed": "2022-02-23",
+    "accn": "0001603145-22-000012",
+    "field_filed": {}
+   },
+   "2022": {
+    "period_end": "2022-12-31",
+    "filed": "2023-02-23",
+    "accn": "0001603145-23-000005",
+    "field_filed": {}
+   },
+   "2023": {
+    "period_end": "2023-12-31",
+    "filed": "2024-02-21",
+    "accn": "0001603145-24-000005",
+    "field_filed": {}
+   },
+   "2024": {
+    "period_end": "2024-12-31",
+    "filed": "2025-02-21",
+    "accn": "0001603145-25-000006",
+    "field_filed": {}
+   },
+   "2025": {
+    "period_end": "2025-12-31",
+    "filed": "2026-02-17",
+    "accn": "0001603145-26-000007",
+    "field_filed": {}
+   }
+  },
+  "HNRG": {
+   "2016": {
+    "period_end": "2016-12-31",
+    "filed": "2017-03-10",
+    "accn": "0001144204-17-014028",
+    "field_filed": {
+     "operating_cash_flow": "2018-03-13"
+    }
+   },
+   "2017": {
+    "period_end": "2017-12-31",
+    "filed": "2018-03-13",
+    "accn": "0001144204-18-014211",
+    "field_filed": {}
+   },
+   "2018": {
+    "period_end": "2018-12-31",
+    "filed": "2019-03-11",
+    "accn": "0001144204-19-013338",
+    "field_filed": {
+     "cost_of_revenue": "2020-03-09"
+    }
+   },
+   "2019": {
+    "period_end": "2019-12-31",
+    "filed": "2020-03-09",
+    "accn": "0001558370-20-002242",
+    "field_filed": {
+     "fixed_assets": "2021-03-09",
+     "revenue": "2021-03-09",
+     "cash_for_long_term_assets": "2021-03-09"
+    }
+   },
+   "2020": {
+    "period_end": "2020-12-31",
+    "filed": "2021-03-09",
+    "accn": "0001437749-21-005315",
+    "field_filed": {
+     "operating_profit": "2022-03-28"
+    }
+   },
+   "2021": {
+    "period_end": "2021-12-31",
+    "filed": "2022-03-28",
+    "accn": "0001437749-22-007411",
+    "field_filed": {
+     "profit": "2023-03-16"
+    }
+   },
+   "2022": {
+    "period_end": "2022-12-31",
+    "filed": "2023-03-16",
+    "accn": "0001437749-23-006932",
+    "field_filed": {}
+   },
+   "2023": {
+    "period_end": "2023-12-31",
+    "filed": "2024-03-14",
+    "accn": "0001437749-24-007870",
+    "field_filed": {}
+   },
+   "2024": {
+    "period_end": "2024-12-31",
+    "filed": "2025-03-17",
+    "accn": "0001558370-25-003141",
+    "field_filed": {}
+   },
+   "2025": {
+    "period_end": "2025-12-31",
+    "filed": "2026-03-12",
+    "accn": "0001104659-26-027174",
+    "field_filed": {}
+   }
+  },
+  "SPRU": {
+   "2019": {
+    "period_end": "2019-12-31",
+    "filed": "2020-03-30",
+    "accn": "0001193125-20-091080",
+    "field_filed": {
+     "ar": "2021-03-31",
+     "inventory": "2021-03-31",
+     "fixed_assets": "2021-03-31",
+     "ap": "2021-03-31",
+     "revenue": "2021-03-31",
+     "cost_of_revenue": "2021-03-31",
+     "rd_expense": "2021-03-31",
+     "finance_expense": "2022-03-01",
+     "operating_profit": "2021-03-31",
+     "profit": "2021-03-31",
+     "parent_profit": "2021-03-31",
+     "operating_cash_flow": "2021-03-31",
+     "cash_for_long_term_assets": "2021-03-31",
+     "sga_expense": "2021-03-31",
+     "depreciation_amortization": "2021-03-31",
+     "goodwill": "2021-03-31",
+     "intangible_assets": "2021-03-31",
+     "short_term_debt": "2021-03-31",
+     "long_term_debt": "2021-03-31",
+     "net_interest_income": "2021-03-31"
+    }
+   },
+   "2020": {
+    "period_end": "2020-12-31",
+    "filed": "2021-03-31",
+    "accn": "0001213900-21-019311",
+    "field_filed": {
+     "cash": "2022-03-01",
+     "total_equity": "2023-03-30",
+     "finance_expense": "2022-03-01",
+     "long_term_debt": "2022-03-01"
+    }
+   },
+   "2021": {
+    "period_end": "2021-12-31",
+    "filed": "2022-03-01",
+    "accn": "0001213900-22-010097",
+    "field_filed": {
+     "total_equity": "2023-03-30"
+    }
+   },
+   "2022": {
+    "period_end": "2022-12-31",
+    "filed": "2023-03-30",
+    "accn": "0001628280-23-009917",
+    "field_filed": {
+     "cost_of_revenue": "2024-04-09",
+     "finance_expense": "2024-04-09",
+     "operating_cash_flow": "2024-04-09",
+     "cash_for_long_term_assets": "2024-04-09",
+     "intangible_assets": "2024-04-09",
+     "share_repurchase": "2024-04-09"
+    }
+   },
+   "2023": {
+    "period_end": "2023-12-31",
+    "filed": "2024-04-09",
+    "accn": "0001628280-24-015334",
+    "field_filed": {}
+   },
+   "2024": {
+    "period_end": "2024-12-31",
+    "filed": "2025-03-31",
+    "accn": "0001628280-25-015702",
+    "field_filed": {}
+   },
+   "2025": {
+    "period_end": "2025-12-31",
+    "filed": "2026-03-31",
+    "accn": "0001628280-26-022506",
+    "field_filed": {}
+   }
+  }
+ },
+ "provenance_file": "provenance.json",
+ "source_fetch_count": 50,
+ "original_exclusions_summary": {
   "listed_count": 710,
   "member_count": 25,
   "excluded_count": 685,
@@ -5385,908 +9761,31 @@
    }
   ]
  },
- "members": [
-  {
-   "code": "NRG.US",
-   "ticker": "NRG",
-   "cik": 1013871,
-   "name": "NRG Energy",
-   "sec_name": "NRG ENERGY, INC.",
-   "aliases": [
-    "NRG Energy"
-   ],
-   "sic": "4911",
-   "sic_description": "Electric Services",
-   "fiscal_year_end": "1231"
-  },
-  {
-   "code": "SO.US",
-   "ticker": "SO",
-   "cik": 92122,
-   "name": "南方电力（Southern）",
-   "sec_name": "SOUTHERN CO",
-   "aliases": [
-    "南方电力",
-    "南方公司",
-    "Southern"
-   ],
-   "sic": "4911",
-   "sic_description": "Electric Services",
-   "fiscal_year_end": "1231"
-  },
-  {
-   "code": "CEG.US",
-   "ticker": "CEG",
-   "cik": 1868275,
-   "name": "Constellation Energy",
-   "sec_name": "Constellation Energy Corp",
-   "aliases": [
-    "Constellation Energy",
-    "Constellation"
-   ],
-   "sic": "4911",
-   "sic_description": "Electric Services",
-   "fiscal_year_end": "1231"
-  },
-  {
-   "code": "AEP.US",
-   "ticker": "AEP",
-   "cik": 4904,
-   "name": "美国电力（American Electric Power）",
-   "sec_name": "AMERICAN ELECTRIC POWER CO INC",
-   "aliases": [
-    "美国电力",
-    "American Electric Power"
-   ],
-   "sic": "4911",
-   "sic_description": "Electric Services",
-   "fiscal_year_end": "1231"
-  },
-  {
-   "code": "EIX.US",
-   "ticker": "EIX",
-   "cik": 827052,
-   "name": "爱迪生国际（Edison International）",
-   "sec_name": "EDISON INTERNATIONAL",
-   "aliases": [
-    "爱迪生国际",
-    "Edison International",
-    "Edison"
-   ],
-   "sic": "4911",
-   "sic_description": "Electric Services",
-   "fiscal_year_end": "1231"
-  },
-  {
-   "code": "VST.US",
-   "ticker": "VST",
-   "cik": 1692819,
-   "name": "Vistra",
-   "sec_name": "Vistra Corp.",
-   "aliases": [
-    "Vistra"
-   ],
-   "sic": "4911",
-   "sic_description": "Electric Services",
-   "fiscal_year_end": "1231"
-  },
-  {
-   "code": "D.US",
-   "ticker": "D",
-   "cik": 715957,
-   "name": "道明尼能源（Dominion Energy）",
-   "sec_name": "DOMINION ENERGY, INC",
-   "aliases": [
-    "道明尼能源",
-    "Dominion Energy",
-    "Dominion"
-   ],
-   "sic": "4911",
-   "sic_description": "Electric Services",
-   "fiscal_year_end": "1231"
-  },
-  {
-   "code": "FE.US",
-   "ticker": "FE",
-   "cik": 1031296,
-   "name": "FirstEnergy",
-   "sec_name": "FIRSTENERGY CORP",
-   "aliases": [
-    "FirstEnergy"
-   ],
-   "sic": "4911",
-   "sic_description": "Electric Services",
-   "fiscal_year_end": "1231"
-  },
-  {
-   "code": "ES.US",
-   "ticker": "ES",
-   "cik": 72741,
-   "name": "Eversource Energy",
-   "sec_name": "EVERSOURCE ENERGY",
-   "aliases": [
-    "Eversource Energy",
-    "Eversource"
-   ],
-   "sic": "4911",
-   "sic_description": "Electric Services",
-   "fiscal_year_end": "1231"
-  },
-  {
-   "code": "ETR.US",
-   "ticker": "ETR",
-   "cik": 65984,
-   "name": "安特吉（Entergy）",
-   "sec_name": "ENTERGY CORP /DE/",
-   "aliases": [
-    "安特吉",
-    "Entergy"
-   ],
-   "sic": "4911",
-   "sic_description": "Electric Services",
-   "fiscal_year_end": "1231"
-  },
-  {
-   "code": "CNP.US",
-   "ticker": "CNP",
-   "cik": 1130310,
-   "name": "CenterPoint Energy",
-   "sec_name": "CENTERPOINT ENERGY INC",
-   "aliases": [
-    "CenterPoint Energy",
-    "CenterPoint"
-   ],
-   "sic": "4911",
-   "sic_description": "Electric Services",
-   "fiscal_year_end": "1231"
-  },
-  {
-   "code": "PPL.US",
-   "ticker": "PPL",
-   "cik": 922224,
-   "name": "宾州电力（PPL）",
-   "sec_name": "PPL Corp",
-   "aliases": [
-    "宾州电力",
-    "PPL"
-   ],
-   "sic": "4911",
-   "sic_description": "Electric Services",
-   "fiscal_year_end": "1231"
-  },
-  {
-   "code": "PNW.US",
-   "ticker": "PNW",
-   "cik": 764622,
-   "name": "Pinnacle West Capital",
-   "sec_name": "PINNACLE WEST CAPITAL CORP",
-   "aliases": [
-    "Pinnacle West Capital",
-    "Pinnacle"
-   ],
-   "sic": "4911",
-   "sic_description": "Electric Services",
-   "fiscal_year_end": "1231"
-  },
-  {
-   "code": "WELPM.US",
-   "ticker": "WELPM",
-   "cik": 107815,
-   "name": "Wisconsin Electric Power",
-   "sec_name": "WISCONSIN ELECTRIC POWER CO",
-   "aliases": [
-    "Wisconsin Electric Power",
-    "Wisconsin"
-   ],
-   "sic": "4911",
-   "sic_description": "Electric Services",
-   "fiscal_year_end": "1231"
-  },
-  {
-   "code": "POR.US",
-   "ticker": "POR",
-   "cik": 784977,
-   "name": "Portland General Electric",
-   "sec_name": "PORTLAND GENERAL ELECTRIC CO /OR/",
-   "aliases": [
-    "Portland General Electric",
-    "Portland"
-   ],
-   "sic": "4911",
-   "sic_description": "Electric Services",
-   "fiscal_year_end": "1231"
-  },
-  {
-   "code": "OGE.US",
-   "ticker": "OGE",
-   "cik": 1021635,
-   "name": "Oge Energy",
-   "sec_name": "OGE ENERGY CORP.",
-   "aliases": [
-    "Oge Energy"
-   ],
-   "sic": "4911",
-   "sic_description": "Electric Services",
-   "fiscal_year_end": "1231"
-  },
-  {
-   "code": "HE.US",
-   "ticker": "HE",
-   "cik": 354707,
-   "name": "Hawaiian Electric Industries",
-   "sec_name": "HAWAIIAN ELECTRIC INDUSTRIES INC",
-   "aliases": [
-    "Hawaiian Electric Industries",
-    "Hawaiian"
-   ],
-   "sic": "4911",
-   "sic_description": "Electric Services",
-   "fiscal_year_end": "1231"
-  },
-  {
-   "code": "HZN.US",
-   "ticker": "HZN",
-   "cik": 1130464,
-   "name": "Bright Horizon Energy",
-   "sec_name": "Bright Horizon Energy Corp",
-   "aliases": [
-    "Bright Horizon Energy",
-    "Bright"
-   ],
-   "sic": "4911",
-   "sic_description": "Electric Services",
-   "fiscal_year_end": "1231"
-  },
-  {
-   "code": "TXNM.US",
-   "ticker": "TXNM",
-   "cik": 1108426,
-   "name": "Txnm Energy",
-   "sec_name": "TXNM ENERGY INC",
-   "aliases": [
-    "Txnm Energy",
-    "Txnm"
-   ],
-   "sic": "4911",
-   "sic_description": "Electric Services",
-   "fiscal_year_end": "1231"
-  },
-  {
-   "code": "IDA.US",
-   "ticker": "IDA",
-   "cik": 1057877,
-   "name": "Idacorp",
-   "sec_name": "IDACORP INC",
-   "aliases": [
-    "Idacorp"
-   ],
-   "sic": "4911",
-   "sic_description": "Electric Services",
-   "fiscal_year_end": "1231"
-  },
-  {
-   "code": "CWEN.US",
-   "ticker": "CWEN",
-   "cik": 1567683,
-   "name": "Clearway Energy",
-   "sec_name": "Clearway Energy, Inc.",
-   "aliases": [
-    "Clearway Energy",
-    "Clearway"
-   ],
-   "sic": "4911",
-   "sic_description": "Electric Services",
-   "fiscal_year_end": "1231"
-  },
-  {
-   "code": "OTTR.US",
-   "ticker": "OTTR",
-   "cik": 1466593,
-   "name": "Otter Tail",
-   "sec_name": "Otter Tail Corp",
-   "aliases": [
-    "Otter Tail",
-    "Otter"
-   ],
-   "sic": "4911",
-   "sic_description": "Electric Services",
-   "fiscal_year_end": "1231"
-  },
-  {
-   "code": "XIFR.US",
-   "ticker": "XIFR",
-   "cik": 1603145,
-   "name": "XPLR Infrastructure",
-   "sec_name": "XPLR Infrastructure, LP",
-   "aliases": [
-    "XPLR Infrastructure",
-    "XPLR"
-   ],
-   "sic": "4911",
-   "sic_description": "Electric Services",
-   "fiscal_year_end": "1231"
-  },
-  {
-   "code": "HNRG.US",
-   "ticker": "HNRG",
-   "cik": 788965,
-   "name": "Hallador Energy",
-   "sec_name": "HALLADOR ENERGY CO",
-   "aliases": [
-    "Hallador Energy",
-    "Hallador"
-   ],
-   "sic": "4911",
-   "sic_description": "Electric Services",
-   "fiscal_year_end": "1231"
-  },
-  {
-   "code": "SPRU.US",
-   "ticker": "SPRU",
-   "cik": 1772720,
-   "name": "Spruce Power",
-   "sec_name": "SPRUCE POWER HOLDING CORP",
-   "aliases": [
-    "Spruce Power",
-    "Spruce"
-   ],
-   "sic": "4911",
-   "sic_description": "Electric Services",
-   "fiscal_year_end": "1231"
-  }
- ],
- "provenance_file": "provenance.json",
- "source_fetch_count": 63,
- "periods": {
-  "AEP": {
-   "2021": {
-    "period_end": "2021-12-31",
-    "filed": "2022-02-24"
-   },
-   "2022": {
-    "period_end": "2022-12-31",
-    "filed": "2023-02-23"
-   },
-   "2023": {
-    "period_end": "2023-12-31",
-    "filed": "2024-02-26"
-   },
-   "2024": {
-    "period_end": "2024-12-31",
-    "filed": "2025-02-13"
-   },
-   "2025": {
-    "period_end": "2025-12-31",
-    "filed": "2026-02-12"
-   }
-  },
-  "CEG": {
-   "2021": {
-    "period_end": "2021-12-31",
-    "filed": null
-   },
-   "2022": {
-    "period_end": "2022-12-31",
-    "filed": "2023-02-16"
-   },
-   "2023": {
-    "period_end": "2023-12-31",
-    "filed": "2024-02-27"
-   },
-   "2024": {
-    "period_end": "2024-12-31",
-    "filed": "2025-02-18"
-   },
-   "2025": {
-    "period_end": "2025-12-31",
-    "filed": "2026-02-24"
-   }
-  },
-  "CNP": {
-   "2021": {
-    "period_end": "2021-12-31",
-    "filed": "2022-02-22"
-   },
-   "2022": {
-    "period_end": "2022-12-31",
-    "filed": "2023-02-17"
-   },
-   "2023": {
-    "period_end": "2023-12-31",
-    "filed": "2024-02-20"
-   },
-   "2024": {
-    "period_end": "2024-12-31",
-    "filed": "2025-02-20"
-   },
-   "2025": {
-    "period_end": "2025-12-31",
-    "filed": "2026-02-19"
-   }
-  },
-  "CWEN": {
-   "2021": {
-    "period_end": "2021-12-31",
-    "filed": "2022-02-28"
-   },
-   "2022": {
-    "period_end": "2022-12-31",
-    "filed": "2023-02-23"
-   },
-   "2023": {
-    "period_end": "2023-12-31",
-    "filed": "2024-02-22"
-   },
-   "2024": {
-    "period_end": "2024-12-31",
-    "filed": "2025-02-25"
-   },
-   "2025": {
-    "period_end": "2025-12-31",
-    "filed": "2026-02-24"
-   }
-  },
-  "D": {
-   "2021": {
-    "period_end": "2021-12-31",
-    "filed": "2022-02-24"
-   },
-   "2022": {
-    "period_end": "2022-12-31",
-    "filed": "2023-02-21"
-   },
-   "2023": {
-    "period_end": "2023-12-31",
-    "filed": "2024-02-23"
-   },
-   "2024": {
-    "period_end": "2024-12-31",
-    "filed": "2025-02-27"
-   },
-   "2025": {
-    "period_end": "2025-12-31",
-    "filed": "2026-02-23"
-   }
-  },
-  "EIX": {
-   "2021": {
-    "period_end": "2021-12-31",
-    "filed": "2022-02-24"
-   },
-   "2022": {
-    "period_end": "2022-12-31",
-    "filed": "2023-02-23"
-   },
-   "2023": {
-    "period_end": "2023-12-31",
-    "filed": "2024-02-22"
-   },
-   "2024": {
-    "period_end": "2024-12-31",
-    "filed": "2025-02-27"
-   },
-   "2025": {
-    "period_end": "2025-12-31",
-    "filed": "2026-02-18"
-   }
-  },
-  "ES": {
-   "2021": {
-    "period_end": "2021-12-31",
-    "filed": "2022-02-17"
-   },
-   "2022": {
-    "period_end": "2022-12-31",
-    "filed": "2023-02-15"
-   },
-   "2023": {
-    "period_end": "2023-12-31",
-    "filed": "2024-02-14"
-   },
-   "2024": {
-    "period_end": "2024-12-31",
-    "filed": "2025-02-14"
-   },
-   "2025": {
-    "period_end": "2025-12-31",
-    "filed": "2026-02-17"
-   }
-  },
-  "ETR": {
-   "2021": {
-    "period_end": "2021-12-31",
-    "filed": "2022-02-25"
-   },
-   "2022": {
-    "period_end": "2022-12-31",
-    "filed": "2023-02-24"
-   },
-   "2023": {
-    "period_end": "2023-12-31",
-    "filed": "2024-02-23"
-   },
-   "2024": {
-    "period_end": "2024-12-31",
-    "filed": "2025-02-18"
-   },
-   "2025": {
-    "period_end": "2025-12-31",
-    "filed": "2026-02-19"
-   }
-  },
-  "FE": {
-   "2021": {
-    "period_end": "2021-12-31",
-    "filed": "2022-02-16"
-   },
-   "2022": {
-    "period_end": "2022-12-31",
-    "filed": "2023-02-13"
-   },
-   "2023": {
-    "period_end": "2023-12-31",
-    "filed": "2024-02-13"
-   },
-   "2024": {
-    "period_end": "2024-12-31",
-    "filed": "2025-02-27"
-   },
-   "2025": {
-    "period_end": "2025-12-31",
-    "filed": "2026-02-18"
-   }
-  },
-  "HE": {
-   "2021": {
-    "period_end": "2021-12-31",
-    "filed": "2022-02-25"
-   },
-   "2022": {
-    "period_end": "2022-12-31",
-    "filed": "2023-02-27"
-   },
-   "2023": {
-    "period_end": "2023-12-31",
-    "filed": "2024-02-29"
-   },
-   "2024": {
-    "period_end": "2024-12-31",
-    "filed": "2025-02-24"
-   },
-   "2025": {
-    "period_end": "2025-12-31",
-    "filed": "2026-02-27"
-   }
-  },
-  "HNRG": {
-   "2021": {
-    "period_end": "2021-12-31",
-    "filed": "2022-03-28"
-   },
-   "2022": {
-    "period_end": "2022-12-31",
-    "filed": "2023-03-16"
-   },
-   "2023": {
-    "period_end": "2023-12-31",
-    "filed": "2024-03-14"
-   },
-   "2024": {
-    "period_end": "2024-12-31",
-    "filed": "2025-03-17"
-   },
-   "2025": {
-    "period_end": "2025-12-31",
-    "filed": "2026-03-12"
-   }
-  },
-  "HZN": {
-   "2021": {
-    "period_end": "2021-12-31",
-    "filed": "2022-02-15"
-   },
-   "2022": {
-    "period_end": "2022-12-31",
-    "filed": "2023-02-14"
-   },
-   "2023": {
-    "period_end": "2023-12-31",
-    "filed": "2024-02-14"
-   },
-   "2024": {
-    "period_end": "2024-12-31",
-    "filed": "2025-02-12"
-   },
-   "2025": {
-    "period_end": "2025-12-31",
-    "filed": "2026-02-11"
-   }
-  },
-  "IDA": {
-   "2021": {
-    "period_end": "2021-12-31",
-    "filed": "2022-02-17"
-   },
-   "2022": {
-    "period_end": "2022-12-31",
-    "filed": "2023-02-16"
-   },
-   "2023": {
-    "period_end": "2023-12-31",
-    "filed": "2024-02-15"
-   },
-   "2024": {
-    "period_end": "2024-12-31",
-    "filed": "2025-02-20"
-   },
-   "2025": {
-    "period_end": "2025-12-31",
-    "filed": "2026-02-19"
-   }
-  },
-  "NRG": {
-   "2021": {
-    "period_end": "2021-12-31",
-    "filed": "2022-02-24"
-   },
-   "2022": {
-    "period_end": "2022-12-31",
-    "filed": "2023-02-23"
-   },
-   "2023": {
-    "period_end": "2023-12-31",
-    "filed": "2024-02-28"
-   },
-   "2024": {
-    "period_end": "2024-12-31",
-    "filed": "2025-02-26"
-   },
-   "2025": {
-    "period_end": "2025-12-31",
-    "filed": "2026-02-24"
-   }
-  },
-  "OGE": {
-   "2021": {
-    "period_end": "2021-12-31",
-    "filed": "2022-02-24"
-   },
-   "2022": {
-    "period_end": "2022-12-31",
-    "filed": "2023-02-23"
-   },
-   "2023": {
-    "period_end": "2023-12-31",
-    "filed": "2024-02-21"
-   },
-   "2024": {
-    "period_end": "2024-12-31",
-    "filed": "2025-02-19"
-   },
-   "2025": {
-    "period_end": "2025-12-31",
-    "filed": "2026-02-18"
-   }
-  },
-  "OTTR": {
-   "2021": {
-    "period_end": "2021-12-31",
-    "filed": "2022-02-16"
-   },
-   "2022": {
-    "period_end": "2022-12-31",
-    "filed": "2023-02-15"
-   },
-   "2023": {
-    "period_end": "2023-12-31",
-    "filed": "2024-02-14"
-   },
-   "2024": {
-    "period_end": "2024-12-31",
-    "filed": "2025-02-19"
-   },
-   "2025": {
-    "period_end": "2025-12-31",
-    "filed": "2026-02-18"
-   }
-  },
-  "PNW": {
-   "2021": {
-    "period_end": "2021-12-31",
-    "filed": "2022-02-25"
-   },
-   "2022": {
-    "period_end": "2022-12-31",
-    "filed": "2023-02-27"
-   },
-   "2023": {
-    "period_end": "2023-12-31",
-    "filed": "2024-02-27"
-   },
-   "2024": {
-    "period_end": "2024-12-31",
-    "filed": "2025-02-25"
-   },
-   "2025": {
-    "period_end": "2025-12-31",
-    "filed": "2026-02-25"
-   }
-  },
-  "POR": {
-   "2021": {
-    "period_end": "2021-12-31",
-    "filed": "2022-02-17"
-   },
-   "2022": {
-    "period_end": "2022-12-31",
-    "filed": "2023-02-16"
-   },
-   "2023": {
-    "period_end": "2023-12-31",
-    "filed": "2024-02-20"
-   },
-   "2024": {
-    "period_end": "2024-12-31",
-    "filed": "2025-02-14"
-   },
-   "2025": {
-    "period_end": "2025-12-31",
-    "filed": "2026-02-17"
-   }
-  },
-  "PPL": {
-   "2021": {
-    "period_end": "2021-12-31",
-    "filed": "2022-02-18"
-   },
-   "2022": {
-    "period_end": "2022-12-31",
-    "filed": "2023-02-17"
-   },
-   "2023": {
-    "period_end": "2023-12-31",
-    "filed": "2024-02-16"
-   },
-   "2024": {
-    "period_end": "2024-12-31",
-    "filed": "2025-02-13"
-   },
-   "2025": {
-    "period_end": "2025-12-31",
-    "filed": "2026-02-20"
-   }
-  },
-  "SO": {
-   "2021": {
-    "period_end": "2021-12-31",
-    "filed": "2022-02-17"
-   },
-   "2022": {
-    "period_end": "2022-12-31",
-    "filed": "2023-02-16"
-   },
-   "2023": {
-    "period_end": "2023-12-31",
-    "filed": "2024-02-15"
-   },
-   "2024": {
-    "period_end": "2024-12-31",
-    "filed": "2025-02-20"
-   },
-   "2025": {
-    "period_end": "2025-12-31",
-    "filed": "2026-02-19"
-   }
-  },
-  "SPRU": {
-   "2021": {
-    "period_end": "2021-12-31",
-    "filed": "2022-03-01"
-   },
-   "2022": {
-    "period_end": "2022-12-31",
-    "filed": "2023-03-30"
-   },
-   "2023": {
-    "period_end": "2023-12-31",
-    "filed": "2024-04-09"
-   },
-   "2024": {
-    "period_end": "2024-12-31",
-    "filed": "2025-03-31"
-   },
-   "2025": {
-    "period_end": "2025-12-31",
-    "filed": "2026-03-31"
-   }
-  },
-  "TXNM": {
-   "2021": {
-    "period_end": "2021-12-31",
-    "filed": "2022-03-01"
-   },
-   "2022": {
-    "period_end": "2022-12-31",
-    "filed": "2023-02-28"
-   },
-   "2023": {
-    "period_end": "2023-12-31",
-    "filed": "2024-02-29"
-   },
-   "2024": {
-    "period_end": "2024-12-31",
-    "filed": "2025-02-28"
-   },
-   "2025": {
-    "period_end": "2025-12-31",
-    "filed": "2026-02-27"
-   }
-  },
-  "VST": {
-   "2021": {
-    "period_end": "2021-12-31",
-    "filed": "2022-02-25"
-   },
-   "2022": {
-    "period_end": "2022-12-31",
-    "filed": "2023-03-01"
-   },
-   "2023": {
-    "period_end": "2023-12-31",
-    "filed": "2024-02-29"
-   },
-   "2024": {
-    "period_end": "2024-12-31",
-    "filed": "2025-02-28"
-   },
-   "2025": {
-    "period_end": "2025-12-31",
-    "filed": "2026-02-27"
-   }
-  },
-  "WELPM": {
-   "2021": {
-    "period_end": "2021-12-31",
-    "filed": "2022-02-24"
-   },
-   "2022": {
-    "period_end": "2022-12-31",
-    "filed": "2023-02-23"
-   },
-   "2023": {
-    "period_end": "2023-12-31",
-    "filed": "2024-02-22"
-   },
-   "2024": {
-    "period_end": "2024-12-31",
-    "filed": "2025-02-21"
-   },
-   "2025": {
-    "period_end": "2025-12-31",
-    "filed": "2026-02-20"
-   }
-  },
-  "XIFR": {
-   "2021": {
-    "period_end": "2021-12-31",
-    "filed": "2022-02-23"
-   },
-   "2022": {
-    "period_end": "2022-12-31",
-    "filed": "2023-02-23"
-   },
-   "2023": {
-    "period_end": "2023-12-31",
-    "filed": "2024-02-21"
-   },
-   "2024": {
-    "period_end": "2024-12-31",
-    "filed": "2025-02-21"
-   },
-   "2025": {
-    "period_end": "2025-12-31",
-    "filed": "2026-02-17"
-   }
-  }
- }
+ "frozen_roster": [
+  1013871,
+  92122,
+  1868275,
+  4904,
+  827052,
+  1692819,
+  715957,
+  1031296,
+  72741,
+  65984,
+  1130310,
+  922224,
+  764622,
+  107815,
+  784977,
+  1021635,
+  354707,
+  1130464,
+  1108426,
+  1057877,
+  1567683,
+  1466593,
+  1603145,
+  788965,
+  1772720
+ ]
 }

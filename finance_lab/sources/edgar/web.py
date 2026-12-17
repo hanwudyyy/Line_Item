@@ -15,16 +15,33 @@ from .industry import SIC_INDUSTRIES, industry_label, statement_template
 
 def is_edgar_sample(key: str) -> bool:
     """按需构建的样本（美股 EDGAR 行业或 A 股自选组合），示例问题按数据生成。"""
-    return key.startswith('us_sic') or key.startswith('cn_')
+    return key.startswith(('us_sic', 'cn_', 'kr_', 'jp_', 'xm_'))
 
 
 def catalog_entry(key: str) -> dict[str, str]:
     meta = sample_metadata(key)
     s = meta.get('exclusions_summary') or {}
     years = meta.get('report_periods') or []
-    if key.startswith('cn_'):
+    if key.startswith('cn_') and meta.get('csrc_code'):
+        desc = (f"东方财富年报三大表，证监会行业 {meta['csrc_code']}，{s.get('member_count', '?')} 家公司"
+                f"（候选 {s.get('listed_count', '?')} 只中按规则选出），金额单位元")
+        market = 'cn'
+    elif key.startswith('cn_'):
         desc = (f"东方财富年报三大表，{s.get('member_count', '?')} 家公司（输入 {s.get('listed_count', '?')} 个代码），金额单位元")
         market = 'cn'
+    elif key.startswith('kr_'):
+        desc = (f"OpenDART 事业报告合并报表，{s.get('member_count', '?')} 家公司"
+                f"（KRX 业种 {s.get('listed_count', '?')} 家中按规则选出），金额单位韩元")
+        market = 'kr'
+    elif key.startswith('xm_'):
+        cur = sorted(set((meta.get('company_currency') or {}).values()))
+        desc = (f"跨市场组合，{s.get('member_count', '?')} 家公司，金额保留原币（{'、'.join(cur)}），"
+                "不做汇率换算，跨币种只比较比率与增速")
+        market = 'xm'
+    elif key.startswith('jp_'):
+        desc = (f"EDINET 有价证券报告书，{s.get('member_count', '?')} 家公司"
+                f"（{s.get('listed_count', '?')} 家候选中按规则选出），金额单位日元")
+        market = 'jp'
     else:
         desc = (f"SEC EDGAR 10-K 原始披露值，{s.get('member_count', '?')} 家公司"
                 f"（{s.get('listed_count', '?')} 家申报者中按规则选出），金额单位美元")
@@ -34,7 +51,7 @@ def catalog_entry(key: str) -> dict[str, str]:
         'title': meta.get('title') or key,
         'description': desc,
         'market': market,
-        'custom': key.startswith('cn_'),
+        'custom': key.startswith('cn_') and not meta.get('csrc_code'),
         'built_at': meta.get('selection_as_of') or '',
         'period_from': years[0] if years else '',
         'period_to': years[-1] if years else '',

@@ -2,19 +2,24 @@
 
 export type Dict = Record<string, any>;
 
+export type Market = 'us' | 'cn' | 'jp' | 'kr' | 'uk' | 'xm';
+
 export interface SampleInfo {
   key: string;
   title: string;
   description: string;
-  market?: 'us' | 'cn';
+  market?: Market;
   built_at?: string;
   custom?: boolean;
+  /** 退役的开发数据集：不进选择列表，旧研究仍可按它打开 */
+  retired?: boolean;
+  replaced_by?: string;
 }
 
 export interface DatasetStorage {
   key: string;
   title?: string;
-  market?: 'us' | 'cn';
+  market?: Market;
   built_at?: string;
   sample_bytes: number;
   cache_bytes: number;
@@ -73,6 +78,8 @@ export interface CompanyInfo {
   name: string;
   sub_industry: string | null;
   years: number[];
+  /** 跨市场数据集中该公司的币种（USD、CNY、JPY、KRW）；单一币种数据集不返回 */
+  currency?: string;
 }
 
 export interface Catalog {
@@ -100,7 +107,7 @@ export interface Catalog {
   tasks: TaskInfo[];
   examples: Array<{ task: TaskId; question: string }>;
   boundaries: string[];
-  market?: 'us' | 'cn';
+  market?: Market;
   statement_template?: 'general' | 'bank' | 'insurance';
   selection?: {
     available: boolean;
@@ -359,6 +366,9 @@ export interface ExportResponse {
   export_sig: unknown[];
   report_md: string;
   shareable: boolean;
+  /** 来源转发授权未确认时为 missing_inputs：复算包只含来源清单与补齐说明 */
+  replay_status?: 'missing_inputs';
+  denied_sources?: string[];
   provenance_company_count: number;
   mandatory_checks_version?: string | null;
   download_zip_url: string;

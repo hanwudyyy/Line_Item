@@ -179,20 +179,35 @@ def _public_record(record: dict) -> dict:  # 兼容旧调用：等同审计版�
 
 def period_permissions(metadata):
     """Resolve permissions locally, including sources omitted by the supplied manifest."""
-    from .sources.registry import SOURCES
+    from .sources.registry import LEGACY_SOURCE_IDS, SOURCES
     q = (metadata or {}).get('quarter_v2')
+    annual_ids = set((metadata or {}).get('source_ids') or [])  # B7：韩国、日本年报来源也要核对转发授权
     if not q:
-        return []
+        denied = [sid for sid in sorted(annual_ids) if SOURCES.get(sid, {}).get('redistribution') not in ('allowed', 'restricted')]
+        return [s if s in SOURCES else 'unregistered' for s in denied]
     manifest = q['manifest']
     ids = {s.get('id', '') for s in manifest.get('sources', [])}
     rows = [r for years in q['companies'].values() for group in years.values() for r in group]
-    ids.update(r.get('source', '') for r in rows)
+    ids.update(LEGACY_SOURCE_IDS.get(r.get('source', ''), r.get('source', '')) for r in rows)
+    ids |= annual_ids
     if manifest.get('market') == 'cn':
         ids.add('em_yearly')
     denied = [sid for sid in sorted(ids) if SOURCES.get(sid, {}).get('redistribution') not in ('allowed', 'restricted')]
     if denied or not rows:
         return [s if s in SOURCES else 'unregistered' for s in denied] or ['unregistered']
     return []
+
+
+def missing_inputs_payload(metadata, denied: list[str], *, kind: str = '研究') -> dict:
+    """来源转发授权未确认时导出包的唯一内容：来源、公开定位、哈希与补齐说明（深入研究与快速回答共用）。"""
+    import re
+    q = (metadata or {}).get('quarter_v2') or {}  # B7：韩国、日本、跨市场的年度样本也可能因来源授权受限
+    locators = sorted({r['accession'] for ys in (q.get('companies') or {}).values() for rows in ys.values() for r in rows
+                       if re.fullmatch(r'https://static[.]cninfo[.]com[.]cn/finalpage/[0-9-]+/[0-9]+[.]PDF#page=[0-9]+',
+                                       r.get('accession', ''))})
+    return dict(sources=denied, locators=locators, metadata_sha256=_sha(json.dumps(
+        metadata, ensure_ascii=False, sort_keys=True).encode()), status='missing_inputs',
+        instructions=f'未完成复算。请在持有原始授权快照的本机，按{kind}编号找回{kind}并核对快照哈希后复算。')
 
 
 def _period_export(metadata):
@@ -252,15 +267,7 @@ def build_research_bundle(record: dict, blob: bytes, metadata: dict | None, *, v
     if denied:
         # A restricted value can occur in the result, narrative, model payload and raw panel.
         # Keep only public document locations and digests in either variant.
-        import re
-        q = metadata['quarter_v2']
-        locators = sorted({r['accession'] for ys in q['companies'].values() for rows in ys.values() for r in rows
-                           if re.fullmatch(r'https://static[.]cninfo[.]com[.]cn/finalpage/[0-9-]+/[0-9]+[.]PDF#page=[0-9]+',
-                                           r.get('accession', ''))})
-        requirement = dict(sources=denied, locators=locators, metadata_sha256=_sha(json.dumps(
-            metadata, ensure_ascii=False, sort_keys=True).encode()), status='missing_inputs',
-            instructions='未完成复算。请在持有原始授权快照的本机，按研究编号找回研究并核对快照哈希后复算。')
-        files = {'missing_inputs.json':json.dumps(requirement, ensure_ascii=False, indent=1).encode()}
+        files = {'missing_inputs.json': json.dumps(missing_inputs_payload(metadata, denied), ensure_ascii=False, indent=1).encode()}
     manifest = {
         'mode': 'g1_research',
         'research_version': record.get('version') or RESEARCH_VERSION,

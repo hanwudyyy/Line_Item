@@ -18,3 +18,10 @@ frontend/*.tsbuildinfo
 
 # Local CNInfo tables are not cleared for redistribution.
 /samples/periods/c15_periods/
+# B7 审阅 13：EDINET、J-Quants、OpenDART、KRX 的转发授权尚未确认。
+# 样本与季度披露只在本机由 scripts/build_jp_*、build_kr_*、build_cross_market.py 构建，不随仓库分发。
+/samples/jp/
+/samples/kr/
+/samples/xm/
+/samples/periods/jp_*/
+/samples/periods/kr_*/

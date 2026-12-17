@@ -79,7 +79,7 @@ def _admission_cases(sample: str):
     return blob, tpl, panel, plans
 
 
-@pytest.mark.parametrize('sample', ['demo', 'c15', 'us_sic6021', 'us_sic2834'])
+@pytest.mark.parametrize('sample', ['demo', 'c15', 'us_sic6021', 'us_sic3711'])
 def test_quick_and_research_validators_agree(sample: str, tmp_path: Path) -> None:
     """同一方案：快速回答的 validate_plan 与深入研究的 validate_program（v4）给出相同的接受/拒绝判断。"""
     from finance_lab.api import _build_sample_context

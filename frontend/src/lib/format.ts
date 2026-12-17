@@ -93,32 +93,40 @@ export function fmtSigned(v: unknown, digits = 2): string {
   return v > 0 ? `+${s}` : `−${s}`;
 }
 
-/* 金额币种：指标字典里的“元”表示“金额”，实际币种由当前数据集决定（A 股为人民币，美股为美元）。 */
+/* 金额币种：指标字典里的“元”表示“金额”，实际币种由当前数据集决定（A 股人民币、美股美元、日本日元、韩国韩元）。
+   跨市场组合（MIXED / 原币）各公司币种不同：前端只写“原币”，具体币种见结果说明与公司代码后缀。 */
+const CURRENCY_WORD: Record<string, string> = { USD: '美元', JPY: '日元', KRW: '韩元', GBP: '英镑', MIXED: '原币', 原币: '原币' };
 let currencyName = '元';
 
 export function setCurrency(datasetUnit?: string | null): void {
-  currencyName = datasetUnit === 'USD' ? '美元' : '元';
+  currencyName = (datasetUnit && CURRENCY_WORD[datasetUnit]) || '元';
 }
 
 export function currencyLabel(): string {
   return currencyName;
 }
 
-export function isMoneyUnit(unit?: string | null): boolean {
-  return unit === '元' || unit === '万元' || unit === 'USD';
+/** 币种代码对应的中文词；用于跨市场数据集中单家公司的结果（未知时返回 undefined，沿用数据集币种）。 */
+export function currencyWord(code?: string | null): string | undefined {
+  return code ? CURRENCY_WORD[code] || (code === 'CNY' ? '元' : undefined) : undefined;
 }
 
-export function fmtMoney(v: unknown, unit: string | null = '元'): string {
+export function isMoneyUnit(unit?: string | null): boolean {
+  return unit === '元' || unit === '万元' || unit === 'USD' || unit === 'JPY' || unit === 'KRW';
+}
+
+export function fmtMoney(v: unknown, unit: string | null = '元', cur?: string): string {
   if (!isNum(v)) return '—';
+  const word = cur || currencyName;
   const base = unit === '万元' ? v * 1e4 : v;
   const abs = Math.abs(base);
-  if (abs >= 1e8) return `${fmtNum(base / 1e8, 2)} 亿${currencyName}`;
-  if (abs >= 1e4) return `${fmtNum(base / 1e4, 2)} 万${currencyName}`;
-  return `${fmtNum(base, 0)} ${currencyName}`;
+  if (abs >= 1e8) return `${fmtNum(base / 1e8, 2)} 亿${word}`;
+  if (abs >= 1e4) return `${fmtNum(base / 1e4, 2)} 万${word}`;
+  return `${fmtNum(base, 0)} ${word}`;
 }
 
 /** Format a metric value with its dictionary unit. */
-export function fmtValue(v: unknown, unit?: string | null, digits = 2): string {
+export function fmtValue(v: unknown, unit?: string | null, digits = 2, cur?: string): string {
   if (!isNum(v)) return '—';
   switch (unit) {
     case '%':
@@ -134,16 +142,18 @@ export function fmtValue(v: unknown, unit?: string | null, digits = 2): string {
     case '元':
     case '万元':
     case 'USD':
-      return fmtMoney(v, unit);
+    case 'JPY':
+    case 'KRW':
+      return fmtMoney(v, unit, cur);
     default:
       return fmtNum(v, digits);
   }
 }
 
-export function fmtDelta(v: unknown, unit?: string | null, digits = 2): string {
+export function fmtDelta(v: unknown, unit?: string | null, digits = 2, cur?: string): string {
   if (!isNum(v)) return '—';
   if (unit === '%' || unit === 'percentage_point') return `${fmtSigned(v, digits)} 个百分点`;
-  if (isMoneyUnit(unit)) return `${v > 0 ? '+' : v < 0 ? '−' : ''}${fmtMoney(Math.abs(v), unit)}`;
+  if (isMoneyUnit(unit)) return `${v > 0 ? '+' : v < 0 ? '−' : ''}${fmtMoney(Math.abs(v), unit, cur)}`;
   return fmtSigned(v, unit === '次' ? 3 : digits);
 }
 

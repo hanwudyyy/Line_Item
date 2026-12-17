@@ -18,7 +18,7 @@ from .company_resolver import extract_mentioned_metrics
 from .dictionary import get_metric
 from .kernels import metric_admissible
 from .ops import Panel
-from .samples import SAMPLES, load_sample
+from .samples import SAMPLES, active_samples, load_sample
 
 _YEAR = re.compile(r'(?<!\d)((?:19|20)\d{2})(?!\d)')
 _PAREN = re.compile(r'[（(]([^（）()]+)[）)]')
@@ -117,7 +117,7 @@ def scope_advice(question: str, sample: str, *, titles: dict[str, str] | None = 
     if not q or sample not in SAMPLES:
         return out
     cur = sample_index(sample)
-    others = [k for k in SAMPLES if k != sample]
+    others = [k for k in active_samples() if k != sample]
 
     # 1. 公司：当前数据集中没有、其它数据集中有
     here = _find_companies(q, cur)
@@ -233,7 +233,7 @@ def search(query: str, *, titles: dict[str, str] | None = None, limit: int = 12)
     low = q.lower()
     hits: list[tuple[int, dict[str, Any]]] = []
     sample_hits: list[dict[str, Any]] = []
-    for key in SAMPLES:
+    for key in active_samples():
         try:
             idx = sample_index(key)
         except Exception:  # noqa: BLE001 —— 单个数据集读不了不影响搜索
@@ -259,15 +259,15 @@ def search(query: str, *, titles: dict[str, str] | None = None, limit: int = 12)
         hay = [titles.get(key, key).lower(), *(i.lower() for i in idx.get('industries') or [])]
         if any(w in h for w in wanted for h in hay):
             sample_hits.append({'sample': key, 'title': titles.get(key, key), 'company_count': len(idx['companies'])})
-    # 同样匹配时，公司多的数据集排前面（同业对比更有意义）
-    hits.sort(key=lambda x: (x[0], -x[1]['company_count'], len(x[1]['name'])))
-    samples = sorted(sample_hits, key=lambda x: -x['company_count'])
+    # 同样匹配时，单一市场的数据集排在跨市场组合（xm_）前面，再按公司多少（同业对比更有意义）
+    hits.sort(key=lambda x: (x[0], x[1]['sample'].startswith('xm_'), -x[1]['company_count'], len(x[1]['name'])))
+    samples = sorted(sample_hits, key=lambda x: (x['sample'].startswith('xm_'), -x['company_count']))
     return {'companies': [h for _, h in hits[:limit]], 'samples': samples[:6]}
 
 
 def warm_all() -> None:
     """后台预热所有数据集的索引（启动时调用，失败忽略）。"""
-    for key in list(SAMPLES):
+    for key in active_samples():
         try:
             sample_index(key)
         except Exception:  # noqa: BLE001

@@ -21,6 +21,8 @@ from __future__ import annotations
 
 import json
 import re
+
+from . import currency as _ccy
 from fractions import Fraction
 from typing import Any
 
@@ -162,12 +164,7 @@ def _disp(v: Fraction, unit: str, currency: str) -> str:
     if unit in ('percentage_point', 'pp'):
         return f'{float(v):.2f} 个百分点'
     if unit == '元':
-        cur = '美元' if currency == 'USD' else '元'
-        if abs(v) >= 10**8:
-            return f'{float(v) / 1e8:,.2f} 亿{cur}'
-        if abs(v) >= 10**4:
-            return f'{float(v) / 1e4:,.2f} 万{cur}'
-        return f'{float(v):,.0f} {cur}'
+        return _ccy.format_money(float(v), currency)
     if unit == 'int':
         return str(int(v))
     if unit == '天':
@@ -186,6 +183,7 @@ def build_catalog(results: list[dict], currency: str = 'CNY') -> dict[str, dict[
     years, metrics, kind}。核验时文本中的每个数字必须对应到这样一个完整的财务事实。
     """
     cat: dict[str, dict[str, Any]] = {}
+    default_currency = currency
 
     def put(rid: str, path: str, raw: Any, unit: str, label: str, names: list[str] | None = None, kind: str = 'level',
             *, years: tuple[int, ...] | list[int] | None = None, metrics: set[str] | list[str] | None = None) -> None:
@@ -220,6 +218,7 @@ def build_catalog(results: list[dict], currency: str = 'CNY') -> dict[str, dict[
 
     for r in results:
         rid, op, o = r['result_id'], r['op'], r['output']
+        currency = r.get('currency') or default_currency  # B7-6：put/gap 闭包读取当前结果的币种
         if period_shaped(o):
             if op == 'series':
                 for i, m in enumerate(o['metrics']):
@@ -511,7 +510,7 @@ def catalog_for_model(cat: dict[str, dict[str, Any]]) -> list[dict[str, str]]:
 
 _NUM_RE = re.compile(
     r'(?<![A-Za-z\d.])((?:(?<!\d)-)?\d{1,3}(?:,\d{3})+(?:\.\d+)?|(?:(?<!\d)-)?\d+(?:\.\d+)?)'
-    r'\s*(万亿|亿|万)?\s*(美元|元)?\s*(%|个百分点|倍|天|位|家|名|年|次)?'
+    r'\s*(万亿|亿|万)?\s*(美元|日元|韩元|英镑|元)?\s*(%|个百分点|倍|天|位|家|名|年|次)?'
 )
 _YEAR_RE = re.compile(r'(?<![\d.])((?:19|20)\d{2})(?=\s*(?:年|财年|[–\-—→~至到、和与及]|$))')
 _CLAUSE_RE = re.compile(r'[，。；;！!？?\n]|,(?!\d{3}(?!\d))')  # 千分位逗号不切分
@@ -603,7 +602,7 @@ def _unit_ok(num: dict[str, Any], entry: dict[str, Any]) -> bool:
         if num['unit'] not in ('',):
             return False
         if num['currency']:
-            want = '美元' if entry.get('currency') == 'USD' else '元'
+            want = _ccy.word(entry.get('currency'))
             if num['currency'] != want:
                 return False
         return num['money'] or abs(entry['value']) < 10**4

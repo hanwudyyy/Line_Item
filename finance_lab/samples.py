@@ -17,6 +17,14 @@ ANNUAL = ROOT / 'samples/annual_reports/panel.csv'
 C15_OFFICIAL = ROOT / 'samples/c15_2021_2024/panel.csv'
 EDGAR_ROOT = ROOT / 'samples/edgar'
 CN_ROOT = ROOT / 'samples/cn'
+KR_ROOT = ROOT / 'samples/kr'
+JP_ROOT = ROOT / 'samples/jp'
+XM_ROOT = ROOT / 'samples/xm'  # B7-6 跨市场组合
+
+
+def built_roots() -> tuple[Path, ...]:
+    """各市场已建样本的目录；每次读取模块变量，测试可单独替换某个目录。"""
+    return (EDGAR_ROOT, CN_ROOT, KR_ROOT, JP_ROOT, XM_ROOT)
 
 BUILTIN_SAMPLES: dict[str, tuple[str, Path, str]] = {
     'demo': ('模拟样本（六家公司）', DEMO, '制造业'),
@@ -42,7 +50,7 @@ def _stat_sig(p: Path) -> tuple[int, int] | None:
 def _scan_signature() -> tuple:
     """只做目录遍历和 stat，不读文件内容；任何导入、删除或文件修改都会改变签名。"""
     sig = []
-    for root in (EDGAR_ROOT, CN_ROOT):
+    for root in built_roots():
         if not root.is_dir():
             continue
         for d in sorted(root.iterdir()):
@@ -111,7 +119,7 @@ class _SampleRegistry(Mapping):
         item = _INDEX['items'].get(key)
         if item is not None:
             csv_p = item[1]
-            if csv_p.parent.parent in (EDGAR_ROOT, CN_ROOT):
+            if csv_p.parent.parent in built_roots():
                 current = (_stat_sig(csv_p.with_suffix('.json')), _stat_sig(csv_p))
                 if current == _INDEX.get('versions', {}).get(key):
                     return item
@@ -134,6 +142,16 @@ class _SampleRegistry(Mapping):
 
 
 SAMPLES = _SampleRegistry()
+
+# B7-0：退役的开发数据集 -> 替代入口。退役样本仍可按 key 读取（旧研究打开、追问、导出、复算），
+# 但不出现在选择列表、公司搜索和越界建议里。
+# c15_periods 不退役：它的季度原文授权未核实，导出只给定位；并入 c15 会让纯年度研究也无法分享数值。
+RETIRED_SAMPLES: dict[str, str] = {'demo': 'c15', 'annual': 'c15'}
+
+
+def active_samples() -> list[str]:
+    """可供选择的样本 key（不含退役样本）。"""
+    return [k for k in SAMPLES if k not in RETIRED_SAMPLES]
 
 
 def load_sample(key):

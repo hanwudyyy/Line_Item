@@ -47,7 +47,7 @@ export function ExportPanel({
               下载报告 .md
             </a>
             <a className="btn btn-secondary" href={exported.download_zip_url} download>
-              下载复算包 .zip
+              {exported.replay_status === 'missing_inputs' ? '下载来源清单 .zip' : '下载复算包 .zip'}
             </a>
           </>
         )}
@@ -56,7 +56,12 @@ export function ExportPanel({
       {exported && fresh && (
         <>
           <p className="muted small">
-            {exported.shareable ? '可分享：复算包内附带原始数据集' : '仅限本地：复算包不含私有原始数据'} · 溯源覆盖{' '}
+            {exported.replay_status === 'missing_inputs'
+              ? '来源转发授权未确认：下载包只含来源、定位与补齐说明，不含数据和报告，不能离线复算；报告仅供本机查看'
+              : exported.shareable
+                ? '可分享：复算包内附带原始数据集'
+                : '仅限本地：复算包不含私有原始数据'}{' '}
+            · 溯源覆盖{' '}
             {exported.provenance_company_count} 家公司
             {exported.mandatory_checks_version ? ` · 检查清单版本 ${exported.mandatory_checks_version}` : ''}
           </p>

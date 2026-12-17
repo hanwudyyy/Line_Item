@@ -17,6 +17,8 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+
+from . import currency as _ccy
 import uuid
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -75,12 +77,7 @@ def _fmt(x: dict | None, unit: str, currency: str) -> str:
     if unit == '天':
         return f'{float(v):.1f} 天'
     if unit == '元':
-        cur = '美元' if currency == 'USD' else '元'
-        if abs(v) >= 10**8:
-            return f'{float(v) / 1e8:,.2f} 亿{cur}'
-        if abs(v) >= 10**4:
-            return f'{float(v) / 1e4:,.2f} 万{cur}'
-        return f'{float(v):,.0f} {cur}'
+        return _ccy.format_money(float(v), currency)
     if unit == 'boolean_0_1':
         return '是' if v else '否'
     return f'{float(v):.4g}'
@@ -151,6 +148,7 @@ def _summarize_period(rid: str, op: str, o: dict, currency: str) -> list[str]:
 
 
 def summarize_result(res: dict, currency: str = 'CNY') -> list[str]:
+    currency = res.get('currency') or currency  # B7-6：跨市场样本的结果自带币种
     """把一个操作结果写成几行事实摘要（只引用结果里已有的数），供界面与模型审视使用。"""
     op, o = res['op'], res['output']
     rid = res['result_id']
@@ -572,7 +570,11 @@ def _context_for_model(question: str, panel: Panel, template: str, currency: str
             'industries': panel.industries(latest),
             'statement_template': template,
             'currency': currency,
-            'companies': [{'code': c, 'name': panel.name(c), 'industry': panel.industry(c, latest)} for c in panel.codes],
+            'companies': [{'code': c, 'name': panel.name(c), 'industry': panel.industry(c, latest),
+                           **({'currency': panel.currencies.get(c)} if panel.currencies else {})} for c in panel.codes],
+            **({'currency_rule': '跨市场数据集：金额按各公司原币保存，未做汇率换算。不同币种公司之间不能比较、排序或筛选金额'
+                                 '（营收、利润、资产等），只能比较比率、利润率和增速；同一币种的公司之间可以比较金额。'}
+               if panel.currencies else {}),
         },
         'metrics': metrics,
         'op_catalog': op_catalog()['ops'],
@@ -687,7 +689,8 @@ def _execute(record: dict, panel: Panel) -> None:
         checkpoint()
     if record.get('parent_run_id'):
         record['reused'] = res.get('reused', [])
-    record['program_run'] = {k: res[k] for k in ('ops_version', 'dataset', 'template', 'program', 'program_digest')}
+    record['program_run'] = {k: res[k] for k in ('ops_version', 'dataset', 'template', 'program', 'program_digest', 'currencies')
+                             if k in res}
     record['results'] = res['results']
     for r in record['results']:
         r['summary'] = summarize_result(r, record['currency'])
@@ -698,6 +701,17 @@ def _apply_guards(record: dict, panel: Panel) -> None:
     adds = guard_steps(record, panel)
     if not adds:
         return
+    ok_adds = []
+    for a in adds:  # B7 审阅 05：自动补的参照也须通过同样的校验（如跨币种的同业金额分布），不通过就跳过并说明
+        trial = record['steps'] + [{**x, 'sub_question': None} for x in ok_adds] + [{**a, 'sub_question': None}]
+        errs = [e for e in validate_program(_program_of(trial), panel, template=record['template'])
+                if e.get('step') == f'R{len(trial)}']
+        if errs:
+            what = '同业参照' if a['op'] == 'cross_section' else '往年参照'
+            record['unfinished'].append(f'未补{what}：{errs[0]["message"]}')
+            continue
+        ok_adds.append(a)
+    adds = ok_adds
     room = record['budget']['op_steps'] - len(record['steps'])
     use, skipped = adds[:max(0, room)], adds[max(0, room):]
     for a in use:
@@ -909,6 +923,20 @@ class ResearchEngine:
             record['unfinished'].append(f'计划步骤超过预算 {record["budget"]["op_steps"]} 步，其余 {len(plan_steps) - record["budget"]["op_steps"]} 步未列入')
         steps = [{**s, 'actor': actor, 'round': 0} for s in plan_steps][: record['budget']['op_steps']]
         errors = validate_program(_program_of(steps), self.panel, template=self.template)
+        own = len(plan['steps'])
+        bad = {int(e['step'][1:]) - 1 for e in errors if str(e.get('step') or '').startswith('R')}
+        if errors and bad and min(bad) >= own and all(e.get('step') for e in errors):
+            # 程序按假设自动补的核对步骤未通过校验（如跨市场数据集里跨币种的金额排名）：跳过并写明，不让整个计划失败
+            for i in sorted(bad):
+                msg = next(e['message'] for e in errors if e['step'] == f'R{i + 1}')
+                record['unfinished'].append(f'自动补充的核对未执行（{steps[i]["op"]}）：{msg}')
+            steps = [st for i, st in enumerate(steps) if i not in bad]
+            errors = validate_program(_program_of(steps), self.panel, template=self.template)
+        if errors and all(e.get('code') == 'mixed_currency' for e in errors):
+            # B7-6：问题本身要求跨币种比较金额（如跨市场数据集里“哪家营收最高”），拒绝并说明可改问什么
+            record['status'] = 'rejected'
+            record.setdefault('understanding', {}).update(reason=errors[0]['message'], errors=[e['message'] for e in errors])
+            return record
         if errors:
             raise OpsValidationError(errors)
         record['pending'] = {'kind': 'plan', 'steps': steps}

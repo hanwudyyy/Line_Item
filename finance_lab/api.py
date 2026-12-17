@@ -50,7 +50,8 @@ from .llm_client import (
     test_llm_connection,
     validate_custom_base_url,
 )
-from .samples import SAMPLES, load_sample
+from .currency import normalize as normalize_currency
+from .samples import RETIRED_SAMPLES, SAMPLES, load_sample
 from .sources.base import SourceError
 from . import question_log
 from .sources.edgar import web as edgar_web
@@ -60,6 +61,8 @@ from .study_service import DuckDBStudyStore, StaleCandidateError, StudyService
 
 ROOT = Path(__file__).resolve().parents[1]
 SESSION_COOKIE_NAME = 'fl_session_id'
+# 首次打开时默认选中的样本：按顺序取第一个已安装的美股样本
+PREFERRED_DEFAULT_SAMPLES = ('us_sic3711', 'us_sic3674')
 
 _SAMPLE_CATALOG: list[dict[str, str]] = [
     {
@@ -154,6 +157,12 @@ _TEMPLATE_BOUNDARY: dict[str, str] = {
     'bank': '本数据集按银行报表计算：毛利率、流动比率等一般企业指标不适用，改用净息差、存贷比等银行指标；券商暂不支持',
     'insurance': '本数据集按保险报表计算：毛利率、流动比率等一般企业指标不适用；赔付率、综合成本率等承保指标尚未接入，券商暂不支持',
 }
+
+
+def _native_named(meta: dict | None) -> set[str]:
+    """日、韩样本中没有中文名、只显示日文或韩文原名的公司代码。"""
+    return {m.get('code') for m in (meta or {}).get('members') or []
+            if m.get('name') and m.get('name') in (m.get('name_ja'), m.get('name_ko'))}
 
 
 def _boundaries(template: str) -> list[str]:
@@ -464,7 +473,7 @@ def create_app(
     async def _lifespan(_app: FastAPI):
         if preload_samples:
             resolved = _resolve_db_path()
-            for sk in ('c15', 'annual', 'demo'):
+            for sk in ('c15',):  # 退役样本按需加载
                 try:
                     _build_sample_context(resolved, sample=sk, session_id='__preload__')
                 except Exception:  # noqa: BLE001 - best-effort warmup
@@ -579,6 +588,10 @@ def create_app(
         if 'c15_periods' in SAMPLES:
             cn.append(dict(key='c15_periods', market='cn', title='酒饮企业（年报与季度原文）',
                            description='36 家年度样本，部分公司有年报分季度数据，按年报公告日可用。'))
+        # 退役样本仍返回（旧研究按它显示标题、打开记录），前端不放进选择列表
+        for x in cn:
+            if x['key'] in RETIRED_SAMPLES:
+                x.update(retired=True, replaced_by=RETIRED_SAMPLES[x['key']])
         return us + cn
 
     def _sample_info(sample: str) -> dict[str, Any]:
@@ -589,7 +602,7 @@ def create_app(
         _get_or_issue_session(request, response)
         samples = _all_samples()
         us = [x['key'] for x in samples if x.get('market') == 'us']
-        default = 'us_sic2834' if 'us_sic2834' in us else (us[0] if us else 'c15')
+        default = next((k for k in PREFERRED_DEFAULT_SAMPLES if k in us), us[0] if us else 'c15')
         return {'default_sample': default, 'samples': samples}
 
     # ---------------- G1-C 受控操作集 ----------------
@@ -664,7 +677,7 @@ def create_app(
                 client = _make_llm_client(cfg)
         cur = str((meta or {}).get('currency') or unit or (meta or {}).get('unit') or '').upper()
         return ResearchEngine(ops.Panel.from_blob(blob, meta), template=(meta or {}).get('statement_template') or 'general',
-                              currency='USD' if cur in ('USD', '美元') else 'CNY', client=client)
+                              currency=normalize_currency(cur), client=client)
 
     def _record_data(rec: dict) -> tuple[bytes, dict]:
         """研究绑定的样本版本：优先读快照；旧记录没有快照时，仅在当前样本内容未变时使用当前样本。"""
@@ -771,10 +784,9 @@ def create_app(
                 eng, ctx = _research_engine(session_id, req.sample, req.engine)
                 snapshot = {**ensure_snapshot(eng.snapshot_blob, eng.snapshot_meta),
                             'sample_title': (eng.snapshot_meta or {}).get('title') or req.sample}
-                if (eng.snapshot_meta or {}).get('quarter_v2'):
-                    from .research_store import period_permissions
-                    if period_permissions(eng.snapshot_meta):
-                        snapshot['export_limited'] = True
+                from .research_store import period_permissions
+                if period_permissions(eng.snapshot_meta):  # B7 审阅 12：年度样本的来源授权也要判定，不只看季度数据
+                    snapshot['export_limited'] = True
             rec = eng.new_record(req.question.strip(), req.sample, req.mode, req.budget)
             rec.update(engine='model' if eng.client is not None else 'rule', snapshot=snapshot)
             if parent:
@@ -998,8 +1010,10 @@ def create_app(
             'coverage': {
                 **({'quarter_years': sorted({int(y) for years in quarterly.values() for y in years}),
                     'quarter_company_count': len(quarterly), 'quarter_note': qsum.get('note'),
+                    # 示例优先挑有中文名的公司（日、韩公司不在中文名对照表时显示原文名）
                     'quarter_example': next((f"例如，{c['name']} {max(quarterly[c['code']])} 年各季度营收是多少？"
-                                             for c in ctx['companies'] if quarterly.get(c['code'])), None)}
+                                             for c in sorted(ctx['companies'], key=lambda c: c.get('code') in _native_named(meta))
+                                             if quarterly.get(c['code'])), None)}
                    if quarterly else {}),
                 'years': ctx.get('years') or [],
                 'adjacent_years': ctx.get('adjacent_years') or [],
@@ -1012,7 +1026,9 @@ def create_app(
                 'field_count': len(fields),
             },
             'companies': [
-                {'code': c.get('code'), 'name': c.get('name'), 'sub_industry': c.get('sub_industry'), 'years': c.get('years') or []}
+                {'code': c.get('code'), 'name': c.get('name'), 'sub_industry': c.get('sub_industry'), 'years': c.get('years') or [],
+                 # B7-6：跨市场数据集各公司币种不同，单家公司的金额按自己的币种显示
+                 **({'currency': (meta or {})['company_currency'].get(c.get('code'))} if (meta or {}).get('company_currency') else {})}
                 for c in (ctx.get('companies') or [])
             ],
             'metrics': _metric_catalog(fields, ctx.get('statement_template') or 'general'),
@@ -1415,6 +1431,8 @@ def create_app(
                 'export_sig': list(bundle.get('export_sig') or ()),
                 'report_md': bundle.get('report_md'),
                 'shareable': bool(data_pkg.get('shareable')),
+                **({'replay_status': 'missing_inputs', 'denied_sources': data_pkg.get('denied_sources') or []}
+                   if data_pkg.get('replay_status') == 'missing_inputs' else {}),
                 'provenance_company_count': len(prov.get('companies') or {}),
                 'mandatory_checks_version': manifest.get('mandatory_checks_version'),
                 'download_zip_url': f'/api/v1/studies/{req.study_id}/export.zip?sample={req.sample}',
@@ -1436,7 +1454,7 @@ def create_app(
             cur = str((meta or {}).get('currency') or (meta or {}).get('unit') or '').upper()
             return quick_evidence(res['params'], (res.get('assumptions') or {}).get('exclude_codes'), res['summary'],
                                   blob, meta, template=ctx.get('statement_template') or 'general',
-                                  currency='USD' if cur in ('USD', '美元') else 'CNY', snapshot_id=res.get('snapshot_id'))
+                                  currency=normalize_currency(cur), snapshot_id=res.get('snapshot_id'))
         except Exception as exc:
             raise _map_domain_error(exc) from exc
 

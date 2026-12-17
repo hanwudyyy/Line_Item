@@ -345,7 +345,7 @@ export function IndustryImport({
                     <div>
                       <b>{(s.title || s.key).replace(/^美股·/, '')}</b>
                       <span className="muted small">
-                        {s.market === 'cn' ? 'A 股' : '美股'} · {sizeText(s)}
+                        {({ cn: 'A 股', jp: '日本', kr: '韩国', xm: '跨市场' } as Record<string, string>)[s.market || ''] || '美股'} · {sizeText(s)}
                         {s.cache_bytes > s.exclusive_cache_bytes && `（另有 ${fmtBytes(s.cache_bytes - s.exclusive_cache_bytes)} 与其他数据集共用）`}
                         {s.key === currentSample && ' · 当前使用中'}
                       </span>

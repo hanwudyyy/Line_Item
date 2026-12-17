@@ -8,7 +8,7 @@
   停止季度读取并说明原因，年度查询照常可用。
 - 挂载结果写进样本元数据（``quarter_v2``），随快照冻结。季度文件变化会生成新快照；旧研究按旧快照复算，
   不读当前文件。
-- 没有清单的样本沿用旧试点（``quarter_v1``，只对 us_sic3711），元数据与以前逐字相同。
+- 没有清单的样本不挂季度数据。旧快照里冻结的 ``quarter_v1``（B4 试点）仍由 Panel 按原方式读取和复算。
 """
 from __future__ import annotations
 
@@ -30,6 +30,12 @@ MARKET_NOTE = {
     'us': '季度值来自冻结的 10-Q/10-K 原始披露；单季由累计值差分，第四季度＝全年−前三季累计。',
     'cn': ('季度值来自 A 股一季报、中报、三季报、年报的合并报表累计数（东方财富整理）；单季由累计值差分，'
            '第四季度＝全年−前三季累计。来源只提供当前版本，截止日后被更新过的值无法核实当时原值。'),
+    'kr': ('季度值来自韩国一季报、半年报、三季报和事业报告的合并报表累计数（OpenDART，韩元原币）；单季由累计值差分，'
+           '第四季度＝全年−前三季累计。损益表另有当期三个月数，用于核对差分结果。OpenDART 只返回各报告的最新更正版，'
+           '披露日按更正版记。'),
+    'jp': ('季度值来自 EDINET 四半期報告書、半期報告書和有価証券報告書的合并累计数（日元原币）；2024 年 4 月起取消第一、三季度报告书，'
+           '有 J-Quants 决算短信的财年整年改用决算短信（与法定报告书分开标注，并与 EDINET 半年和全年值对账），'
+           '超出 J-Quants 免费计划约两年窗口的第一、三季度记为缺口。财年按期末月份标注：期末在 6 月及以后记为当年，否则记为上一年。'),
 }
 
 
@@ -136,8 +142,7 @@ def attach(sample: str, blob: bytes, meta: dict | None, root: Path | None = None
     try:
         payload = verify(sample, blob, meta, root)
     except FileNotFoundError:
-        from .quarter_research import attach_pilot
-        return attach_pilot(sample, blob, meta)
+        return meta
     except (ValueError, KeyError, TypeError, AttributeError, OSError) as exc:
         return {**meta, 'quarter_status': {'ok': False, 'reason': f'季度数据未挂载：{exc}'}}
     return {**meta, 'quarter_v2': payload}

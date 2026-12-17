@@ -8,6 +8,12 @@ from .intent import _detect_out_of_bounds, _normalize_text
 from .topics import resolve_companies
 
 
+# “截至 2023 年 6 月 30 日”：按截止日看当时已披露的数据，不是“只看 2023 年”
+AS_OF = re.compile(r'(?:截至|截止|到|当时).{0,3}((?:19|20)\d{2})\s*[年\-/.]\s*(\d{1,2})\s*[月\-/.]\s*(\d{1,2})')
+SINCE = re.compile(r'(?:19|20)\d{2}\s*年?\s*(?:以后|之后|以来|起|开始)')
+UNTIL = re.compile(r'(?:19|20)\d{2}\s*年?\s*(?:以前|之前|为止)')
+
+
 def plan_branch(eng, rec, parent, chain=None):
     panel = eng.panel
     q = rec['question']
@@ -20,7 +26,8 @@ def plan_branch(eng, rec, parent, chain=None):
             return planned
     else:
         st = state_of(parent) or {}
-        if st.get('period') or REQUEST.search(q) or any(s['op'] == 'quarter_series' for s in parent.get('steps') or []):
+        if (st.get('period') or REQUEST.search(q) or AS_OF.search(q)
+                or any(s['op'] == 'quarter_series' for s in parent.get('steps') or [])):
             # B4-R4/R5：配置了模型时，期间相关的追问由模型在上一轮计划的基础上修改，程序校验后执行
             if st.get('period') and is_summary(q):
                 raise ValueError('总结暂不支持按季度或变化率计算的研究。可在侧栏回看各轮结果，或新建研究查询年度数据后再总结。')
@@ -39,25 +46,38 @@ def plan_branch(eng, rec, parent, chain=None):
         if planned is not None:
             return planned
     args = next((s['args'] for s in parent['steps'] if any(s['args'].get(k)
-                 for k in ('companies', 'company', 'target'))), {})
+                 for k in ('companies', 'company', 'target', 'codes'))), {})  # codes：截止日追问的 peer_set 名单
     st = state_of(parent)
     if st and not args.get('target'):
         # 沿用上一轮的上下文（年份取各步骤的并集），而不是第一步的参数（第一步可能只算了最近一年）
         args = {**args, 'years': st['years'], 'metrics': st['metrics']}
         args.pop('metric', None)
         args.pop('year', None)
-    codes = args.get('companies') or [args.get('company') or args.get('target')]
+    codes = args.get('companies') or args.get('codes') or [args.get('company') or args.get('target')]
     matched = resolve_companies(q, panel)
     if matched['ambiguous'] or matched['outside']:
         raise ValueError('追问中的公司不明确或不在原样本中，请填写完整公司名称')
-    codes = matched['codes'] or [c for c in codes if c]
+    old_codes = [c for c in codes if c]
+    codes = matched['codes'] or old_codes
+    if matched['codes'] and re.search(r'再?加上|再加|加入|增加|一起比|也比', q):
+        # “再加上比亚迪”：在上一轮公司之上追加，而不是只算新公司
+        codes = list(dict.fromkeys([*old_codes, *matched['codes']]))
     asked = extract_mentioned_metrics(q)
     old = args.get('metrics') or ([args['metric']] if args.get('metric') else [])
     metrics = asked or old
-    dates = sorted(set(int(x) for x in re.findall(r'(?<!\d)(?:19|20)\d{2}(?!\d)', q)))
-    years = dates or args.get('years') or [args.get('year') or args.get('end_year') or max(panel.years)]
+    cut = AS_OF.search(q)
+    as_of = f'{int(cut[1]):04d}-{int(cut[2]):02d}-{int(cut[3]):02d}' if cut else None
+    dates = sorted(set(int(x) for x in re.findall(r'(?<!\d)(?:19|20)\d{2}(?!\d)', AS_OF.sub('', q))))
+    prev_years = args.get('years') or [args.get('year') or args.get('end_year') or max(panel.years)]
+    years = dates or prev_years
     if len(dates) == 2 and re.search('至|到|[-~—]', q):
         years = list(range(dates[0], dates[1]+1))
+    elif len(dates) == 1 and SINCE.search(q):  # “只看 2020 年以后”：沿用上一轮的终止年
+        years = [y for y in panel.years if dates[0] <= y <= max(max(prev_years), dates[0])]
+    elif len(dates) == 1 and UNTIL.search(q):
+        years = [y for y in panel.years if min(min(prev_years), dates[0]) <= y <= dates[0]]
+    if as_of and not dates:  # 截止日之前已有年报的年份
+        years = [y for y in prev_years if y < int(as_of[:4])] or prev_years
     if any(y not in panel.years for y in years):
         raise ValueError('指定年度不在原研究的样本范围内')
     peer = bool(re.search('同业|同行|行业|排名|排第', q)) or (
@@ -68,6 +88,17 @@ def plan_branch(eng, rec, parent, chain=None):
         raise ValueError('上一项研究没有确定单家公司，请在追问中指明公司')
     if parent['status'] == 'needs_clarification':
         rec['question'] = parent['question'] + '（' + q + '）'
+    elif codes and metrics and as_of:
+        # 未配置模型时的截止日追问：所列公司按截止日已披露的数据，最近一个已披露年度
+        steps = [{'op': 'peer_set', 'args': {'codes': codes, 'year': max(years)}}] if len(codes) > 1 else []
+        steps += [{'op': 'cross_section', 'args': {'metric': m, 'year': max(years), 'as_of': as_of,
+                                                   **({'peers': {'ref': 'R1'}} if len(codes) > 1 else {'target': codes[0]})}}
+                  for m in metrics]
+        title = '、'.join(panel.name(c) for c in codes) + f' · 截至 {as_of} · ' + '、'.join(get_metric(m)['zh_name'] for m in metrics)
+        rec['understanding'] = {}
+        return eng._accept_plan(rec, {'intent': title, 'sub_questions': [{'id': 'Q1', 'text': title}],
+            'steps': [{**st, 'reason': '沿用原研究快照，按截止日查看当时已披露的数据', 'sub_question': 'Q1'} for st in steps]},
+            source='branch')
     elif codes and metrics and (asked or peer or dates or matched['codes']) and not re.search(
             r'为什么|为何|原因|驱动|筛选|高于|低于|近.{1,2}年|超过|百分|[<>%]|杜邦|现金流质量|持续|分解|增长了多少', q):
         if peer and not asked and len(metrics) > 1:

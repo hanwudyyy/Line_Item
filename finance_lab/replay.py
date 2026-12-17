@@ -1450,6 +1450,9 @@ def _verify_mandatory_checks_archive(
 def verify_bundle(bundle_path: Path | str, *, csv_path: Path | str | None = None) -> dict:
     """Offline recompute and verify an entire R1 bundle (directory or .zip), pinpointing any tampering."""
     bp = Path(bundle_path)
+    if bp.is_dir() and (bp / 'missing_inputs.json').is_file():
+        return {'ok': False, 'replay_status': 'missing_inputs', 'results_checked': 0,
+                'mismatches': [{'field': 'missing_inputs', 'message': '缺少授权输入，未完成复算。'}]}
     if bp.is_file() and zipfile.is_zipfile(bp):
         with zipfile.ZipFile(bp) as _zf:
             is_research = bool({'research.json', 'missing_inputs.json'} & set(_zf.namelist()))

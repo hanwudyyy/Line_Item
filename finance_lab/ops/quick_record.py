@@ -116,7 +116,8 @@ _ANSWER_KEYS = ('version', 'source', 'facts', 'interpretations', 'answers', 'pla
 
 def currency_of(meta: dict | None) -> str:
     cur = str((meta or {}).get('currency') or (meta or {}).get('unit') or '').upper()
-    return 'USD' if cur in ('USD', '美元') else 'CNY'
+    from ..currency import normalize
+    return normalize(cur)
 
 
 def quick_answer(entry: dict, panel: Panel, currency: str) -> dict[str, Any] | None:

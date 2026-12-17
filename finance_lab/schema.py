@@ -6,7 +6,8 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 STANDARD_FIELDS = ('ar', 'revenue', 'assets', 'profit')
 # 金额单位。USD 为美股样本的原币单位，不做汇率换算；币种记录在快照元数据中。
-UNIT_MULTIPLIERS = {'元': Decimal('1'), '万元': Decimal('10000'), 'USD': Decimal('1')}
+UNIT_MULTIPLIERS = {'原币': Decimal('1'), '元': Decimal('1'), '万元': Decimal('10000'), 'USD': Decimal('1'),
+                    'JPY': Decimal('1'), 'KRW': Decimal('1'), 'GBP': Decimal('1')}  # B7：原币，不换算
 ALLOWED_SCOPES = ('合并',)
 _MARKETS = ('SH', 'SZ', 'BJ')
 RESERVED_FIELDS = ('reserved_industry_field',)

@@ -1,5 +1,6 @@
 import { createContext, useContext, useMemo, type ReactNode } from 'react';
 import type { Catalog, MetricInfo } from '../types';
+import { currencyWord } from './format';
 
 const DUPONT_FACTORS: Record<string, { zh_name: string; unit: string; formula: string }> = {
   net_profit_margin_parent: { zh_name: '归母净利率', unit: '%', formula: '归母净利润 ÷ 营业收入' },
@@ -13,6 +14,8 @@ export interface CatalogApi {
   metric: (id?: string | null) => Pick<MetricInfo, 'zh_name' | 'unit' | 'formula'> & Partial<MetricInfo>;
   metricName: (id?: string | null) => string;
   companyName: (code?: string | null) => string;
+  /** 跨市场数据集中该公司的币种词（如“韩元”）；单一币种数据集返回 undefined */
+  companyCurrency: (code?: string | null) => string | undefined;
   companyLabel: (code?: string | null) => string;
   prettyFormula: (f?: string | null) => string;
   humanize: (text?: string | null) => string;
@@ -83,6 +86,8 @@ export function CatalogProvider({ catalog, children }: { catalog: Catalog | null
       metric,
       metricName: (id) => metric(id).zh_name,
       companyName: (code) => companies.get(String(code || '')) || String(code || '—'),
+      companyCurrency: (code) =>
+        currencyWord((catalog?.companies || []).find((c) => c.code === String(code || ''))?.currency),
       companyLabel: (code) => {
         const c = String(code || '');
         const n = companies.get(c);

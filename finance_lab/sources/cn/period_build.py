@@ -23,11 +23,12 @@ CACHE_ROOT = ROOT / 'data/cache/sources'
 VERSION_POLICY = 'em-current-v1'
 
 
-def _coverage(facts, gaps, years) -> dict[str, Any]:
+def _coverage(facts, gaps, years, field_map: dict[str, tuple] | None = None) -> dict[str, Any]:
+    """每个字段的已披露、可算单季、可算滚动四季期数。``field_map`` 值为 (表, 列, 流量或余额, 中文名)，默认 A 股映射。"""
     obs = {(f.field, f.period.fiscal_year, f.period.fiscal_quarter or 4): f for f in facts}
     reports = {(f.period.fiscal_year, f.period.fiscal_quarter or 4) for f in facts}
     out: dict[str, Any] = {'candidate_quarters': len(years) * 4, 'reports': len(reports), 'fields': {}}
-    for fld, (_, _, kind, zh) in FIELD_MAP.items():
+    for fld, (_, _, kind, zh) in (field_map or FIELD_MAP).items():
         singles = {}
         for y in years:
             for q in range(1, 5):

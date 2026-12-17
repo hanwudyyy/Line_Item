@@ -21,9 +21,7 @@ FLOW_MIN_DAYS = 350
 FLOW_MAX_DAYS = 380
 
 
-def fiscal_year_label(period_end: str) -> int:
-    d = date.fromisoformat(period_end)
-    return d.year if d.month >= 6 else d.year - 1
+from ..base import fiscal_year_label  # noqa: E402,F401  B7-0 起各市场共用
 
 
 def annual_filings(submissions: dict) -> list[dict[str, Any]]:

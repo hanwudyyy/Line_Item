@@ -16,7 +16,7 @@ from decimal import Decimal
 from fractions import Fraction
 from typing import Any, Iterable
 
-from ..quarters import single_quarter
+from ..quarters import rounding_unit, single_quarter
 from .registry import independent
 
 POLICY = 'reconcile-v1'
@@ -35,14 +35,25 @@ def _cmp(a: Fraction, b: Fraction, tol: Fraction) -> tuple[str, Fraction]:
 
 
 def reconcile_company(code: str, facts: Iterable, quarterly: dict[tuple, dict], annual: dict[int, dict[str, Any]],
-                      sources: tuple[str, ...] = ('em_report', 'em_quarterly')) -> dict[str, Any]:
-    """返回 {'checks': [...], 'blocked': {key: reason}, 'summary': {...}}。"""
+                      sources: tuple[str, ...] = ('em_report', 'em_quarterly'), *, unit: str = '元',
+                      labels: tuple[str, str, str] = ('em_report', 'em_quarterly', '年度样本'),
+                      rounded: bool = False) -> dict[str, Any]:
+    """返回 {'checks': [...], 'blocked': {key: reason}, 'summary': {...}}。
+
+    ``labels``：(累计披露来源, 单季来源, 年度样本) 的显示名；``unit``：差额的币种单位（B7 韩国为韩元）。
+    ``rounded``：来源按百万、千等单位取整列报（日本按百万日元）时，容差按参与比较数值的取整单位计，而不是 1 分。
+    """
+    rep, qtr, ann = labels
     obs: dict[tuple, Any] = {}
     for f in facts:
         p = f.period
         obs[(f.field, p.fiscal_year, p.fiscal_quarter or 4)] = f
     checks: list[dict] = []
     blocked: dict[str, str] = {}
+
+    def base(*values) -> Fraction:
+        # 取各数值自身取整单位中最粗的一个：J-Quants 按百万日元截尾，EDINET 有的公司按千日元列报
+        return Fraction(max(rounding_unit(v) for v in values)) if rounded else CENT
 
     def add(kind, field, fy, q, a, b, tol, la, lb):
         status, d = _cmp(a, b, tol)
@@ -63,10 +74,11 @@ def reconcile_company(code: str, facts: Iterable, quarterly: dict[tuple, dict], 
             sq = single_quarter(cur, prev)
         except ValueError:
             continue
-        status, item = add('single_quarter', fld, fy, q, sq.value, _f(qv['value']), 2 * CENT if q > 1 else CENT,
-                           'em_report 差分', 'em_quarterly 单季')
+        unit_ = base(*(x.value for x in sq.inputs), _f(qv['value']))
+        status, item = add('single_quarter', fld, fy, q, sq.value, _f(qv['value']), 2 * unit_ if q > 1 else unit_,
+                           f'{rep} 差分', f'{qtr} 单季')
         if status == 'conflict':
-            blocked[f'{fy}Q{q}:{fld}'] = (f'{fy} 年第{"一二三四"[q - 1]}季度累计差分与来源单季表相差 {item["difference"]} 元，'
+            blocked[f'{fy}Q{q}:{fld}'] = (f'{fy} 年第{"一二三四"[q - 1]}季度累计差分与来源单季表相差 {item["difference"]} {unit}，'
                                          '超出取整范围，待人工核对原文')
     for fy, vals in sorted(annual.items()):
         for fld, av in vals.items():
@@ -75,16 +87,16 @@ def reconcile_company(code: str, facts: Iterable, quarterly: dict[tuple, dict], 
             cur = obs.get((fld, fy, 4))
             if cur is None:
                 continue
-            status, item = add('annual', fld, fy, 4, _f(cur.value), _f(av), CENT, 'em_report 年报', '年度样本')
+            status, item = add('annual', fld, fy, 4, _f(cur.value), _f(av), base(cur.value, av), f'{rep} 年报', ann)
             if status == 'conflict':
-                blocked[f'{fy}Q4:{fld}'] = f'{fy} 年报{fld}与年度样本不一致（相差 {item["difference"]} 元），待人工核对'
+                blocked[f'{fy}Q4:{fld}'] = f'{fy} 年报{fld}与年度样本不一致（相差 {item["difference"]} {unit}），待人工核对'
     for fld in {k[0] for k in quarterly}:
         for fy in {k[1] for k in quarterly if k[0] == fld}:
             qs = [quarterly.get((fld, fy, q)) for q in range(1, 5)]
             fy_obs = obs.get((fld, fy, 4))
             if all(qs) and fy_obs is not None:
                 add('four_quarters', fld, fy, 4, sum((_f(x['value']) for x in qs), Fraction()), _f(fy_obs.value),
-                    4 * CENT, 'em_quarterly 四季合计', 'em_report 全年')
+                    4 * base(fy_obs.value, *(x['value'] for x in qs)), f'{qtr} 四季合计', f'{rep} 全年')
     summary: dict[str, int] = {}
     for c in checks:
         summary[c['status']] = summary.get(c['status'], 0) + 1

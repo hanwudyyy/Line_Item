@@ -133,7 +133,11 @@ def build_cn_sample(
     client: AkClient | None = None,
     out_root: Path | None = None,
     progress: Callable[[str, int, int, str], None] | None = None,
+    min_years: int | None = None,
+    selection: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    """min_years=None：窗口内每年都要有年报（平衡面板）；给定整数时保留至少有这么多年年报的公司，
+    缺的年份不写行（非平衡面板）。selection 覆盖行业、选样规则和名单来源等元数据（按行业建样时用）。"""
     client = client or AkClient()
     name = (name or '').strip()[:30] or '自选组合'
     say = progress or (lambda *a: None)
@@ -142,6 +146,8 @@ def build_cn_sample(
     excluded: list[dict] = []
     org: dict[str, str] = {}
     names: dict[str, str] = {}
+    have: dict[str, list[int]] = {}
+    non_cny: dict[str, list[int]] = {}
     for i, code in enumerate(codes):
         say('companies', i, len(codes), f'读取 {code} 的年报三大表')
         try:
@@ -154,11 +160,17 @@ def build_cn_sample(
         except SourceError as exc:
             excluded.append({'code': code, 'reason': 'fetch_failed', 'detail': str(exc)})
             continue
-        missing = [y for y in years if y not in sheets['profit'] or y not in sheets['balance'] or y not in sheets['cashflow']]
-        if missing:
+        foreign = sorted({y for y in years for sh in sheets.values()
+                          if y in sh and str(sh[y].get('CURRENCY') or 'CNY') != 'CNY'})
+        if foreign:  # 例如中芯国际科创板上市前的年报以美元列示，不与人民币年份混在一起
+            non_cny[code] = foreign
+        missing = [y for y in years if y not in sheets['profit'] or y not in sheets['balance'] or y not in sheets['cashflow']
+                   or y in foreign]
+        if missing and (min_years is None or len(years) - len(missing) < min_years):
             excluded.append({'code': code, 'reason': 'incomplete_years', 'missing_years': missing})
             continue
-        last = sheets['profit'][max(years)]
+        have[code] = [y for y in years if y not in missing]
+        last = sheets['profit'][have[code][-1]]
         org[code] = str(last.get('ORG_TYPE') or '通用')
         names[code] = str(last.get('SECURITY_NAME_ABBR') or code).replace(' ', '')
         fetched[code] = sheets
@@ -188,7 +200,7 @@ def build_cn_sample(
     say('writing', len(codes), len(codes), '写入样本文件')
     for code in sorted(fetched):
         sheets = fetched[code]
-        for y in years:
+        for y in have[code]:
             vals: dict[str, Decimal | None] = {}
             prov: dict[str, Any] = {}
             for f in fields:
@@ -213,21 +225,26 @@ def build_cn_sample(
             w.writerow([code, names[code], label, y, '', *[_fmt(vals[f]) for f in fields]])
             provenance.setdefault(code, {})[str(y)] = prov
     csv_bytes = buf.getvalue().encode('utf-8')
-    key = sample_key(name, sorted(fetched))
+    sel = selection or {}
+    key = sel.get('key') or sample_key(name, sorted(fetched))
     out_dir = (out_root or CN_ROOT) / key
     reasons: dict[str, int] = {}
     for e in excluded:
         reasons[e['reason']] = reasons.get(e['reason'], 0) + 1
+    rules = sel.get('selection_rules') or [
+        f'用户输入的 {len(codes)} 个代码',
+        f'{years[0]}–{years[-1]} 每年都有年报' if min_years is None else f'{years[0]}–{years[-1]} 至少 {min_years} 年有年报，缺的年份不补',
+        f'报表模板一致（{template}）']
     meta = {
         'schema_version': 2,
-        'title': f'{label} {years[0]}–{years[-1]}',
+        'title': sel.get('title') or f'{label} {years[0]}–{years[-1]}',
         'source': '东方财富数据中心年报三大表（经 AKShare 读取）',
         'kind': 'akshare_em',
         'unit': '元',
         'currency': 'CNY',
         'scope': '合并',
-        'industry_standard': 'user_selection',
-        'industry_version': 'cn-custom-v1',
+        'industry_standard': sel.get('industry_standard', 'user_selection'),
+        'industry_version': sel.get('industry_version', 'cn-custom-v1'),
         'statement_template': template,
         'as_of': date.today().isoformat(),
         'selection_as_of': date.today().isoformat(),
@@ -238,13 +255,20 @@ def build_cn_sample(
         'columns': {f: f for f in fields},
         'value_states': value_states,
         'license_scope': '公开年报数据，仅供研究使用',
-        'selection_rules': [f'用户输入的 {len(codes)} 个代码', f'{years[0]}–{years[-1]} 每年都有年报', f'报表模板一致（{template}）'],
-        'exclusions_summary': {'member_count': len(fetched), 'listed_count': len(codes), 'by_reason': reasons, 'excluded': excluded},
+        'selection_rules': rules,
+        'exclusions_summary': sel.get('exclusions_summary') or
+        {'member_count': len(fetched), 'listed_count': len(codes), 'by_reason': reasons, 'excluded': excluded},
         'members': [{'code': c, 'name': names[c], 'aliases': [names[c]], 'org_type': org[c]} for c in sorted(fetched)],
         'periods': {c: {str(y): {'period_end': f'{y}-12-31',
-                                 'filed': str(fetched[c]['profit'][y].get('NOTICE_DATE') or '')[:10] or None} for y in years}
+                                 'filed': str(fetched[c]['profit'][y].get('NOTICE_DATE') or '')[:10] or None} for y in have[c]}
                     for c in sorted(fetched)},
         'market': 'cn',
+        **({'non_cny_years_dropped': non_cny} if non_cny else {}),
+        **({'panel_mode': 'unbalanced', 'requested_years': list(years),
+            'coverage_by_year': {str(y): {'reports': sum(y in have[c] for c in fetched)} for y in years}}
+           if min_years is not None else {}),
+        **{k: v for k, v in sel.items() if k not in ('key', 'title', 'selection_rules', 'exclusions_summary',
+                                                     'industry_standard', 'industry_version')},
         'provenance_file': 'provenance.json',
         'source_fetch_count': len(fetches),
     }

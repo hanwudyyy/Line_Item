@@ -92,7 +92,7 @@ def test_advice_company_year_and_metric() -> None:
 
 
 def test_advice_year_only_offers_rewrite() -> None:
-    a = scope_advice('2020年Monster Beverage的毛利率在同业中排第几', 'us_sic2086')
+    a = scope_advice('2015年Monster Beverage的毛利率在同业中排第几', 'us_sic2086')
     assert [i['kind'] for i in a['issues']] == ['year_out_of_range']
     ask = [x for x in a['actions'] if x['type'] == 'ask']
     assert ask and ask[0]['question'].startswith('2025年Monster')
@@ -178,18 +178,20 @@ def test_api_confirm_all_switches_to_auto(client: TestClient) -> None:
 
 def test_search_company_by_name_ticker_and_code() -> None:
     from finance_lab.scope_advice import search
-    assert search('强生')['companies'][0]['sample'] == 'us_sic2834'
-    assert search('JNJ')['companies'][0]['name'].startswith('强生')
+    assert search('特斯拉')['companies'][0]['sample'] == 'us_sic3711'
+    assert search('TSLA')['companies'][0]['name'].startswith('特斯拉')
     hits = search('茅台')['companies']
-    assert hits[0]['sample'] == 'c15'          # 同样匹配时，公司多的数据集排前面
-    assert {h['sample'] for h in hits} >= {'c15', 'annual'}
+    # B7-2 起另有 2016–2025 的 C15 行业样本（公司更多，排在前面），原 C15 仍能搜到
+    assert hits[0]['sample'] == 'cn_csrc_c15_beverages' and 'c15' in {h['sample'] for h in hits}
+    assert not {h['sample'] for h in hits} & {'annual', 'demo'}  # 退役样本不参与搜索
     assert search('600519')['companies'][0]['name'] == '贵州茅台'
 
 
 def test_search_industry_with_synonyms() -> None:
     from finance_lab.scope_advice import search
     assert 'c15' in [x['sample'] for x in search('白酒')['samples']]
-    assert [x['sample'] for x in search('芯片')['samples']] == ['us_sic3674']
+    chips = [x['sample'] for x in search('芯片')['samples']]  # B7-2/B7-3 起 A 股、韩国也有半导体样本
+    assert chips[0] == 'us_sic3674' and set(chips) >= {'us_sic3674', 'cn_csrc_c39_semis', 'kr_ksic_semis'}
     assert search('')['companies'] == [] and search('完全不存在的公司xyz')['companies'] == []
 
 

@@ -1,9 +1,6 @@
 """Quarterly operations use only the parent study's frozen disclosure inputs."""
-import hashlib
 import json
 import re
-from functools import lru_cache
-from pathlib import Path
 
 from .dictionary import get_metric
 from .periods import decode
@@ -16,23 +13,6 @@ QUARTERS = '一二三四'
 REQUEST = re.compile(r'上半年|季度|单季|财季|季报|季末|[一二三四五六七八九十两\d]个?季|[Qq][1-4]|TTM|滚动四季|滚动十二个月', re.I)
 
 
-@lru_cache(maxsize=4)
-def _load_pilot(path: str, mtime: float) -> dict:
-    return json.loads(Path(path).read_text())
-
-
-def attach_pilot(sample, blob, meta):
-    """季度试点只挂到与之对应的年度快照上（按 SHA-256 核对）。文件按修改时间缓存，不在每次请求时重读。"""
-    if sample != 'us_sic3711' or not meta:
-        return meta
-    path = Path(__file__).resolve().parents[1]/'samples/quarterly/us_sic3711.json'
-    if path.exists():
-        pilot = _load_pilot(str(path), path.stat().st_mtime)
-        if pilot['sha256'] == hashlib.sha256(blob).hexdigest():
-            return {**meta, 'quarter_v1': pilot['companies']}
-    return meta
-
-
 _CN = {'一': 1, '两': 2, '二': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9, '十': 10,
        '十一': 11, '十二': 12}
 _ADD = re.compile(r'再加上?|加上|加入|增加|也看|也加|补上|并入')
@@ -43,6 +23,24 @@ _YEAR_ALL = re.compile(r'(?<!\d)((?:19|20)\d{2})\s*财?年?\s*(?:各|每|全部|
 
 
 _Q_ONLY = re.compile(r'第\s*([一二三四1-4])\s*(?:季度|季)|[Qq]([1-4])')
+# 年份后列举的多个季度：“2024 年第二季度和第三季度”“2024 年二、三季度”“2024 年 Q2、Q3”
+_FIRST3 = re.compile(r'(?<!\d)((?:19|20)\d{2})\s*财?年?\s*前三季度?')
+_LISTED_Q = re.compile(r'(?<![前后近动个])第?\s*([一二三四1-4](?:\s*[、和与及,，]\s*第?\s*[一二三四1-4])*)\s*(?:季度|季)(?!累计)'
+                       r'|[Qq]([1-4])')
+
+
+def _listed_quarters(q: str) -> list[str]:
+    """按年份分段，取每段里列举的季度；只写一次年份时后面的季度都归这一年（B7 审阅 09）。"""
+    years = list(re.finditer(r'(?<!\d)((?:19|20)\d{2})(?!\d)', q))
+    out: list[str] = []
+    for i, m in enumerate(years):
+        seg = q[m.end(): years[i + 1].start() if i + 1 < len(years) else len(q)]
+        qs: list[int] = []
+        for t in _LISTED_Q.finditer(seg):
+            toks = [t.group(2)] if t.group(2) else re.findall(r'[一二三四1-4]', t.group(1))
+            qs += [int(c) if c.isdigit() else QUARTERS.index(c) + 1 for c in toks]
+        out += [f'{m.group(1)}Q{n}' for n in dict.fromkeys(qs)]
+    return list(dict.fromkeys(out))
 
 
 def _anchor_year(old_p: dict | None, old: dict) -> int:
@@ -136,6 +134,9 @@ def plan(eng, rec, parent=None):
         if not re.search('累计|上半年|单季|第二季度', q) or not choices:
             return ask('上一轮同时有累计和单季。要按上半年累计还是第二季度单季继续？')
         old_p = choices[0]
+    if '下半年' in q:
+        return ask('下半年没有单独披露。可以分别查看第三、第四季度单季，或用年报全年减上半年累计：请说明要哪一种，'
+                   '例如“2024 年第三季度和第四季度营收”。')
     half = '上半年' in q
     paired = half and bool(re.search(r'第?[二2]季度|[Qq]2', q))
     if half and not metrics and '收入' in q:
@@ -169,7 +170,7 @@ def plan(eng, rec, parent=None):
         basis = 'reported'
     elif re.search('TTM|滚动', q, re.I):
         basis = 'ttm'
-    elif half or re.search('年初至今|累计', q):
+    elif half or re.search('年初至今|累计', q) or _FIRST3.search(q):
         basis = 'ytd'
     elif re.search('单季', q):
         basis = 'single'
@@ -213,8 +214,12 @@ def plan(eng, rec, parent=None):
         ys = sorted(set(map(int, re.findall(r'(?<!\d)(?:19|20)\d{2}(?!\d)', q))))
         rng = {'type': 'list', 'periods': [str(y) for y in ys]} if ys else {'type': 'latest', 'count': 3}
         period = {'frequency': 'annual', 'range': rng}
+        if old_p and old_p.get('as_of'):  # B7 审阅 06：切回年度时沿用截止日，只取当时已披露的年报
+            period['as_of'] = old_p['as_of']
     else:
         one = _ONE_Q.findall(q)
+        listed = _listed_quarters(q)
+        first3 = _FIRST3.search(q)
         whole = _YEAR_ALL.findall(q)
         cnt = _COUNT.search(q)
         if re.search(r'[Qq](?![1-4](?![0-9]))[0-9]|第[五六七八九0]季', q):
@@ -227,9 +232,13 @@ def plan(eng, rec, parent=None):
                 return ask('要查看哪一年的上半年？')
             y = next(iter(years)) if years else _anchor_year(old_p, old)
             rng = {'type':'list', 'periods':[f'{y}Q2']}
-        elif one:
+        elif first3:  # “2024 年前三季度”＝截至第三季度的年初至今累计，不是最近三个季度
+            rng = {'type': 'list', 'periods': [f'{first3.group(1)}Q3']}
+        elif one or listed:
             keys = [f'{y}Q{(int(q2) if q2 else "一二三四".index(qc) + 1 if not qc.isdigit() else int(qc))}' for y, qc, q2 in one]
-            rng = {'type': 'list', 'periods': keys}
+            if set(keys) <= set(listed):  # 年份只写一次、后面列举多季（“2024 年第二、三季度”）
+                keys = listed
+            rng = {'type': 'list', 'periods': sorted(keys, key=lambda k: (k[:4], k[-1]))}
         elif whole:
             y = int(whole[0])
             rng = {'type': 'span', 'start': f'{y}Q1', 'end': f'{y}Q4'}
@@ -286,6 +295,13 @@ def plan(eng, rec, parent=None):
             if basis != 'ytd' or transform['type'] != 'level':
                 return ask('请分别指定累计和单季的计算方式。')
             single = dict(step, args=dict(step['args'], period=dict(period, basis='single')))
+            # B7 审阅 11：“上半年累计营收和第二季度净利润”——两个子句各有指标时，各自只算自己的指标
+            h_at, q_at = q.index('上半年'), re.search(r'第?[二2]季度|[Qq]2', q).start()
+            clauses = (q[h_at:q_at], q[q_at:]) if h_at < q_at else (q[h_at:], q[q_at:h_at])
+            own = [[m for m in metrics if m in {growth_base(x) or x for x in extract_mentioned_metrics(c)}] for c in clauses]
+            if all(own) and own[0] != own[1]:
+                step = dict(step, args=dict(step['args'], metrics=own[0]))
+                single = dict(single, args=dict(single['args'], metrics=own[1]))
             return eng._accept_plan(rec, dict(intent=f'{names} · {y} 年上半年累计与第二季度单季 · {zh}',
                 sub_questions=[dict(id='Q1', text='上半年累计'), dict(id='Q2', text='第二季度单季')],
                 steps=[dict(**step, reason='上半年累计', sub_question='Q1'),

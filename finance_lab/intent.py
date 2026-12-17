@@ -10,6 +10,8 @@ from copy import deepcopy
 from fractions import Fraction
 from typing import Any, Protocol
 
+from . import currency as _ccy
+
 from .company_resolver import extract_mentioned_metrics, resolve_company_mentions
 from .dictionary import INDICATOR_DICTIONARY, canonical_metric_id, check_metric_availability, get_metric
 from . import semantics as _sem
@@ -277,7 +279,7 @@ def _extract_rank_order(norm_text: str, *, strict_only: bool = False) -> tuple[s
     return None, False
 
 
-_FOREIGN_CCY_CORE = r'(?:美元|港币|港元|欧元|日元|英镑|USD\b|HKD\b|EUR\b|JPY\b|GBP\b)'
+_FOREIGN_CCY_CORE = r'(?:美元|港币|港元|欧元|日元|韩元|英镑|円|원|USD\b|HKD\b|EUR\b|JPY\b|KRW\b|GBP\b)'
 _FOREIGN_CCY_RE = rf'(?:[亿万千]?\s*{_FOREIGN_CCY_CORE})'
 _RMB_CCY_RE = r'(?:[亿万千]\s*(?:人民币|RMB\b|CNY\b)|亿元|万元|千元|人民币|RMB\b|CNY\b|亿|万|千|元)'
 _UNIT_TOKEN_RE = rf'(?:{_FOREIGN_CCY_RE}|{_RMB_CCY_RE}|个百分点|百分点|pp\b|%|天|日|次|倍)'
@@ -289,6 +291,8 @@ _DATASET_CURRENCY: ContextVar[str] = ContextVar('_DATASET_CURRENCY', default='CN
 
 
 def _money_units(currency: str) -> dict[str, int]:
+    if currency not in ('USD', 'CNY'):
+        return _ccy.money_units(currency)
     if currency == 'USD':
         units = {'': 1, '美元': 1, 'usd': 1, '亿美元': 10**8, '万美元': 10**4, '千美元': 10**3,
                  '亿': 10**8, '万': 10**4, '千': 10**3}
@@ -349,14 +353,15 @@ def _extract_threshold_with_unit(clause: str, metric_id: str) -> dict[str, Any]:
         currency = _DATASET_CURRENCY.get()
         units = _money_units(currency)
         if u_low not in units:
-            if currency == 'USD':
-                reason = f'当前数据集金额单位为美元（支持美元/万美元/亿美元换算），暂不支持“{raw_unit}”。请改用美元金额。'
+            if currency != 'CNY':
+                w = _ccy.word(currency)
+                reason = f'当前数据集金额单位为{w}（支持{w}/万{w}/亿{w}换算），暂不支持“{raw_unit}”。请改用{w}金额。'
             else:
                 reason = f'“{m_name}”的计量单位为元（支持元/万元/亿元换算），暂不支持“{raw_unit}”。请改用人民币金额单位。'
             return {'ok': False, 'kind': 'unit_mismatch', 'reason': reason}
         val_frac = Fraction(str(raw_val)) * units[u_low]
         val: int | float = int(val_frac) if val_frac.denominator == 1 else float(val_frac)
-        return {'ok': True, 'value': val, 'raw_value': raw_val, 'raw_unit': raw_unit or ('美元' if currency == 'USD' else '元')}
+        return {'ok': True, 'value': val, 'raw_value': raw_val, 'raw_unit': raw_unit or _ccy.word(currency)}
 
     if m_unit == '%':
         if u_low in ('', '%'):
@@ -398,14 +403,15 @@ def _extract_threshold_with_unit(clause: str, metric_id: str) -> dict[str, Any]:
 
 
 def _format_threshold_zh(val: int | float, unit: str) -> str:
-    if unit == '元' and _DATASET_CURRENCY.get() == 'USD':
+    if unit == '元' and _DATASET_CURRENCY.get() != 'CNY':
+        w = _ccy.word(_DATASET_CURRENCY.get())
         fval = Fraction(str(val))
-        for base, label in ((10**8, '亿美元'), (10**4, '万美元')):
+        for base, label in ((10**8, f'亿{w}'), (10**4, f'万{w}')):
             if abs(fval) >= base:
                 q = fval / base
                 q_str = str(int(q)) if q.denominator == 1 else f'{float(q):g}'
-                return f'{q_str} {label}（{val:,.0f} 美元）'
-        return f'{val:,.0f} 美元'
+                return f'{q_str} {label}（{val:,.0f} {w}）'
+        return f'{val:,.0f} {w}'
     if unit == '元':
         fval = Fraction(str(val))
         if abs(fval) >= 10**8:
@@ -3682,7 +3688,7 @@ def interpret_question(
     pending_clarification: dict | None = None,
 ) -> dict:
     """Unified A1a validation entrypoint across all intent backends."""
-    token = _DATASET_CURRENCY.set('USD' if str(context.get('currency') or context.get('unit') or '').upper() in ('USD', '美元') else 'CNY')
+    token = _DATASET_CURRENCY.set(_ccy.normalize(context.get('currency') or context.get('unit')))
     try:
         return _interpret_question_inner(
             question,

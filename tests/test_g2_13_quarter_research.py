@@ -2,7 +2,7 @@ from copy import deepcopy
 
 from finance_lab.research_store import verify_research_bundle
 from finance_lab.samples import load_sample
-from finance_lab.quarter_research import attach_pilot
+from tests.legacy_quarter import attach_pilot
 from finance_lab.ops import Panel, run_program, replay_program
 from tests.test_g1_research import _client, _start, _confirm
 

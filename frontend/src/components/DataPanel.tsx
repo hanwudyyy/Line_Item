@@ -4,6 +4,7 @@ import type { Catalog, SampleInfo, SearchResult } from '../types';
 import { Spinner } from './ui';
 
 const IMPORT_VALUE = '__import__';
+const MARKET_GROUP = { jp: '日本（EDINET）', kr: '韩国（OpenDART）', uk: '英国', xm: '跨市场（各公司原币）' } as const;
 
 /**
  * 侧栏顶部的“数据”板块：
@@ -71,9 +72,13 @@ export function DataPanel({
   const cur = samples.find((s) => s.key === shown);
   const cov = catalog?.coverage;
   const title = (s: SampleInfo | undefined) => (s?.title || shown).replace(/（\d+家.*$/, '').replace(/ \d{4}–\d{4}$/, '');
-  const us = samples.filter((s) => s.market === 'us');
-  const cnCustom = samples.filter((s) => s.market !== 'us' && s.custom);
-  const cn = samples.filter((s) => s.market !== 'us' && !s.custom);
+  const pickable = samples.filter((s) => !s.retired || s.key === shown);
+  const us = pickable.filter((s) => s.market === 'us');
+  const cnCustom = pickable.filter((s) => s.market === 'cn' && s.custom);
+  const cn = pickable.filter((s) => (s.market === 'cn' || !s.market) && !s.custom);
+  const abroad = (['jp', 'kr', 'uk', 'xm'] as const)
+    .map((m) => ({ m, items: pickable.filter((s) => s.market === m) }))
+    .filter((g) => g.items.length > 0);
   const hasResults = res && (res.companies.length > 0 || res.samples.length > 0);
 
   return (
@@ -159,7 +164,7 @@ export function DataPanel({
             cov && (
               <>
                 {cov.company_count} 家公司 · {cov.years[0]}–{cov.years[cov.years.length - 1]} 年
-                {cov.unit ? ` · ${cov.unit === 'USD' ? '美元' : cov.unit}` : ''}
+                {cov.unit ? ` · ${({ USD: '美元', JPY: '日元', KRW: '韩元', MIXED: '各公司原币', 原币: '各公司原币' } as Record<string, string>)[cov.unit] || cov.unit}` : ''}
                 {cov.quarter_company_count && (
                   <div title={cov.quarter_note}>季度数据覆盖 {cov.quarter_company_count} 家 · {cov.quarter_years?.[0]}–{cov.quarter_years?.at(-1)} 年</div>
                 )}
@@ -196,10 +201,20 @@ export function DataPanel({
             <optgroup label="A 股对照样本">
               {cn.map((s) => (
                 <option key={s.key} value={s.key}>
-                  {s.title.replace(/（.*$/, '')}
+                  {s.title.replace(/^A股·/, '').replace(/（证监会 [A-Z]\d+）/, '').replace(/（.*$/, '')}
+                  {s.retired ? '（已退役）' : ''}
                 </option>
               ))}
             </optgroup>
+            {abroad.map(({ m, items }) => (
+              <optgroup key={m} label={MARKET_GROUP[m]}>
+                {items.map((s) => (
+                  <option key={s.key} value={s.key}>
+                    {s.title.replace(/^(日股|韩股|英股|跨市场)·/, '').replace(/ \d{4}–\d{4}$/, '')}
+                  </option>
+                ))}
+              </optgroup>
+            ))}
             <option value={IMPORT_VALUE}>＋ 导入或管理数据集…</option>
           </select>
         </label>

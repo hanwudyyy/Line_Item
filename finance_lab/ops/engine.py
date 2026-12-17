@@ -234,6 +234,9 @@ OP_SPECS: dict[str, dict[str, Any]] = {
 }
 
 _DIFFABLE = {'series', 'cross_section', 'trend', 'decompose'}
+# 在多家公司之间比较、排名、筛选或合计的操作（B7-6 币种检查）
+_CROSS_COMPANY_OPS = {'cross_section', 'screen', 'group_compare', 'derive', 'company_compare', 'metric_pair',
+                      'threshold_sweep', 'peer_persistence', 'peer_set'}
 _GROUP_BY_KEYS = {'metric', 'op', 'threshold'}
 _OUTCOME_KEYS = {'metric', 'horizon', 'event'}
 
@@ -279,6 +282,7 @@ def op_catalog() -> dict[str, Any]:
         'ref_syntax': {'ref': 'R1'},
         'signals': {
             'single_point': '只有一个时间点，无法判断趋势',
+            'insufficient_periods': '截止日或所选范围内可用期间不足，不计算变化与趋势',
             'small_sample': f'有效样本少于 {SMALL_SAMPLE_N} 家',
             'high_missing': '缺失比例超过 30%',
             'outlier_target': f'目标公司处于前后 {OUTLIER_PCT}% 的极端位置',
@@ -304,6 +308,7 @@ class _Validator:
         self.errors: list[dict[str, Any]] = []
         self.step_id = ''
         self.produced: dict[str, str] = {}
+        self.step_args: dict[str, tuple[str, dict]] = {}  # 结果编号 → (操作, 参数)，供引用结果的口径与币种检查
 
     def err(self, code: str, message: str, **extra: Any) -> None:
         self.errors.append({'step': self.step_id or None, 'code': code, 'message': message, **extra})
@@ -517,8 +522,16 @@ class _Validator:
                 self.check_type(typ, args[k], k, args)
         if len(self.errors) == before:
             self.cross_checks(op, args)
+        if len(self.errors) == before:
+            self.currency_checks(op, args)
         if isinstance(sid, str):
             self.produced[sid] = spec['produces']
+            self.step_args[sid] = (op, args)
+
+    def ref_codes(self, rid: str) -> list[str] | None:
+        """引用的 peer_set 在校验时可确定的成员（size_near 要看数据，返回 None 表示按全部公司算）。"""
+        op, args = self.step_args.get(rid, (None, {}))
+        return scope_codes(self.panel, op, args, self.ref_codes) if op == 'peer_set' else None
 
     def period_checks(self, op: str, args: dict) -> None:
         from ..periods import PeriodError, normalize_period, normalize_transform, parse_key
@@ -544,7 +557,85 @@ class _Validator:
         except PeriodError as exc:
             self.err(exc.code, exc.message, path=exc.path, **({'options': exc.options} if exc.options else {}))
 
+    def currency_checks(self, op: str, args: dict) -> None:
+        """B7-6：跨市场样本不做汇率换算。多家公司之间比较、排名、筛选或合计金额时，所涉公司须同一币种；
+        比率、增速（transform=growth_rate）不受限。单公司的金额走势不受限。"""
+        cur = self.panel.currencies
+        if not cur or op not in _CROSS_COMPANY_OPS:
+            return
+        if op == 'derive':
+            self.err('mixed_currency', '跨币种样本不支持自定义表达式：金额不能跨币种运算，请改用已登记的比率或增速指标')
+            return
+        if ((args.get('transform') or {}).get('type') == 'growth_rate'):
+            return
+        mids = [args.get(k) for k in ('metric', 'x_metric', 'y_metric')] + list(args.get('metrics') or [])
+        mids += [c.get('metric') for c in args.get('conditions') or [] if isinstance(c, dict)]
+        mids += [x.get('metric') for k in ('sort_by', 'outcome', 'group_by', 'size_near') if isinstance(x := args.get(k), dict)]
+        if op == 'peer_set' and isinstance(args.get('size_near'), dict) and not args['size_near'].get('metric'):
+            mids.append('revenue')  # 规模相近默认按营收
+        amounts = []
+        for m in mids:
+            if isinstance(m, str):
+                try:
+                    if get_metric(canonical_metric_id(m))['unit'] == '元':
+                        amounts.append(get_metric(canonical_metric_id(m))['zh_name'])
+                except KeyError:
+                    pass
+        if not amounts:
+            return
+        codes = scope_codes(self.panel, op, args, self.ref_codes)
+        kinds = sorted({cur.get(c, '?') for c in (codes or cur)})
+        if len(kinds) > 1:
+            self.err('mixed_currency',
+                     f'{"、".join(dict.fromkeys(amounts))}是金额，所涉公司币种不同（{"、".join(kinds)}），不做汇率换算，'
+                     '不能跨币种比较大小、排名、筛选或合计。可改问比率（如营业利润率、净利率）或增速。',
+                     currencies=kinds)
+
+    def diff_checks(self, args: dict) -> None:
+        """diff_results 两侧须是同一种量：同一操作、同一指标（因而同一单位）、同一期间口径与变换、同一参照范围、同一币种。"""
+        rb, rt = args['base']['ref'], args['target']['ref']
+        (ob, ab), (ot, at) = self.step_args[rb], self.step_args[rt]
+        if ob != ot:
+            self.err('ref_type', f'只能比较同类型结果：{rb} 是 {ob}，{rt} 是 {ot}')
+            return
+        mb, mt = _diff_metrics(ob, ab), _diff_metrics(ot, at)
+        if ob == 'series':
+            common = [m for m in mb if m in mt]
+            if not common:
+                self.err('diff_mismatch', f'{rb} 与 {rt} 没有相同的指标，不能相减')
+                return
+            mb = mt = common
+        elif mb != mt:
+            names = [get_metric(m[0])['zh_name'] if m else '—' for m in (mb, mt)]
+            units = {get_metric(m[0])['unit'] if m else '' for m in (mb, mt)}
+            kind = '金额与比例' if units >= {'元', '%'} else '不同指标'
+            self.err('diff_mismatch', f'{rb} 是{names[0]}，{rt} 是{names[1]}：{kind}不能相减，'
+                                      '各自的行业排名也不能当作排名变化。请对同一指标分别取两个年份或两个期间再求差')
+            return
+        cb, ct = _diff_basis(ab, mb), _diff_basis(at, mt)
+        if cb != ct:
+            self.err('diff_mismatch', f'{rb} 与 {rt} 的期间口径不同（{_basis_zh(cb)} 与 {_basis_zh(ct)}），'
+                                      '不能直接相减；请用同一口径（如都取单季或都取累计）分别计算再求差')
+            return
+        if ob == 'cross_section' and _canon(ab.get('peers')) != _canon(at.get('peers')):
+            sb, st = (scope_codes(self.panel, ob, x, self.ref_codes) for x in (ab, at))
+            if sb is None or st is None or sorted(sb) != sorted(st):
+                self.err('diff_mismatch', f'{rb} 与 {rt} 的同业范围不同，分位、中位数和排名不可相减；请用同一个同业名单')
+                return
+        cur = self.panel.currencies
+        amounts = [m for m in mb if get_metric(m)['unit'] == '元'] if ob != 'decompose' else ['profit']
+        if (ab.get('transform') or {}).get('type') == 'growth_rate':
+            amounts = []  # 增速是比率，可跨币种比较
+        if cur and amounts:
+            kinds = sorted({cur.get(c, '?') for x in (ab, at) for c in (scope_codes(self.panel, ob, x, self.ref_codes) or cur)})
+            if len(kinds) > 1:
+                self.err('mixed_currency', f'{rb} 与 {rt} 的金额币种不同（{"、".join(kinds)}），不做汇率换算，不能相减。'
+                                           '可改为比较比率或增速', currencies=kinds)
+
     def cross_checks(self, op: str, args: dict) -> None:
+        if op == 'diff_results':
+            self.diff_checks(args)
+            return
         if 'period' in args and OP_SPECS[op].get('period_replaces'):
             self.period_checks(op, args)
             if op == 'cross_section' and ({'as_of', 'period_window_days'} & set(args)):
@@ -699,6 +790,75 @@ class _Validator:
             if miss and by < args['year']:
                 self.err('missing_data', f'杜邦拆解要用平均资产与平均权益，需要 {"、".join(map(str, miss))} 年数据，样本中没有',
                          missing_years=miss)
+
+
+def scope_codes(panel: Panel, op: str | None, args: dict, ref_codes=None) -> list[str] | None:
+    """一步操作所涉的公司；无法确定（全样本、size_near）时返回 None。ref_codes(rid) 解析引用的 peer_set。"""
+    if not isinstance(args, dict):
+        return None
+    year = args.get('year') if type(args.get('year')) is int else (max(panel.years) if panel.years else None)
+    if op == 'peer_set':
+        if isinstance(args.get('codes'), list):
+            return [c for c in args['codes'] if isinstance(c, str)]
+        if isinstance(args.get('industry'), str):
+            return panel.members(year, args['industry'])
+        if 'size_near' not in args and len(panel.industries(year)) == 1:
+            return panel.members(year, panel.industries(year)[0])
+        return None
+    if op == 'diff_results':
+        return None
+    own = [args.get(k) for k in ('company', 'base_company', 'target')] + list(args.get('companies') or [])
+    own = [c for c in own if isinstance(c, str)]
+    peers = args.get('peers')
+    group: list[str] | None = []
+    if isinstance(peers, dict):
+        if isinstance(peers.get('codes'), list):
+            group = [c for c in peers['codes'] if isinstance(c, str)]
+        elif isinstance(peers.get('ref'), str):
+            group = ref_codes(peers['ref']) if ref_codes else None
+    elif isinstance(peers, str):
+        group = panel.members(year, peers)
+    elif op in _CROSS_COMPANY_OPS and op != 'company_compare':
+        inds = panel.industries(year)
+        group = panel.members(year, inds[0]) if len(inds) == 1 else None
+    if group is None:
+        return None
+    return sorted(set(own + group)) or None
+
+
+def result_currency(panel: Panel, args: dict, op: str | None = None, ref_codes=None) -> str:
+    codes = scope_codes(panel, op, args, ref_codes) or list(panel.currencies)
+    kinds = {panel.currencies.get(c, '?') for c in codes}
+    return kinds.pop() if len(kinds) == 1 else 'MIXED'
+
+
+def _diff_metrics(op: str, args: dict) -> list[str]:
+    if op == 'series':
+        return [canonical_metric_id(m) for m in args.get('metrics') or []]
+    if op in ('cross_section', 'trend'):
+        return [canonical_metric_id(args['metric'])]
+    return []
+
+
+def _diff_basis(args: dict, mids: list[str]) -> tuple:
+    """期间口径签名：频率、季度口径、对齐方式、变换。年份或期间本身可以不同。"""
+    from ..periods import normalize_period, normalize_transform
+    from ..period_values import metric_kind
+    tr = args.get('transform')
+    if 'period' not in args:
+        return ('annual', 'reported', 'fiscal', (tr or {}).get('type', 'level'))
+    try:
+        p = normalize_period(args['period'], kinds={metric_kind(m) for m in mids[:1]} or {'flow'})
+        t = normalize_transform(tr, period=p, unit=get_metric(mids[0])['unit'] if mids else '元')
+    except Exception:  # 口径非法时由 period_checks 报告
+        p, t = args['period'], tr or {}
+    return (p.get('frequency'), p.get('basis'), p.get('alignment'), (t or {}).get('type', 'level'), _canon(t))
+
+
+def _basis_zh(sig: tuple) -> str:
+    zh = {'single': '单季', 'ytd': '年初至今累计', 'ttm': '滚动四季', 'reported': '年报'}
+    tz = {'level': '', 'growth_rate': '·增速', 'difference': '·差值'}
+    return zh.get(sig[1], str(sig[1])) + tz.get(sig[3], f'·{sig[3]}')
 
 
 def validate_program(program: Any, panel: Panel, *, template: str = 'general', version: str = OPS_VERSION) -> list[dict[str, Any]]:
@@ -1542,11 +1702,13 @@ class _Runner:
 
         bo, to = b['output'], t['output']
         if b['op'] == 'series':
-            tm = {m['metric_id']: {p['year']: p['value'] for p in m['points']} for m in to['metrics']}
+            def pkey(p: dict) -> Any:  # 年度点按年份，期间点按期间键（同一年的多季分开对齐）
+                return p.get('key', p.get('year'))
+            tm = {m['metric_id']: {pkey(p): p['value'] for p in m['points']} for m in to['metrics']}
             for m in bo['metrics']:
                 for p in m['points']:
-                    if m['metric_id'] in tm and p['year'] in tm[m['metric_id']]:
-                        add(f"{m['zh_name']}@{p['year']}", p['value'], tm[m['metric_id']][p['year']])
+                    if m['metric_id'] in tm and pkey(p) in tm[m['metric_id']]:
+                        add(f"{m['zh_name']}@{p.get('label') or pkey(p)}", p['value'], tm[m['metric_id']][pkey(p)])
         elif b['op'] == 'cross_section':
             for k in ('median', 'q1', 'q3', 'min', 'max'):
                 add(f'行业{k}', (bo.get('stats') or {}).get(k), (to.get('stats') or {}).get(k))
@@ -1622,6 +1784,13 @@ def run_program(program: dict, panel: Panel, *, template: str = 'general', versi
         body = {'op': step['op'], 'args': deepcopy(step['args']), 'output': out, 'signals': sig}
         res = {'result_id': step['id'], **body, 'reason': step.get('reason'),
                'digest': _digest({**body, 'dataset': panel.dataset_sha256, 'ops_version': version})}
+        if panel.currencies:  # B7-6：跨市场样本，结果标注所涉公司的币种（多币种时为 MIXED，只会是比率类结果）
+            if step['op'] == 'diff_results':
+                res['currency'] = runner.results[step['args']['target']['ref']].get('currency')
+            else:
+                res['currency'] = result_currency(
+                    panel, step['args'], step['op'],
+                    lambda rid: [m['code'] for m in runner.results[rid]['output'].get('members') or []])
         runner.results[step['id']] = res
         steps_out.append(res)
         if progress:
@@ -1635,6 +1804,8 @@ def run_program(program: dict, panel: Panel, *, template: str = 'general', versi
         'program_digest': _digest({'program': program, 'dataset': panel.dataset_sha256, 'ops_version': version}),
         'results': steps_out,
         'signals': [{'result_id': r['result_id'], **s} for r in steps_out for s in r['signals']],
+        # B7 审阅 08：币种不进数据集摘要（来自口径元数据），单独记录，复算时逐家核对
+        **({'currencies': dict(sorted(panel.currencies.items()))} if panel.currencies else {}),
     }
 
 
@@ -1653,6 +1824,12 @@ def replay_program(recorded: dict, blob: bytes, meta: dict | None = None) -> dic
     # 文本证据依赖操作类型、结果编号和截止日期，均须来自实际执行过的步骤。
     if [r['result_id'] for r in recorded.get('results') or []] != [r['result_id'] for r in fresh['results']]:
         mismatches.append({'field': 'program_digest', 'message': '结果清单与执行步骤不一致'})
+    if 'currencies' in recorded or fresh.get('currencies'):
+        old_cur, new_cur = recorded.get('currencies') or {}, fresh.get('currencies') or {}
+        for c in sorted(set(old_cur) | set(new_cur)):
+            if old_cur.get(c) != new_cur.get(c):
+                mismatches.append({'field': 'currency', 'company': c,
+                                   'message': f'{c} 的币种与记录不一致（记录 {old_cur.get(c)}，样本 {new_cur.get(c)}）'})
     rec_by_id = {r['result_id']: r for r in recorded.get('results') or []}
     for r in fresh['results']:
         old = rec_by_id.get(r['result_id'])
@@ -1663,6 +1840,9 @@ def replay_program(recorded: dict, blob: bytes, meta: dict | None = None) -> dic
             mismatches.append({'result_id': r['result_id'], 'field': 'args', 'message': '操作或参数与重算不一致'})
         if old.get('digest') != r['digest']:
             mismatches.append({'result_id': r['result_id'], 'field': 'digest', 'message': '结果摘要不一致'})
+        if old.get('currency') != r.get('currency'):
+            mismatches.append({'result_id': r['result_id'], 'field': 'currency',
+                               'message': f'结果币种与重算不一致（记录 {old.get("currency")}，重算 {r.get("currency")}）'})
         if _canon(old.get('output')) != _canon(r['output']):
             mismatches.append({'result_id': r['result_id'], 'field': 'output', 'message': '输出与重算不一致'})
         if _canon(old.get('signals')) != _canon(r['signals']):

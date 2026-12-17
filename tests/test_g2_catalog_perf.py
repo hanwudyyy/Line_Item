@@ -23,6 +23,8 @@ def _make(root: Path, n: int) -> None:
 def test_hot_queries_do_not_reread(tmp_path: Path, monkeypatch, n: int) -> None:
     monkeypatch.setattr(S, 'EDGAR_ROOT', tmp_path / 'edgar')
     monkeypatch.setattr(S, 'CN_ROOT', tmp_path / 'cn')
+    for name in ('KR_ROOT', 'JP_ROOT', 'XM_ROOT'):  # B7 起另有韩国、日本、跨市场目录
+        monkeypatch.setattr(S, name, tmp_path / name.lower())
     monkeypatch.setattr(S, '_INDEX', {'sig': None, 'items': {}})
     _make(tmp_path / 'edgar', n)
     before = dict(S.READ_COUNTS)

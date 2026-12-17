@@ -14,6 +14,11 @@ _EDGAR_STAGES = [
     ('core_fields_missing', '营业收入或总资产有年份未披露'),
 ]
 _CN_STAGES = [
+    ('beijing_exchange', '北交所股票'),
+    ('b_share', 'B 股'),
+    ('not_in_csrc_industry', '截止日的证监会（协会）行业分类不是目标行业'),
+    ('st', 'ST / *ST 风险警示公司'),
+    ('listed_too_late', '上市不满 5 年'),
     ('fetch_failed', '读取失败（代码不存在或网络错误）'),
     ('incomplete_years', '窗口内有年份缺少年报'),
     ('template_mismatch', '报表格式与组合不一致（如银行与一般企业混在一起）'),
@@ -31,7 +36,8 @@ def selection_funnel(key: str, meta: dict | None) -> dict[str, Any]:
     final = int(s.get('member_count') or 0)
     stages_def = _CN_STAGES if key.startswith('cn_') else _EDGAR_STAGES
     if meta.get('panel_mode') == 'unbalanced':
-        labels = {'incomplete_10k': '所选期间没有原始 10-K', 'core_fields_missing': '所选期间无可用财务字段'}
+        labels = {'incomplete_10k': '所选期间没有原始 10-K', 'core_fields_missing': '所选期间无可用财务字段',
+                  'incomplete_years': '所选期间有年报的年份不足要求'}
         stages_def = [(k, labels.get(k, v)) for k, v in stages_def]
     stages, remaining = [], initial
     for code, zh in stages_def:
@@ -44,7 +50,13 @@ def selection_funnel(key: str, meta: dict | None) -> dict[str, Any]:
         stages.append({'code': code, 'zh': code, 'count_in': remaining, 'excluded': int(n), 'count_out': remaining - int(n)})
         remaining -= int(n)
     years = meta.get('report_periods') or []
-    if key.startswith('cn_'):
+    if key.startswith('cn_') and meta.get('csrc_code'):
+        initial_zh = f'东方财富细分行业候选池中的 {initial} 只股票'
+        notes = [f"行业按 {meta.get('industry_version')} 的分类记录判断，期间改过行业的公司按截止日行业计。",
+                 '名单按截止日仍上市且满 5 年的公司确定，早年退市或被并购的公司不在其中，比较历史年份时存在幸存者偏差。',
+                 '保留部分年度缺年报的公司（至少 5 年），逐年有效公司数取决于查询年份和指标。']
+        later = True
+    elif key.startswith('cn_'):
         initial_zh = f'用户输入的 {initial} 个代码'
         notes = ['样本由用户指定，只代表这几家公司，不代表行业全体。',
                  f'要求 {years[0]}–{years[-1]} 每年都有年报：期间上市或退市的公司不会入选。' if years else '']

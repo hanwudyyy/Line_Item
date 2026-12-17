@@ -70,7 +70,8 @@ _CURRENCY: ContextVar[str] = ContextVar('step_compare_currency', default='元')
 
 
 def currency_for_plan(plan: dict | None) -> str:
-    return '美元' if str((plan or {}).get('sample') or '').startswith('us_') else '元'
+    s = str((plan or {}).get('sample') or '')
+    return {'us_': '美元', 'jp_': '日元', 'kr_': '韩元', 'uk_': '英镑'}.get(s[:3], '元')
 
 
 def _with_unit(fr: Fraction | None, unit: str) -> str:

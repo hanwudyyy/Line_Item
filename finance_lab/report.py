@@ -803,6 +803,16 @@ def generate_study_report(
             snapshot_id=snapshot_id,
             dataset_sha256=snapshot_info['dataset_sha256'],
         )
+        # B7 审阅 01：与深入研究同一套来源授权判定。转发授权未确认的来源（EDINET、OpenDART 等）
+        # 导出包只含来源、定位、哈希与补齐说明，不含样本、逐公司原值、报告或结果。
+        from .research_store import period_permissions
+        _perm_meta = _resolve_shareable_dataset(
+            sample_key=snapshot_info.get('sample_key'), dataset_sha256=snapshot_info['dataset_sha256'],
+            raw_csv_blob=raw_csv_blob, raw_metadata=raw_metadata)[1]
+        denied_sources = period_permissions(_perm_meta) if isinstance(_perm_meta, dict) else []
+        if denied_sources:
+            shareable = False
+            share_reason = f'来源转发授权未确认（{"、".join(denied_sources)}），导出包只含定位与补齐说明，未完成复算'
 
         # Gather all member codes touched across all plans
         all_codes_set: set[str] = set()
@@ -1247,6 +1257,22 @@ def generate_study_report(
 
     if ops_file is not None:
         files_bytes['ops.json'] = _canonical_json(ops_file).encode('utf-8')
+
+    if denied_sources:
+        from .research_store import missing_inputs_payload
+        files_bytes = {'missing_inputs.json': _canonical_json(
+            {**missing_inputs_payload(_perm_meta, denied_sources, kind='研究'),
+             'dataset_sha256': snapshot_info['dataset_sha256'], 'study_id': study_id}).encode('utf-8')}
+        data_packaging = {
+            'shareable': False, 'reason': share_reason, 'sample_key': snapshot_info.get('sample_key'),
+            'included_dataset_file': None, 'included_metadata_file': None,
+            'expected_dataset_sha256': snapshot_info['dataset_sha256'],
+            'expected_metadata_sha256': snapshot_info['metadata_sha256'],
+            'expected_row_count': int(snapshot_info['row_count']),
+            'replay_status': 'missing_inputs', 'denied_sources': denied_sources,
+            'reimport_instructions': '未完成复算：缺少授权输入。请在持有原始快照的本机按研究编号复算。',
+        }
+        charts_manifest, sensitivity_meta, env_locks = [], None, []
 
     files_sha256 = {
         rel_path: _sha256_bytes(blob)

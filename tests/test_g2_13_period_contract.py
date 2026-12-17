@@ -9,7 +9,7 @@ import pytest
 from finance_lab.conclusion import build_catalog, rule_draft, verify_fact
 from finance_lab.ops import Panel, replay_program, run_program, validate_program
 from finance_lab.periods import PERIOD_ERRORS, PeriodError, normalize_period, normalize_transform
-from finance_lab.quarter_research import attach_pilot
+from tests.legacy_quarter import attach_pilot
 from finance_lab.research import company_names
 from finance_lab.samples import load_sample
 from tests.test_g1_research import FakeModel, _client, _confirm, _start

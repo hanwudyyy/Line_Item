@@ -195,7 +195,9 @@ export default function App() {
         setSamples(s.samples);
         const params = new URLSearchParams(window.location.search);
         const urlSample = params.get('sample');
-        const initial = s.samples.some((x) => x.key === urlSample) ? (urlSample as string) : s.default_sample;
+        // 退役样本只在带着旧研究链接时打开，否则回到默认样本
+        const hit = s.samples.find((x) => x.key === urlSample);
+        const initial = hit && (!hit.retired || params.get('study_id')) ? (urlSample as string) : s.default_sample;
         await loadSample(initial, params.get('study_id'));
       } catch (e) {
         setError(errMsg(e, '初始化失败'));

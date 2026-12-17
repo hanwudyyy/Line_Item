@@ -13,7 +13,7 @@ from finance_lab import period_store
 from finance_lab.conclusion import build_catalog, stability_claim_errors, verify_fact
 from finance_lab.ops import Panel, replay_program, run_program
 from finance_lab.periods import PeriodError
-from finance_lab.quarter_research import attach_pilot
+from tests.legacy_quarter import attach_pilot
 from finance_lab.samples import load_sample
 from finance_lab.sources.base import SourceError
 from finance_lab.sources.cn.period_build import build_cn_periods
@@ -359,9 +359,13 @@ def test_publish_is_idempotent_and_rollback_keeps_old_research_replayable(tmp_pa
     assert len(cache.index('em_report', (SYM, 'profit'))) == 2
 
 
-def test_us_pilot_and_plain_annual_samples_attach_exactly_as_before():
+def test_us_pilot_migrated_to_manifest_and_plain_annual_samples_untouched():
+    """B7-0：旧试点迁成期间版本后，挂载的披露记录与原试点逐条相同；无清单的样本不挂季度数据。"""
     b, _, m = load_sample('us_sic3711')
-    assert period_store.attach('us_sic3711', b, m) == attach_pilot('us_sic3711', b, m)
+    attached = period_store.attach('us_sic3711', b, m)
+    assert attached['quarter_v2']['companies'] == attach_pilot('us_sic3711', b, m)['quarter_v1']
+    assert attached['quarter_v2']['entities']['TSLA'] == {'company_id': 'SEC:0001318605', 'symbol': 'TSLA'}
+    assert attached['quarter_v2']['manifest']['coverage']['companies']['TSLA']['fields']['revenue']['single_computable'] == 16
     b2, _, m2 = load_sample('us_sic5812')
     assert period_store.attach('us_sic5812', b2, m2) == m2
 
