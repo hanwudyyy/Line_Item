@@ -80,6 +80,7 @@ export interface Catalog {
   title: string;
   description: string;
   coverage: {
+    quarter_years?: number[];
     years: number[];
     adjacent_years: number[];
     company_count: number;

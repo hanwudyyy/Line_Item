@@ -116,6 +116,15 @@ def summarize_result(res: dict, currency: str = 'CNY') -> list[str]:
     lines: list[str] = []
     if op == 'peer_set':
         lines.append(f'{rid} 比较对象：{o["basis"]}，{o["year"]} 年共 {o["n"]} 家')
+    elif op == 'quarter_series':
+        m = o['metrics'][0]
+        for p in m['points']:
+            label = f'{rid} {o["name"]} {o["year"]} Q{p["quarter"]} {m["zh_name"]}'
+            if p['value'] is None:
+                lines.append(f'{label} · {p["reason"]}')
+            else:
+                span = (p['start'] + ' 至 ' if p['start'] else '截至 ') + p['end']
+                lines.append(f'{label} {_fmt(p["value"], m["unit"], currency)}（{span}，{p["filed"]} 可用）')
     elif op == 'series':
         for m in o['metrics']:
             pts = '，'.join(f'{p["year"]} 年 {_fmt(p["value"], m["unit"], currency)}' for p in m['points'])
@@ -703,6 +712,10 @@ class ResearchEngine:
         if oob is not None:
             record.update(status='rejected', understanding={'source': 'guard', 'reason': oob['reason']})
             return record
+        from .quarter_research import plan as quarter_plan
+        planned = quarter_plan(self, record)
+        if planned is not None:
+            return planned
         topic = detect_topic(q, self.panel, self.template)
         if topic is not None and (self.client is None or topic['status'] == 'reject'):
             return self._apply_topic(record, topic)
@@ -854,6 +867,9 @@ class ResearchEngine:
                                   'reason': '用户确认执行', 'steps': [f'R{record["steps"].index(s) + 1}' for s in accepted],
                                   **({'notes': notes} if notes else {})})
         _execute(record, self.panel)
+        if record['understanding'].get('source') == 'quarter':
+            _finish(record, self.panel)
+            return record
         return self._review_loop(record)
 
     def _review_loop(self, record: dict) -> dict:

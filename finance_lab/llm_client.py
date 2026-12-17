@@ -275,7 +275,9 @@ class LLMClient:
             payload = {**payload, 'stream': True, 'stream_options': {'include_usage': True}}
         for attempt in range(attempts):
             try:
-                resp = requests.post(url, headers=headers, json=payload, timeout=timeout_s, allow_redirects=False, stream=stream)
+                # 非流式请求保持原有调用形式，不带 stream 参数
+                resp = requests.post(url, headers=headers, json=payload, timeout=timeout_s, allow_redirects=False,
+                                     **({'stream': True} if stream else {}))
                 break
             except (requests.Timeout, requests.ConnectionError) as exc:
                 last_exc = exc

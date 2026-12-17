@@ -1,20 +1,29 @@
-"""G2-13 A1：冻结写作对照集的“改写前”输出。
+"""G2-13 写作对照集：按题运行真实应用，保存计算结果与读者看到的文字。
 
-对 tests/fixtures/g2_13_writing/cases.json 中的每道题，用真实应用（临时数据库）跑一遍，保存：
+两种用法（在 finance-lab 目录）：
+
+1. 冻结“改写前”的基线（A1，已完成，结果在 tests/fixtures/g2_13_writing/frozen/）：
+       PYTHONPATH=<旧代码目录> .isolated/bin/python scripts/g2_13_freeze_writing.py --label 6998019
+   旧代码可用 git archive 6998019 解出；输出仍写回本仓库的 frozen/。
+
+2. 评测当前代码（盲读用）：
+       PYTHONPATH=. .isolated/bin/python scripts/g2_13_freeze_writing.py --out <目录> --runs 2 --label <提交号>
+   输出 <目录>/run1/<id>.json、<目录>/run2/<id>.json ……，不覆盖 frozen/。
+   盲读答卷用 scripts/g2_13_blind_pack.py 生成。
+
+每道题都在新的研究里运行（快速回答先重置工作区，与页面“新研究”相同；深入研究不接父研究），
+不会被同一样本的上一题当成追问。同一份代码建议至少跑两次：模型每次的规划与措辞不同，
+只跑一次会把随机波动误当成版本差异（G2-13 盲读排查）。
+
+保存内容：
 - 样本快照哈希、计算结果（快速回答的执行记录 / 深入研究的结果）；
-- 现有文案，按来源分开标记：
-  - 快速回答：程序生成（规则解析 → 执行 → 页面由前端按执行记录渲染；页面文字另由
-    frontend/scripts/quick-text.tsx 从执行记录渲染，见下方 --page-text 说明）；
-  - 深入研究：分别用规则引擎（结论由程序撰写）和模型引擎（结论由模型撰写、程序核对）各跑一次。
+- 读者看到的文字：
+  - 快速回答：页面文字（frontend/scripts/quick-text.tsx 按执行记录用真实视图组件渲染，脚本结束时自动运行，
+    需要 node）；当前代码还保存页面上方的一句话回答（只在它比原标题多出信息时显示）；
+  - 深入研究：规则引擎与模型引擎各跑一次（--no-model 只跑规则）；当前代码保存可读报告的正文
+    （/research/{id}/report.md 去掉附录，与页面内容块相同）。
 
-用法（在 finance-lab 目录）：
-    PYTHONPATH=. .isolated/bin/python scripts/g2_13_freeze_writing.py [--only W05,W09] [--no-model] [--label 6998019]
-
-冻结“改写前”的基线时，应让 PYTHONPATH 指向 G2-13 之前的代码（例如用 git archive 6998019 解出的目录），
-并用 --label 记下版本；输出仍写回本仓库的 tests/fixtures/g2_13_writing/frozen/。
-
-模型调用计入 .env 中配置的模型账户；--no-model 只跑规则引擎。输出写到
-tests/fixtures/g2_13_writing/frozen/<id>.json，已存在的文件会被覆盖。
+模型调用计入 .env 中配置的模型账户。
 """
 from __future__ import annotations
 
@@ -47,6 +56,16 @@ def _conclusion_text(c: dict | None) -> dict[str, Any] | None:
     }
 
 
+def _report_body(client, run_id: str) -> str | None:
+    """当前代码（G2-13 A5 起）：可读报告去掉附录，即页面上读者看到的内容。旧代码没有这个接口，返回 None。"""
+    md = client.get(f'/api/v1/research/{run_id}/report.md')
+    if md.status_code != 200:
+        return None
+    text = md.text
+    cut = text.find('\n## 附录')
+    return text[:cut] if cut > 0 else text
+
+
 def _research(client, case: dict, engine: str) -> dict[str, Any]:
     t0 = time.time()
     r = client.post('/api/v1/research/start', json={'sample': case['sample'], 'question': case['question'],
@@ -66,6 +85,7 @@ def _research(client, case: dict, engine: str) -> dict[str, Any]:
         'usage': rec.get('usage'),
         'text': _conclusion_text(rec.get('conclusion')),
     })
+    out['report_body'] = _report_body(client, rec['run_id'])
     z = client.get(f'/api/v1/research/{rec["run_id"]}/export.zip')
     if z.status_code == 200:
         from finance_lab.research_store import verify_research_bundle
@@ -77,6 +97,8 @@ def _research(client, case: dict, engine: str) -> dict[str, Any]:
 
 def _quick(client, case: dict) -> dict[str, Any]:
     out: dict[str, Any] = {'parse_mode': None}
+    # 每道题在新的研究里提问（与页面“新研究”相同），否则会被当成对同一样本上一题的修改
+    client.post('/api/v1/workspace/reset', json={'sample': case['sample']})
     for mode in ('rule', 'model'):
         p = client.post('/api/v1/parse', json={'sample': case['sample'], 'question': case['question'], 'mode': mode})
         if p.status_code != 200:
@@ -99,6 +121,12 @@ def _quick(client, case: dict) -> dict[str, Any]:
             ex = exs[-1] if exs else cj.get('execution')
             out['execution'] = ex
             sid = cj.get('study_id')
+            e1 = (ex or {}).get('e1') or {}
+            if e1.get('result_id'):  # 当前代码（G2-13 A5 起）的一句话回答（与页面相同的取法）；旧代码没有这个接口
+                a = client.get(f'/api/v1/studies/{e1.get("study_id") or sid}/answer/{e1["result_id"]}', params={'sample': case['sample']})
+                if a.status_code == 200:
+                    aj = a.json()
+                    out['answer'] = {'lead': aj.get('lead'), 'shown_on_page': bool(aj.get('adds_to_page')), 'status': aj.get('status')}
             md = client.get(f'/api/v1/studies/{sid}/report.md', params={'sample': case['sample']})
             if md.status_code == 200:
                 text = md.text
@@ -110,20 +138,30 @@ def _quick(client, case: dict) -> dict[str, Any]:
     return out
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser()
-    ap.add_argument('--only', default='')
-    ap.add_argument('--no-model', action='store_true')
-    ap.add_argument('--label', default='', help='产出这些文案的代码版本，例如 6998019（G2-13 之前）')
-    args = ap.parse_args()
+def _render_page_text(out_dir: Path) -> None:
+    """用前端真实视图组件把快速回答的执行记录渲染成页面文字（写回每题的 quick.page_text）。"""
+    import shutil
+    import subprocess
+
+    fe = ROOT / 'frontend'
+    if not shutil.which('npx') or not shutil.which('node'):
+        print('未找到 node，跳过页面文字渲染；之后可手动运行 frontend/scripts/quick-text.tsx', flush=True)
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        bundle = Path(tmp) / 'qt.cjs'
+        subprocess.run(['npx', 'esbuild', 'scripts/quick-text.tsx', '--bundle', '--platform=node', '--format=cjs',
+                        '--jsx=automatic', f'--outfile={bundle}', '--log-level=error'], cwd=fe, check=True)
+        subprocess.run(['node', str(bundle), str(out_dir)], cwd=fe, check=True, stdout=subprocess.DEVNULL)
+
+
+def _run_once(spec: dict, only: set[str], out_dir: Path, args) -> None:
     from fastapi.testclient import TestClient
 
     from finance_lab.api import create_app
     from finance_lab.samples import load_sample
+    import finance_lab
 
-    spec = json.loads(CASES.read_text('utf-8'))
-    only = {x for x in args.only.split(',') if x}
-    OUT.mkdir(parents=True, exist_ok=True)
+    out_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         app = create_app(Path(tmp) / 'freeze.duckdb')
         with TestClient(app) as client:
@@ -132,15 +170,14 @@ def main() -> int:
                     continue
                 client.get('/api/v1/workspace', params={'sample': case['sample']})
                 blob, _, meta = load_sample(case['sample'])
-                import finance_lab
-
                 frozen: dict[str, Any] = {'case': case, 'set_version': spec['version'], 'code_label': args.label,
                                           'code_path': str(Path(finance_lab.__file__).parent),
                                           'sample_sha256': hashlib.sha256(blob).hexdigest(),
                                           'frozen_at': time.strftime('%Y-%m-%d')}
+                t0 = time.time()
                 if case['mode'] == 'quick':
                     frozen['quick'] = _quick(client, case)
-                    cat_path = OUT / f'_catalog_{case["sample"]}.json'  # 前端渲染页面文字时需要指标目录
+                    cat_path = out_dir / f'_catalog_{case["sample"]}.json'  # 前端渲染页面文字时需要指标目录
                     if not cat_path.exists():
                         cat_path.write_text(json.dumps(client.get('/api/v1/catalog', params={'sample': case['sample']}).json(),
                                                        ensure_ascii=False), 'utf-8')
@@ -150,8 +187,35 @@ def main() -> int:
                     if not args.no_model:
                         frozen['research_model'] = _research(client, case, 'auto')
                     st = '/'.join(str(frozen[k].get('status')) for k in ('research_rule', 'research_model') if k in frozen)
-                (OUT / f'{case["id"]}.json').write_text(json.dumps(frozen, ensure_ascii=False, indent=1), 'utf-8')
-                print(case['id'], case['mode'], st, flush=True)
+                frozen['seconds'] = round(time.time() - t0, 1)
+                (out_dir / f'{case["id"]}.json').write_text(json.dumps(frozen, ensure_ascii=False, indent=1, default=str), 'utf-8')
+                print(out_dir.name, case['id'], case['mode'], st, f'{frozen["seconds"]}s', flush=True)
+    if not args.no_page_text:
+        _render_page_text(out_dir)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--only', default='', help='只跑这些题，如 W05,W09')
+    ap.add_argument('--no-model', action='store_true', help='深入研究只跑规则引擎')
+    ap.add_argument('--label', default='', help='产出这些文案的代码版本（提交号）')
+    ap.add_argument('--out', default='', help='输出目录；不填时写入 tests/fixtures/g2_13_writing/frozen/（冻结基线）')
+    ap.add_argument('--runs', type=int, default=1, help='同一份代码跑几次（每次写到 <out>/runN/）')
+    ap.add_argument('--no-page-text', action='store_true', help='不渲染快速回答的页面文字')
+    args = ap.parse_args()
+    spec = json.loads(CASES.read_text('utf-8'))
+    only = {x for x in args.only.split(',') if x}
+    if not args.out:
+        if args.runs != 1:
+            ap.error('冻结基线只跑一次；评测请用 --out 指定目录')
+        _run_once(spec, only, OUT, args)
+        return 0
+    base = Path(args.out).resolve()
+    for i in range(1, args.runs + 1):
+        _run_once(spec, only, base / f'run{i}', args)
+    (base / 'run_info.json').write_text(json.dumps({'label': args.label, 'runs': args.runs, 'set_version': spec['version'],
+                                                    'no_model': args.no_model, 'only': sorted(only),
+                                                    'at': time.strftime('%Y-%m-%d %H:%M')}, ensure_ascii=False, indent=1), 'utf-8')
     return 0
 
 

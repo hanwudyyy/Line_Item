@@ -177,10 +177,22 @@ def record_state(panel, rec: dict, parent: dict | None) -> None:
     before, after = state_of(parent), state_of({'steps': (rec.get('pending') or {}).get('steps') or rec.get('steps') or []})
     if not before or not after:
         return
+    def period_label(steps):
+        for step in steps:
+            if step['op'] == 'quarter_series':
+                from .quarter_research import MODES
+                a = step['args']
+                return ('各季' if a['quarter']=='all' else 'Q'+a['quarter']) + ' · ' + MODES[a['mode']]
+        return '年度'
+    old = period_label(parent.get('steps') or [])
+    new = period_label((rec.get('pending') or {}).get('steps') or rec.get('steps') or [])
     metric_mode = 'switch' if after['metrics'] != before['metrics'] else 'same'
     rec['continuation'] = {'version': CONTINUATION_VERSION, 'kind': 'followup', 'state': after,
                            'changes': changes(panel, before, after, metric_mode=metric_mode),
                            'chain': [*((parent.get('continuation') or {}).get('chain') or []), parent['run_id']]}
+
+    if old != new:
+        rec['continuation']['changes'].append(dict(item='期间口径',key='period',before=old,after=new,status='changed'))
 
 
 def link_sources(rec: dict, chain: list[dict]) -> None:

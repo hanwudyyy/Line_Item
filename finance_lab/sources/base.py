@@ -2,8 +2,24 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
+from datetime import date
 from decimal import Decimal
 from typing import Any
+
+
+SEC_SIC_STANDARD = 'SEC SIC（Standard Industrial Classification）'
+SEC_SIC_VERSION = 'sec-sic-v1'
+
+
+def sic_version_key(version: str) -> str:
+    """Legacy EDGAR builds used the download date as their SIC mapping version."""
+    if isinstance(version, str) and len(version) == 10:
+        try:
+            if date.fromisoformat(version).isoformat() == version:
+                return SEC_SIC_VERSION
+        except ValueError:
+            pass
+    return version
 
 
 class SourceError(RuntimeError):
@@ -31,6 +47,8 @@ class FieldValue:
     period_end: str | None = None
     note: str | None = None
 
+    period_start: str | None = None
+
     def provenance(self) -> dict[str, Any]:
         d = asdict(self)
         d['value'] = None if self.value is None else str(self.value)
@@ -46,3 +64,63 @@ class CompanyYear:
     accn: str
     fields: dict[str, FieldValue] = field(default_factory=dict)
     filed: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class CompanyPeriod:
+    """An issuer's reporting window. FY labels need not match calendar years."""
+    company_id: str
+    fiscal_year: int
+    fiscal_quarter: int | None
+    period_type: str
+    period_start: str | None
+    period_end: str
+
+    def __post_init__(self):
+        if not self.company_id or type(self.fiscal_year) is not int or not 1 <= self.fiscal_year <= 9999:
+            raise ValueError('无效公司或财年')
+        if self.period_type == 'FY':
+            if self.fiscal_quarter is not None:
+                raise ValueError('年报不应指定财季')
+        elif (self.period_type not in ('Q', 'YTD') or type(self.fiscal_quarter) is not int
+              or not 1 <= self.fiscal_quarter <= 4):
+            raise ValueError('无效期间或财季')
+        end = date.fromisoformat(self.period_end)
+        if self.period_start is not None and date.fromisoformat(self.period_start) > end:
+            raise ValueError('期间起止日错误')
+
+
+@dataclass(frozen=True, slots=True)
+class Disclosure:
+    """A single reported observation, with immutable origin and exact amount."""
+    period: CompanyPeriod
+    field: str
+    kind: str
+    value: Decimal
+    source: str
+    accession: str
+    filed_at: str | None
+    revision_id: str
+    currency: str
+    unit: str
+    tag: str
+    basis: str
+    form: str
+    scope: str = 'consolidated'
+
+    def __post_init__(self):
+        if self.kind not in ('instant', 'flow') or not self.value.is_finite():
+            raise ValueError('字段属性或金额无效')
+        if self.kind == 'instant' and self.period.period_start is not None:
+            raise ValueError('时点值不能有期间起始日')
+        if self.kind == 'flow' and self.period.period_type != 'FY' and not self.period.period_start:
+            raise ValueError('季度流量必须标明起始日')
+        if self.filed_at and date.fromisoformat(self.filed_at) < date.fromisoformat(self.period.period_end):
+            raise ValueError('披露日早于报告期末')
+        if not all((self.field, self.source, self.accession, self.revision_id, self.currency,
+                    self.unit, self.tag, self.basis, self.form, self.scope)):
+            raise ValueError('披露记录缺少来源或口径')
+
+    @property
+    def key(self):
+        return (self.period, self.field, self.kind, self.currency, self.unit, self.scope, self.source)

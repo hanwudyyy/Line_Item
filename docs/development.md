@@ -81,3 +81,20 @@ make web-build
 - [两家公司样本](../samples/annual_reports) 用于历史兼容。模拟企业见 [demo.csv](../tests/fixtures/demo.csv)。使用自备数据时按 [demo.json](../tests/fixtures/demo.json) 声明口径，代码按文本保存，财务数值使用统一单位，缺失留空。
 - `make app` 运行旧版 Streamlit 界面，默认端口 8513。命令行导入示例为 `.isolated/bin/python -m finance_lab.import_csv tests/fixtures/demo.csv tests/fixtures/demo.json 2023 制造业`。
 - 可选取数环境通过 `make setup-source` 单独安装。两套环境都安装后可运行 `make check`。仅在需要联网取数时使用 `make probe`，不要将本地取数目录或个人研究结果加入提交。
+
+## 写作对照评测
+
+`tests/fixtures/g2_13_writing/` 存放 24 道开发题（`cases.json`）和改写前的冻结结果（`frozen/`，代码 `6998019`）。用它比较新旧版本的结论写法。正式盲评题另行隔离，不放进仓库。
+
+```bash
+# 1. 用当前代码按题运行。每题在新研究里提问，同一份代码跑两次，看模型波动。会调用 .env 里配置的模型
+PYTHONPATH=. .isolated/bin/python scripts/g2_13_freeze_writing.py --out reports/eval_<提交号> --runs 2 --label <提交号>
+# 2. 生成盲读答卷：随机分配 A/B，密钥只给组织者
+.isolated/bin/python scripts/g2_13_blind_pack.py pack --new reports/eval_<提交号>/run1 --out reports/blind_<提交号>
+# 3. 读者交回评分表后汇总解盲
+.isolated/bin/python scripts/g2_13_blind_pack.py score --key reports/blind_<提交号>/_密钥_仅组织者.json --sheets 读者1.csv 读者2.csv --out reports/盲读结果.md
+```
+
+- 第 1 步约需 20–40 分钟，`--no-model` 只跑内置规则、不产生费用，`--only W05,W09` 只跑指定题。快速回答的页面文字由前端组件渲染，需要 node。
+- 两次运行的结论都要看。只在一次运行中出现的退步，多半是模型规划的随机差异，不算版本差异。
+- 答卷只含问题和读者看到的文字，不含版本、编号或哈希。组员操作说明见小组作业目录下的 `测试报告/G2-13_盲读说明.md`。

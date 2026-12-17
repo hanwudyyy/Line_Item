@@ -246,3 +246,35 @@ def test_edgar_sample_end_to_end_with_replay(edgar_sample: dict, tmp_path: Path)
     zp.write_bytes(client.get(exp['download_zip_url']).content)
     v = verify_bundle(zp)
     assert v['ok'] is True, v.get('semantic_mismatches')
+
+
+def test_refresh_legacy_sic_snapshot_preserves_history(edgar_sample):
+    import duckdb
+    from finance_lab.api import create_app
+    from finance_lab.storage import import_snapshot, get_snapshot_coverage
+
+    db = edgar_sample['tmp'] / 'refresh.duckdb'
+    d = edgar_sample['dir']
+    blob = (d / 'panel.csv').read_bytes()
+    meta = json.loads((d / 'panel.json').read_text())
+    assert meta['industry_version'] == 'sec-sic-v1'
+    old = dict(meta, selection_as_of='2026-12-15', industry_version='2026-12-15')
+    first = import_snapshot(db, blob, old, sample_key='us_sic2834')
+    before = get_snapshot_coverage(db, first['snapshot_id'])
+    refreshed = dict(meta, selection_as_of='2026-12-16', industry_version='2026-12-16')
+    second = import_snapshot(db, blob, refreshed, sample_key='us_sic2834')
+    assert second['snapshot_id'] != first['snapshot_id']
+    with TestClient(create_app(db)) as client:
+        for sample in ('us_sic2834', 'demo', 'us_sic2834'):
+            response = client.get('/api/v1/catalog', params={'sample':sample})
+            assert response.status_code == 200, response.text
+    assert get_snapshot_coverage(db, first['snapshot_id']) == before
+    with duckdb.connect(str(db), read_only=True) as con:
+        assert con.execute("SELECT count(*) FROM industry_history WHERE company_id='US:LLY'").fetchone() == (5,)
+        versions = con.execute("SELECT DISTINCT industry_version FROM financial_periods WHERE company_id='US:LLY'").fetchall()
+        assert {v for v, in versions} == {'2026-12-15', '2026-12-16', 'sec-sic-v1'}
+    with pytest.raises(ValueError, match='重叠冲突'):
+        import_snapshot(db, blob, dict(meta, industry_version='sec-sic-v2'))
+    industry = next(csv.DictReader(blob.decode().splitlines()))['industry']
+    with pytest.raises(ValueError, match='重叠冲突'):
+        import_snapshot(db, blob.replace(industry.encode(), '其他行业'.encode()), refreshed)

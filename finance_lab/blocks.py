@@ -30,7 +30,7 @@ MAX_PARAGRAPH_INTERPS = 2
 
 # 每种操作结果能画的图（与前端 defaultOpViews 一致）；None 表示该操作没有合适的图
 _OP_FIGURE: dict[str, str | None] = {
-    'series': 'line', 'trend': 'line', 'company_compare': 'multi_line', 'cross_section': 'rank_strip',
+    'quarter_series': 'line', 'series': 'line', 'trend': 'line', 'company_compare': 'multi_line', 'cross_section': 'rank_strip',
     'dupont_gap': 'diff_bridge', 'peer_persistence': 'peer_gap', 'threshold_sweep': 'threshold_bars',
     'cash_quality': 'cash_vs_profit', 'metric_pair': 'scatter', 'screen': 'funnel', 'group_compare': 'group_bars',
     'coverage': 'coverage',

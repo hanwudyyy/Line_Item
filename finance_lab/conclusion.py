@@ -197,6 +197,15 @@ def build_catalog(results: list[dict], currency: str = 'CNY') -> dict[str, dict[
         rid, op, o = r['result_id'], r['op'], r['output']
         if op == 'peer_set':
             put(rid, 'n', o['n'], 'int', f'{o["year"]} 年比较对象家数', years=[o['year']])
+        elif op == 'quarter_series':
+            m = o['metrics'][0]
+            for j, p in enumerate(m['points']):
+                season = '一二三四'[p['quarter']-1]
+                label = f'{o["name"]} {p["year"]} 年第{season}季度{m["zh_name"]}'
+                put(rid, f'metrics[0].points[{j}].value', p['value'], m['unit'], label,
+                    [o['name']], years=[p['year']], metrics=[m['metric_id']])
+                if p['value'] is not None:
+                    cat[f'{rid}:metrics[0].points[{j}].value']['quarter'] = p['quarter']
         elif op == 'series':
             for i, m in enumerate(o['metrics']):
                 mids = {m['metric_id']}
@@ -606,6 +615,9 @@ def verify_fact(fact: Any, cat: dict[str, dict[str, Any]], results: list[dict], 
     bad = [r for r in refs if r not in cat]
     if bad:
         errs.append(f'引用不存在：{"、".join(bad)}')
+    quarterly = [cat[k] for k in refs if k in cat and cat[k].get('quarter')]
+    if quarterly and (len(refs) != 1 or text != f'{quarterly[0]["label"]}为 {quarterly[0]["display"]}。'):
+        errs.append('季度声明的财季、口径和数值必须与引用一致')
     hits = wording_hits(text, DISALLOWED_FACT)
     if hits:
         errs.append(f'含禁止措辞：{"、".join(hits)}')
@@ -728,7 +740,14 @@ def rule_draft(record: dict, cat: dict[str, dict[str, Any]], findings: list[dict
     cc_interp: dict[tuple, int] = {}
     for r in record.get('results') or []:
         rid, op, o = r['result_id'], r['op'], r['output']
-        if op == 'cross_section' and (o.get('target') or {}).get('available') and o['unit'] != 'boolean_0_1':
+        if op == 'quarter_series':
+            # 问“各季度”时每个能算出的季度各写一句，按季度先后排列
+            for j, p in enumerate(o['metrics'][0]['points']):
+                ref = f'{rid}:metrics[0].points[{j}].value'
+                if ref in cat:
+                    facts.append({'id': f'F{len(facts)+1}', 'refs': [ref],
+                                  'text': f'{cat[ref]["label"]}为 {cat[ref]["display"]}。'})
+        elif op == 'cross_section' and (o.get('target') or {}).get('available') and o['unit'] != 'boolean_0_1':
             t = o['target']
             med = f'{rid}:stats.median'
             fid = f'F{len(facts) + 1}'
@@ -1075,7 +1094,8 @@ def write_conclusion(record: dict, client: Any, company_names: list[str]) -> dic
     """
     from .model_gateway import ModelBudgetExceeded, ModelGateway
 
-    gateway = client
+    # Quarterly facts use a verified period label, including the calculation basis.
+    gateway = None if (record.get('understanding') or {}).get('source') == 'quarter' else client
     if gateway is not None and not hasattr(gateway, 'call'):
         gateway = ModelGateway(gateway, {'budget': {'model_calls': 10**6}})
     results = record.get('results') or []
@@ -1276,11 +1296,6 @@ def reverify_conclusion(conclusion: dict, record: dict, company_names: list[str]
                                  record.get('hypotheses')):
             errs.append({'id': 'FINDINGS', 'errors': [e]})
         cat.update(findings_catalog(stored.get('items') or [], record.get('currency') or 'CNY'))
-    if conclusion.get('blocks'):  # G2-13 A3 起：内容块须能由结论重新生成
-        from .blocks import verify_blocks
-
-        for e in verify_blocks(conclusion['blocks'], conclusion, record):
-            errs.append({'id': 'BLOCKS', 'errors': [e]})
     ok_facts = {}
     for f in conclusion.get('facts') or []:
         chk = verify_fact(f, cat, record.get('results') or [], company_names, guards=guards, robust=robust, causes=causes)
@@ -1306,4 +1321,10 @@ def reverify_conclusion(conclusion: dict, record: dict, company_names: list[str]
         chk = verify_plain(conclusion['takeaway'], ok_facts, ok_interps, cat, company_names, guards=guards, robust=robust, causes=causes)
         if not chk['ok']:
             errs.append({'id': 'TAKEAWAY', 'errors': chk['errors']})
+    # 内容块由事实与解读生成，放在最后核对：某条事实被改时先报这条事实，再报受牵连的内容块
+    if conclusion.get('blocks'):  # G2-13 A3 起：内容块须能由结论重新生成
+        from .blocks import verify_blocks
+
+        for e in verify_blocks(conclusion['blocks'], conclusion, record):
+            errs.append({'id': 'BLOCKS', 'errors': [e]})
     return errs

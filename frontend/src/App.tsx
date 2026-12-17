@@ -643,12 +643,14 @@ export default function App() {
       : null;
 
   const submitQuestion = () => {
+    const quarterly = /季度|单季|财季|季报|[一二三四1234]季|Q[1-4]|TTM|滚动四季|滚动十二个月/i.test(question);
     if (follow && intent === 'followup') {
       if (follow.kind === 'research' && research) void startResearch(question, undefined, research.run_id);
+      else if (quarterly) void startResearch(question);
       else void parse();
       return;
     }
-    if (depth === 'research') {
+    if (depth === 'research' || quarterly) {
       void startResearch();
       return;
     }

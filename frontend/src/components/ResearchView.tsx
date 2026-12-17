@@ -14,6 +14,7 @@ import type { ScopeAdvice as ScopeAdviceData } from '../types';
 
 const OP_LABEL: Record<string, string> = {
   peer_set: '定义比较对象',
+  quarter_series: '季度走势',
   series: '多年取值',
   cross_section: '同业分布与位置',
   trend: '区间变化',
@@ -178,6 +179,8 @@ function useDescribe() {
           : a.size_near
             ? `${a.year} 年与 ${c(a.size_near.company)} 规模相近的 ${a.size_near.k ?? 5} 家`
             : `${a.year} 年${a.industry || '同行业'}`;
+      case 'quarter_series':
+        return `${c(a.company)} ${a.year} 财年${a.quarter === 'all' ? '各季' : ' Q' + a.quarter} · ${m(a.metric)} · ${({ level: '单季或季末', yoy: '同比增减额', qoq: '环比增减额', ttm: '滚动四季' } as Record<string,string>)[a.mode]}`;
       case 'series':
         return `${c(a.company)}：${(a.metrics || []).map(m).join('、')}，${a.years?.[0]}${a.years?.length > 1 ? `–${a.years[a.years.length - 1]}` : ''} 年`;
       case 'cross_section':

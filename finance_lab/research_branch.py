@@ -13,6 +13,10 @@ def plan_branch(eng, rec, parent, chain=None):
     q = rec['question']
     if _detect_out_of_bounds(_normalize_text(q)):
         return eng.plan(rec, {})
+    from .quarter_research import plan as quarter_plan
+    planned = quarter_plan(eng, rec, parent)
+    if planned is not None:
+        return planned
     if parent['status'] != 'needs_clarification':
         # G2-13 A6：去掉年份、总结刚才的发现
         planned = plan_continuation(eng, rec, parent, chain if chain is not None else [])

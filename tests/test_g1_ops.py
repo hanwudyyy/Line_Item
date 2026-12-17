@@ -58,7 +58,7 @@ ALL_OPS_PROGRAM = [
 def test_catalog_lists_all_ops() -> None:
     cat = op_catalog()
     assert set(cat['ops']) == set(OP_SPECS) == {
-        'peer_set', 'series', 'cross_section', 'trend', 'decompose', 'screen', 'group_compare', 'derive', 'diff_results',
+        'peer_set', 'series', 'quarter_series', 'cross_section', 'trend', 'decompose', 'screen', 'group_compare', 'derive', 'diff_results',
         'company_compare', 'cash_quality', 'peer_persistence',  # G2-3 新增
         'dupont_gap', 'metric_pair', 'threshold_sweep', 'coverage'}  # G2-12 阶段 3 新增
     assert 'single_point' in cat['signals']

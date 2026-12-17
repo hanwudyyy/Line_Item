@@ -140,6 +140,7 @@ def _fv(fact: dict, tag: str, note: str | None, extra_note: str | None) -> Field
         form=fact.get('form'),
         filed=fact.get('filed'),
         period_end=fact.get('end'),
+        period_start=fact.get('start'),
         note='；'.join(notes) or None,
     )
 
@@ -179,7 +180,8 @@ def extract_field(facts: dict, field: str, filing: dict, later: list[dict], temp
             concept=f"derived: {d['formula']}",
             accn=accns[0] if len(accns) == 1 else ','.join(accns),
             form='10-K',
-            filed=max(f.get('filed') or '' for _, f in parts) or None,
+            filed=max(f['filed'] for _, f in parts) if all(f.get('filed') for _, f in parts) else None,
+            period_start=parts[0][1].get('start') if len({f.get('start') for _, f in parts}) == 1 else None,
             period_end=filing['period_end'],
             note=d.get('note'),
         )

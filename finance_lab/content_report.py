@@ -111,6 +111,11 @@ def _continuation_lines(cont: dict) -> list[str]:
     return ['\n'.join(o + '  ' if i < len(out) - 1 else o for i, o in enumerate(out)), '']
 
 
+def _plain_num(v) -> str:
+    x = v.get('value') if isinstance(v, dict) else v
+    return f'{x:,.0f}' if isinstance(x, (int, float)) else str(x)
+
+
 def render_report(record: dict) -> str:
     """由研究记录（完整记录或分享包里的 research.json）生成报告正文。"""
     from .conclusion import build_catalog
@@ -158,6 +163,18 @@ def render_report(record: dict) -> str:
         for r in results:
             lines.append(f'{step_no[r["result_id"]]}. {r["result_id"]} · {_op_zh(r.get("op") or "")}')
             lines += [f'   - {s}' for s in r.get('summary') or []]
+            if r['op'] == 'quarter_series':
+                for point in r['output']['metrics'][0]['points']:
+                    if point.get('conflict'):
+                        lines.append('   - 待核申报编号 ' + '、'.join(point['conflict']['filings']))
+                    for e in point.get('evidence', []):
+                        method = '累计差分' if e['method']=='difference' else '直接披露'
+                        lines.append(f'   - Q{point["quarter"]} 依据 · {e["year"]} Q{e["quarter"]} '
+                                     f'{_metric_zh(e["field"])} · {method} · ' + ' − '.join(e['filings']))
+                        if e.get('rounding'):
+                            r = e['rounding']
+                            lines.append(f'     累计差分为 {_plain_num(r["calculated"])} 美元，与直接披露相差 {_plain_num(r["difference"])} 美元，'
+                                         f'在披露取整（{r["unit"]:,} 美元）范围内，取直接披露值')
         lines.append('')
 
     # 附录 B：核验与审计

@@ -301,7 +301,7 @@ export function LineChart({
   width = W,
   mark,
 }: {
-  points: Array<{ year: number; value: number | null }>;
+  points: Array<{ year: number; value: number | null; tick?: string }>;
   unit?: string;
   label: string;
   width?: number;
@@ -352,7 +352,7 @@ export function LineChart({
         {points.map((p) => (
           <g key={p.year}>
             <text x={x(p.year)} y={H - 10} className="c-label" textAnchor="middle">
-              {p.year}
+              {p.tick ?? p.year}
             </text>
             {isNum(p.value) ? (
               <>

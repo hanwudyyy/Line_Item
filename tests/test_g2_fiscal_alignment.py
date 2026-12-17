@@ -59,7 +59,7 @@ def test_as_of_excludes_not_yet_disclosed() -> None:
     r = _cs(panel, 2025, {'as_of': cutoff})
     p = r['output']['periods']
     assert p['n_after'] < p['n_before']
-    assert all('尚未披露' in why for why in p['excluded_by_period'].values())
+    assert all('尚未披露' in why or '披露日未知' in why for why in p['excluded_by_period'].values())
     kept = {m['code'] for m in r['output']['members']}
     assert all(str(panel.period(c, 2025)['filed'])[:10] <= cutoff for c in kept)
 

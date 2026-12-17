@@ -56,6 +56,35 @@ const DIR_NOTE: Record<string, string> = { lower_better: '越低越好', higher_
 
 /* ---------- 单公司逐年：series（按 metric）与 trend ---------- */
 
+function QuarterLine({ out }: OpProps) {
+  const m = out.metrics[0];
+  const rows: Dict[] = m.points;
+  const sc = scaleFor(rows.map((p) => n(p.value)).filter(isNum), m.unit);
+  const title = `${shortName(out.name)} · ${out.year} 财年 · ${m.zh_name}`;
+  const points = rows.map((r) => {
+    const value = n(r.value);
+    return { year: r.quarter, tick: `Q${r.quarter}`, value: value === null ? null : value / sc.div };
+  });
+  return (
+    <Titled title={title} note={sc.label}>
+      {m.available_n > 1 && <LineChart label={title} unit={sc.suffix} points={points} />}
+      {rows.map((r, i) => (
+        <div key={r.quarter} className="small">
+          <strong>Q{r.quarter} · {points[i].value === null ? r.reason : fmtNum(points[i].value!, 2) + sc.suffix}</strong>
+          {r.conflict && <div className="muted">待核申报编号 {r.conflict.filings.join('、')}</div>}
+          {r.end && <details>
+            <summary>{r.start ? r.start + ' 至 ' : '截至 '}{r.end} · {r.filed} 可用</summary>
+            {r.evidence.map((e: Dict, j: number) => (
+              <p key={j}>{e.year} Q{e.quarter} · {out.metrics[0].metric_id === 'net_margin' && (e.field === 'profit' ? '净利润 · ' : '营业收入 · ')} {e.method === 'difference' ? '累计差分' : '直接披露'} · {e.filings.join(' − ')}
+                {e.rounding && <span className="muted"> · 累计差分与直接披露相差 {fmtNum((n(e.rounding.difference) ?? 0) / 1e4, 0)} 万美元，在披露取整范围内，取直接披露值</span>}</p>
+            ))}
+          </details>}
+        </div>
+      ))}
+    </Titled>
+  );
+}
+
 function SeriesLine({ out, spec }: OpProps) {
   const m: Dict | undefined = (out.metrics || []).find((x: Dict) => x.metric_id === spec.metric);
   if (!m) return null;
@@ -441,7 +470,9 @@ function CoverageMatrix({ out }: OpProps) {
   const full = rows.length - gaps.length;
   const shown = gaps.slice(0, 30);
   return (
-    <Titled title={`${out.zh_name} · 数据覆盖`} note={`${out.available_cells}/${out.total_cells} 个公司年份可计算`}>
+    <Titled title={`${out.zh_name} · 数据覆盖`} note={out.cohort
+      ? `${out.basis} · 纳入 ${out.available_cells}/${out.total_cells} 个公司年份`
+      : `${out.available_cells}/${out.total_cells} 个公司年份可计算`}>
       <div className="cov-wrap">
         <table className="cov">
           <thead>
@@ -456,7 +487,7 @@ function CoverageMatrix({ out }: OpProps) {
           </thead>
           <tbody>
             <tr className="cov-sum">
-              <th scope="row">可算家数</th>
+              <th scope="row">{out.cohort ? '纳入家数 / 候选' : '可算家数'}</th>
               {(out.per_year || []).map((p: Dict) => (
                 <td key={p.year} className="num">
                   {p.available_n}/{out.n_companies}
@@ -498,7 +529,7 @@ const OP_COMPONENTS: Partial<Record<ViewId, (p: OpProps) => ReactNode>> = {
       })}
     </div>
   ),
-  line: (p) => (p.spec.metric ? <SeriesLine {...p} /> : <TrendLine {...p} />),
+  line: (p) => p.out.metrics?.[0]?.points?.[0]?.quarter ? <QuarterLine {...p} /> : (p.spec.metric ? <SeriesLine {...p} /> : <TrendLine {...p} />),
   rank_strip: (p) => <CrossSectionStrip {...p} />,
   waterfall: (p) => <DecomposeWaterfall {...p} />,
   share_bars: (p) => <ExpenseShares {...p} />,
@@ -519,6 +550,8 @@ export function defaultOpViews(r: ResearchResult): ViewSpec[] {
   const out = (r.output || {}) as Dict;
   const v = (component: ViewId, extra: Partial<ViewSpec> = {}): ViewSpec => ({ component, data: r.result_id, ...extra });
   switch (r.op) {
+    case 'quarter_series':
+      return [v('line', { metric: out.metrics[0].metric_id })];
     case 'series': {
       const ms: Dict[] = (out.metrics || []).filter((m: Dict) => Number(m.available_n) > 1);
       if (ms.length <= 1) return ms.map((m) => v('line', { metric: m.metric_id }));

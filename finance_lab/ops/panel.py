@@ -29,6 +29,7 @@ class Panel:
         self.fields = list(fields)
         # D-01：各公司各财年的期末日期与披露日期（样本元数据提供；内置样本没有）
         self.periods = periods or {}
+        self.quarter_data = {}
         self.edgar_ciks: dict[str, str] = {}
 
     @classmethod
@@ -63,6 +64,7 @@ class Panel:
                    for c, ys in ((meta or {}).get('periods') or {}).items()}
         panel = cls(hashlib.sha256(blob).hexdigest(), rows, value_fields, periods)
         if meta and meta.get('kind') == 'edgar':
+            panel.quarter_data = meta.get('quarter_v1', {})
             panel.edgar_ciks = {str(m['code']).split('.')[0]: str(m['cik']) for m in meta.get('members') or []
                                 if isinstance(m, dict) and m.get('code') and m.get('cik')}
         return panel
@@ -129,3 +131,54 @@ class Panel:
         if err is not None or val is None:
             return None, err or '缺少必要字段'
         return val, None
+
+    def field_availability(self, code: str, year: int, metrics: list[str]) -> str | None:
+        """Latest filing required by the query, including comparative and lagged inputs."""
+        from ..dictionary import get_metric
+        dates = []
+        for metric in metrics:
+            mid = canonical_metric_id(metric)
+            spec = get_metric(mid).get('expr_spec') or {}
+            for field, offsets in spec.get('required') or [(mid, [0])]:
+                for offset in offsets:
+                    y = year + offset
+                    if self.raw(code, field, y) is None:
+                        continue  # ordinary missing-value handling remains in evaluate_metric
+                    period = self.period(code, y) or {}
+                    filed = period.get('field_filed', {}).get(field, period.get('filed'))
+                    if not filed:
+                        return None
+                    dates.append(filed)
+        return max(dates, default=(self.period(code, year) or {}).get('filed'))
+
+    def cohort(self, years, metric, *, mode, companies=None, industry=None):
+        """Return eligible names and denominators. Missing observations never become zero."""
+        if mode not in {'dynamic', 'fixed', 'balanced'} or not years:
+            raise ValueError('请选择有效样本范围与年份')
+        codes = sorted(set(self.codes if companies is None else companies))
+        if not set(codes) <= set(self.codes):
+            raise ValueError('指定公司不在当前样本中')
+        if industry:
+            codes = [c for c in codes if any(self.industry(c, y) == industry for y in years)]
+        eligible, reasons = {}, {}
+        for y in years:
+            eligible[y], reasons[y] = [], {}
+            for c in codes:
+                if industry and self.has_year(c, y) and self.industry(c, y) != industry:
+                    reasons[y][c] = '当年不属于指定行业'
+                    continue
+                value, why = self.metric(c, metric, y)
+                if value is None:
+                    reasons[y][c] = why
+                else:
+                    eligible[y].append(c)
+        common = set(codes).intersection(*map(set, eligible.values()))
+        return {
+            'mode': mode, 'candidates': codes,
+            'periods': [{'year': y, 'roster': codes if mode == 'fixed' else
+                         (sorted(common) if mode == 'balanced' else eligible[y]),
+                         'effective': sorted(common) if mode == 'balanced' else eligible[y],
+                         'excluded': {c: reasons[y].get(c, '其他年度数据不齐')
+                                      for c in codes if c in reasons[y] or (mode == 'balanced' and c not in common)}}
+                        for y in years],
+        }

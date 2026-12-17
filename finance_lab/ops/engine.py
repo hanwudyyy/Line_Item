@@ -102,6 +102,13 @@ OP_SPECS: dict[str, dict[str, Any]] = {
         'produces': 'peers',
         'description': '同行业（industry）、指定名单（codes）或规模相近（size_near: company, metric=revenue|assets, k）三选一；未给时取该年唯一行业。',
     },
+    'quarter_series': {
+        'zh': '季度走势',
+        'required': {'company': 'company', 'metric': 'metric', 'year': 'int',
+                     'quarter': 'enum:1|2|3|4|all', 'mode': 'enum:level|ttm|yoy|qoq'},
+        'optional': {}, 'produces': 'quarter_series',
+        'description': '仅限带季度披露的快照。单季、滚动四季、同比或环比增减额。',
+    },
     'series': {
         'zh': '单公司多指标多年取值',
         'required': {'company': 'company', 'metrics': 'metrics', 'years': 'years'},
@@ -206,9 +213,10 @@ OP_SPECS: dict[str, dict[str, Any]] = {
     'coverage': {
         'zh': '数据覆盖',
         'required': {'metric': 'metric', 'start_year': 'int', 'end_year': 'int'},
-        'optional': {'peers': 'peers', 'companies': 'companies'},
+        'optional': {'peers': 'peers', 'companies': 'companies', 'sample_mode': 'enum:dynamic|fixed|balanced'},
         'produces': 'coverage',
         'description': f'公司 × 年份的指标可得性矩阵：每格是否能算、算不了的原因，以及每年可算的公司数。'
+                       'sample_mode 可选 dynamic 逐年、fixed 固定名单、balanced 各年均有效。'
                        f'companies 指定名单（最多 {MAX_COVERAGE_COMPANIES} 家），否则取 peers 或 end_year 的唯一行业；最多 {MAX_TOPIC_SPAN} 年。',
     },
     'diff_results': {
@@ -477,6 +485,14 @@ class _Validator:
             self.produced[sid] = spec['produces']
 
     def cross_checks(self, op: str, args: dict) -> None:
+        if op == 'quarter_series':
+            from ..quarter_research import FIELDS, STOCKS
+            if str(args['year']) not in self.panel.quarter_data.get(args['company'], {}):
+                self.err('bad_args','快照没有所选公司的该财季数据')
+            if (args['metric'] not in (*FIELDS, 'net_margin') or
+                    (args['metric']=='net_margin' and args['mode']!='ttm') or
+                    (args['metric'] in STOCKS and args['mode']=='ttm')):
+                self.err('bad_args','该指标不支持所选季度口径')
         if op in ('cross_section', 'screen', 'group_compare', 'derive', 'metric_pair', 'threshold_sweep') and 'peers' not in args:
             if len(self.panel.industries(args['year'])) != 1:
                 self.err('missing_arg', f'{op} 需要 peers（行业名称或 peer_set 结果）：该年有多个行业')
@@ -669,8 +685,18 @@ class _Runner:
         kept, dropped = list(codes), {}
         if a.get('as_of'):
             cutoff = a['as_of']
+            required = [a['metric']] if 'metric' in a else [v['metric'] for v in a.get('conditions', [])]
+            if a.get('sort_by'):
+                required.append(a['sort_by']['metric'])
             for c in list(kept):
                 filed = (self.panel.period(c, year) or {}).get('filed')
+                if 'field_filed' in (self.panel.period(c, year) or {}):
+                    available = self.panel.field_availability(c, year, required)
+                    if not available or str(available)[:10] > cutoff:
+                        dropped[c] = (f'截至 {cutoff} 尚未披露 {year} 财年所需字段（最晚披露日 {str(available)[:10]}）'
+                                      if available else f'截至 {cutoff} 无法确认：{year} 财年所需字段的披露日未知')
+                        kept.remove(c)
+                        continue
                 if not filed or str(filed)[:10] > cutoff:
                     dropped[c] = f'截至 {cutoff} 尚未披露 {year} 财年年报' + (f'（披露日 {str(filed)[:10]}）' if filed else '（披露日未知）')
                     kept.remove(c)
@@ -752,6 +778,10 @@ class _Runner:
         if missing_year:
             out['dropped_no_data'] = missing_year
         return out, sig
+
+    def op_quarter_series(self, a):
+        from ..quarter_research import execute
+        return execute(self.panel, a)
 
     def op_series(self, a: dict) -> tuple[dict, list]:
         code, years = a['company'], a['years']
@@ -1384,11 +1414,22 @@ class _Runner:
             codes, basis = list(dict.fromkeys(a['companies'])), '指定名单'
         else:
             codes, basis = self.peer_codes(a.get('peers'), y1)
+        mode = a.get('sample_mode')
+        cohort = None
+        if mode:
+            explicit = bool(a.get('companies')) or isinstance(a.get('peers'), dict)
+            cohort = self.panel.cohort(years, mid, mode=mode, companies=codes if explicit else None,
+                                       industry=None if explicit else basis)
+            codes = cohort['candidates']
+            basis += ' · ' + {'fixed': '固定名单', 'balanced': '平衡面板', 'dynamic': '逐年样本'}[mode]
+            exclusions = {p['year']: p['excluded'] for p in cohort['periods']}
         rows, per_year = [], {y: 0 for y in years}
         for c in codes:
             cells = []
             for y in years:
                 v, e = self.metric_of(c, mid, y)
+                if cohort and c in exclusions[y]:
+                    v, e = None, exclusions[y][c]
                 ok = v is not None
                 per_year[y] += ok
                 cells.append({'year': y, 'available': ok, **({} if ok else {'reason': e})})
@@ -1399,8 +1440,12 @@ class _Runner:
                'n_companies': len(codes), 'available_cells': avail, 'total_cells': total,
                'per_year': [{'year': y, 'available_n': per_year[y]} for y in years], 'rows': rows}
         sig = []
+        if cohort:
+            out['cohort'] = cohort
         if total and Fraction(total - avail, total) > HIGH_MISSING_SHARE:
-            sig.append(_signal('high_missing', f'{total - avail}/{total} 个公司年份无法计算{get_metric(mid)["zh_name"]}'))
+            msg = (f'{total - avail}/{total} 个公司年份未纳入所选样本' if cohort else
+                   f'{total - avail}/{total} 个公司年份无法计算{get_metric(mid)["zh_name"]}')
+            sig.append(_signal('high_missing', msg))
         return out, sig
 
     def op_diff_results(self, a: dict) -> tuple[dict, list]:

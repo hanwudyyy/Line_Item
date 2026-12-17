@@ -78,6 +78,13 @@ def test_without_research_progress_uses_plain_request(monkeypatch) -> None:
     out = _client().complete_json('sys', {'q': 1}, prompt_version='v')
     assert out['parsed'] == {'ok': True} and sent['stream'] is False and 'stream' not in sent['json']
 
+    # 只接受旧调用形式（没有 stream 参数）的替身也能用
+    def old_post(url, headers=None, json=None, timeout=None, allow_redirects=None):
+        return FakeJson()
+
+    monkeypatch.setattr(llm_client.requests, 'post', old_post)
+    assert _client().complete_json('sys', {'q': 1}, prompt_version='v')['parsed'] == {'ok': True}
+
 
 def test_thinking_keeps_only_the_latest_part() -> None:
     reg = ProgressRegistry()

@@ -134,7 +134,9 @@ export const Composer = forwardRef<HTMLTextAreaElement, Props>(function Composer
           onClick={() => setCompact(false)}
           value={value}
           placeholder={
-            docked && compact
+            cat.catalog?.coverage.quarter_years?.length && (!follow || intent === 'new')
+              ? '例如，特斯拉 2025 年各季度营收是多少？'
+              : docked && compact
               ? follow && intent === 'followup'
                 ? isNarrow()
                   ? follow?.kind === 'research' ? '追问这项研究…' : `追问第 ${follow?.step} 步…`

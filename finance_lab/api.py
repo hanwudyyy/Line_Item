@@ -647,6 +647,8 @@ def create_app(
 
     def _research_engine(session_id: str, sample: str, engine_kind: str) -> tuple[ResearchEngine, dict]:
         _, _, ctx, blob, meta = _build_sample_context(_resolve_db_path(), sample=sample, session_id=session_id)
+        from .quarter_research import attach_pilot
+        meta = attach_pilot(sample, blob, meta)
         eng = _engine_from(session_id, blob, meta, engine_kind, ctx.get('unit'))
         eng.snapshot_blob, eng.snapshot_meta = blob, meta
         return eng, ctx
@@ -967,11 +969,13 @@ def create_app(
     def get_catalog(request: Request, response: Response, sample: str = Query(default='c15')) -> dict[str, Any]:
         session_id = _get_or_issue_session(request, response)
         try:
-            _, _, ctx, _, _ = _build_sample_context(_resolve_db_path(), sample=sample, session_id=session_id)
+            _, _, ctx, blob, meta = _build_sample_context(_resolve_db_path(), sample=sample, session_id=session_id)
         except Exception as exc:
             raise _map_domain_error(exc) from exc
         fields = set(ctx.get('available_fields') or [])
         info = _sample_info(sample)
+        from .quarter_research import attach_pilot
+        quarterly = (attach_pilot(sample, blob, meta) or {}).get('quarter_v1', {})
         tasks = [
             {**{k: v for k, v in t.items() if k != 'requires'}, 'available': all(f in fields for f in t['requires'])}
             for t in _TASK_CATALOG
@@ -982,6 +986,8 @@ def create_app(
             'title': info['title'],
             'description': info['description'],
             'coverage': {
+                **({'quarter_years': sorted({int(y) for years in quarterly.values() for y in years})}
+                   if quarterly else {}),
                 'years': ctx.get('years') or [],
                 'adjacent_years': ctx.get('adjacent_years') or [],
                 'company_count': len(ctx.get('companies') or []),

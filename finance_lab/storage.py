@@ -50,6 +50,7 @@ def run_db_write(db_path: Path | str, fn: Callable[[], _T], *, retries: int = 5)
 
 _run_write_with_lock = run_db_write
 
+from .sources.base import SEC_SIC_STANDARD, sic_version_key
 from .core import ROOT
 from .dictionary import DICT_VERSION, INDICATOR_DICTIONARY, export_for_db
 from .import_csv import parse_and_validate_csv
@@ -861,6 +862,8 @@ def import_snapshot(
 
             report_index = _index_reports(validated_meta)
             standard = str(validated_meta.get('industry_standard', validated_meta['industry_version']))
+            version = validated_meta['industry_version']
+            is_edgar_sic = validated_meta['kind'] == 'edgar' and standard == SEC_SIC_STANDARD
             unit_multiplier = Decimal(stats['unit_multiplier'])
             base_source_id = _short_hash(f'dataset|{dataset_sha256}|{metadata_sha256}')
 
@@ -931,19 +934,23 @@ def import_snapshot(
                              AND (valid_to IS NULL OR valid_to >= ?)''',
                         [company_id, standard, valid_to, valid_from],
                     ).fetchall()
+                    # Compare legacy SIC versions only for the shared history. Each
+                    # snapshot and its financial periods keep their original metadata.
+                    is_sic = is_edgar_sic and row['market'] == 'US'
                     exact_match = False
                     for ov_from, ov_to, ov_name, ov_ver in overlaps:
                         if (
                             ov_from == valid_from
                             and ov_to == valid_to
                             and ov_name == row['industry']
-                            and ov_ver == validated_meta['industry_version']
+                            and (ov_ver == version or (is_sic and sic_version_key(ov_ver) == sic_version_key(version)))
                         ):
                             exact_match = True
                         else:
                             raise ValueError(
                                 f'行业有效区间重叠冲突: {company_id} {valid_from}..{valid_to} '
-                                f'({row["industry"]} vs {ov_name})'
+                                f'({row["industry"]}，版本 {version} vs {ov_name}，版本 {ov_ver}，'
+                                f'已有区间 {ov_from}..{ov_to})'
                             )
                     if not exact_match:
                         con.execute(
@@ -1820,3 +1827,36 @@ def get_field_verifications(
         }
         for r in rows
     ]
+
+
+def save_period_snapshot(db_path, facts):
+    """Opt-in B1 side table. Does not migrate or overwrite any existing annual snapshot."""
+    from .periods import VERSION, encode, snapshot_id
+    payloads = sorted({encode(f) for f in facts})
+    if not payloads:
+        raise ValueError('期间快照为空')
+    key = snapshot_id(payloads)
+
+    def _write() -> None:
+        with _connect(db_path) as con:
+            con.execute("""CREATE TABLE IF NOT EXISTS period_snapshots_v1 (
+                        snapshot_id VARCHAR PRIMARY KEY, schema_version VARCHAR NOT NULL,
+                        payloads VARCHAR[] NOT NULL)""")
+            con.execute('INSERT INTO period_snapshots_v1 VALUES (?, ?, ?) ON CONFLICT DO NOTHING',
+                        [key, VERSION, payloads])
+
+    run_db_write(db_path, _write)  # 与其他写入一样走统一写入口（B0 约定）
+    return key
+
+
+def load_period_snapshot(db_path, key, *, as_of=None, policy='latest'):
+    from .periods import VERSION, decode, select_disclosures, snapshot_id
+    with _connect(db_path, read_only=True) as con:
+        row = con.execute('SELECT schema_version, payloads FROM period_snapshots_v1 WHERE snapshot_id=?',
+                          [key]).fetchone()
+    if not row:
+        raise KeyError(key)
+    if row[0] != VERSION or snapshot_id(row[1]) != key:
+        raise ValueError('期间快照版本或摘要不符')
+    facts = [decode(p) for p in row[1]]
+    return facts if as_of is None else select_disclosures(facts, as_of=as_of, policy=policy)

@@ -30,6 +30,9 @@ def selection_funnel(key: str, meta: dict | None) -> dict[str, Any]:
     initial = int(s.get('listed_count') or 0)
     final = int(s.get('member_count') or 0)
     stages_def = _CN_STAGES if key.startswith('cn_') else _EDGAR_STAGES
+    if meta.get('panel_mode') == 'unbalanced':
+        labels = {'incomplete_10k': '所选期间没有原始 10-K', 'core_fields_missing': '所选期间无可用财务字段'}
+        stages_def = [(k, labels.get(k, v)) for k, v in stages_def]
     stages, remaining = [], initial
     for code, zh in stages_def:
         n = int(by_reason.pop(code, 0))
@@ -54,7 +57,12 @@ def selection_funnel(key: str, meta: dict | None) -> dict[str, Any]:
             '早年已退市、被并购或后来才上市的公司不在其中。比较历史年份时，不能把它当作当年的全行业（存在幸存者偏差）。',
             '各指标的同业统计只用该指标能计算的公司，有效家数见每个分析结果。',
         ]
+        if meta.get('panel_mode') == 'unbalanced':
+            notes[1] = '按近期规模和当前行业选样，存在幸存者偏差。保留部分年度缺失的公司，逐年有效数取决于查询指标。'
         later = True
+    if meta.get('frozen_roster'):
+        initial_zh = f'原快照的 {initial} 家公司'
+        notes[1] = '固定原样本名单回看历史，存在幸存者偏差。各年有效公司数取决于查询指标。'
     return {
         'available': True,
         'initial': initial, 'initial_zh': initial_zh,
