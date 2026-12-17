@@ -177,12 +177,68 @@ def _public_record(record: dict) -> dict:  # 兼容旧调用：等同审计版�
     return json.loads(json.dumps(record, ensure_ascii=False))
 
 
+def period_permissions(metadata):
+    """Resolve permissions locally, including sources omitted by the supplied manifest."""
+    from .sources.registry import SOURCES
+    q = (metadata or {}).get('quarter_v2')
+    if not q:
+        return []
+    manifest = q['manifest']
+    ids = {s.get('id', '') for s in manifest.get('sources', [])}
+    rows = [r for years in q['companies'].values() for group in years.values() for r in group]
+    ids.update(r.get('source', '') for r in rows)
+    if manifest.get('market') == 'cn':
+        ids.add('em_yearly')
+    denied = [sid for sid in sorted(ids) if SOURCES.get(sid, {}).get('redistribution') not in ('allowed', 'restricted')]
+    if denied or not rows:
+        return [s if s in SOURCES else 'unregistered' for s in denied] or ['unregistered']
+    return []
+
+
+def _period_export(metadata):
+    from .sources.registry import public_view
+    from .periods import decode, encode
+    denied = period_permissions(metadata)
+    if denied:
+        return None, denied
+    q = (metadata or {}).get('quarter_v2')
+    if not q:
+        return metadata, []
+    manifest = q['manifest']
+    # The frozen payload is already normalized. Never pass through raw adapter extensions.
+    clean = _pick(q, ('manifest', 'entities', 'companies', 'blocked'))
+    clean['manifest'] = _pick(manifest, ('schema', 'version', 'market', 'currency', 'field_map_version',
+                                         'version_policy', 'coverage', 'note', 'evidence_sha256'))
+    clean['manifest']['sources'] = [public_view(s['id']) for s in manifest['sources']]
+    from .sources.base import CompanyPeriod, Disclosure
+    for years in clean['companies'].values():
+        for group in years.values():
+            for i, raw in enumerate(group):
+                row = _pick(raw, tuple(Disclosure.__annotations__))
+                row['period'] = _pick(row['period'], tuple(CompanyPeriod.__annotations__))
+                group[i] = json.loads(encode(decode(json.dumps(row))))
+    for code, entity in clean['entities'].items():
+        clean['entities'][code] = _pick(entity, ('company_id', 'symbol', 'exchange', 'name'))
+    annual = {k:v for k,v in metadata.items() if k != 'quarter_v2'}
+    if manifest.get('market') == 'cn':
+        annual = _pick(annual, ('schema_version', 'title', 'source', 'kind', 'unit', 'currency', 'scope',
+            'industry_standard', 'industry_version', 'statement_template', 'as_of', 'selection_as_of',
+            'report_periods', 'info_available_as_of', 'point_in_time_note', 'fields', 'columns', 'value_states',
+            'license_scope', 'selection_rules', 'exclusions_summary', 'members', 'periods', 'market',
+            'provenance_file', 'source_fetch_count', 'dataset_sha256', 'candidate_count', 'release_stage',
+            'reports', 'spot_check_summary', 'verification_ledgers'))
+        if 'members' in annual:
+            annual['members'] = [_pick(m, ('code','name','aliases','org_type')) for m in annual['members']]
+    return {**annual, 'quarter_v2':clean}, []
+
+
 def build_research_bundle(record: dict, blob: bytes, metadata: dict | None, *, variant: str = 'share') -> bytes:
     """导出研究包。``share``（默认）按白名单导出；``audit`` 为开发审计版，含模型原始输出与失败草稿。"""
     if record.get('dataset') != _sha(blob):
         raise ValueError('样本文件与研究记录的数据集摘要不一致，无法导出')
     if variant not in ('share', 'audit'):
         raise ValueError('variant 只能是 share 或 audit')
+    export_meta, denied = _period_export(metadata)
     body = share_record(record) if variant == 'share' else _public_record(record)
     from .content_report import REPORT_VERSION, render_report
 
@@ -191,8 +247,20 @@ def build_research_bundle(record: dict, blob: bytes, metadata: dict | None, *, v
         # G2-13 A5：可读报告与页面同源（结论内容块、已核对事实、结果摘要），导出时不调用模型
         'report.md': render_report(body).encode('utf-8'),
         'data/panel.csv': blob,
-        'data/panel.json': json.dumps(metadata or {}, ensure_ascii=False, indent=1, sort_keys=True).encode('utf-8'),
+        'data/panel.json': json.dumps(export_meta or {}, ensure_ascii=False, indent=1, sort_keys=True).encode('utf-8'),
     }
+    if denied:
+        # A restricted value can occur in the result, narrative, model payload and raw panel.
+        # Keep only public document locations and digests in either variant.
+        import re
+        q = metadata['quarter_v2']
+        locators = sorted({r['accession'] for ys in q['companies'].values() for rows in ys.values() for r in rows
+                           if re.fullmatch(r'https://static[.]cninfo[.]com[.]cn/finalpage/[0-9-]+/[0-9]+[.]PDF#page=[0-9]+',
+                                           r.get('accession', ''))})
+        requirement = dict(sources=denied, locators=locators, metadata_sha256=_sha(json.dumps(
+            metadata, ensure_ascii=False, sort_keys=True).encode()), status='missing_inputs',
+            instructions='未完成复算。请在持有原始授权快照的本机，按研究编号找回研究并核对快照哈希后复算。')
+        files = {'missing_inputs.json':json.dumps(requirement, ensure_ascii=False, indent=1).encode()}
     manifest = {
         'mode': 'g1_research',
         'research_version': record.get('version') or RESEARCH_VERSION,
@@ -208,6 +276,9 @@ def build_research_bundle(record: dict, blob: bytes, metadata: dict | None, *, v
                      'failed_drafts': variant == 'audit'},
         'files_sha256': {k: _sha(v) for k, v in sorted(files.items())},
     }
+    if denied:
+        manifest['contains'] = dict.fromkeys(manifest['contains'], False)
+        manifest['replay_status'] = 'missing_inputs'
     files['manifest.json'] = json.dumps(manifest, ensure_ascii=False, indent=1, sort_keys=True).encode('utf-8')
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, 'w', compression=zipfile.ZIP_DEFLATED) as zf:
@@ -234,6 +305,9 @@ def verify_research_bundle(path_or_bytes: Path | str | bytes) -> dict[str, Any]:
     with zipfile.ZipFile(io.BytesIO(data)) as zf:
         names = set(zf.namelist())
         need = {'manifest.json', 'research.json', 'data/panel.csv', 'data/panel.json'}
+        if 'missing_inputs.json' in names:
+            return {'ok':False, 'mode':'g1_research', 'replay_status':'missing_inputs', 'results_checked':0,
+                    'mismatches':[{'field':'missing_inputs', 'message':'缺少授权输入，未完成复算。'}]}
         if not need <= names:
             return {'ok': False, 'mode': 'g1_research', 'mismatches': [{'field': 'files', 'message': f'缺少文件：{sorted(need - names)}'}]}
         files = {n: zf.read(n) for n in names}
@@ -242,6 +316,13 @@ def verify_research_bundle(path_or_bytes: Path | str | bytes) -> dict[str, Any]:
         if name not in files or _sha(files[name]) != sha:
             mismatches.append({'file': name, 'field': 'sha256', 'message': f'{name} 内容与清单记录的哈希不一致'})
     record = json.loads(files['research.json'])
+    expected_meta = (record.get('snapshot') or {}).get('metadata_sha256')
+    try:
+        exported_digest = _sha(json.dumps(json.loads(files['data/panel.json']), ensure_ascii=False, sort_keys=True).encode())
+    except ValueError:
+        exported_digest = None
+    if expected_meta and exported_digest != expected_meta:
+        mismatches.append({'file':'data/panel.json', 'field':'metadata_sha256', 'message':'冻结快照的来源、版本或输入与记录不一致'})
     if record_digest(record) != manifest.get('record_digest'):
         mismatches.append({'file': 'research.json', 'field': 'record_digest', 'message': '研究记录摘要与清单不一致'})
     if 'report.md' in files:  # G2-13 A5 起：报告须能由研究记录逐字重新生成（旧包没有报告，按原版本核验）

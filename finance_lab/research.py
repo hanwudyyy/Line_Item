@@ -535,6 +535,8 @@ _PLANNER_SYSTEM = """你是财报研究助手的研究规划模块。你的任�
    “再加上通用”只在公司列表里加一家，“切回年度”把 frequency 改为 annual），其余公司、指标、期间范围和变换原样保留，用同一个操作。
 12. 问“谁更稳定、波动更小”时：目前没有已注册的稳定性统计方法，照常取逐期数值（如逐季同比增速），在 sub_questions 里注明只能展示
    逐期数值和可比较的范围、不能判断谁更稳定。“截至某日能看到什么”用 period.as_of，不要改用更早的期间范围。
+   同问上半年累计与第二季度单季，生成两个同年 Q2 步骤，basis 分别为 ytd 和 single。现金流与利润要按相同期间比较，归母净利润不能替代净利润。
+   切回年报对照排名时分别用原季度与同年年度 cross_section，并说明有效样本差异。多种期间有歧义先澄清。
    context.quarters.coverage 给出每家公司各字段可算的单季期数和滚动四季期数，据此判断可比较的范围。"""
 
 _REVIEWER_SYSTEM = """你是财报研究助手的研究审视模块。你会看到用户问题、子问题、已执行步骤的结果摘要（由程序计算）和充分性信号。
@@ -594,6 +596,10 @@ def _quarter_context(panel: Panel) -> dict[str, Any] | None:
     if man.get('currency'):
         out['currency'] = man['currency']
     if man.get('coverage'):  # 每家公司各字段可算的单季和滚动四季期数，供规划时判断可比较的范围
+        from .period_values import metric_plan
+        available = {f for d in man['coverage']['companies'].values() for f, v in d['fields'].items()
+                     if v['single_computable']}
+        out['metrics'] = [m for m in out['metrics'] if set(metric_plan(m)[1]) <= available]
         out['coverage'] = {c: {f: [v['single_computable'], v['ttm_computable']] for f, v in d['fields'].items()}
                            for c, d in man['coverage']['companies'].items()}
     return out

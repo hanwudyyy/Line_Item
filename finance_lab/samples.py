@@ -98,9 +98,14 @@ class _SampleRegistry(Mapping):
     """key -> (title, csv path, default industry); re-scans EDGAR samples on access."""
 
     def _all(self) -> dict[str, tuple[str, Path, str]]:
-        return {**BUILTIN_SAMPLES, **_edgar_samples()}
+        items = {**BUILTIN_SAMPLES, **_edgar_samples()}
+        if (ROOT/'samples/periods/c15_periods/current.json').is_file():
+            items['c15_periods'] = ('C15 酒饮企业（年报 36 家，季度部分覆盖）', C15_OFFICIAL, BUILTIN_SAMPLES['c15'][2])
+        return items
 
     def __getitem__(self, key: str) -> tuple[str, Path, str]:
+        if key == 'c15_periods':
+            return self._all()[key]
         if key in BUILTIN_SAMPLES:
             return BUILTIN_SAMPLES[key]
         item = _INDEX['items'].get(key)

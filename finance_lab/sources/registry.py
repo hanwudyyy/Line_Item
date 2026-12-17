@@ -110,6 +110,14 @@ SOURCES: dict[str, dict[str, Any]] = {
     },
 }
 
+SOURCES['cninfo_table'] = dict(SOURCES['cninfo'], name='巨潮资讯·本地年报分季度表',
+    adapter='finance_lab.sources.cn.originals@1', status='offline', reports=['年报'],
+    statements=['income', 'cashflow'], locator='公告 URL、页码及文件 SHA-256',
+    history='仅按已保存原文的公告日可用', license='本地核验，未确认再分发授权')
+SOURCES['tushare_pro'] = dict(SOURCES['em_report'], name='Tushare Pro', channel='tushare.pro',
+    adapter=None, status='candidate', rate_limit='按账号权限', license='待确认账号与授权范围',
+    redistribution='unknown', history='尚未核验', locator='证券代码、报告期、公告日')
+
 REDISTRIBUTION_ZH = {'allowed': '可随包分享', 'restricted': '只分享数值与定位', 'unknown': '授权未评估'}
 
 

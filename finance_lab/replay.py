@@ -1452,7 +1452,7 @@ def verify_bundle(bundle_path: Path | str, *, csv_path: Path | str | None = None
     bp = Path(bundle_path)
     if bp.is_file() and zipfile.is_zipfile(bp):
         with zipfile.ZipFile(bp) as _zf:
-            is_research = 'research.json' in _zf.namelist()
+            is_research = bool({'research.json', 'missing_inputs.json'} & set(_zf.namelist()))
         if is_research:
             # G1-D 研究记录导出包：按操作程序复算
             from .research_store import verify_research_bundle

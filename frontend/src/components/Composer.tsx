@@ -135,7 +135,7 @@ export const Composer = forwardRef<HTMLTextAreaElement, Props>(function Composer
           value={value}
           placeholder={
             cat.catalog?.coverage.quarter_years?.length && (!follow || intent === 'new')
-              ? '例如，特斯拉 2025 年各季度营收是多少？'
+              ? cat.catalog.coverage.quarter_example || '例如，最近四个季度营收是多少？'
               : docked && compact
               ? follow && intent === 'followup'
                 ? isNarrow()

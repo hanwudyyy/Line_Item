@@ -15,3 +15,6 @@ frontend/dist/
 frontend/*.tsbuildinfo
 
 !.env.example
+
+# Local CNInfo tables are not cleared for redistribution.
+/samples/periods/c15_periods/

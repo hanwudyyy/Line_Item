@@ -65,7 +65,12 @@ def build_cn_periods(sample: str, *, years: tuple[int, ...], cache: VersionedCac
                      publish: bool = True) -> dict[str, Any]:
     from ...ops.panel import Panel
     from ...samples import load_sample
-    blob, _, meta = (sample_loader or load_sample)(sample)
+    # Keep the original annual entry intact. Only the optional companion gets a new version.
+    blob, _, meta = (sample_loader or load_sample)('c15' if sample == 'c15_periods' else sample)
+    if sample in ('c15', 'c15_periods'):
+        sample = 'c15_periods'
+        panel = Panel.from_blob(blob, None)
+        meta = dict(meta or {}, market='cn', members=[dict(code=c, name=panel.name(c)) for c in panel.codes])
     if (meta or {}).get('market') != 'cn':
         raise ValueError(f'{sample} 不是 A 股样本')
     panel = Panel.from_blob(blob, None)
@@ -91,6 +96,9 @@ def build_cn_periods(sample: str, *, years: tuple[int, ...], cache: VersionedCac
                   for y in years if y in panel.year_map(code)}
         rc = reconcile_company(code, facts, quarterly_values(sym, got['quarterly'], years), annual)
         entities[code] = {'company_id': company_id(sym), 'symbol': sym, 'exchange': sym[:2], 'name': m.get('name') or code}
+        if not facts:
+            excluded[code] = '所选年份无有效披露'
+            continue
         data[code] = {}
         for f in facts:
             data[code].setdefault(str(f.period.fiscal_year), []).append(json.loads(encode(f)))
@@ -121,6 +129,10 @@ def build_cn_periods(sample: str, *, years: tuple[int, ...], cache: VersionedCac
     }
     if not publish:
         return {'manifest': manifest, 'data': data, 'reconciliation': recon, 'gaps': gaps_all}
+    if sample == 'c15_periods' and blocked:
+        raise ValueError('C15 本次对账存在冲突，保留已发布版本：' + '、'.join(blocked))
+    if not any(data.values()) or (sample == 'c15_periods' and excluded):
+        raise ValueError('本次取数不完整，保留已发布版本。排除公司：' + '、'.join(excluded))
     vid = period_store.publish(sample, manifest, data, {'reconciliation.json': recon, 'gaps.json': gaps_all}, root=root)
     return {'version': vid, 'totals': totals, 'blocked': blocked,
             'reconciliation': {c: r['summary'] for c, r in recon.items()}, 'log': log}

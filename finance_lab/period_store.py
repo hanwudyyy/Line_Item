@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 from functools import lru_cache
 from pathlib import Path
@@ -52,12 +53,39 @@ def _load(path: str, mtime: float) -> tuple[dict, bytes]:
     return json.loads(p.read_text(encoding='utf-8')), p.read_bytes()
 
 
+def _version(m):
+    stable = {k:v for k,v in m.items() if k not in ('version', 'built_at', 'fetches')}
+    return 'v-' + _sha(_dump(stable))[:12]
+
+
+def _check(sample, folder, m):
+    if m.get('sample') != sample or m.get('version') != folder.name or m.get('schema') != MANIFEST_SCHEMA:
+        raise ValueError('期间版本或样本名称不符')
+    if m['data']['file'] != 'disclosures.json':
+        raise ValueError('期间文件名称不符')
+    if not (folder/'disclosures.json').is_file():
+        raise ValueError('期间数据文件缺失')
+    if 'evidence_sha256' in m:
+        if _version(m) != folder.name:
+            raise ValueError('版本清单哈希不符')
+        for name, digest in m['evidence_sha256'].items():
+            path = folder / name
+            if Path(name).name != name or not path.is_file() or _sha(path.read_bytes()) != digest:
+                raise ValueError(f'对账证据哈希不符：{name}')
+    else:
+        raw = (folder / 'disclosures.json').read_bytes()
+        if 'v-' + _sha(raw + _dump(m.get('blocked', {})))[:12] != folder.name:
+            raise ValueError('旧版本哈希不符')
+
+
 def current_version(sample: str, root: Path | None = None) -> Path | None:
     d = (root or PERIOD_ROOT) / sample
     cur = d / 'current.json'
     if not cur.is_file():
         return None
     vid = json.loads(cur.read_text(encoding='utf-8'))['version']
+    if not isinstance(vid, str) or not re.fullmatch('v-[0-9a-f]{12}', vid):
+        raise ValueError('期间版本名称无效')
     return d / 'versions' / vid
 
 
@@ -70,6 +98,7 @@ def verify(sample: str, blob: bytes, meta: dict | None, root: Path | None = None
     if not mp.is_file():
         raise ValueError('期间清单缺失')
     manifest, _ = _load(str(mp), mp.stat().st_mtime)
+    _check(sample, vdir, manifest)
     if manifest.get('schema') != MANIFEST_SCHEMA:
         raise ValueError('期间清单版本不受支持')
     if manifest['annual']['panel_csv_sha256'] != _sha(blob):
@@ -82,6 +111,9 @@ def verify(sample: str, blob: bytes, meta: dict | None, root: Path | None = None
         raise ValueError('期间数据文件与清单哈希不符，可能已被修改')
     members = {str(m.get('code')).split('.')[0] for m in (meta or {}).get('members') or [] if isinstance(m, dict)}
     ents = manifest['entities']
+    if sample == 'c15_periods':
+        from .ops.panel import Panel
+        members = set(Panel.from_blob(blob, None).codes)
     if members and not set(ents) <= members:
         raise ValueError('期间清单包含年度样本以外的公司：' + '、'.join(sorted(set(ents) - members)))
     cur = manifest['currency']
@@ -93,7 +125,7 @@ def verify(sample: str, blob: bytes, meta: dict | None, root: Path | None = None
                 if r['period']['company_id'] != ents[code]['company_id'] or r['currency'] != cur or r['unit'] != cur:
                     raise ValueError(f'{code} {y} 的披露主体或币种与清单不符')
     slim = {k: manifest[k] for k in ('schema', 'version', 'market', 'currency', 'field_map_version', 'version_policy',
-                                     'sources', 'coverage', 'note') if k in manifest}
+                                     'sources', 'coverage', 'note', 'evidence_sha256') if k in manifest}
     return {'manifest': slim, 'entities': ents, 'companies': data, 'blocked': manifest.get('blocked', {})}
 
 
@@ -106,7 +138,7 @@ def attach(sample: str, blob: bytes, meta: dict | None, root: Path | None = None
     except FileNotFoundError:
         from .quarter_research import attach_pilot
         return attach_pilot(sample, blob, meta)
-    except (ValueError, KeyError, json.JSONDecodeError) as exc:
+    except (ValueError, KeyError, TypeError, AttributeError, OSError) as exc:
         return {**meta, 'quarter_status': {'ok': False, 'reason': f'季度数据未挂载：{exc}'}}
     return {**meta, 'quarter_v2': payload}
 
@@ -133,12 +165,18 @@ def publish(sample: str, manifest: dict, data: dict, extra: dict[str, Any] | Non
     data_bytes = _dump(data)
     manifest = {**manifest, 'schema': MANIFEST_SCHEMA,
                 'data': {'file': 'disclosures.json', 'sha256': _sha(data_bytes)}}
-    # 版本号由数据和阻断清单的内容决定：同样的内容重复发布不新增版本
-    vid = manifest.get('version') or 'v-' + _sha(data_bytes + _dump(manifest.get('blocked', {})))[:12]
+    if manifest.get('sample') != sample or not data:
+        raise ValueError('样本名称不符或空版本')
+    if any(Path(k).name != k or k in ('manifest.json', 'disclosures.json') for k in extra or {}):
+        raise ValueError('证据文件名无效')
+    manifest['evidence_sha256'] = {k:_sha(_dump(v)) for k,v in (extra or {}).items()}
+    vid = _version(manifest)
     manifest['version'] = vid
     final = base / 'versions' / vid
     if final.exists():
-        return vid  # 同一版本重复发布：幂等
+        if not keep_current:
+            switch(sample, vid, root=root)
+        return vid
     stage = base / 'versions' / f'.stage-{vid}-{os.getpid()}'
     if stage.exists():
         shutil.rmtree(stage)
@@ -162,8 +200,13 @@ def publish(sample: str, manifest: dict, data: dict, extra: dict[str, Any] | Non
 def switch(sample: str, vid: str, *, root: Path | None = None) -> None:
     """切换默认版本（发布或回滚）。旧版本保留。"""
     base = (root or PERIOD_ROOT) / sample
-    if not (base / 'versions' / vid / 'manifest.json').is_file():
+    if not re.fullmatch('v-[0-9a-f]{12}', vid) or not (base / 'versions' / vid / 'manifest.json').is_file():
         raise ValueError(f'版本不存在：{vid}')
+    folder = base / 'versions' / vid
+    manifest = json.loads((folder / 'manifest.json').read_bytes())
+    _check(sample, folder, manifest)
+    if _sha((folder / 'disclosures.json').read_bytes()) != manifest['data']['sha256']:
+        raise ValueError('期间数据哈希不符')
     cur = base / 'current.json'
     hist = json.loads(cur.read_text(encoding='utf-8')).get('history', []) if cur.is_file() else []
     old = json.loads(cur.read_text(encoding='utf-8'))['version'] if cur.is_file() else None

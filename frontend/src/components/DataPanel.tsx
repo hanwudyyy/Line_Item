@@ -160,6 +160,9 @@ export function DataPanel({
               <>
                 {cov.company_count} 家公司 · {cov.years[0]}–{cov.years[cov.years.length - 1]} 年
                 {cov.unit ? ` · ${cov.unit === 'USD' ? '美元' : cov.unit}` : ''}
+                {cov.quarter_company_count && (
+                  <div title={cov.quarter_note}>季度数据覆盖 {cov.quarter_company_count} 家 · {cov.quarter_years?.[0]}–{cov.quarter_years?.at(-1)} 年</div>
+                )}
               </>
             )
           )}

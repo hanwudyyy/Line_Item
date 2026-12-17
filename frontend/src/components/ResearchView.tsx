@@ -1039,9 +1039,11 @@ export function ResearchView({ record, busy, onFollow, onParent, onConfirm, onCo
             </a>
           )}
           <a className="btn btn-secondary btn-sm" href={`/api/v1/research/${record.run_id}/export.zip`}>
-            下载复算包
+            {record.snapshot?.export_limited ? '下载来源清单' : '下载复算包'}
           </a>
-          <span className="muted small">报告与页面内容相同；复算包含数据和你的问题，可离线重算每个数字。</span>
+          <span className="muted small">{record.snapshot?.export_limited
+            ? '本次季度原文仅供本地核验。清单提供公告位置和快照摘要，缺少授权输入，无法独立复算。'
+            : '复算包含数据和你的问题，可离线重算每个数字。'}</span>
         </div>
       )}
 
@@ -1086,13 +1088,13 @@ export function ResearchView({ record, busy, onFollow, onParent, onConfirm, onCo
                 {record.usage.latency_ms ? ` · 模型耗时 ${Math.round(record.usage.latency_ms / 1000)} 秒` : ''}
               </p>
             )}
-            <p className="muted small">
+            {!record.snapshot?.export_limited && <p className="muted small">
               开发排查用：
               <a className="link-btn" href={`/api/v1/research/${record.run_id}/export.zip?variant=audit`}>
                 下载审计版复算包
               </a>
               （额外包含模型原始输出，请勿外发）
-            </p>
+            </p>}
           </div>
         </Disclosure>
       )}

@@ -152,7 +152,13 @@ class QuarterBook:
             if why:
                 raise ValueError(f'来源之间存在冲突，暂不取值：{why}')
             obs = self.obs(fld, fy)['got']
-            if fld in STOCK_FIELDS:
+            direct = (q, 'Q')
+            original = obs.get(direct) or self.obs(fld, fy)['late'].get(direct)
+            if original and original.source == 'cninfo_table':
+                if direct not in obs:
+                    raise ValueError(self._missing(fld, fy, q, direct))
+                out = single_quarter(original)
+            elif fld in STOCK_FIELDS:
                 slot = (q, 'FY' if q == 4 else 'Q')
                 if slot not in obs:
                     raise ValueError(self._missing(fld, fy, q, slot))
@@ -191,6 +197,11 @@ class QuarterBook:
                 return self._mark(Value(p.value, start=p.start, end=p.end, filed=p.available_on, method=p.method,
                                         evidence=[_ev(p)]))
             if basis == 'ytd':
+                if any(r['source'] == 'cninfo_table' and r['field'] == fld for r in self.data.get(str(fy), [])):
+                    pts = [self.single(fld, fy, i) for i in range(1, q+1)]
+                    return Value(sum(p.value for p in pts), start=pts[0].start, end=pts[-1].end,
+                                 filed=max(p.available_on for p in pts), method='sum_year_to_date',
+                                 evidence=[_ev(p) for p in pts])
                 p = self.ytd(fld, fy, q)
                 return self._mark(Value(p.value, start=p.start, end=p.end, filed=p.available_on, method='reported_ytd',
                                         evidence=[_ev(p)]))
@@ -224,7 +235,7 @@ class QuarterBook:
             for raw in self.data.get(str(fy), []):
                 p = raw['period']
                 ends.setdefault(p.get('fiscal_quarter') or 4, p['period_end'])
-                if p['period_type'] in ('YTD', 'FY') and p.get('period_start'):
+                if (p['period_type'] in ('YTD', 'FY') or p['fiscal_quarter'] == 1) and p.get('period_start'):
                     fy_start = p['period_start']
             self._cache[ck] = (ends, fy_start)
         ends, fy_start = self._cache[ck]

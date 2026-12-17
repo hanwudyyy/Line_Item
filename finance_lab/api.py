@@ -576,6 +576,9 @@ def create_app(
     def _all_samples() -> list[dict[str, Any]]:
         us = [edgar_web.catalog_entry(k) for k in SAMPLES if edgar_web.is_edgar_sample(k)]
         cn = [{**x, 'market': 'cn'} for x in deepcopy(_SAMPLE_CATALOG)]
+        if 'c15_periods' in SAMPLES:
+            cn.append(dict(key='c15_periods', market='cn', title='酒饮企业（年报与季度原文）',
+                           description='36 家年度样本，部分公司有年报分季度数据，按年报公告日可用。'))
         return us + cn
 
     def _sample_info(sample: str) -> dict[str, Any]:
@@ -668,6 +671,8 @@ def create_app(
         try:
             return load_snapshot((rec.get('snapshot') or {}).get('id') or rec['dataset'])
         except KeyError:
+            if (rec.get('snapshot') or {}).get('metadata_sha256'):
+                raise ResearchError('snapshot_missing', '该研究绑定的快照丢失，请恢复原快照后重试。') from None
             blob, _, meta = load_sample(rec['sample'])
             if hashlib.sha256(blob).hexdigest() != rec['dataset']:
                 raise ResearchError('snapshot_missing', '这条研究创建时的样本版本已不存在（早于快照机制），当前样本已变化，无法继续或导出') from None
@@ -766,6 +771,10 @@ def create_app(
                 eng, ctx = _research_engine(session_id, req.sample, req.engine)
                 snapshot = {**ensure_snapshot(eng.snapshot_blob, eng.snapshot_meta),
                             'sample_title': (eng.snapshot_meta or {}).get('title') or req.sample}
+                if (eng.snapshot_meta or {}).get('quarter_v2'):
+                    from .research_store import period_permissions
+                    if period_permissions(eng.snapshot_meta):
+                        snapshot['export_limited'] = True
             rec = eng.new_record(req.question.strip(), req.sample, req.mode, req.budget)
             rec.update(engine='model' if eng.client is not None else 'rule', snapshot=snapshot)
             if parent:
@@ -987,7 +996,10 @@ def create_app(
             'title': info['title'],
             'description': info['description'],
             'coverage': {
-                **({'quarter_years': sorted({int(y) for years in quarterly.values() for y in years})}
+                **({'quarter_years': sorted({int(y) for years in quarterly.values() for y in years}),
+                    'quarter_company_count': len(quarterly), 'quarter_note': qsum.get('note'),
+                    'quarter_example': next((f"例如，{c['name']} {max(quarterly[c['code']])} 年各季度营收是多少？"
+                                             for c in ctx['companies'] if quarterly.get(c['code'])), None)}
                    if quarterly else {}),
                 'years': ctx.get('years') or [],
                 'adjacent_years': ctx.get('adjacent_years') or [],

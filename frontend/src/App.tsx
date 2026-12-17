@@ -145,9 +145,11 @@ export default function App() {
     setIntent('followup');
   }, []);
 
+  const switchId = useRef(0);
   const loadSample = useCallback(
     async (next: string, study?: string | null) => {
       // 立刻给出反馈：侧栏和主区先显示“正在切换”，不再停在旧数据上
+      const id = ++switchId.current;
       setSwitching(next);
       try {
       const [cat, ws, mcfg] = await Promise.all([
@@ -162,14 +164,19 @@ export default function App() {
         }),
         api.modelConfig().catch(() => null),
       ]);
+      if (id !== switchId.current) return false;
       setResearch(null);
       setSample(next);
       setCurrency(cat.coverage?.unit);
       setCatalog(cat);
       if (mcfg) setModelConfig(mcfg);
       applyWorkspace(ws);
+      return true;
+      } catch (e) {
+        if (id !== switchId.current) return false;
+        throw e;
       } finally {
-        setSwitching(null);
+        if (id === switchId.current) setSwitching(null);
       }
     },
     [applyWorkspace],
@@ -255,7 +262,7 @@ export default function App() {
   };
 
   const changeSample = async (next: string, company?: string, keepQuestion = false) => {
-    if (next === sample) {
+    if (next === sample && !switching) {
       if (company) setNotice(`「${company}」就在当前数据集里，可以直接提问。`);
       return;
     }
@@ -264,7 +271,7 @@ export default function App() {
     setParsed(null);
     setRevisit(null);
     try {
-      await loadSample(next, null);
+      if (!(await loadSample(next, null))) return;
       if (!keepQuestion) setQuestion('');
       if (company) {
         const t = samples.find((x) => x.key === next)?.title.replace(/（.*$/, '') || next;

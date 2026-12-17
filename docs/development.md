@@ -14,7 +14,7 @@
 | [conclusion.py](../finance_lab/conclusion.py) | 按结果编号核对事实，记录未通过核对的声明 |
 | [research_store.py](../finance_lab/research_store.py) | 保存研究，打包研究记录、样本和清单，离线重算 |
 
-深入研究 ZIP 包含 `research.json`、`panel.csv`、`panel.json` 和 `manifest.json`。复算入口会识别包类型，无需调用模型。分享前检查研究问题和完整样本。复算通过仅表明记录与包内数据一致。
+完整研究 ZIP 包含 `research.json`、`report.md`、`data/panel.csv`、`data/panel.json` 和 `manifest.json`。来源授权未确认时，分享版和审计版仅提供 `missing_inputs.json` 与 `manifest.json`，核验返回 `missing_inputs`。复算入口会识别包类型，无需调用模型。分享前检查研究问题和完整样本。复算通过仅表明记录与包内数据一致。
 
 ## 快速回答的数据流
 
@@ -63,6 +63,32 @@ flowchart TD
 
 - **美股**　在「数据集管理 → 美股行业 → SEC 联系方式」中填写英文名称和有效联系邮箱（保存在本机 `data/settings/sec_contact.json`，不进 git）；也可以沿用根目录 `.env` 中的 `SEC_USER_AGENT`，界面填写的优先。在「数据集管理」中按 SIC 选择行业。设置进程环境变量 `FINANCE_LAB_EDGAR_OFFLINE=1` 可限制为只读缓存。
 - **A 股**　在「数据集管理」中填写组合名称和股票代码。网页取数由 API 进程直接调用 AKShare 读取东方财富年报。若使用默认的 `make api`，需先在该环境执行 `.isolated/bin/python -m pip install "akshare==1.20.78"` 并重启服务。此操作会增加锁文件外的可选依赖。`make setup-source` 只安装独立取数环境。设置进程环境变量 `FINANCE_LAB_CN_OFFLINE=1` 可限制为只读缓存。
+
+## 季度数据与版本管理
+
+年度、单季、累计和滚动四季共用期间参数。模型提出分析步骤，程序校验期间和指标，随后使用冻结快照运行。模型服务故障时提示重试。未配置模型时使用规则解析。
+
+| 数据 | 如何使用 |
+|---|---|
+| 美股汽车 | 仓库内的 `samples/quarterly/us_sic3711.json` 绑定年度样本 |
+| A 股汽车 | 仓库内的 `samples/periods/cn_1858ffc4/current.json` 指向已发布版本 |
+| C15 季度 | 可选本机入口 `c15_periods`。原文、抽取文本和发布文件均不随 Git 分发 |
+
+具备对应本地资料时，按[公告定位表](c15_annual_locators.json)将匹配的 PDF 与文本放在 `data/raw/d2_annual_reports/`，文件名形如 `600519_2024.pdf`、`600519_2024.txt`。文件哈希不匹配时停止导入。无参数命令只生成候选版本，核对输出目录内的 `gaps.json` 和 `reconciliation.json` 后，再用第二条命令启用。
+
+```bash
+.isolated/bin/python -m finance_lab.sources.cn.originals
+.isolated/bin/python -m finance_lab.sources.cn.originals --activate
+```
+
+以下演练使用临时目录，模拟上半年收入修订，比较受影响的单季、滚动窗口、名次和结论，再恢复旧指向。可对照[预期变更清单](b6_release_drill.json)。已保存研究始终读取原快照，查看新版本请新建研究。
+
+```bash
+.isolated/bin/python scripts/period_release_drill.py
+.isolated/bin/python -m pytest -q tests/test_g2_13_release.py tests/test_g2_13_b5_b6.py tests/test_g2_13_period_contract.py
+```
+
+只有本地年报核验用例依赖未分发的 C15 原文。在线更新和当前覆盖缺口见[实施记录](G2-13B_首批实施与数据核验.md)。
 
 ## 回归与数据
 

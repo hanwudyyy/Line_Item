@@ -81,6 +81,9 @@ export interface Catalog {
   description: string;
   coverage: {
     quarter_years?: number[];
+    quarter_company_count?: number;
+    quarter_note?: string;
+    quarter_example?: string;
     years: number[];
     adjacent_years: number[];
     company_count: number;
