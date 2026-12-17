@@ -54,9 +54,18 @@ def _dump(obj) -> bytes:
 
 
 @lru_cache(maxsize=16)
+def _read(path: str, mtime: float) -> bytes:
+    return Path(path).read_bytes()
+
+
 def _load(path: str, mtime: float) -> tuple[dict, bytes]:
-    p = Path(path)
-    return json.loads(p.read_text(encoding='utf-8')), p.read_bytes()
+    """G3-2：只缓存文件字节，每次重新解析。调用方拿到的是独立副本，改动它不会污染缓存
+    （原先缓存解析后的对象，一旦有调用方改了其中的清单或披露，后续挂载都会报“版本清单哈希不符”）。"""
+    raw = _read(path, mtime)
+    return json.loads(raw.decode('utf-8')), raw
+
+
+_load.cache_clear = _read.cache_clear  # type: ignore[attr-defined]  # 旧调用方清缓存的入口
 
 
 def _version(m):

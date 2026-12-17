@@ -1,19 +1,14 @@
 """A2 controlled query execution layer bridging validated DSL plans to 0.1/DuckDB engines."""
 from __future__ import annotations
 
-import csv
 import hashlib
-import io
 import json
 from copy import deepcopy
-from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from pathlib import Path
 
-from .core import EXPECTED_HEADER, FIELDS, decode_csv_bytes, run as run_v01
-from .schema import normalize_stock_code
+from .core import EXPECTED_HEADER, run as run_v01
 from .dictionary import canonical_metric_id, get_metric
-from .import_csv import _detect_csv_layout
 from .intent import validate_plan
 from .metrics_engine import evaluate_metric
 from .storage import RULE_VERSION, _authorize_snapshot, _connect, run_from_snapshot
@@ -133,50 +128,10 @@ def _load_panel_from_blob(
     *,
     pre_excluded: dict[str, str] | None = None,
 ) -> tuple[str, list[tuple[str, str, dict[int, dict[str, Fraction | None]]]]]:
-    rows = csv.DictReader(io.StringIO(decode_csv_bytes(blob)))
-    _is_v2, _has_sub, value_fields = _detect_csv_layout(rows.fieldnames)
-
-    records_by_code: dict[str, dict[int, tuple[str, str, dict[str, Fraction | None]]]] = {}
-    seen_keys: set[tuple[str, int]] = set()
-    row_count = 0
-    for n, row in enumerate(rows, 2):
-        if None in row or None in row.values() or not all(row[k].strip() for k in FIELDS[:4]):
-            raise ValueError(f'第 {n} 行标识或列数有误')
-        row_count += 1
-        # 与导入时一致的代码规范化（如 SH600519 → 600519，TSLA.US → TSLA），否则复算找不到企业。
-        code = normalize_stock_code(row['code'])[1]
-        label = row['name'].strip()
-        sector = row['industry'].strip()
-        try:
-            yr = int(row['year'].strip())
-        except ValueError:
-            raise ValueError(f'第 {n} 行 year 列的年份“{row["year"].strip()}”不是有效整数') from None
-
-        if (code, yr) in seen_keys:
-            raise ValueError('重复公司年度，请先核对版本')
-        seen_keys.add((code, yr))
-
-        field_vals: dict[str, Fraction | None] = {}
-        for field in value_fields:
-            s = row[field].strip()
-            if s:
-                try:
-                    d = Decimal(s)
-                except InvalidOperation:
-                    raise ValueError(
-                        f'第 {n} 行 {field} 列的值“{s}”不是数字；请去掉千分位逗号、百分号或 NA，缺失请留空'
-                    ) from None
-                if not d.is_finite():
-                    raise ValueError(f'第 {n} 行 {field} 列存在非有限值')
-                field_vals[field] = Fraction(s)
-            else:
-                field_vals[field] = None
-        records_by_code.setdefault(code, {})[yr] = (label, sector, field_vals)
-
-    if row_count == 0:
-        raise ValueError('空样本')
-
-    dataset_sha256 = hashlib.sha256(blob).hexdigest()
+    from .dataset_reader import read_rows  # G3-2：与操作层 Panel 同一读取接口
+    data = read_rows(blob)
+    dataset_sha256 = data.dataset_sha256
+    records_by_code = data.rows
     base_candidates = [
         (code, *yr_map[year])
         for code, yr_map in sorted(records_by_code.items())

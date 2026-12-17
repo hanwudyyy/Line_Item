@@ -1,0 +1,898 @@
+[
+ {
+  "engine": "rule",
+  "export": {
+   "files": [
+    "data/panel.csv",
+    "data/panel.json",
+    "manifest.json",
+    "report.md",
+    "research.json"
+   ],
+   "manifest_replay_status": null,
+   "packaging": {},
+   "replay": {
+    "mismatches": 0,
+    "ok": true,
+    "status": "replayed"
+   }
+  },
+  "export_limited": null,
+  "facts": [
+   "长城汽车毛利率在 2023–2024 年上升，2024 年为高点 19.51%，此后下降，2025 年为 18.04%，比 2024 年减少 1.46 个百分点。",
+   "比亚迪毛利率在 2021–2024 年上升，2024 年为高点 19.44%，此后下降，2025 年为 17.74%，比 2024 年减少 1.69 个百分点。",
+   "2021–2025 年，长城汽车与比亚迪的毛利率之差（前者减后者）依次为 3.13 个百分点、2.33 个百分点、-0.43 个百分点、0.07 个百分点、0.30 个百分点；2023 年是比亚迪更高，2025 年是长城汽车更高。",
+   "2025 年毛利率：长城汽车为 18.04%，比亚迪为 17.74%；最高的长城汽车高于最低的比亚迪 0.30 个百分点。",
+   "2021 年毛利率：长城汽车为 16.16%，比亚迪为 13.02%；最高的长城汽车高于最低的比亚迪 3.13 个百分点。"
+  ],
+  "guards": [],
+  "limitations": [],
+  "pending": [],
+  "program_run": {
+   "dataset": "fd411b2553a2f0efa71d6f71f6cd2ab4f88be4a8203cfd6a7511c96ec7a911af",
+   "ops_version": "g3-ops-v6",
+   "program_digest": "cf267b79b47a210b383bf9e9c3621c7a3f4bcc61ce6e41ccdc94d2724ff632db"
+  },
+  "q": "比亚迪和长城汽车谁的毛利率更高？",
+  "results": [
+   {
+    "currency": null,
+    "op": "company_compare",
+    "output": {
+     "companies": [
+      {
+       "code": "002594",
+       "name": "比亚迪"
+      },
+      {
+       "code": "601633",
+       "name": "长城汽车"
+      }
+     ],
+     "comparability": {
+      "accounting_standards": [
+       "中国企业会计准则"
+      ],
+      "basis": {
+       "alignment": "fiscal",
+       "as_of": null,
+       "basis": "reported",
+       "frequency": "annual",
+       "transform": "level"
+      },
+      "contract": "fin-value-v1",
+      "currency": null,
+      "n_missing": 0,
+      "n_values": 2,
+      "units": [
+       "%"
+      ]
+     },
+     "metrics": [
+      {
+       "by_year": [
+        {
+         "all_equal": false,
+         "highest": {
+          "code": "601633",
+          "name": "长城汽车",
+          "value": {
+           "fraction": "16080870206508/891296954065",
+           "value": 18.042101606
+          }
+         },
+         "lowest": {
+          "code": "002594",
+          "name": "比亚迪",
+          "value": {
+           "fraction": "7132989850/401982479",
+           "value": 17.744529234
+          }
+         },
+         "missing": [],
+         "n": 2,
+         "rows": [
+          {
+           "code": "601633",
+           "name": "长城汽车",
+           "rank": 1,
+           "tie_count": 1,
+           "value": {
+            "fraction": "16080870206508/891296954065",
+            "value": 18.042101606
+           }
+          },
+          {
+           "code": "002594",
+           "name": "比亚迪",
+           "rank": 2,
+           "tie_count": 1,
+           "value": {
+            "fraction": "7132989850/401982479",
+            "value": 17.744529234
+           }
+          }
+         ],
+         "spread": {
+          "fraction": "106615943407766533082/358285759120197827135",
+          "value": 0.297572373
+         },
+         "year": 2025
+        }
+       ],
+       "direction": "higher_better",
+       "metric_id": "gross_margin_pct",
+       "order": "desc",
+       "unit": "%",
+       "zh_name": "毛利率"
+      }
+     ],
+     "periods": {
+      "2025": {
+       "002594": "2025-12-31",
+       "601633": "2025-12-31"
+      }
+     },
+     "values": [
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": "2026-03-28",
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "601633",
+       "currency": null,
+       "evidence": [
+        "row:601633:2025"
+       ],
+       "id": "Vcfb9d320af6e",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": "2025-12-31",
+        "fiscal_year": 2025,
+        "key": "2025",
+        "label": "2025 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "16080870206508/891296954065",
+        "value": 18.042101606
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": "2026-03-28",
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "002594",
+       "currency": null,
+       "evidence": [
+        "row:002594:2025"
+       ],
+       "id": "Vdd36c4d2eae2",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": "2025-12-31",
+        "fiscal_year": 2025,
+        "key": "2025",
+        "label": "2025 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "7132989850/401982479",
+        "value": 17.744529234
+       }
+      }
+     ],
+     "years": [
+      2025
+     ]
+    },
+    "result_id": "R1",
+    "signals": [],
+    "summary": [
+     "R1 2025 年毛利率：长城汽车 18.04%，比亚迪 17.74%；最高的长城汽车比最低的比亚迪高 0.30 个百分点"
+    ]
+   },
+   {
+    "currency": null,
+    "op": "company_compare",
+    "output": {
+     "companies": [
+      {
+       "code": "002594",
+       "name": "比亚迪"
+      },
+      {
+       "code": "601633",
+       "name": "长城汽车"
+      }
+     ],
+     "comparability": {
+      "accounting_standards": [
+       "中国企业会计准则"
+      ],
+      "basis": {
+       "alignment": "fiscal",
+       "as_of": null,
+       "basis": "reported",
+       "frequency": "annual",
+       "transform": "level"
+      },
+      "contract": "fin-value-v1",
+      "currency": null,
+      "n_missing": 0,
+      "n_values": 10,
+      "units": [
+       "%"
+      ]
+     },
+     "metrics": [
+      {
+       "by_year": [
+        {
+         "all_equal": false,
+         "highest": {
+          "code": "601633",
+          "name": "长城汽车",
+          "value": {
+           "fraction": "73457300702600/4546822101289",
+           "value": 16.1557455
+          }
+         },
+         "lowest": {
+          "code": "002594",
+          "name": "比亚迪",
+          "value": {
+           "fraction": "562894120/43228479",
+           "value": 13.021372323
+          }
+         },
+         "missing": [],
+         "n": 2,
+         "rows": [
+          {
+           "code": "601633",
+           "name": "长城汽车",
+           "rank": 1,
+           "tie_count": 1,
+           "value": {
+            "fraction": "73457300702600/4546822101289",
+            "value": 16.1557455
+           }
+          },
+          {
+           "code": "002594",
+           "name": "比亚迪",
+           "rank": 2,
+           "tie_count": 1,
+           "value": {
+            "fraction": "562894120/43228479",
+            "value": 13.021372323
+           }
+          }
+         ],
+         "spread": {
+          "fraction": "616067955317406824720/196552203722307409431",
+          "value": 3.134373177
+         },
+         "year": 2021
+        },
+        {
+         "all_equal": false,
+         "highest": {
+          "code": "601633",
+          "name": "长城汽车",
+          "value": {
+           "fraction": "33250814705550/1716749814847",
+           "value": 19.368468497
+          }
+         },
+         "lowest": {
+          "code": "002594",
+          "name": "比亚迪",
+          "value": {
+           "fraction": "1444899100/84812127",
+           "value": 17.036468146
+          }
+         },
+         "missing": [],
+         "n": 2,
+         "rows": [
+          {
+           "code": "601633",
+           "name": "长城汽车",
+           "rank": 1,
+           "tie_count": 1,
+           "value": {
+            "fraction": "33250814705550/1716749814847",
+            "value": 19.368468497
+           }
+          },
+          {
+           "code": "002594",
+           "name": "比亚迪",
+           "rank": 2,
+           "tie_count": 1,
+           "value": {
+            "fraction": "1444899100/84812127",
+            "value": 17.036468146
+           }
+          }
+         ],
+         "spread": {
+          "fraction": "4782282496661651650/2050721173577890839",
+          "value": 2.332000351
+         },
+         "year": 2022
+        },
+        {
+         "all_equal": false,
+         "highest": {
+          "code": "002594",
+          "name": "比亚迪",
+          "value": {
+           "fraction": "5595820450/301157677",
+           "value": 18.581032055
+          }
+         },
+         "lowest": {
+          "code": "601633",
+          "name": "长城汽车",
+          "value": {
+           "fraction": "314399842039600/17321207675797",
+           "value": 18.151150193
+          }
+         },
+         "missing": [],
+         "n": 2,
+         "rows": [
+          {
+           "code": "002594",
+           "name": "比亚迪",
+           "rank": 1,
+           "tie_count": 1,
+           "value": {
+            "fraction": "5595820450/301157677",
+            "value": 18.581032055
+           }
+          },
+          {
+           "code": "601633",
+           "name": "长城汽车",
+           "rank": 2,
+           "tie_count": 1,
+           "value": {
+            "fraction": "314399842039600/17321207675797",
+            "value": 18.151150193
+           }
+          }
+         ],
+         "spread": {
+          "fraction": "2242442053108944639450/5216414666477593643569",
+          "value": 0.429881863
+         },
+         "year": 2023
+        },
+        {
+         "all_equal": false,
+         "highest": {
+          "code": "601633",
+          "name": "长城汽车",
+          "value": {
+           "fraction": "394419629596800/20219377964249",
+           "value": 19.507011061
+          }
+         },
+         "lowest": {
+          "code": "002594",
+          "name": "比亚迪",
+          "value": {
+           "fraction": "3021116780/155420491",
+           "value": 19.438342786
+          }
+         },
+         "missing": [],
+         "n": 2,
+         "rows": [
+          {
+           "code": "601633",
+           "name": "长城汽车",
+           "rank": 1,
+           "tie_count": 1,
+           "value": {
+            "fraction": "394419629596800/20219377964249",
+            "value": 19.507011061
+           }
+          },
+          {
+           "code": "002594",
+           "name": "比亚迪",
+           "rank": 2,
+           "tie_count": 1,
+           "value": {
+            "fraction": "3021116780/155420491",
+            "value": 19.438342786
+           }
+          }
+         ],
+         "spread": {
+          "fraction": "215790443017894030580/3142505650918160026259",
+          "value": 0.068668275
+         },
+         "year": 2024
+        },
+        {
+         "all_equal": false,
+         "highest": {
+          "code": "601633",
+          "name": "长城汽车",
+          "value": {
+           "fraction": "16080870206508/891296954065",
+           "value": 18.042101606
+          }
+         },
+         "lowest": {
+          "code": "002594",
+          "name": "比亚迪",
+          "value": {
+           "fraction": "7132989850/401982479",
+           "value": 17.744529234
+          }
+         },
+         "missing": [],
+         "n": 2,
+         "rows": [
+          {
+           "code": "601633",
+           "name": "长城汽车",
+           "rank": 1,
+           "tie_count": 1,
+           "value": {
+            "fraction": "16080870206508/891296954065",
+            "value": 18.042101606
+           }
+          },
+          {
+           "code": "002594",
+           "name": "比亚迪",
+           "rank": 2,
+           "tie_count": 1,
+           "value": {
+            "fraction": "7132989850/401982479",
+            "value": 17.744529234
+           }
+          }
+         ],
+         "spread": {
+          "fraction": "106615943407766533082/358285759120197827135",
+          "value": 0.297572373
+         },
+         "year": 2025
+        }
+       ],
+       "direction": "higher_better",
+       "metric_id": "gross_margin_pct",
+       "order": "desc",
+       "unit": "%",
+       "zh_name": "毛利率"
+      }
+     ],
+     "periods": {
+      "2021": {
+       "002594": "2021-12-31",
+       "601633": "2021-12-31"
+      },
+      "2022": {
+       "002594": "2022-12-31",
+       "601633": "2022-12-31"
+      },
+      "2023": {
+       "002594": "2023-12-31",
+       "601633": "2023-12-31"
+      },
+      "2024": {
+       "002594": "2024-12-31",
+       "601633": "2024-12-31"
+      },
+      "2025": {
+       "002594": "2025-12-31",
+       "601633": "2025-12-31"
+      }
+     },
+     "values": [
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": "2022-03-30",
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "601633",
+       "currency": null,
+       "evidence": [
+        "row:601633:2021"
+       ],
+       "id": "Ve9872f36bd82",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": "2021-12-31",
+        "fiscal_year": 2021,
+        "key": "2021",
+        "label": "2021 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "73457300702600/4546822101289",
+        "value": 16.1557455
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": "2022-03-30",
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "002594",
+       "currency": null,
+       "evidence": [
+        "row:002594:2021"
+       ],
+       "id": "Vbff704268513",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": "2021-12-31",
+        "fiscal_year": 2021,
+        "key": "2021",
+        "label": "2021 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "562894120/43228479",
+        "value": 13.021372323
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": "2023-03-31",
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "601633",
+       "currency": null,
+       "evidence": [
+        "row:601633:2022"
+       ],
+       "id": "Vf63cfd16e151",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": "2022-12-31",
+        "fiscal_year": 2022,
+        "key": "2022",
+        "label": "2022 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "33250814705550/1716749814847",
+        "value": 19.368468497
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": "2023-03-29",
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "002594",
+       "currency": null,
+       "evidence": [
+        "row:002594:2022"
+       ],
+       "id": "Vb5695ea60944",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": "2022-12-31",
+        "fiscal_year": 2022,
+        "key": "2022",
+        "label": "2022 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "1444899100/84812127",
+        "value": 17.036468146
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": "2024-03-27",
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "002594",
+       "currency": null,
+       "evidence": [
+        "row:002594:2023"
+       ],
+       "id": "V53fb515ede35",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": "2023-12-31",
+        "fiscal_year": 2023,
+        "key": "2023",
+        "label": "2023 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "5595820450/301157677",
+        "value": 18.581032055
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": "2024-03-29",
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "601633",
+       "currency": null,
+       "evidence": [
+        "row:601633:2023"
+       ],
+       "id": "V486524d80be8",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": "2023-12-31",
+        "fiscal_year": 2023,
+        "key": "2023",
+        "label": "2023 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "314399842039600/17321207675797",
+        "value": 18.151150193
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": "2025-03-29",
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "601633",
+       "currency": null,
+       "evidence": [
+        "row:601633:2024"
+       ],
+       "id": "V45a7925f9265",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": "2024-12-31",
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "394419629596800/20219377964249",
+        "value": 19.507011061
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": "2025-03-25",
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "002594",
+       "currency": null,
+       "evidence": [
+        "row:002594:2024"
+       ],
+       "id": "Vc0160b9cb9d2",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": "2024-12-31",
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "3021116780/155420491",
+        "value": 19.438342786
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": "2026-03-28",
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "601633",
+       "currency": null,
+       "evidence": [
+        "row:601633:2025"
+       ],
+       "id": "Vcfb9d320af6e",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": "2025-12-31",
+        "fiscal_year": 2025,
+        "key": "2025",
+        "label": "2025 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "16080870206508/891296954065",
+        "value": 18.042101606
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": "2026-03-28",
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "002594",
+       "currency": null,
+       "evidence": [
+        "row:002594:2025"
+       ],
+       "id": "Vdd36c4d2eae2",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": "2025-12-31",
+        "fiscal_year": 2025,
+        "key": "2025",
+        "label": "2025 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "7132989850/401982479",
+        "value": 17.744529234
+       }
+      }
+     ],
+     "years": [
+      2021,
+      2022,
+      2023,
+      2024,
+      2025
+     ]
+    },
+    "result_id": "R2",
+    "signals": [],
+    "summary": [
+     "R2 2021 年毛利率：长城汽车 16.16%，比亚迪 13.02%；最高的长城汽车比最低的比亚迪高 3.13 个百分点",
+     "R2 2022 年毛利率：长城汽车 19.37%，比亚迪 17.04%；最高的长城汽车比最低的比亚迪高 2.33 个百分点",
+     "R2 2023 年毛利率：比亚迪 18.58%，长城汽车 18.15%；最高的比亚迪比最低的长城汽车高 0.43 个百分点",
+     "R2 2024 年毛利率：长城汽车 19.51%，比亚迪 19.44%；最高的长城汽车比最低的比亚迪高 0.07 个百分点",
+     "R2 2025 年毛利率：长城汽车 18.04%，比亚迪 17.74%；最高的长城汽车比最低的比亚迪高 0.30 个百分点"
+    ]
+   }
+  ],
+  "status": "done",
+  "steps": [
+   {
+    "actor": "rule",
+    "args": {
+     "companies": [
+      "002594",
+      "601633"
+     ],
+     "metrics": [
+      "gross_margin_pct"
+     ],
+     "years": [
+      2025
+     ]
+    },
+    "op": "company_compare",
+    "sub_question": "Q1"
+   },
+   {
+    "actor": "rule",
+    "args": {
+     "companies": [
+      "002594",
+      "601633"
+     ],
+     "metrics": [
+      "gross_margin_pct"
+     ],
+     "years": [
+      2021,
+      2022,
+      2023,
+      2024,
+      2025
+     ]
+    },
+    "op": "company_compare",
+    "sub_question": "Q2"
+   }
+  ],
+  "understanding": {
+   "clarification": null,
+   "errors": null,
+   "intent": "对比比亚迪、长城汽车的毛利率",
+   "reason": null,
+   "source": "rule_topic"
+  },
+  "unfinished": [],
+  "usage_model_calls": 0
+ }
+]

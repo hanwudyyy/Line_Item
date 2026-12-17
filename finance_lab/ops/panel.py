@@ -1,22 +1,15 @@
 """操作层的数据面板：从样本 CSV 读出全部公司、全部年度的精确分数值。
 
-与任务层 ``query._load_panel_from_blob`` 使用相同的解析规则（代码规范化、
+与任务层 ``query._load_panel_from_blob`` 共用 ``dataset_reader.read_rows``（代码规范化、
 Fraction 精确值、空值即缺失），但不按单一年度和行业预先过滤，
 便于操作之间自由组合（同一程序里可以取不同年份、不同参照系）。
 """
 from __future__ import annotations
 
-import csv
-import hashlib
-import io
-from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 
-from ..core import decode_csv_bytes
-from ..import_csv import _detect_csv_layout
 from ..metrics_engine import evaluate_metric
 from ..dictionary import canonical_metric_id
-from ..schema import normalize_stock_code
 
 YearRow = dict[str, Fraction | None]
 
@@ -42,35 +35,12 @@ class Panel:
 
     @classmethod
     def from_blob(cls, blob: bytes, meta: dict | None = None) -> 'Panel':
-        reader = csv.DictReader(io.StringIO(decode_csv_bytes(blob)))
-        _is_v2, _has_sub, value_fields = _detect_csv_layout(reader.fieldnames)
-        rows: dict[str, dict[int, tuple[str, str, YearRow]]] = {}
-        for n, row in enumerate(reader, 2):
-            if None in row or None in row.values():
-                raise ValueError(f'第 {n} 行列数有误')
-            code = normalize_stock_code(row['code'])[1]
-            year = int(row['year'].strip())
-            if year in rows.get(code, {}):
-                raise ValueError('重复公司年度，请先核对版本')
-            vals: YearRow = {}
-            for f in value_fields:
-                s = (row[f] or '').strip()
-                if not s:
-                    vals[f] = None
-                    continue
-                try:
-                    d = Decimal(s)
-                except InvalidOperation:
-                    raise ValueError(f'第 {n} 行 {f} 列的值不是数字') from None
-                if not d.is_finite():
-                    raise ValueError(f'第 {n} 行 {f} 列存在非有限值')
-                vals[f] = Fraction(s)
-            rows.setdefault(code, {})[year] = (row['name'].strip(), row['industry'].strip(), vals)
-        if not rows:
-            raise ValueError('空样本')
+        from ..dataset_reader import read_rows  # G3-2：与任务层同一读取接口
+        data = read_rows(blob)
+        rows, value_fields = data.rows, data.value_fields
         periods = {str(c): {int(y): dict(v) for y, v in ys.items()}
                    for c, ys in ((meta or {}).get('periods') or {}).items()}
-        panel = cls(hashlib.sha256(blob).hexdigest(), rows, value_fields, periods)
+        panel = cls(data.dataset_sha256, rows, value_fields, periods)
         panel.currencies = {str(c): str(v) for c, v in ((meta or {}).get('company_currency') or {}).items()}
         if meta:  # G3-1：样本币种与会计准则（数值记录用；逐公司、逐年的登记优先）
             from ..currency import normalize

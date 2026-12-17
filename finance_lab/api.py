@@ -782,10 +782,13 @@ def create_app(
                 snapshot = parent['snapshot']
             else:
                 eng, ctx = _research_engine(session_id, req.sample, req.engine)
+                from .dataset_reader import dataset_version
+                from .export_policy import decide
                 snapshot = {**ensure_snapshot(eng.snapshot_blob, eng.snapshot_meta),
-                            'sample_title': (eng.snapshot_meta or {}).get('title') or req.sample}
-                from .research_store import period_permissions
-                if period_permissions(eng.snapshot_meta):  # B7 审阅 12：年度样本的来源授权也要判定，不只看季度数据
+                            'sample_title': (eng.snapshot_meta or {}).get('title') or req.sample,
+                            # G3-2：年度样本、季度版本、主体映射与来源清单绑定的数据集版本
+                            'dataset_version': dataset_version(eng.snapshot_blob, eng.snapshot_meta)}
+                if decide(eng.snapshot_meta, 'zip_share')['content'] == 'minimal':  # 年度与季度来源统一判定
                     snapshot['export_limited'] = True
             rec = eng.new_record(req.question.strip(), req.sample, req.mode, req.budget)
             rec.update(engine='model' if eng.client is not None else 'rule', snapshot=snapshot)
@@ -887,7 +890,17 @@ def create_app(
             rec = _research_store().load(session_id, run_id)
         except Exception as exc:
             raise _research_error(exc) from exc
-        return Response(content=render_report(share_record(rec)).encode('utf-8'), media_type='text/markdown; charset=utf-8',
+        text = render_report(share_record(rec))
+        if (rec.get('snapshot') or {}).get('export_limited'):  # G3-2：与导出包同一授权判定
+            from .export_policy import decide, minimal_report_md
+            from .research_store import load_snapshot
+            try:
+                meta = load_snapshot(rec['snapshot']['id'])[1]
+            except (KeyError, ValueError):
+                meta = None
+            if meta is None or decide(meta, 'report_md')['content'] == 'minimal':
+                text = minimal_report_md(meta, kind='研究', ident=run_id)
+        return Response(content=text.encode('utf-8'), media_type='text/markdown; charset=utf-8',
                         headers={'Content-Disposition': f'attachment; filename="report_{run_id}.md"'})
 
     # ---------------- 数据集管理：占用空间、删除、A 股自选组合 ----------------

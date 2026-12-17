@@ -1544,6 +1544,8 @@ class StudyService:
             files_sha.get('evidence.json'),
             # B7 审阅 01：授权判定变化时不复用缓存里的旧包
             json.dumps((bundle.get('manifest') or {}).get('data_packaging'), sort_keys=True, ensure_ascii=False),
+            # G3-2：授权判定与来源登记表也进缓存键，修改授权后旧缓存失效
+            __import__('finance_lab.export_policy', fromlist=['cache_key']).cache_key(raw_metadata),
         )
         with self._export_lock:
             cached = self._exports.get(study_id)

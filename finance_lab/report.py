@@ -1327,7 +1327,9 @@ def generate_study_report(
         'snapshot_id': snapshot_id,
         'shareable': shareable,
         'output_dir': str(out_dir_path) if out_dir_path is not None else None,
-        'report_md': report_md,
+        # G3-2：外发的 Markdown 与导出包同一判定；授权未确认时只给最小清单（页面查看不受影响）
+        'report_md': (__import__('finance_lab.export_policy', fromlist=['minimal_report_md'])
+                      .minimal_report_md(_perm_meta, kind='快速回答', ident=study_id) if denied_sources else report_md),
         'manifest': manifest,
         'plans': plans_payload,
         'calls': calls_records,

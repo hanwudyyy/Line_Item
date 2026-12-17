@@ -178,24 +178,9 @@ def _public_record(record: dict) -> dict:  # 兼容旧调用：等同审计版�
 
 
 def period_permissions(metadata):
-    """Resolve permissions locally, including sources omitted by the supplied manifest."""
-    from .sources.registry import LEGACY_SOURCE_IDS, SOURCES
-    q = (metadata or {}).get('quarter_v2')
-    annual_ids = set((metadata or {}).get('source_ids') or [])  # B7：韩国、日本年报来源也要核对转发授权
-    if not q:
-        denied = [sid for sid in sorted(annual_ids) if SOURCES.get(sid, {}).get('redistribution') not in ('allowed', 'restricted')]
-        return [s if s in SOURCES else 'unregistered' for s in denied]
-    manifest = q['manifest']
-    ids = {s.get('id', '') for s in manifest.get('sources', [])}
-    rows = [r for years in q['companies'].values() for group in years.values() for r in group]
-    ids.update(LEGACY_SOURCE_IDS.get(r.get('source', ''), r.get('source', '')) for r in rows)
-    ids |= annual_ids
-    if manifest.get('market') == 'cn':
-        ids.add('em_yearly')
-    denied = [sid for sid in sorted(ids) if SOURCES.get(sid, {}).get('redistribution') not in ('allowed', 'restricted')]
-    if denied or not rows:
-        return [s if s in SOURCES else 'unregistered' for s in denied] or ['unregistered']
-    return []
+    """来源转发授权未确认的来源（G3-2 起由 export_policy 统一判定，这里保留旧名供调用方使用）。"""
+    from .export_policy import denied_sources
+    return denied_sources(metadata)
 
 
 def missing_inputs_payload(metadata, denied: list[str], *, kind: str = '研究') -> dict:
