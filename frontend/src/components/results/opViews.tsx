@@ -1,3 +1,4 @@
+import { AnnualSeries, RankingTable, DupontBridge, ComparisonBars, numeric as n } from './SharedFigures';
 import type { ReactNode } from 'react';
 import { useCatalog } from '../../lib/catalog';
 import { EVENT_ZH, OP_ZH, fmtNum, fmtPct, fmtSigned, isMoneyUnit, isNum, unitSuffix } from '../../lib/format';
@@ -16,18 +17,6 @@ import { moneyScale, unitLabel } from './LookupResult';
 type OpProps = { out: Dict; spec: ViewSpec };
 
 /** 精确值对象 {value, fraction} → 数字；缺失为 null。 */
-function n(x: unknown): number | null {
-  if (x == null) return null;
-  if (typeof x === 'number') return Number.isFinite(x) ? x : null;
-  if (typeof x === 'object' && 'value' in (x as Dict)) return n((x as Dict).value);
-  if (typeof x === 'string') {
-    const [a, b] = x.split('/');
-    const v = b === undefined ? Number(a) : Number(a) / Number(b);
-    return Number.isFinite(v) ? v : null;
-  }
-  return null;
-}
-
 /** 金额换算到亿/万；其余单位原样。 */
 function scaleFor(values: number[], unit?: string) {
   if (isMoneyUnit(unit)) {
@@ -236,12 +225,12 @@ function SeriesLine({ out, spec }: OpProps) {
   const sc = scaleFor(pts.map((p: Dict) => p.value).filter(isNum), m.unit);
   return (
     <Titled title={`${out.name} · ${m.zh_name}`} note={sc.label}>
-      <LineChart
+      <AnnualSeries
         label={`${out.name}${m.zh_name}逐年走势`}
         mark={spec.mark}
         width={spec.size === 'half' ? 440 : undefined}
         unit={sc.suffix}
-        points={pts.map((p: Dict) => ({ year: p.year, value: isNum(p.value) ? p.value / sc.div : null }))}
+        points={pts} div={sc.div}
       />
     </Titled>
   );
@@ -253,11 +242,11 @@ function TrendLine({ out, spec }: OpProps) {
   const rate = n(out.change_rate_pct);
   return (
     <Titled title={`${out.name} · ${out.zh_name}`} note={`${sc.label}${isNum(rate) ? ` · 区间变化 ${fmtSigned(rate)}%` : ''}`}>
-      <LineChart
+      <AnnualSeries
         label={`${out.name}${out.zh_name}${out.start_year}–${out.end_year}年走势`}
         mark={spec.mark}
         unit={sc.suffix}
-        points={pts.map((p: Dict) => ({ year: p.year, value: isNum(p.value) ? p.value / sc.div : null }))}
+        points={pts} div={sc.div}
       />
     </Titled>
   );
@@ -290,6 +279,9 @@ function CrossSectionStrip({ out }: OpProps) {
         q3={n(st.q3) as number}
         points={pts as Array<{ code: string; name: string; value: number; highlight: boolean }>}
       />
+      <details><summary>查看同业排名明细</summary>
+        <RankingTable rows={out.members || []} metric={out.zh_name} unit={out.unit} target={t.code} />
+      </details>
     </Titled>
   );
 }
@@ -304,14 +296,7 @@ function DecomposeWaterfall({ out }: OpProps) {
     const c: Dict = out.contributions_fraction || {};
     return (
       <Titled title={`${out.name} · ROE 变化分解`} note={`${out.base_year}→${out.year} 年 · 单位：个百分点`}>
-        <Waterfall
-          label="ROE 变化分解瀑布图"
-          steps={[
-            { label: `${out.base_year} ROE`, value: n(out.roe_base) ?? 0, kind: 'total' },
-            ...order.map((f) => ({ label: cat.metricName(f), value: n(c[f]) ?? 0, kind: 'delta' as const })),
-            { label: `${out.year} ROE`, value: n(out.roe_curr) ?? 0, kind: 'total' },
-          ]}
-        />
+        <DupontBridge data={out} order={order} contributions={c} />
       </Titled>
     );
   }
@@ -389,21 +374,12 @@ function GroupCompareBars({ out }: OpProps) {
   const gb: Dict = out.group_by || {};
   const oc: Dict = out.outcome || {};
   const cond = `${cat.metricName(gb.metric)}${OP_ZH[gb.op] || gb.op} ${n(gb.threshold)}${unitSuffix(cat.metric(gb.metric).unit)}`;
-  const v0 = mean ? n(g0.mean_change) : n(g0.rate);
-  const v1 = mean ? n(g1.mean_change) : n(g1.rate);
   return (
     <Titled
       title={mean ? `${cat.metricName(oc.metric)}平均变化` : `次年${cat.metricName(oc.metric)}${EVENT_ZH[oc.event] || '变化'}的比例`}
       note={`${out.year} 年分组`}
     >
-      <GroupBars
-        max={mean ? Math.max(Math.abs(v0 ?? 0), Math.abs(v1 ?? 0), 0.01) : 1}
-        format={(v) => (mean ? fmtSigned(v) : fmtPct(v))}
-        rows={[
-          { label: `观察组（${g0.n ?? 0} 家）`, sub: cond, value: g0.n ? v0 : null, tone: 'accent' },
-          { label: `对照组（${g1.n ?? 0} 家）`, sub: '其余公司', value: g1.n ? v1 : null, tone: 'muted' },
-        ]}
-      />
+      <ComparisonBars groups={[g0,g1]} mean={mean} condition={cond} />
     </Titled>
   );
 }

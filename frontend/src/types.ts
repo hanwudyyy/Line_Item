@@ -472,6 +472,7 @@ export interface EvidenceDetail {
 }
 
 export interface ResearchRecord {
+  source_quick?: {study_id: string; result_id: string; question_id: string};
   scope_advice?: ScopeAdvice | null;
   parent_run_id?: string;
   followup?: string;

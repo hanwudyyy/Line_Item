@@ -1,3 +1,4 @@
+import { RankingTable } from './SharedFigures';
 import { useCatalog } from '../../lib/catalog';
 import { fmtNum, fmtSigned, fmtValue, isNum, unitSuffix } from '../../lib/format';
 import type { Dict, Execution } from '../../types';
@@ -93,31 +94,5 @@ export function PeerNotes({ ex }: P) {
 
 export function PeerTable({ ex }: P) {
   const { cat, res, g, unit } = usePeer(ex);
-  const records: Dict[] = [...(res.records || [])].sort((a, b) => (a.rank ?? 1e9) - (b.rank ?? 1e9));
-  return (
-    <TableWrap caption="同业排名明细">
-      <thead>
-        <tr>
-          <th className="num">排名</th>
-          <th>公司</th>
-          <th className="num">{g.zh_name || cat.metricName(ex.plan.metric)}</th>
-          <th className="num">百分位</th>
-        </tr>
-      </thead>
-      <tbody>
-        {records.map((r) => (
-          <tr key={r.code} className={r.is_target ? 'row-target' : ''}>
-            <td className="num">{r.rank ?? '—'}</td>
-            <th scope="row">
-              {r.name}
-              <span className="code">{r.code}</span>
-              {r.is_target && <span className="pill pill-accent">目标</span>}
-            </th>
-            <td className="num">{fmtValue(r.metric_value, unit)}</td>
-            <td className="num">{fmtNum(r.percentile, 1)}</td>
-          </tr>
-        ))}
-      </tbody>
-    </TableWrap>
-  );
+  return <RankingTable rows={res.records || []} metric={g.zh_name || cat.metricName(ex.plan.metric)} unit={unit} />;
 }

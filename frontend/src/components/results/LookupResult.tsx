@@ -1,3 +1,4 @@
+import { AnnualSeries } from './SharedFigures';
 import { useCatalog } from '../../lib/catalog';
 import { currencyLabel, fmtDelta, fmtValue, isMoneyUnit, unitSuffix } from '../../lib/format';
 import type { Dict, Execution } from '../../types';
@@ -130,15 +131,8 @@ export function LookupLine({ ex, metric, size = 'full' }: LineP) {
         <b>{m.zh_name}</b>
         <span className="muted small">{sc ? `单位：${sc.label}` : unitLabel(m.unit, cur)}</span>
       </div>
-      <LineChart
-        label={`${m.zh_name}逐年走势`}
-        width={size === 'half' ? 440 : 720}
-        unit={sc ? '' : unitSuffix(m.unit)}
-        points={(m.series || []).map((p: Dict) => ({
-          year: p.year,
-          value: p.available && p.value != null ? (sc ? Number(p.value) / sc.div : p.value) : null,
-        }))}
-      />
+      <AnnualSeries label={`${m.zh_name}逐年走势`} width={size === 'half' ? 440 : 720}
+        unit={sc ? '' : unitSuffix(m.unit)} points={m.series || []} div={sc?.div ?? 1} />
       {missing.length > 0 && (
         <p className="footnote">
           {missing.map((p: Dict) => `${p.year} 年缺失：${p.reason || '数据不全'}`).join('；')}

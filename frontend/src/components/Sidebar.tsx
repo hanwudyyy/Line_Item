@@ -62,7 +62,7 @@ export function Sidebar({
   const grouped: Array<{ q: QuestionLogItem; n: number }> = [];
   for (const q of questions.slice(0, 60)) {
     const last = grouped[grouped.length - 1];
-    if (last && last.q.question === q.question && last.q.sample === q.sample) last.n += 1;
+    if (last && last.q.mode === q.mode && last.q.run_id === q.run_id && last.q.result_id === q.result_id && last.q.question === q.question && last.q.sample === q.sample) last.n += 1;
     else grouped.push({ q, n: 1 });
   }
   const cat = useCatalog();
@@ -150,7 +150,8 @@ export function Sidebar({
           <ul className="history">
             {grouped.slice(0, 30).map(({ q, n }) => {
               const st = Q_STATUS[q.status] || { text: q.status, tone: 'gray', hint: '' };
-              const active = Boolean((q.run_id && q.run_id === activeRunId) || (q.study_id && q.study_id === activeStudyId && !q.run_id));
+              const active = activeRunId ? q.run_id === activeRunId :
+                Boolean(!q.run_id && q.study_id === activeStudyId && q.result_id && q.result_id === selectedId);
               return (
                 <li key={q.question_id}>
                   <button

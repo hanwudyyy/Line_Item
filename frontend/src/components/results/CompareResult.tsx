@@ -1,3 +1,4 @@
+import { ComparisonBars } from './SharedFigures';
 import { useMemo } from 'react';
 import { useCatalog } from '../../lib/catalog';
 import { EVENT_ZH, OP_ZH, fmtNum, fmtP, fmtPct, fmtSigned, fmtValue, isNum, pReading, unitSuffix } from '../../lib/format';
@@ -94,14 +95,7 @@ export function CompareStats({ ex }: P) {
 export function CompareGroupBars({ ex }: P) {
   const { isMean, g0, g1, cond } = useCompare(ex);
   return (
-    <GroupBars
-      max={isMean ? Math.max(Math.abs(g0.mean_change || 0), Math.abs(g1.mean_change || 0), 0.01) : 1}
-      format={(v) => (isMean ? fmtSigned(v) : fmtPct(v))}
-      rows={[
-        { label: '观察组', sub: cond, value: isMean ? g0.mean_change : g0.rate, tone: 'accent' },
-        { label: '对照组', sub: '其余公司', value: isMean ? g1.mean_change : g1.rate, tone: 'muted' },
-      ]}
-    />
+    <ComparisonBars groups={[g0,g1]} mean={isMean} condition={cond} />
   );
 }
 

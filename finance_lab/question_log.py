@@ -38,6 +38,8 @@ _DDL = '''CREATE TABLE IF NOT EXISTS question_log (
     run_id VARCHAR,
     operation_id VARCHAR
 )'''
+HIDDEN = '''CREATE TABLE IF NOT EXISTS hidden_questions (
+    session_id VARCHAR, target VARCHAR, PRIMARY KEY(session_id, target))'''
 _COLS = ('question_id', 'session_id', 'created_at', 'updated_at', 'mode', 'engine', 'sample', 'question', 'status',
          'detail', 'study_id', 'result_id', 'run_id', 'operation_id')
 _LINKS = ('study_id', 'result_id', 'run_id', 'operation_id')
@@ -89,8 +91,11 @@ def find(db_path: Path | str, session_id: str, **link: str) -> str | None:
 
 
 def list_questions(db_path: Path | str, session_id: str, *, status: str | None = None, sample: str | None = None,
-                   limit: int = 200) -> list[dict[str, Any]]:
+                   limit: int = 200, key: str | None = None) -> list[dict[str, Any]]:
     where, vals = ['session_id = ?'], [session_id]
+    if key:
+        where.append('(? IN (question_id, run_id, result_id, study_id, operation_id))')
+        vals.append(key)
     if status:
         where.append('status = ?')
         vals.append(status)
@@ -99,8 +104,11 @@ def list_questions(db_path: Path | str, session_id: str, *, status: str | None =
         vals.append(sample)
     with _connect(db_path) as con:
         con.execute(_DDL)
+        # 转入深入研究的记录也保留来源编号，按结果号查找时优先返回原快答。
+        order = '(run_id IS NULL) DESC, (result_id IS NOT NULL) DESC,' if key else ''
         rows = con.execute(f'SELECT {", ".join(_COLS)} FROM question_log WHERE {" AND ".join(where)} '
-                           'ORDER BY created_at DESC LIMIT ?', [*vals, max(1, min(int(limit), 1000))]).fetchall()
+                           f'ORDER BY {order} created_at DESC, question_id DESC LIMIT ?',
+                           [*vals, max(1, min(int(limit), 1000))]).fetchall()
     out = []
     for r in rows:
         d = dict(zip(_COLS, r))
@@ -114,9 +122,15 @@ def list_questions(db_path: Path | str, session_id: str, *, status: str | None =
 def delete(db_path: Path | str, session_id: str, question_id: str) -> bool:
     with _connect(db_path) as con:
         con.execute(_DDL)
-        n = con.execute('SELECT COUNT(*) FROM question_log WHERE session_id = ? AND question_id = ?',
-                        [session_id, question_id]).fetchone()[0]
-        con.execute('DELETE FROM question_log WHERE session_id = ? AND question_id = ?', [session_id, question_id])
+        con.execute(HIDDEN)
+        con.execute('BEGIN')
+        con.execute("""INSERT OR IGNORE INTO hidden_questions
+                     SELECT session_id, coalesce(run_id,result_id) FROM question_log
+                     WHERE session_id=? AND question_id=? AND coalesce(run_id,result_id) IS NOT NULL""",
+                    [session_id, question_id])
+        n = con.execute('DELETE FROM question_log WHERE session_id = ? AND question_id = ? RETURNING question_id',
+                        [session_id, question_id]).fetchone()
+        con.execute('COMMIT')
     return bool(n)
 
 
@@ -128,6 +142,8 @@ def backfill_research(db_path: Path | str, session_id: str, runs: list[dict[str,
         con.execute(_DDL)
         have = {r[0] for r in con.execute('SELECT run_id FROM question_log WHERE session_id = ? AND run_id IS NOT NULL',
                                           [session_id]).fetchall()}
+        con.execute(HIDDEN)
+        have.update(r[0] for r in con.execute('SELECT target FROM hidden_questions WHERE session_id=?', [session_id]).fetchall())
         n = 0
         for run in runs:
             if not run.get('run_id') or run['run_id'] in have:
@@ -144,6 +160,7 @@ def backfill_research(db_path: Path | str, session_id: str, runs: list[dict[str,
                         [f'Q_{uuid.uuid4().hex[:12]}', session_id, at, run.get('updated_at') if isinstance(run.get('updated_at'), datetime) else at,
                          'research', None, run.get('sample'), (run.get('question') or '')[:2000], st, None,
                          None, None, run['run_id'], None])
+            have.add(run['run_id'])
             n += 1
     return n
 

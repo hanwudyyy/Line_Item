@@ -1235,6 +1235,59 @@ def create_app(
         except Exception:  # noqa: BLE001 —— 建议只是辅助，出错时不影响主流程
             return None
 
+    @app.get('/api/v1/records/{key}')
+    def resolve_record(key: str, request: Request) -> dict:
+        from .record_index import records
+        rows = records(_resolve_db_path(), _require_session(request), key=key, limit=1)
+        if not rows:
+            raise HTTPException(status_code=404, detail='这条记录不在当前会话中')
+        return rows[0]
+
+    @app.post('/api/v1/records/{result_id}/research')
+    def from_quick(result_id: str, request: Request) -> dict:
+        """已有快答作为已确认的研究起点。后续新增操作仍走研究确认流程。"""
+        from .record_index import records
+        from .ops.confirmed import read_entry
+        from .dataset_reader import dataset_version
+        from .export_policy import decide
+        from .research import import_confirmed
+        from .period_store import attach
+
+        session = _require_session(request)
+        path = _resolve_db_path()
+        rows = records(path, session, key=result_id, limit=1)
+        if not rows or rows[0]['kind'] != 'quick' or rows[0]['result_id'] != result_id:
+            raise HTTPException(status_code=404, detail='未找到当前会话的快答')
+        item = rows[0]
+        try:
+            source = _service().store.get_result_record(session, result_id=result_id)
+            if source['study_id'] != item['study_id']:
+                raise ResearchConflict('快答来源不一致')
+            sample = item['sample']
+            sid, _, ctx, blob, meta = _build_sample_context(path, sample=sample, session_id=session)
+            if sid != source['snapshot_id']:
+                raise ResearchConflict('样本版本已经变化，请在原版本中继续研究')
+            entry = read_entry(path, item['study_id'], result_id, blob, meta)
+            if not entry or entry['status'] != 'replayable':
+                raise ResearchConflict('旧快答缺少已核验的操作记录，请先重新确认快答')
+            meta = attach(sample, blob, meta)
+            eng = _engine_from(session, blob, meta, 'rule', ctx.get('unit'))
+            rec = eng.new_record(item['question'], sample, 'confirm', None)
+            rec['snapshot'] = {**ensure_snapshot(blob, meta), 'dataset_version': dataset_version(blob, meta),
+                               'sample_title': (meta or {}).get('title') or sample}
+            if decide(meta, 'zip_share')['content'] == 'minimal':
+                rec['snapshot']['export_limited'] = True
+            rec.update(engine='rule', source_quick={k: item[k] for k in ('question_id', 'study_id', 'result_id')})
+            import_confirmed(eng, rec, entry['record'])
+            _research_store().save(session, rec)
+            qid = _qlog_submit(session, mode='research', question=item['question'], sample=sample, engine='rule',
+                               run_id=rec['run_id'], study_id=item['study_id'], result_id=result_id)
+            _qlog_update(qid, status='done')
+            return _research_public(rec)
+        except Exception as exc:
+            raise _research_error(exc) from exc
+
+    @app.get('/api/v1/records')
     @app.get('/api/v1/questions')
     def questions_list(request: Request, response: Response, status: str | None = Query(default=None),
                        sample: str | None = Query(default=None), limit: int = Query(default=200, ge=1, le=1000)) -> dict[str, Any]:
@@ -1244,7 +1297,8 @@ def create_app(
         except Exception:  # noqa: BLE001
             pass
         titles = {x['key']: x['title'] for x in _all_samples()}
-        items = question_log.list_questions(_resolve_db_path(), session_id, status=status, sample=sample, limit=limit)
+        from .record_index import records
+        items = records(_resolve_db_path(), session_id, status=status, sample=sample, limit=limit)
         for it in items:
             it['sample_title'] = titles.get(it.get('sample') or '', it.get('sample'))
         return {'questions': items, 'statuses': list(question_log.STATUSES)}

@@ -1185,3 +1185,22 @@ def record_digest(record: dict) -> str:
     if concl.get('blocks'):  # G2-13 A3 起才有；旧记录摘要不变
         keep['conclusion']['blocks'] = concl['blocks']
     return hashlib.sha256(_canon(keep).encode('utf-8')).hexdigest()
+
+
+def import_confirmed(engine: ResearchEngine, record: dict, saved: dict) -> None:
+    """引用已确认快答的精确结果，不追加未确认的步骤或调用模型。"""
+    from .filing_evidence import VERSION, collect
+    if (saved['dataset'] != record['dataset'] or saved['ops_version'] != OPS_VERSION
+            or saved['template'] != record['template']):
+        raise ResearchError('source_mismatch', '快答与研究的样本或计算版本不一致')
+    record['program_run'] = {k: v for k, v in saved.items() if k in (
+        'ops_version', 'dataset', 'template', 'program', 'program_digest', 'currencies')}
+    record['steps'] = [{'op': s['op'], 'args': s['args'], 'actor': 'user', 'round': 0, 'reason': '沿用已确认的快答'}
+                       for s in saved['program']['steps']]
+    record['results'] = [{**r, 'summary': summarize_result(r, record['currency'])} for r in saved['results']]
+    record['filing_evidence'] = {'version': VERSION, 'reports': collect(record['results'], engine.panel)}
+    record['status'] = 'done'
+    record['limitations'] = build_limitations(record)
+    record['actions'].append({'actor': 'user', 'action': 'import_quick', 'at': _now(), 'round': 0,
+                              'reason': '从已确认的快答继续研究'})
+    engine.conclude(record)

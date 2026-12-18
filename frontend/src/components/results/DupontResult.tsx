@@ -1,3 +1,4 @@
+import { DupontBridge } from './SharedFigures';
 import { useCatalog } from '../../lib/catalog';
 import { fmtNum, fmtSigned, fmtValue } from '../../lib/format';
 import type { Dict, Execution } from '../../types';
@@ -70,14 +71,7 @@ export function DupontStats({ ex }: P) {
 export function DupontWaterfall({ ex }: P) {
   const { cat, r, order, contrib } = useDupont(ex);
   return (
-    <Waterfall
-      label="ROE 变化分解瀑布图"
-      steps={[
-        { label: `${r.base_year} ROE`, value: r.roe_base_pct, kind: 'total' },
-        ...order.map((f) => ({ label: cat.metricName(f), value: contrib[f], kind: 'delta' as const })),
-        { label: `${r.target_year} ROE`, value: r.roe_curr_pct, kind: 'total' },
-      ]}
-    />
+    <DupontBridge data={r} order={order} contributions={contrib} />
   );
 }
 

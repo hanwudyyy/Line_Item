@@ -1,16 +1,17 @@
+import { useSampleSwitch, useRecordHistory, useRecordUrl } from './lib/useRecords';
+import { useResearchProgress } from './lib/useResearchProgress';
 import { Brand } from './components/Brand';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api } from './api';
 import { Composer, type FollowTarget } from './components/Composer';
-import { ExportPanel } from './components/ExportPanel';
+import { QuickResult } from './components/QuickResult';
 import { HelpDrawer } from './components/HelpDrawer';
 import { ModelSettingsModal } from './components/ModelSettingsModal';
 import { PlanReview } from './components/PlanReview';
 import { QuestionLog, Q_STATUS } from './components/QuestionLog';
 import { ScopeAdvice } from './components/ScopeAdvice';
 import { ResearchPending, ResearchView } from './components/ResearchView';
-import { RobustnessPanel } from './components/RobustnessPanel';
-import { ResultView, followUps } from './components/results/ResultView';
+import { followUps } from './components/results/ResultView';
 import { Sidebar } from './components/Sidebar';
 import { Welcome } from './components/Welcome';
 import { Callout, Spinner } from './components/ui';
@@ -69,9 +70,7 @@ export default function App() {
   };
   const [depth, setDepth] = useState<'quick' | 'research'>('quick');
   const [research, setResearch] = useState<ResearchRecord | null>(null);
-  const [researching, setResearching] = useState(false);
-  const [jobToken, setJobToken] = useState('');
-  const [researchStarted, setResearchStarted] = useState<number | null>(null);
+  const {researching, jobToken, researchStarted, begin, end} = useResearchProgress();
   const [parsed, setParsed] = useState<ParseResponse | null>(null);
   const [parsedQuestion, setParsedQuestion] = useState('');
   const [stale, setStale] = useState<string | null>(null);
@@ -83,7 +82,7 @@ export default function App() {
   const [sideOpen, setSideOpen] = useState(false);
   // 同一时间只允许一次解析/研究请求：录屏里连点澄清选项会产生十几条重复记录
   const parseInFlight = useRef(false);
-  const researchInFlight = useRef(false);
+
   const [confirming, setConfirming] = useState(false);
   const [runningChecks, setRunningChecks] = useState(false);
   const [runningAgent, setRunningAgent] = useState(false);
@@ -95,10 +94,8 @@ export default function App() {
   const [modelOpen, setModelOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [logOpen, setLogOpen] = useState(false);
-  const [switching, setSwitching] = useState<string | null>(null);
   const [companyHint, setCompanyHint] = useState<{ name: string; sample: string; title: string } | null>(null);
-  const [questions, setQuestions] = useState<QuestionLogItem[]>([]);
-  const [questionsLoaded, setQuestionsLoaded] = useState(false);
+  const {questions, questionsLoaded, loadQuestions} = useRecordHistory(booting);
   const [pendingQ, setPendingQ] = useState<QuestionLogItem | null>(null);
   const [revisit, setRevisit] = useState<{ item: QuestionLogItem; advice: ScopeAdviceData | null } | null>(null);
   const [modelConfig, setModelConfig] = useState<ModelConfigStatus | null>(null);
@@ -145,42 +142,19 @@ export default function App() {
     setIntent('followup');
   }, []);
 
-  const switchId = useRef(0);
-  const loadSample = useCallback(
-    async (next: string, study?: string | null) => {
-      // 立刻给出反馈：侧栏和主区先显示“正在切换”，不再停在旧数据上
-      const id = ++switchId.current;
-      setSwitching(next);
-      try {
-      const [cat, ws, mcfg] = await Promise.all([
-        api.catalog(next),
-        api.workspace(next, study).catch(async (e) => {
-          if (study && e instanceof ApiError && (e.status === 403 || e.status === 404)) {
-            setHistory(removeHistory(study));
-            setNotice('链接中的研究不存在，或不属于当前浏览器会话，已为你打开一个新的工作区。');
-            return api.workspace(next);
-          }
-          throw e;
-        }),
-        api.modelConfig().catch(() => null),
-      ]);
-      if (id !== switchId.current) return false;
-      setResearch(null);
-      setSample(next);
-      setCurrency(cat.coverage?.unit);
-      setCatalog(cat);
-      if (mcfg) setModelConfig(mcfg);
-      applyWorkspace(ws);
-      return true;
-      } catch (e) {
-        if (id !== switchId.current) return false;
-        throw e;
-      } finally {
-        if (id === switchId.current) setSwitching(null);
-      }
-    },
-    [applyWorkspace],
-  );
+  const sampleReady = useCallback((next: string, cat: Catalog, ws: Workspace, model: ModelConfigStatus | null, missing?: string) => {
+    if (missing) {
+      setHistory(removeHistory(missing));
+      setNotice('该研究不存在或不属于当前会话，已打开当前样本。');
+    }
+    setResearch(null);
+    setSample(next);
+    setCurrency(cat.coverage?.unit);
+    setCatalog(cat);
+    if (model) setModelConfig(model);
+    applyWorkspace(ws);
+  }, [applyWorkspace]);
+  const {switching, switchId, loadSample} = useSampleSwitch(sampleReady);
 
   // Boot: restore sample and study from the URL.
   useEffect(() => {
@@ -194,11 +168,27 @@ export default function App() {
         const s = await api.samples();
         setSamples(s.samples);
         const params = new URLSearchParams(window.location.search);
-        const urlSample = params.get('sample');
-        // 退役样本只在带着旧研究链接时打开，否则回到默认样本
-        const hit = s.samples.find((x) => x.key === urlSample);
-        const initial = hit && (!hit.retired || params.get('study_id')) ? (urlSample as string) : s.default_sample;
-        await loadSample(initial, params.get('study_id'));
+        const runId = params.get('run_id');
+        const run = runId ? await api.researchGet(runId).catch(() => {
+          setNotice('这条深入研究不可用，请检查当前会话。');
+          return null;
+        }) : null;
+        const key = params.get('result_id') || params.get('study_id');
+        const source = !run && key && (!params.get('sample') || !params.get('study_id'))
+          ? await api.record(key).catch(() => null) : null;
+        const requested = run?.sample || source?.sample || params.get('sample');
+        const hit = s.samples.find(x => x.key === requested);
+        const study = run?.source_quick?.study_id || source?.study_id || params.get('study_id');
+        const initial = hit && (!hit.retired || study || run) ? hit.key : s.default_sample;
+        const loaded = await loadSample(initial, study);
+        if (!loaded && !run) return;
+        const result = run?.source_quick?.result_id || params.get('result_id');
+        if (loaded && result && study) setSelectedId(result);
+        if (run && run.sample === initial) {
+          setResearch(run);
+          setDepth('research');
+          setIntent('followup');
+        }
       } catch (e) {
         setError(errMsg(e, '初始化失败'));
       } finally {
@@ -207,33 +197,11 @@ export default function App() {
     })();
   }, [loadSample]);
 
-  // Keep the URL shareable within this browser session.
-  useEffect(() => {
-    if (booting) return;
-    const url = new URL(window.location.href);
-    url.searchParams.set('sample', sample);
-    if (studyId) url.searchParams.set('study_id', studyId);
-    else url.searchParams.delete('study_id');
-    window.history.replaceState({}, '', url.toString());
-  }, [sample, studyId, booting]);
+  useRecordUrl(booting, sample, studyId, selected?.e1?.result_id ?? null, research?.run_id);
 
   useEffect(() => () => {
     if (pollRef.current) window.clearInterval(pollRef.current);
   }, []);
-
-  /** 侧栏提问记录：以服务端的提问记录表为准。 */
-  const loadQuestions = useCallback(async () => {
-    try {
-      setQuestions((await api.questions()).questions);
-    } catch {
-      /* 列表失败不影响主流程 */
-    } finally {
-      setQuestionsLoaded(true);
-    }
-  }, []);
-  useEffect(() => {
-    if (!booting) void loadQuestions();
-  }, [booting, loadQuestions]);
 
   /** 提交时先在侧栏放一条“处理中”，服务端返回后用真实记录替换。 */
   const markSubmitted = (q: string, mode: 'quick' | 'research' | 'followup') => {
@@ -250,16 +218,47 @@ export default function App() {
   };
 
 
+  const opening = useRef(0);
   const openResearch = async (runId: string) => {
     setError(null);
     try {
       if (researching) return;
-      setResearch(await api.researchGet(runId));
+      const epoch = switchId.current;
+      const ticket = ++opening.current;
+      const run = await api.researchGet(runId);
+      if (epoch !== switchId.current || ticket !== opening.current) return;
+      if (!samples.some(x => x.key === run.sample)) throw new Error('原研究使用的数据集暂不可用。');
+      if (run.sample !== sample || switching || (run.source_quick && studyId !== run.source_quick.study_id)) {
+        if (!await loadSample(run.sample, run.source_quick?.study_id)) return;
+        if (ticket !== opening.current) return;
+      }
+      if (run.source_quick) setSelectedId(run.source_quick.result_id);
+      setParsed(null);
+      setResearch(run);
       setDepth('research');
       setIntent('followup');
       scrollToId('research');
     } catch (e) {
       setError(errMsg(e, '打开研究记录失败'));
+    }
+  };
+
+  const deepen = async () => {
+    const id = selected?.e1?.result_id;
+    if (!id || busy || !begin(false)) return;
+    const epoch = switchId.current;
+    try {
+      const record = await api.fromQuick(id);
+      if (epoch !== switchId.current) return;
+      setResearch(record);
+      setIntent('followup');
+      setDepth('research');
+      scrollToId('research');
+    } catch (e) {
+      if (epoch === switchId.current) setError(errMsg(e, '无法继续研究'));
+    } finally {
+      end();
+      void loadQuestions();
     }
   };
 
@@ -323,12 +322,10 @@ export default function App() {
   // ---- G1-D 深入研究 ----
   const startResearch = async (text?: string, engineOverride?: 'auto' | 'rule', parent?: string) => {
     const q = (text ?? question).trim();
-    if (!q || researching || researchInFlight.current) return;
-    researchInFlight.current = true;
-    const token = crypto.randomUUID();
-    setJobToken(token);
-    setResearching(true);
-    setResearchStarted(Date.now());
+    if (!q || researching) return;
+    const token = begin();
+    if (!token) return;
+    const epoch = switchId.current;
     setError(null);
     setParsed(null);
     const previous = research;
@@ -336,46 +333,44 @@ export default function App() {
     markSubmitted(q, parent ? 'followup' : 'research');
     try {
       const rec = await api.researchStart({ token, parent_run_id: parent, sample, question: q, mode: 'confirm', engine: engineOverride || (effectiveMode === 'model' ? 'auto' : 'rule') });
+      if (epoch !== switchId.current) return;
       setResearch(rec);
       setIntent('followup');
       setQuestion('');
       scrollToId('research');
     } catch (e) {
+      if (epoch !== switchId.current) return;
       setResearch(previous);
       setError(e instanceof Error ? e.message : String(e));
     } finally {
-      researchInFlight.current = false;
-      setResearching(false);
-      setResearchStarted(null);
+      end();
       void settleSubmitted();
     }
   };
 
   const actResearch = async (kind: 'confirm' | 'decline', auto = false) => {
-    if (!research || researching || researchInFlight.current) return;
-    researchInFlight.current = true;
-    const token = crypto.randomUUID();
-    setJobToken(token);
-    setResearching(true);
-    setResearchStarted(Date.now());
+    if (!research || researching) return;
+    const token = begin();
+    if (!token) return;
+    const epoch = switchId.current;
     setError(null);
     try {
       const rec =
         kind === 'confirm'
           ? await api.researchConfirm(research.run_id, research.revision, token, auto)
           : await api.researchDecline(research.run_id, research.revision, token);
+      if (epoch !== switchId.current) return;
       setResearch(rec);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       try {
-        setResearch(await api.researchGet(research.run_id));
+        const restored = await api.researchGet(research.run_id);
+        if (epoch === switchId.current) setResearch(restored);
       } catch {
         /* keep current */
       }
     } finally {
-      researchInFlight.current = false;
-      setResearching(false);
-      setResearchStarted(null);
+      end();
       void loadQuestions();
     }
   };
@@ -383,6 +378,7 @@ export default function App() {
   const parse = async (text?: string, opts?: { asNew?: boolean; followup?: boolean; continueNew?: boolean }) => {
     const q = (text ?? question).trim();
     if (!q || parseInFlight.current) return;
+    const epoch = switchId.current;
     parseInFlight.current = true;
     if (text !== undefined) setQuestion(text);
     const continueNew = Boolean(opts?.continueNew);
@@ -394,14 +390,16 @@ export default function App() {
     try {
       // A new question starts a fresh study; the current one stays reachable via history.
       if (asNew && !continueNew) await api.reset(sample);
+      if (epoch !== switchId.current) return;
       const resp = await api.parse({ sample, question: q, mode: effectiveMode, study_id: asNew ? null : studyId });
+      if (epoch !== switchId.current) return;
       setParsed(resp);
       setParsedAsNew(asNew);
       setParsedQuestion(q);
       scrollToId('plan');
       revealPlanActions();
     } catch (e) {
-      setError(errMsg(e, '解析失败'));
+      if (epoch === switchId.current) setError(errMsg(e, '解析失败'));
     } finally {
       parseInFlight.current = false;
       setParsing(false);
@@ -411,6 +409,7 @@ export default function App() {
 
   const confirm = async () => {
     if (!parsed?.candidate_digest || !parsed.operation_id) return;
+    const epoch = switchId.current;
     setConfirming(true);
     setError(null);
     try {
@@ -421,6 +420,7 @@ export default function App() {
         operation_id: parsed.operation_id,
         expected_revision: parsed.expected_revision,
       });
+      if (epoch !== switchId.current) return;
       if (parsedAsNew || resp.study_id !== studyId) {
         setBatches([]);
         setAgentRun(null);
@@ -447,6 +447,7 @@ export default function App() {
       );
       scrollToId('result');
     } catch (e) {
+      if (epoch !== switchId.current) return;
       if (e instanceof ApiError && e.status === 409) {
         setParsed(null);
         setStale(`${e.message}（生成方案之后研究又有了变化，为避免算错对象，请重新生成方案。）`);
@@ -587,19 +588,20 @@ export default function App() {
     try {
       const otherSample = Boolean(q.sample && q.sample !== sample && samples.some((x) => x.key === q.sample));
       if (q.run_id) {
-        if (otherSample) await loadSample(q.sample as string, null);
         setRevisit(null);
         await openResearch(q.run_id);
         return;
       }
-      if (q.study_id && q.sample) {
-        await loadSample(q.sample, q.study_id);
+      opening.current++;
+      if (q.study_id && q.sample && q.result_id) {
+        if (!(await loadSample(q.sample, q.study_id))) return;
         setRevisit(null);
-        if (q.result_id) setSelectedId(q.result_id);
+        setDepth('quick');
+        setSelectedId(q.result_id);
         scrollToId('result');
         return;
       }
-      if (otherSample) await loadSample(q.sample as string, null);
+      if (otherSample && !(await loadSample(q.sample as string, null))) return;
       setParsed(null);
       setResearch(null);
       setDepth(q.mode === 'quick' ? 'quick' : 'research');
@@ -752,6 +754,8 @@ export default function App() {
             checkedIds={checkedIds}
             onSelect={(rid) => {
               setSideOpen(false);
+              setResearch(null);
+              setDepth('quick');
               setSelectedId(rid);
               scrollToId('result');
             }}
@@ -900,7 +904,8 @@ export default function App() {
                     </div>
                   </section>
                 )}
-                {researching && (
+                {researching && !jobToken && <Spinner label="正在打开已核验的结果…" />}
+                {researching && jobToken && (
                   <div id={research ? undefined : "research"}>
                     <ResearchPending key={jobToken} startedAt={researchStarted} token={jobToken} />
                   </div>
@@ -917,7 +922,7 @@ export default function App() {
                       onConfirmAll={() => void actResearch('confirm', true)}
                       onDecline={() => void actResearch('decline')}
                       onAnswer={(opt) => void startResearch(opt, undefined, research.run_id)}
-                      onClose={() => setResearch(null)}
+                      onClose={() => { setResearch(null); setDepth('quick'); }}
                       onOpenModelSettings={() => setModelOpen(true)}
                       onOfflineRetry={() => void startResearch(research.question, 'rule', research.parent_run_id || undefined)}
                       onSwitchSample={(k, q) => void switchAndPrefill(k, q)}
@@ -953,31 +958,17 @@ export default function App() {
                   </>
                 ) : null}
 
-                {selected && (
-                  <>
-                    <ResultView
-                      ex={selected}
-                      stepNo={selectedNo}
-                      steps={steps}
-                      isLatest={selected === parent}
-                      followUpList={fu}
-                      onFollowUp={pickFollowUp}
-                    />
-                    <RobustnessPanel
-                      target={selected}
-                      batches={batches}
-                      agentRun={agentRun}
-                      modelConfigured={activeModelConfigured}
-                      onOpenModelSettings={() => setModelOpen(true)}
-                      runningChecks={runningChecks}
-                      runningAgent={runningAgent}
-                      agentStatus={agentStatus}
-                      onRunChecks={runChecks}
-                      onRunAgent={runAgent}
-                      onCancelAgent={cancelAgent}
-                    />
-                    <ExportPanel exported={exported} fresh={fresh} exporting={exporting} stepCount={steps.length} onExport={doExport} />
-                  </>
+                {selected && !research && !researching && (
+                  <QuickResult
+                    busy={busy}
+                    onDeepen={deepen}
+                    view={{ ex: selected, stepNo: selectedNo, steps, isLatest: selected === parent,
+                            followUpList: fu, onFollowUp: pickFollowUp }}
+                    checks={{ batches, agentRun, modelConfigured: activeModelConfigured,
+                              onOpenModelSettings: () => setModelOpen(true), runningChecks, runningAgent,
+                              agentStatus, onRunChecks: runChecks, onRunAgent: runAgent, onCancelAgent: cancelAgent }}
+                    download={{ exported, fresh, exporting, stepCount: steps.length, onExport: doExport }}
+                  />
                 )}
                 {steps.length > 0 && (
                   <>

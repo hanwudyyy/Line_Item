@@ -134,6 +134,8 @@ export const api = {
   studyAnswer: (study: string, rid: string, sample: string) => request<QuickAnswer>(`/api/v1/studies/${encodeURIComponent(study)}/answer/${encodeURIComponent(rid)}?sample=${encodeURIComponent(sample)}`),
   studyEvidence: (study: string, rid: string, sample: string) => request<EvidenceDetail>(`/api/v1/studies/${encodeURIComponent(study)}/evidence/${encodeURIComponent(rid)}?sample=${encodeURIComponent(sample)}`),
   researchEvidence: (run: string, rid: string) => request<EvidenceDetail>(`/api/v1/research/${encodeURIComponent(run)}/evidence/${encodeURIComponent(rid)}`),
+  record: (id: string) => request<QuestionLogItem>(`/api/v1/records/${encodeURIComponent(id)}`),
+  fromQuick: (id: string) => post<ResearchRecord>(`/api/v1/records/${encodeURIComponent(id)}/research`, {}),
   researchStart: (body: { token: string; parent_run_id?: string; sample: string; question: string; mode: 'confirm' | 'auto'; engine: 'auto' | 'rule' }) =>
     post<ResearchRecord>('/api/v1/research/start', body),
 
@@ -141,7 +143,7 @@ export const api = {
     const qs = new URLSearchParams();
     if (p.status) qs.set('status', p.status);
     if (p.sample) qs.set('sample', p.sample);
-    return request<{ questions: QuestionLogItem[] }>(`/api/v1/questions?${qs}`);
+    return request<{ questions: QuestionLogItem[] }>(`/api/v1/records?${qs}`);
   },
   deleteQuestion: (id: string) => request<{ ok: boolean }>(`/api/v1/questions/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   search: (q: string) => request<SearchResult>(`/api/v1/search?q=${encodeURIComponent(q)}`),
