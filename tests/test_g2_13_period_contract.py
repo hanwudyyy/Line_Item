@@ -196,7 +196,7 @@ def test_as_of_hides_later_filings(pilot):
 def test_real_pilot_values_match_b4_quarter_series(pilot):
     b, m, p = pilot
     old = run_program({'steps': [{'id': 'R1', 'op': 'quarter_series', 'args': dict(
-        company='GM', metric='revenue', year=2025, quarter='all', mode='level')}]}, p)['results'][0]['output']
+        company='GM', metric='revenue', year=2025, quarter='all', mode='level')}]}, p, version='g1c-ops-v5')['results'][0]['output']
     _, new = _run(p, 'series', company='GM', metrics=['revenue'],
                   period={'frequency': 'quarter', 'range': {'type': 'span', 'start': '2025Q1', 'end': '2025Q4'}})
     assert [x['value'] for x in old['metrics'][0]['points']] == [x['value'] for x in new['output']['metrics'][0]['points']]

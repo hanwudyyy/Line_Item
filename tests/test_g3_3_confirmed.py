@@ -6,7 +6,7 @@ from finance_lab.ops.compile import compile_task_plan
 from finance_lab.ops.confirmed import execute
 from finance_lab.ops.equivalence import generate_plans
 from finance_lab.ops.panel import Panel
-from finance_lab.query import _execute_extended_dsl
+from finance_lab.compat.task_executor import execute_extended_dsl
 from finance_lab.samples import load_sample
 from finance_lab.storage import RULE_VERSION
 from finance_lab.tasks import get_task
@@ -24,7 +24,7 @@ def test_ops_projection_matches_independent_tasks(sample):
                 execute(plan, get_task(plan['task']), blob, meta, 'general', RULE_VERSION)
             assert exc.value.errors == errors
             continue
-        legacy = _execute_extended_dsl(plan, blob=blob, db_path=None, snapshot_id=None,
+        legacy = execute_extended_dsl(plan, blob=blob, db_path=None, snapshot_id=None,
                                        session_id=None, exclude_set=set())
         got, saved = execute(plan, get_task(plan['task']), blob, meta, 'general', RULE_VERSION)
         assert got == legacy, plan

@@ -221,14 +221,14 @@ class TaskPlugin:
         exclude_codes: set[str],
     ) -> dict:
         from copy import deepcopy
-        from ..query import _load_panel_from_blob, _compute_metric
+        from ..compat.task_executor import compute_metric, load_panel_from_blob
         from ..storage import RULE_VERSION
 
         year = int(plan['year'])
         industry = plan['industry']
         years_needed = sorted(self.required_years(plan))
         excluded: dict[str, str] = {}
-        dataset_sha256, selected = _load_panel_from_blob(
+        dataset_sha256, selected = load_panel_from_blob(
             blob, year, industry, years_needed, pre_excluded=excluded
         )
         if not selected:
@@ -239,7 +239,7 @@ class TaskPlugin:
             dataset_sha256=dataset_sha256,
             exclude_set=set(exclude_codes),
             excluded=excluded,
-            compute_metric=_compute_metric,
+            compute_metric=compute_metric,
             rule_version=RULE_VERSION,
         )
 

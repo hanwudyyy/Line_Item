@@ -1,8 +1,7 @@
-"""A4 Phase 2 tests: web-facing StudyService.run_research_agent, persistence, degradation, and app.py compile."""
+"""A4 Phase 2 tests: web-facing StudyService.run_research_agent, persistence and degradation."""
 from __future__ import annotations
 
 import json
-import py_compile
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -164,37 +163,3 @@ def test_a4_stage2_web_agent_exploration_persistence_and_replay(tmp_path: Path) 
     zp.write_bytes(exp['zip_bytes'])
     v = verify_bundle(zp)
     assert v['ok'] is True, v
-
-
-def test_app_py_compiles() -> None:
-    app_path = Path(__file__).resolve().parents[1] / 'app.py'
-    py_compile.compile(str(app_path), doraise=True)
-
-
-def test_app_five_tasks_interactive_export_flow(tmp_path: Path, monkeypatch) -> None:
-    from streamlit.testing.v1 import AppTest
-
-    cases = [
-        ('a4_run_agent_btn', '2023年应收比营收增速快，次年ROA更容易下降吗'),
-        ('a4_run_mandatory_btn', '2023年应收比营收增速快，次年ROA更容易下降吗'),
-        ('a4_run_agent_btn', '2024年汾酒的毛利率在行业里排第几'),
-        ('a4_run_agent_btn', '2024年毛利率高于60%且资产负债率低于30%的公司有哪些'),
-        ('a4_run_agent_btn', '对茅台做2023到2024年杜邦分解'),
-        ('a4_run_agent_btn', '茅台2022到2024年毛利率怎么变的'),
-    ]
-    for idx, (btn_key, question) in enumerate(cases):
-        monkeypatch.setenv('FINANCE_LAB_DB', str(tmp_path / f'web_{idx}.db'))
-        app = AppTest.from_file('app.py', default_timeout=80).run()
-        app.radio[0].set_value('c15').run()
-        app.text_input(key='nl_question').set_value(question)
-        for k in ['nl_parse_btn', 'nl_confirm_btn', 'r1_generate_btn', btn_key, 'r1_generate_btn']:
-            app.button(key=k).click().run()
-            assert not app.exception, f'{question} @ {k}: {app.exception}'
-            assert not app.error, f'{question} @ {k}: {app.error}'
-            if k == 'r1_generate_btn':
-                bundle = app.session_state['r1_report_bundle']
-                assert bundle is not None, f'missing bundle for {question}'
-                zp = tmp_path / f'web_{idx}.zip'
-                zp.write_bytes(bundle['zip_bytes'])
-                assert verify_bundle(zp)['ok'] is True
-        assert '必跑检查清单' in app.session_state['r1_report_bundle']['report_md']

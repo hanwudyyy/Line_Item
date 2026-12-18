@@ -26,7 +26,7 @@ SAMPLE = 'cn_1858ffc4'
 
 def test_task_layer_and_panel_read_csv_through_one_interface():
     from finance_lab.ops import Panel
-    from finance_lab.query import _load_panel_from_blob
+    from finance_lab.compat.task_executor import load_panel_from_blob
     from finance_lab.samples import load_sample
     blob, _, _ = load_sample('c15')
     rows = read_rows(blob)
@@ -34,7 +34,7 @@ def test_task_layer_and_panel_read_csv_through_one_interface():
     assert panel.dataset_sha256 == rows.dataset_sha256 and panel.codes == sorted(rows.rows)
     year = max(panel.years)
     ind = panel.industries(year)[0]
-    sha, selected = _load_panel_from_blob(blob, year, ind, [year])
+    sha, selected = load_panel_from_blob(blob, year, ind, [year])
     assert sha == rows.dataset_sha256
     for code, _, ymap in selected:
         assert ymap[year] == panel.year_map(code)[year]
@@ -48,8 +48,8 @@ def test_task_layer_and_panel_read_csv_through_one_interface():
 ])
 def test_both_layers_reject_bad_csv_with_the_same_message(bad, msg):
     from finance_lab.ops import Panel
-    from finance_lab.query import _load_panel_from_blob
-    for read in (lambda: Panel.from_blob(bad), lambda: _load_panel_from_blob(bad, 2024, 'c', [2024])):
+    from finance_lab.compat.task_executor import load_panel_from_blob
+    for read in (lambda: Panel.from_blob(bad), lambda: load_panel_from_blob(bad, 2024, 'c', [2024])):
         with pytest.raises(ValueError, match=msg):
             read()
 

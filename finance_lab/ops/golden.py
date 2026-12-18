@@ -54,7 +54,7 @@ def edge_plans(panel: Panel, sample: str) -> Iterator[tuple[dict[str, Any], list
 
 
 def golden_digests(blob: bytes, sample: str, template: str = 'general') -> dict[str, Any]:
-    from ..query import _execute_extended_dsl
+    from ..compat.task_executor import execute_extended_dsl
 
     panel = Panel.from_blob(blob)
     out: dict[str, Any] = {'version': GOLDEN_VERSION, 'dataset': panel.dataset_sha256, 'plans': {}}
@@ -63,7 +63,7 @@ def golden_digests(blob: bytes, sample: str, template: str = 'general') -> dict[
         key = _h({'plan': plan, 'drop': drop})
         entry: dict[str, Any] = {'task': plan['task']}
         try:
-            res = _execute_extended_dsl(plan, blob=blob, db_path=None, snapshot_id=None, session_id=None, exclude_set=set(drop))
+            res = execute_extended_dsl(plan, blob=blob, db_path=None, snapshot_id=None, session_id=None, exclude_set=set(drop))
             entry['task_result'] = _h(res)
         except ValueError as exc:
             entry['task_error'] = str(exc)

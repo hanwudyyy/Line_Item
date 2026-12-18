@@ -18,7 +18,6 @@ import { Callout, Spinner } from './components/ui';
 import { CatalogProvider } from './lib/catalog';
 import { setCurrency } from './lib/format';
 import { IndustryImport } from './components/IndustryImport';
-import { type HistoryItem, loadHistory, removeHistory, upsertHistory } from './lib/history';
 import type { QuestionLogItem, ScopeAdvice as ScopeAdviceData, AgentRun, Catalog, Execution, ExportResponse, MandatoryBatch, ModelConfigStatus, ParseResponse, ResearchRecord, SampleInfo, Workspace } from './types';
 
 const errMsg = (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback);
@@ -54,7 +53,6 @@ export default function App() {
   const [question, setQuestion] = useState('');
   const [intent, setIntent] = useState<'followup' | 'new'>('followup');
   const [parsedAsNew, setParsedAsNew] = useState(false);
-  const [history, setHistory] = useState<HistoryItem[]>(() => loadHistory());
   const [slowBoot, setSlowBoot] = useState(false);
   // 默认用 AI 模型理解问题（未配置时自动退回内置规则）；用户的选择记在浏览器里
   const [mode, setModeState] = useState<'rule' | 'model'>(() =>
@@ -125,17 +123,6 @@ export default function App() {
     setExportSig(ws.export_sig || []);
     const userSteps = (ws.executions || []).filter((e) => e.origin !== 'check');
     setSelectedId(userSteps[userSteps.length - 1]?.e1?.result_id || null);
-    if (ws.study_id && userSteps.length) {
-      setHistory(
-        upsertHistory({
-          study_id: ws.study_id,
-          sample: ws.sample,
-          title: userSteps[0].summary_zh || '研究',
-          plan: userSteps[0].plan || null,
-          steps: userSteps.length,
-        }),
-      );
-    }
     setParsed(null);
     setStale(null);
     setExported(null);
@@ -144,7 +131,6 @@ export default function App() {
 
   const sampleReady = useCallback((next: string, cat: Catalog, ws: Workspace, model: ModelConfigStatus | null, missing?: string) => {
     if (missing) {
-      setHistory(removeHistory(missing));
       setNotice('该研究不存在或不属于当前会话，已打开当前样本。');
     }
     setResearch(null);
@@ -434,17 +420,6 @@ export default function App() {
       setParsedAsNew(false);
       setIntent('followup');
       setQuestion('');
-      const userSteps = (resp.executions || []).filter((e) => e.origin !== 'check');
-      setHistory(
-        upsertHistory({
-          study_id: resp.study_id,
-          sample,
-          question: parsedQuestion,
-          title: userSteps[0]?.summary_zh || '研究',
-          plan: userSteps[0]?.plan || null,
-          steps: userSteps.length,
-        }),
-      );
       scrollToId('result');
     } catch (e) {
       if (epoch !== switchId.current) return;

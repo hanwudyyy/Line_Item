@@ -8,7 +8,7 @@ from .. import semantics
 from ..storage import _connect
 from .engine import OPS_VERSION, num, run_program
 from .panel import Panel
-from .quick_record import compile_quick_plan, meta_digest, _compare
+from .quick_record import REMOVED_REASON, compile_quick_plan, meta_digest, _compare
 
 
 def _standard_view(plan, result, panel):
@@ -63,7 +63,7 @@ def _input_values(panel, plan, captured, record):
     return values
 
 
-def execute(plan, plugin, blob, meta, template, rule_version, *, standard=False):
+def execute(plan, plugin, blob, meta, template, rule_version, *, standard=False, exclude=frozenset()):
     panel = Panel.from_blob(blob, meta)
     year, industry = plan['year'], plan['industry']
     codes = panel.members(year, industry)
@@ -75,7 +75,7 @@ def execute(plan, plugin, blob, meta, template, rule_version, *, standard=False)
     excluded = {c: f'基准年行业为 {panel.industry(c, year)}，与所选 {industry} 不符'
                 for c in panel.codes if panel.has_year(c, year) and c not in members}
     template = semantics.normalize_template((meta or {}).get('statement_template') or template)
-    program = compile_quick_plan(plan, [], panel)
+    program = compile_quick_plan(plan, sorted(exclude), panel)
     captured = {}
     record = run_program(program, panel, template=template, capture=captured)
     missing = captured.get('excluded', {})
@@ -83,8 +83,10 @@ def execute(plan, plugin, blob, meta, template, rule_version, *, standard=False)
         # 旧单条件表只展示原因。Ops 漏斗还带有指标名前缀。
         missing = {c: reason.split(': ', 1)[-1] for c, reason in missing.items()}
     excluded.update(missing)
+    if plan['task'] != 'dupont':  # 单公司分解不涉及同业，旧格式不记录被移除的其他公司
+        excluded.update((c, REMOVED_REASON) for c in codes if c in exclude)
     result = plugin.render_result(plan, selected=selected, dataset_sha256=panel.dataset_sha256,
-                                  exclude_set=set(), excluded=excluded, compute_metric=None,
+                                  exclude_set=set(exclude), excluded=excluded, compute_metric=None,
                                   rule_version=rule_version, captured=captured)
     diff = _compare(plan, result, record)
     if diff is None or diff:

@@ -287,7 +287,7 @@ def test_ops_record_edge_cases(sample: str) -> None:
     from finance_lab.ops import Panel
     from finance_lab.ops.golden import edge_plans
     from finance_lab.ops.quick_record import build_entry
-    from finance_lab.query import _execute_extended_dsl
+    from finance_lab.compat.task_executor import execute_extended_dsl
     from finance_lab.samples import load_sample
 
     _load(sample)
@@ -297,7 +297,7 @@ def test_ops_record_edge_cases(sample: str) -> None:
     seen = set()
     for plan, drop in edge_plans(panel, sample):
         try:
-            res = _execute_extended_dsl(plan, blob=blob, db_path=None, snapshot_id=None, session_id=None, exclude_set=set(drop))
+            res = execute_extended_dsl(plan, blob=blob, db_path=None, snapshot_id=None, session_id=None, exclude_set=set(drop))
         except ValueError:
             continue
         e = build_entry(plan, drop, res, panel, tpl)

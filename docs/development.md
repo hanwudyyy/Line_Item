@@ -42,6 +42,7 @@ flowchart TD
 | [intent.py](../finance_lab/intent.py) · [intent_model.py](../finance_lab/intent_model.py) | 规则和模型两条解析路径、追问、默认值、澄清 |
 | [study_service.py](../finance_lab/study_service.py) · [服务契约](study_service_v1/README.md) | 研究状态和确认流程，历史版契约示例 |
 | [tasks](../finance_lab/tasks) · [统计口径](q3c_statistical_spec.md) | 五类任务、杜邦分解、分组统计 |
+| [compat](../finance_lab/compat) | 旧任务执行器与旧季度操作，只用于复算历史研究和等价核对，新功能不要引用 |
 | [agent.py](../finance_lab/agent.py) · [mandatory_checks.py](../finance_lab/mandatory_checks.py) | 探索预算、工具调用、必跑检查 |
 | [report.py](../finance_lab/report.py) · [replay.py](../finance_lab/replay.py) | 声明核验、报告生成、复算差异定位 |
 
@@ -105,7 +106,7 @@ make web-build
 
 - [C15](../samples/c15_2021_2024) 为排名演示面板，按 2024 年末行业划分，使用 2021–2024 年合并报表。选择与抽核过程见[数据说明](d2_3_release_report.md)。原始取数缓存和年报 PDF 未随仓库发布。
 - [两家公司样本](../samples/annual_reports) 用于历史兼容。模拟企业见 [demo.csv](../tests/fixtures/demo.csv)。使用自备数据时按 [demo.json](../tests/fixtures/demo.json) 声明口径，代码按文本保存，财务数值使用统一单位，缺失留空。
-- `make app` 运行旧版 Streamlit 界面，默认端口 8513。命令行导入示例为 `.isolated/bin/python -m finance_lab.import_csv tests/fixtures/demo.csv tests/fixtures/demo.json 2023 制造业`。
+- 旧版 Streamlit 页面已在 G3-7 移除，网页入口统一为 `make api`。自备 CSV 用命令行试算，示例为 `.isolated/bin/python -m finance_lab.import_csv tests/fixtures/demo.csv tests/fixtures/demo.json 2023 制造业`。
 - 可选取数环境通过 `make setup-source` 单独安装。两套环境都安装后可运行 `make check`。仅在需要联网取数时使用 `make probe`，不要将本地取数目录或个人研究结果加入提交。
 
 ## 写作对照评测

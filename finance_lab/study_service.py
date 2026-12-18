@@ -30,7 +30,7 @@ from .mandatory_checks import (
     run_task_mandatory_checks,
     save_mandatory_checks_run,
 )
-from .query import execute_confirmed_plan
+from .query import execute_confirmed_plan, resolve_ops_source
 from .report import build_report_bundle_zip, generate_study_report
 from .schema import normalize_stock_code
 from .storage import _authorize_snapshot, _connect, init_db, run_db_write
@@ -1403,13 +1403,7 @@ class StudyService:
         # 3. Compute deterministic query result OUTSIDE write lock/transaction
         source = self.store.get_execution_source(snapshot_id)
         if ops_source is None and source.get('db_path') is not None:
-            from .samples import SAMPLES, load_sample
-            with _connect(source['db_path'], read_only=True) as con:
-                info = _authorize_snapshot(con, snapshot_id, session_id=session_id)
-            if info.get('sample_key') in SAMPLES:
-                raw, _, metadata = load_sample(info['sample_key'])
-                if hashlib.sha256(raw).hexdigest() == info['dataset_sha256']:
-                    ops_source = (raw, metadata)
+            ops_source = resolve_ops_source(source['db_path'], snapshot_id, session_id)
         custom_executor = source.get('executor')
         if custom_executor is not None:
             execution = custom_executor(

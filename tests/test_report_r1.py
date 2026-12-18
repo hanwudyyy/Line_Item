@@ -1,12 +1,10 @@
 import json
 import subprocess
 import sys
-import zipfile
 from copy import deepcopy
 from pathlib import Path
 
 import pytest
-from streamlit.testing.v1 import AppTest
 
 from finance_lab.agent import run_research_session
 from finance_lab.core import ROOT
@@ -559,36 +557,6 @@ def test_r1_extended_dsl_single_file_and_v01_replay_parity(tmp_path):
         verify_single_result(tampered, blob=blob)
 
 
-def test_r1_app_ui_generate_report_and_download_zip(tmp_path, monkeypatch):
-    db_path = tmp_path / 'app_r1.duckdb'
-    monkeypatch.setenv('FINANCE_LAB_DB', str(db_path))
-
-    page = AppTest.from_file(str(ROOT / 'app.py'), default_timeout=20)
-    page.run()
-    assert not page.exception
-
-    page.text_input(key='nl_question').set_value(
-        '制造业里，应收账款比营收涨得快的公司，第二年盈利能力更容易下降吗？'
-    ).run()
-    page.button(key='nl_parse_btn').click().run()
-    page.button(key='nl_confirm_btn').click().run()
-    assert not page.exception
-
-    page.button(key='r1_generate_btn').click().run()
-    assert not page.exception and not page.error
-    cached = page.session_state['r1_report_bundle']
-    assert cached is not None
-    assert cached['study_id'] == page.session_state['nl_study_id']
-    assert '2/3' in cached['report_md']
-
-    zip_file = tmp_path / 'ui_exported.zip'
-    zip_file.write_bytes(cached['zip_bytes'])
-    with zipfile.ZipFile(zip_file, 'r') as zf:
-        names = set(zf.namelist())
-        assert {'report.md', 'manifest.json', 'plans.json', 'calls.jsonl', 'results.json', 'members.csv', 'claims.json', 'evidence.json', 'provenance.json', 'dataset.csv'} <= names
-    assert verify_bundle(zip_file)['ok'] is True
-
-
 def test_r1_unverified_session_evidence_recomputed_and_quarantined(tmp_path):
     db, sid, _, _, ctx = _setup_snapshot(tmp_path, 'demo')
     q1 = interpret_question('制造业里，应收账款比营收涨得快的公司，第二年盈利能力更容易下降吗？', ctx)
@@ -715,39 +683,6 @@ def test_r1_supplemental_table_event_direction_and_units(tmp_path):
     scr_row = next(line for line in md.splitlines() if line.startswith('|') and r_scr['result_id'] in line)
     assert '次年 ROA上升' in up_row and '上升 1/3' in up_row
     assert '筛选：营业收入增速 > 10' in scr_row and '不适用（筛选）' in scr_row
-
-
-def test_r1_app_ui_followup_invalidates_stale_bundle_cache(tmp_path, monkeypatch):
-    db_path = tmp_path / 'app_r1_stale.duckdb'
-    monkeypatch.setenv('FINANCE_LAB_DB', str(db_path))
-
-    page = AppTest.from_file(str(ROOT / 'app.py'), default_timeout=20).run()
-    assert not page.exception
-
-    def _run_q(text: str) -> None:
-        page.text_input(key='nl_question').set_value(text).run()
-        page.button(key='nl_parse_btn').click().run()
-        page.button(key='nl_confirm_btn').click().run()
-        assert not page.exception and not page.error
-
-    _run_q('制造业里，应收账款比营收涨得快的公司，第二年盈利能力更容易下降吗？')
-    page.button(key='r1_generate_btn').click().run()
-    old_bundle = page.session_state['r1_report_bundle']
-    assert old_bundle is not None
-    assert any('完整复算包' in x.label for x in page.get('download_button'))
-
-    # Second confirmed follow-up must immediately invalidate the stale R1 bundle & hide old download buttons
-    _run_q('至少快十个百分点呢？')
-    assert len(page.session_state['nl_history']) == 2
-    assert page.session_state['r1_report_bundle'] is None
-    assert not any('完整复算包' in x.label for x in page.get('download_button'))
-
-    # Regenerating produces fresh report & zip containing 2/4 follow-up results
-    page.button(key='r1_generate_btn').click().run()
-    fresh = page.session_state['r1_report_bundle']
-    assert fresh is not None
-    assert fresh['zip_bytes'] != old_bundle['zip_bytes']
-    assert '2/4' in fresh['report_md']
 
 
 def test_r1_overlap_members_only_ignores_forged_steps_and_replay_verifies_summary(tmp_path):

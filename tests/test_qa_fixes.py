@@ -6,11 +6,9 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 import requests
-from streamlit.testing.v1 import AppTest
 
 from finance_lab.agent import ResearchAgent, run_research_session
 from finance_lab.core import DEMO, detect_industry_inconsistencies, panel, run
@@ -33,7 +31,6 @@ from finance_lab.storage import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
-APP_PATH = ROOT / 'app.py'
 
 
 def _demo_context(session_id: str = 'qa_sess') -> dict:
@@ -77,11 +74,7 @@ def _make_typo_base_year_csv() -> tuple[bytes, dict]:
     return ('\n'.join(rows) + '\n').encode('utf-8'), meta
 
 
-def _upload_file_mock(name: str, data: bytes):
-    return SimpleNamespace(name=name, getvalue=lambda: data)
-
-
-# --- P0-1: Typo industry exclusion consistency & UI warning ---
+# --- P0-1: Typo industry exclusion consistency ---
 
 
 def test_p01_industry_inconsistency_consistent_across_core_storage_query(tmp_path: Path):
@@ -107,32 +100,7 @@ def test_p01_industry_inconsistency_consistent_across_core_storage_query(tmp_pat
     assert exe['result']['excluded']['002'] == '基准年行业为 制造，与所选 制造业 不符'
 
 
-def test_p01_ui_upload_defaults_to_majority_industry_and_warns(monkeypatch, tmp_path: Path):
-    import streamlit as st
-    from unittest.mock import Mock
-
-    monkeypatch.setenv('FINANCE_LAB_DB', str(tmp_path / 'ui_p01.duckdb'))
-    blob, meta = _make_typo_base_year_csv()
-    meta_bytes = json.dumps(meta, ensure_ascii=False).encode('utf-8')
-
-    at = AppTest.from_file(str(APP_PATH), default_timeout=20)
-    at.run()
-    at.radio[0].set_value('upload').run()
-    dl_labels = [getattr(b, 'label', '') for b in at.get('download_button')]
-    assert any('CSV' in lb for lb in dl_labels)
-    assert any('JSON' in lb for lb in dl_labels)
-
-    csv_up = Mock(getvalue=Mock(return_value=blob))
-    meta_up = Mock(getvalue=Mock(return_value=meta_bytes))
-    monkeypatch.setattr(st, 'file_uploader', Mock(side_effect=[csv_up, meta_up]))
-    at2 = AppTest.from_file(str(APP_PATH), default_timeout=20).run()
-    at2.radio[0].set_value('upload').run()
-    assert not at2.exception and not at2.error
-    assert at2.selectbox[1].value == '制造业'
-    assert any('行业标签不一致' in w.value for w in at2.warning)
-
-
-# --- P0-2: Clarify multi-turn continuation & clickable options ---
+# --- P0-2: Clarify multi-turn continuation ---
 
 
 def test_p02_clarify_continuation_with_pending_clarification_and_pure_chinese_options():
@@ -149,54 +117,6 @@ def test_p02_clarify_continuation_with_pending_clarification_and_pure_chinese_op
     assert turn2['status'] in ('executable', 'executable_with_defaults')
     assert turn2['plan']['group_by']['op'] == 'ge'
     assert turn2['plan']['group_by']['threshold_pp'] == 20
-
-
-def test_p02_ui_clarify_click_option_and_followup_text(monkeypatch, tmp_path: Path):
-    monkeypatch.setenv('FINANCE_LAB_DB', str(tmp_path / 'ui_p02.duckdb'))
-    at = AppTest.from_file(str(APP_PATH), default_timeout=20)
-    at.run()
-
-    q1 = '制造业2023年应收比营收至少快 20%，次年ROA更容易下降吗？'
-    at.text_input(key='nl_question').set_value(q1)
-    at.button(key='nl_parse_btn').click().run()
-    assert at.button(key='nl_confirm_btn').disabled
-    at.button(key='nl_clarify_opt_0').click().run()
-    assert not at.button(key='nl_confirm_btn').disabled
-    at.button(key='nl_confirm_btn').click().run()
-    assert len(at.session_state['nl_history']) == 1
-    assert at.session_state['nl_history'][0]['plan']['group_by']['threshold_pp'] == 20
-
-    # Also test typing "按百分点算" as second turn text reply
-    at.button(key='nl_reset_btn').click().run()
-    at.text_input(key='nl_question').set_value(q1)
-    at.button(key='nl_parse_btn').click().run()
-    at.text_input(key='nl_question').set_value('按百分点算')
-    at.button(key='nl_parse_btn').click().run()
-    assert not at.button(key='nl_confirm_btn').disabled
-
-
-# --- P0-3 & P3: UI transparency, small-sample warning, independent caption, disclaimer ---
-
-
-def test_p03_ui_per_company_table_small_sample_warning_and_disclaimers(monkeypatch, tmp_path: Path):
-    monkeypatch.setenv('FINANCE_LAB_DB', str(tmp_path / 'ui_p03.duckdb'))
-    at = AppTest.from_file(str(APP_PATH), default_timeout=20)
-    at.run()
-
-    captions = [c.value for c in at.caption]
-    assert any('相互独立' in c for c in captions)
-    assert any('不构成投资建议' in c for c in captions)
-
-    at.text_input(key='nl_question').set_value('制造业2023年应收增速超过营收增速至少10个百分点的公司，次年ROA更容易下降吗？')
-    at.button(key='nl_parse_btn').click().run()
-    at.button(key='nl_confirm_btn').click().run()
-
-    # Demo with threshold 10 has small groups (<= 2) -> warning must appear
-    warnings = [w.value for w in at.warning]
-    assert any('样本量 <= 2' in w for w in warnings)
-    # Expandable per-company table exists
-    expander_labels = [e.label for e in at.expander]
-    assert any('查看逐家公司明细' in lb for lb in expander_labels)
 
 
 # --- P1-1: LLM candidate normalization & automatic retry ---
@@ -339,38 +259,6 @@ def test_p14_llm_config_repr_nan_timeout_and_retry(monkeypatch):
     out = client.complete_json('sys', {'q': 'hi'}, prompt_version='v1')
     assert out['parsed'] == {'ok': True}
     assert calls['n'] == 2
-
-
-# --- P2-1: Sample switch preservation & E1 trace regen ---
-
-
-def test_p21_sample_switch_preserves_history_and_e1_trace_regen(monkeypatch, tmp_path: Path):
-    monkeypatch.setenv('FINANCE_LAB_DB', str(tmp_path / 'ui_p21.duckdb'))
-    at = AppTest.from_file(str(APP_PATH), default_timeout=20)
-    at.run()
-
-    at.text_input(key='nl_question').set_value('制造业2023年应收增速高于营收增速的公司，次年ROA更容易下降吗？')
-    at.button(key='nl_parse_btn').click().run()
-    at.button(key='nl_confirm_btn').click().run()
-    assert len(at.session_state['nl_history']) == 1
-    first_rid = at.session_state['nl_history'][0]['e1']['result_id']
-    first_study = at.session_state['nl_study_id']
-
-    # Switch to annual -> demo state is saved cleanly
-    at.radio[0].set_value('annual').run()
-    assert at.session_state['nl_history'] == []
-    assert any(first_study in info.value for info in at.info)
-
-    # Switch back to demo -> restored!
-    at.radio[0].set_value('demo').run()
-    assert len(at.session_state['nl_history']) == 1
-    assert at.session_state['nl_study_id'] == first_study
-
-    # E1 trace shows summary & regenerate button
-    at.text_input(key='e1_trace_result_id').set_value(first_rid)
-    at.button(key='e1_trace_btn').click().run()
-    at.button(key='e1_trace_regen_btn').click().run()
-    assert at.session_state['e1_trace_bundle']['study_id'] == first_study
 
 
 # --- P2-2: Concurrent import_snapshot lock ---

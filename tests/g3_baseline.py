@@ -93,12 +93,12 @@ class Counters:
 
 @contextlib.contextmanager
 def counting():
-    """操作程序每次执行都新建一个 _Runner；任务执行器统一经 query._execute_extended_dsl；模型统一经 LLMClient.complete_json。"""
-    from finance_lab import query
+    """操作程序每次执行都新建一个 _Runner；任务执行器统一经 task_executor.execute_extended_dsl；模型统一经 LLMClient.complete_json。"""
+    from finance_lab.compat import task_executor
     from finance_lab.llm_client import LLMClient
     from finance_lab.ops import engine
     cnt = Counters()
-    runner_init, task_exec, complete = engine._Runner.__init__, query._execute_extended_dsl, LLMClient.complete_json
+    runner_init, task_exec, complete = engine._Runner.__init__, task_executor.execute_extended_dsl, LLMClient.complete_json
 
     def _runner(self, *a, **kw):
         cnt.program_runs += not _PAUSED[0]
@@ -112,7 +112,7 @@ def counting():
         cnt.model_calls += 1
         return complete(self, *a, **kw)
 
-    with patch.object(engine._Runner, '__init__', _runner), patch.object(query, '_execute_extended_dsl', _task), \
+    with patch.object(engine._Runner, '__init__', _runner), patch.object(task_executor, 'execute_extended_dsl', _task), \
             patch.object(LLMClient, 'complete_json', _model):
         yield cnt
 

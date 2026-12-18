@@ -1,7 +1,7 @@
 """G2-7：快速回答的操作程序记录。
 
 G3-3 起，快答在确认时执行操作程序并保存记录。查看和导出优先读取该记录。
-没有记录的历史研究按旧路径编译和运行。
+没有记录的历史研究和检查步骤按需编译和运行。
 离线复核时重新编译、重新运行并重新核对，这样两类研究包都能按操作程序复算。
 旧研究包没有 ``ops.json``，仍按任务插件复算（版本适配）。
 
@@ -36,7 +36,7 @@ def compile_quick_plan(plan: dict, exclude_codes: list[str] | None, panel: Panel
     if excl:
         targets = {str(c) for c in (plan.get('company_codes') or [plan.get('company_code')])}
         if plan['task'] in _TARGET_TASKS and targets & excl:
-            raise ValueError('目标公司已被移除，没有可对应的操作程序')
+            raise ValueError('目标公司已被移除，无法计算')
         for st in prog['steps']:
             if st['op'] == 'peer_set':
                 y = st['args']['year']

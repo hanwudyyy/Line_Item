@@ -304,9 +304,10 @@ def op_catalog() -> dict[str, Any]:
 # ---------------------------------------------------------------- 校验
 
 class _Validator:
-    def __init__(self, panel: Panel, template: str, *, check_data: bool = True):
+    def __init__(self, panel: Panel, template: str, *, check_data: bool = True, allow_legacy: bool = False):
         self.panel = panel
         self.check_data = check_data
+        self.allow_legacy = allow_legacy
         self.template = _sem.normalize_template(template)
         self.years = set(panel.years)
         self.errors: list[dict[str, Any]] = []
@@ -509,6 +510,9 @@ class _Validator:
             self.err('bad_args', 'args 必须为对象')
             return
         spec = OP_SPECS[op]
+        if spec.get('legacy') and not self.allow_legacy:  # G3-7：旧操作只能按旧版本复算，不再写入新结果
+            self.err('legacy_op', f'{op} 是旧版操作，只用于复算旧研究；请改用 series / company_compare 的 period 参数')
+            return
         replaced = (spec.get('period_replaces') or ()) if 'period' in args else ()
         if replaced and any(k in args for k in replaced):
             self.err('period_conflict', f'{op} 给了 period，就不要再给 {"、".join(k for k in replaced if k in args)}')
@@ -648,13 +652,9 @@ class _Validator:
                 self.err('missing_arg', 'cross_section 需要 peers（行业名称或 peer_set 结果）：样本有多个行业')
             return
         if op == 'quarter_series':
-            from ..quarter_research import FIELDS, STOCKS
-            if str(args['year']) not in self.panel.quarter_data.get(args['company'], {}):
-                self.err('bad_args','快照没有所选公司的该财季数据')
-            if (args['metric'] not in (*FIELDS, 'net_margin') or
-                    (args['metric']=='net_margin' and args['mode']!='ttm') or
-                    (args['metric'] in STOCKS and args['mode']=='ttm')):
-                self.err('bad_args','该指标不支持所选季度口径')
+            from ..compat.quarter_series import check
+            if bad := check(self.panel, args):
+                self.err('bad_args', bad)
         if op in ('cross_section', 'screen', 'group_compare', 'derive', 'metric_pair', 'threshold_sweep') and 'peers' not in args:
             if len(self.panel.industries(args['year'])) != 1:
                 self.err('missing_arg', f'{op} 需要 peers（行业名称或 peer_set 结果）：该年有多个行业')
@@ -888,7 +888,7 @@ def _basis_zh(sig: tuple) -> str:
 
 
 def validate_program(program: Any, panel: Panel, *, template: str = 'general', version: str = OPS_VERSION) -> list[dict[str, Any]]:
-    v = _Validator(panel, template, check_data=version in DATA_CHECK_VERSIONS)
+    v = _Validator(panel, template, check_data=version in DATA_CHECK_VERSIONS, allow_legacy=version != OPS_VERSION)
     if not isinstance(program, dict) or set(program) - {'steps', 'note'} or not isinstance(program.get('steps'), list):
         return [{'step': None, 'code': 'bad_program', 'message': '程序必须为 {"steps": [...]}'}]
     steps = program['steps']
@@ -1029,7 +1029,7 @@ class _Runner:
         return out, sig
 
     def op_quarter_series(self, a):
-        from ..quarter_research import execute
+        from ..compat.quarter_series import execute
         return execute(self.panel, a)
 
     def op_series(self, a: dict) -> tuple[dict, list]:

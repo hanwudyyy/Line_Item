@@ -26,7 +26,8 @@ from finance_lab.intent_model import (
     _normalize_model_candidate as norm_from_split,
 )
 from finance_lab.metrics_engine import evaluate_metric
-from finance_lab.query import _compute_metric, execute_confirmed_plan
+from finance_lab.compat.task_executor import compute_metric
+from finance_lab.query import execute_confirmed_plan
 from finance_lab.replay import _exact_stats_from_result, _recompute_from_csv_and_plan, verify_bundle
 from finance_lab.report import (
     _build_exact_groups_info,
@@ -157,7 +158,7 @@ def test_extensibility_add_one_metric_via_dictionary_only():
     try:
         ymap = {2023: {'ap': Fraction(150), 'assets': Fraction(600)}}
         val_engine, err_engine = evaluate_metric(custom_metric, ymap, 2023)
-        val_query, err_query = _compute_metric(custom_metric, ymap, 2023)
+        val_query, err_query = compute_metric(custom_metric, ymap, 2023)
         assert err_engine is None and err_query is None
         assert val_engine == val_query == Fraction(25, 1)
     finally:

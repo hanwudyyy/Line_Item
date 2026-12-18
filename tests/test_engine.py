@@ -54,14 +54,6 @@ def test_unknown_op():
         run(data,op='sql')
 
 
-def test_ui():
-    from streamlit.testing.v1 import AppTest
-    page=AppTest.from_file('app.py',default_timeout=20).run()
-    assert not page.exception and any('换组企业　丙' in x.value for x in page.markdown)
-    page.number_input[0].set_value(5).run()
-    assert not page.exception and any('换组企业　无' in x.value for x in page.markdown)
-
-
 def test_source_contract():
     from finance_lab.schema import validate_mapping
     m = dict(ar='ACCOUNTS_RECE', assets='TOTAL_ASSETS', profit='NETPROFIT',revenue='OPERATE_INCOME')

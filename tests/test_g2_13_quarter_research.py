@@ -84,7 +84,7 @@ def test_quarter_input_replay():
     b,_,m = load_sample(SAMPLE)
     m = attach_pilot(SAMPLE,b,m)
     a = dict(company='TSLA',metric='revenue',year=2025,quarter='4',mode='level')
-    rec = run_program({'steps':[dict(id='R1',op='quarter_series',args=a)]},Panel.from_blob(b,m))
+    rec = run_program({'steps':[dict(id='R1',op='quarter_series',args=a)]},Panel.from_blob(b,m),version='g1c-ops-v5')
     point = rec['results'][0]['output']['metrics'][0]['points'][0]
     assert point['value']['value']==24901000000
     assert replay_program(rec,b,m)['ok']
@@ -115,7 +115,7 @@ def test_quarter_claim_is_bound_to_its_period():
     b,_,m = load_sample(SAMPLE)
     p = Panel.from_blob(b,attach_pilot(SAMPLE,b,m))
     args = dict(company='TSLA',metric='revenue',year=2025,quarter='4',mode='level')
-    results = run_program({'steps':[dict(id='R1',op='quarter_series',args=args)]},p)['results']
+    results = run_program({'steps':[dict(id='R1',op='quarter_series',args=args)]},p,version='g1c-ops-v5')['results']
     catalog = build_catalog(results,'USD')
     ref, entry = next(iter(catalog.items()))
     fact = dict(text=entry['label']+'为 '+entry['display']+'。',refs=[ref])

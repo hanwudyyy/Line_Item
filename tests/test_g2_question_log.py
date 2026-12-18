@@ -191,7 +191,9 @@ def test_search_industry_with_synonyms() -> None:
     from finance_lab.scope_advice import search
     assert 'c15' in [x['sample'] for x in search('白酒')['samples']]
     chips = [x['sample'] for x in search('芯片')['samples']]  # B7-2/B7-3 起 A 股、韩国也有半导体样本
-    assert chips[0] == 'us_sic3674' and set(chips) >= {'us_sic3674', 'cn_csrc_c39_semis', 'kr_ksic_semis'}
+    assert chips[0] == 'us_sic3674' and set(chips) >= {'us_sic3674', 'cn_csrc_c39_semis'}
+    from finance_lab.samples import SAMPLES  # 韩国样本只在本机构建，干净克隆里没有
+    assert ('kr_ksic_semis' in chips) == ('kr_ksic_semis' in SAMPLES)
     assert search('')['companies'] == [] and search('完全不存在的公司xyz')['companies'] == []
 
 

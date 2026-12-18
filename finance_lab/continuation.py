@@ -234,7 +234,7 @@ def record_state(panel, rec: dict, parent: dict | None) -> None:
     def period_label(steps):
         for step in steps:
             if step['op'] == 'quarter_series':
-                from .quarter_research import MODES
+                from .compat.quarter_series import MODES
                 a = step['args']
                 return ('各季' if a['quarter']=='all' else 'Q'+a['quarter']) + ' · ' + MODES[a['mode']]
         return '年度'

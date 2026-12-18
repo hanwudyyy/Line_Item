@@ -8,9 +8,7 @@ from fractions import Fraction
 from pathlib import Path
 
 from .core import EXPECTED_HEADER, run as run_v01
-from .dictionary import canonical_metric_id, get_metric
 from .intent import validate_plan
-from .metrics_engine import evaluate_metric
 from .storage import RULE_VERSION, _authorize_snapshot, _connect, run_from_snapshot
 from .tasks import get_task, has_task
 
@@ -120,92 +118,16 @@ def _load_panel_from_snapshot(
     return info['dataset_sha256'], ordered
 
 
-def _load_panel_from_blob(
-    blob: bytes,
-    year: int,
-    industry: str,
-    years_needed: list[int],
-    *,
-    pre_excluded: dict[str, str] | None = None,
-) -> tuple[str, list[tuple[str, str, dict[int, dict[str, Fraction | None]]]]]:
-    from .dataset_reader import read_rows  # G3-2：与操作层 Panel 同一读取接口
-    data = read_rows(blob)
-    dataset_sha256 = data.dataset_sha256
-    records_by_code = data.rows
-    base_candidates = [
-        (code, *yr_map[year])
-        for code, yr_map in sorted(records_by_code.items())
-        if year in yr_map
-    ]
-    if not any(sector == industry for _, _, sector, _ in base_candidates):
-        return dataset_sha256, []
+def resolve_ops_source(db_path, snapshot_id, session_id=None) -> tuple[bytes, dict | None] | None:
+    """快照对应的已登记样本原文与口径元数据。样本未登记或内容已变时返回 None，由兼容执行器按快照计算。"""
+    from .samples import SAMPLES, load_sample
 
-    years_set = set(years_needed)
-    ordered: list[tuple[str, str, dict[int, dict[str, Fraction | None]]]] = []
-    for code, label, sector, _ in base_candidates:
-        if sector != industry:
-            if pre_excluded is not None and code not in pre_excluded:
-                pre_excluded[code] = f'基准年行业为 {sector}，与所选 {industry} 不符'
-            continue
-        ymap: dict[int, dict[str, Fraction | None]] = {}
-        for yr, (_, _, vals) in sorted(records_by_code[code].items()):
-            if yr in years_set:
-                ymap[yr] = dict(vals)
-        ordered.append((code, label, ymap))
-    return dataset_sha256, ordered
-
-
-def _compute_metric(
-    metric_id: str,
-    year_map: dict[int, dict[str, Fraction | None]],
-    target_year: int,
-) -> tuple[Fraction | None, str | None]:
-    canonical = canonical_metric_id(metric_id)
-    try:
-        return evaluate_metric(canonical, year_map, target_year)
-    except KeyError as exc:
-        raise ValueError(f'暂不支持执行的指标: {metric_id}') from exc
-
-
-def _execute_extended_dsl(
-    plan: dict,
-    *,
-    blob: bytes | None,
-    db_path: Path | str | None,
-    snapshot_id: str | None,
-    session_id: str | None,
-    exclude_set: set[str],
-) -> dict:
-    task = plan['task']
-    plugin = get_task(task)
-    year = plan['year']
-    industry = plan['industry']
-    years_needed = sorted(plugin.required_years(plan))
-
-    excluded: dict[str, str] = {}
-    if db_path is not None and snapshot_id is not None:
-        dataset_sha256, selected = _load_panel_from_snapshot(
-            db_path, snapshot_id, year, industry, years_needed, session_id, pre_excluded=excluded
-        )
-    elif blob is not None:
-        dataset_sha256, selected = _load_panel_from_blob(
-            blob, year, industry, years_needed, pre_excluded=excluded
-        )
-    else:
-        raise ValueError('缺少数据源：需提供 blob 或 db_path+snapshot_id')
-
-    if not selected:
-        raise ValueError('基准年或行业无数据')
-
-    return plugin.execute(
-        plan,
-        selected=selected,
-        dataset_sha256=dataset_sha256,
-        exclude_set=exclude_set,
-        excluded=excluded,
-        compute_metric=_compute_metric,
-        rule_version=RULE_VERSION,
-    )
+    with _connect(db_path, read_only=True) as con:
+        info = _authorize_snapshot(con, snapshot_id, session_id=session_id)
+    if info.get('sample_key') not in SAMPLES:
+        return None
+    raw, _, metadata = load_sample(info['sample_key'])
+    return (raw, metadata) if hashlib.sha256(raw).hexdigest() == info['dataset_sha256'] else None
 
 
 def execute_confirmed_plan(
@@ -252,7 +174,7 @@ def execute_confirmed_plan(
     is_v01_standard = plugin.is_v01_standard(validated_plan, exclude_set)
 
     saved = None
-    if ops_source is not None and not exclude_set:
+    if ops_source is not None:
         from .ops.confirmed import execute
         raw, meta = ops_source
         if db_path is not None:
@@ -261,7 +183,7 @@ def execute_confirmed_plan(
             if hashlib.sha256(raw).hexdigest() != info['dataset_sha256']:
                 raise ValueError('研究样本与已确认快照不一致')
         result, saved = execute(validated_plan, plugin, raw, meta, context.get('statement_template'), RULE_VERSION,
-                                standard=is_v01_standard)
+                                standard=is_v01_standard, exclude=exclude_set)
     elif is_v01_standard:
         gb = validated_plan['group_by']
         if db_path is not None and effective_snapshot_id is not None:
@@ -285,7 +207,8 @@ def execute_confirmed_plan(
         else:
             raise ValueError('缺少数据源：需提供 blob 或 db_path+snapshot_id')
     else:
-        result = _execute_extended_dsl(
+        from .compat import task_executor
+        result = task_executor.execute_extended_dsl(
             validated_plan,
             blob=blob,
             db_path=db_path,

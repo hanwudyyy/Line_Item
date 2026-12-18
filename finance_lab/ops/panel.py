@@ -1,6 +1,6 @@
 """操作层的数据面板：从样本 CSV 读出全部公司、全部年度的精确分数值。
 
-与任务层 ``query._load_panel_from_blob`` 共用 ``dataset_reader.read_rows``（代码规范化、
+与任务层 ``compat.task_executor.load_panel_from_blob`` 共用 ``dataset_reader.read_rows``（代码规范化、
 Fraction 精确值、空值即缺失），但不按单一年度和行业预先过滤，
 便于操作之间自由组合（同一程序里可以取不同年份、不同参照系）。
 """

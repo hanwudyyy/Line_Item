@@ -21,7 +21,7 @@ from .evidence import (
 )
 from .intent import validate_plan
 from .metrics_engine import evaluate_metric
-from .query import _load_panel_from_snapshot, execute_confirmed_plan
+from .query import _load_panel_from_snapshot, execute_confirmed_plan, resolve_ops_source
 from .schema import ALL_REGISTERED_FIELDS, STANDARD_FIELDS, is_registered_field
 from .storage import RULE_VERSION, _authorize_snapshot, _connect, get_snapshot_coverage, init_db, run_db_write
 from .tasks import allowed_task_ids, get_task_contracts, has_task
@@ -1499,7 +1499,9 @@ class ToolRunner:
             session_id=self.session_id,
             parent_execution=parent_exec,
             exclude_codes=exclude_codes,
+            ops_source=resolve_ops_source(self.db_path, self.snapshot_id, self.session_id),
         )
+        execution.pop('_ops', None)  # 检查步骤的操作记录按需重建，不占用快答的 quick_ops
 
         if deadline is not None and time.monotonic() > deadline:
             raise TimeoutError('group_compare 在提交前已超时，未写入结果')
