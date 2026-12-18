@@ -37,6 +37,20 @@
 
 ## 本机运行
 
+先安装 [Python 3.14](https://www.python.org/downloads/) 和 [Node.js 22](https://nodejs.org/) 或更新版本，再在项目文件夹里双击：
+
+- **Mac**　`Line Item.app`
+- **Windows**　`Line Item.bat`。首次运行后会生成带图标的快捷方式 `Line Item`，以后双击它即可。
+
+首次运行和更新代码后，会打开一个终端窗口自动安装依赖、构建网页，完成后浏览器自动打开。关闭全部网页约 10 秒后，服务自动退出。正在进行的导入或研究也会随之停止，导入可以重新开始并接着用已下载的部分。
+
+- 想放到桌面或程序坞，Mac 上请制作替身，不要把 `Line Item.app` 移出项目文件夹。
+- 如果 Mac 提示无法打开（常见于从网页下载的压缩包），在项目文件夹的终端运行 `xattr -dr com.apple.quarantine .` 后再试。
+- 启动失败时，原因记录在 `data/logs/launcher.log`。
+- Mac 已实测。Windows 入口尚未在真机上验证。
+
+### 用命令行运行
+
 以下命令在项目根目录执行。建议使用 Python 3.14、Node.js 22 或更新版本、npm 和 Make。项目在 macOS Apple Silicon 上验证。首次安装需要联网。
 
 ```bash

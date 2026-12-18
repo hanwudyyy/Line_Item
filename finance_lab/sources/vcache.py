@@ -7,7 +7,6 @@
 """
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import json
 import os
@@ -18,6 +17,12 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .base import SourceError
+
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
+    import msvcrt
 
 STATUSES = ('ok', 'no_data', 'temporary_failure', 'permission_denied', 'format_changed', 'offline_cache_miss')
 RETRYABLE = {'network_error', 'rate_limited', 'timeout'}
@@ -55,11 +60,24 @@ class VersionedCache:
     def _lock(self, d: Path):
         d.mkdir(parents=True, exist_ok=True)
         with open(d / '.lock', 'w') as fh:
-            fcntl.flock(fh, fcntl.LOCK_EX)
+            if fcntl:
+                fcntl.flock(fh, fcntl.LOCK_EX)
+            else:
+                while True:
+                    try:
+                        fh.seek(0)
+                        msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                        break
+                    except OSError:  # 其他进程持有锁
+                        time.sleep(0.05)
             try:
                 yield
             finally:
-                fcntl.flock(fh, fcntl.LOCK_UN)
+                if fcntl:
+                    fcntl.flock(fh, fcntl.LOCK_UN)
+                else:
+                    fh.seek(0)
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
 
     def index(self, source: str, key: tuple[str, ...]) -> list[dict[str, Any]]:
         p = self._dir(source, key) / 'index.json'

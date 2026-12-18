@@ -620,6 +620,11 @@ def create_app(
     def _sample_info(sample: str) -> dict[str, Any]:
         return next((x for x in _all_samples() if x['key'] == sample), {'key': sample, 'title': sample, 'description': ''})
 
+    @app.post('/api/v1/presence')
+    def presence() -> dict[str, Any]:
+        """网页询问服务是否随网页关闭。双击启动时由 launch/launcher.py 先行应答；其他方式启动时不需要保持连接。"""
+        return {'managed': False}
+
     @app.get('/api/v1/samples')
     def list_samples(request: Request, response: Response) -> dict[str, Any]:
         _get_or_issue_session(request, response)

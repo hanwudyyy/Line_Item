@@ -29,3 +29,5 @@ frontend/*.tsbuildinfo
 /samples/*/.staging-*/
 /samples/*/.old-*/
 /samples/cn/cn_csrc_*/
+# Windows 启动快捷方式含本机路径，由 launch/launcher.py 生成
+/Line Item.lnk
