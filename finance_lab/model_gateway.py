@@ -4,6 +4,9 @@
   （模型客户端内部的自动重试关闭，重试由网关负责并计入额度）。
 - 预留额度：规划与审视必须为结论撰写留出 ``reserve`` 次；额度为零时结论改由程序生成。
 - 记录每次请求的角色、提示版本、是否成功、错误、耗时和 token 用量；用量拿不到时记为未知。
+
+G3-4：深入研究（规划、审视、撰写）、快速回答的模型理解和“继续探索”的补充检查都经过这里，
+各自用一份带额度的记录（研究记录、单次解析、单次探索），费用上限与调用日志口径一致。
 """
 from __future__ import annotations
 
@@ -28,15 +31,16 @@ def empty_usage() -> dict[str, Any]:
 
 
 class ModelGateway:
-    def __init__(self, client: Any, record: dict[str, Any]):
+    def __init__(self, client: Any, record: dict[str, Any], *, keep_client_retries: bool = False):
         self.client = client
         self.record = record
         usage = record.setdefault('usage', {})
         for k, v in empty_usage().items():
             usage.setdefault(k, v)
         record.setdefault('model_calls', [])
-        # 关闭客户端内部的网络重试：每次重试都必须经过网关并计入额度
-        if hasattr(client, 'transport_retries'):
+        # 深入研究关闭客户端内部的网络重试：每次重试都必须经过网关并计入额度。
+        # 快速回答与继续探索沿用客户端的有限网络重试（同一请求的传输层重发，不是新的模型请求）。
+        if not keep_client_retries and hasattr(client, 'transport_retries'):
             client.transport_retries = 0
 
     @property
@@ -47,8 +51,8 @@ class ModelGateway:
         return max(0, self.limit - int(self.record['usage']['model_calls']))
 
     def call(self, role: str, system: str, payload: dict[str, Any], prompt_version: str, *,
-             reserve: int = 0, timeout_s: float | None = None) -> dict[str, Any]:
-        """发送一次请求；额度不足（考虑预留）时抛出 ModelBudgetExceeded，不发送。"""
+             reserve: int = 0, timeout_s: float | None = None, full: bool = False) -> dict[str, Any]:
+        """发送一次请求；额度不足（考虑预留）时抛出 ModelBudgetExceeded，不发送。full=True 时返回含 meta 的完整响应。"""
         if self.remaining() - reserve <= 0:
             raise ModelBudgetExceeded(f'模型调用额度不足（已用 {self.record["usage"]["model_calls"]}/{self.limit}，需预留 {reserve} 次）')
         from .research_progress import checkpoint
@@ -82,4 +86,4 @@ class ModelGateway:
         usage['latency_ms'] = round(usage['latency_ms'] + float(entry['latency_ms'] or 0), 1)
         self.record['model_calls'].append(entry)
         checkpoint()
-        return resp['parsed']
+        return resp if full else resp['parsed']

@@ -76,6 +76,36 @@ AMBIGUOUS_SHORTHAND_CANDIDATES: dict[str, tuple[str, ...]] = {
 }
 
 
+def _market_aliases() -> dict[str, tuple[str, ...]]:
+    """G3-4：日韩公司的中文名与简称（组内维护的 samples/names/{jp,kr}.json），规则路径与模型路径同样认得“丰田”“现代”。
+
+    键换成样本里的代码：日本 5 位 EDINET 代码 72030 → 7203.JP，韩国 6 位 → 005380.KR。"""
+    global _MARKET_ALIASES
+    if _MARKET_ALIASES is None:
+        import json
+        from pathlib import Path
+        root = Path(__file__).resolve().parent.parent / 'samples' / 'names'
+        out: dict[str, tuple[str, ...]] = {}
+        for market, conv in (('jp', lambda k: f'{k[:4]}.JP'), ('kr', lambda k: f'{k}.KR')):
+            p = root / f'{market}.json'
+            try:
+                companies = json.loads(p.read_text(encoding='utf-8')).get('companies', {}) if p.is_file() else {}
+            except (OSError, ValueError):
+                companies = {}
+            for key, entry in companies.items():
+                terms = [entry.get('zh'), *(entry.get('aliases') or [])]
+                out[conv(str(key))] = tuple(t for t in terms if isinstance(t, str) and t.strip())
+        _MARKET_ALIASES = out
+    return _MARKET_ALIASES
+
+
+_MARKET_ALIASES: dict[str, tuple[str, ...]] | None = None
+_COMMON_WORD_GUARDS: dict[str, tuple[str, ...]] = {
+    '现代': ('现代化', '现代性', '现代企业', '现代服务', '现代农业', '现代物流'),
+    '日产': ('日产量', '日产能'),
+}
+
+
 def _strip_suffix_stems(name: str) -> list[str]:
     stems: list[str] = []
     cur = name.strip()
@@ -166,6 +196,8 @@ def resolve_company_mentions(text: str, companies: list[dict] | None) -> dict[st
             if m_paren:
                 cand_terms.extend([m_paren.group(1), m_paren.group(2)])
         cand_terms.extend(KNOWN_COMPANY_ALIASES.get(code, ()))
+        if code.endswith(('.JP', '.KR')):
+            cand_terms.extend(_market_aliases().get(code, ()))
         if _is_ticker(code):
             en = re.match(r'^.+?（(.+)）$', name)
             cand_terms.extend(aliases_for(code, en.group(1) if en else name))
@@ -186,6 +218,9 @@ def resolve_company_mentions(text: str, companies: list[dict] | None) -> dict[st
             # Guard: do not match full industry label substring like "制造业" as "制造".
             surrounding = norm_lower[s_idx : min(len(norm_lower), e_idx + 1)]
             if term_low == '制造' and surrounding.startswith('制造业'):
+                continue
+            # 日韩简称与常用词重合：“现代化”“日产量”不是公司
+            if any(norm_lower.startswith(w, s_idx) for w in _COMMON_WORD_GUARDS.get(term_low, ())):
                 continue
             occupied.append((s_idx, e_idx))
             matches.append((s_idx, e_idx, term_low, term_to_codes[term_low]))
@@ -238,6 +273,13 @@ def resolve_company_mentions(text: str, companies: list[dict] | None) -> dict[st
         for alias in us_aliases:
             if len(alias) >= 2 and not alias.isascii() and alias in (text or ''):
                 return _with_lists({'status': 'not_in_snapshot', 'company': None, 'candidates': [], 'matched_term': alias, 'target_code': us_code})
+    # 日韩公司只用中文正式名判断（“现代”“日产”等简称是常用词，不据此判定为样本外公司）
+    for mk_code, mk_terms in _market_aliases().items():
+        if mk_code in by_code or not mk_terms:
+            continue
+        zh = mk_terms[0]
+        if len(zh) >= 2 and not zh.isascii() and zh in (text or ''):
+            return _with_lists({'status': 'not_in_snapshot', 'company': None, 'candidates': [], 'matched_term': zh, 'target_code': mk_code})
     for known_code, aliases in KNOWN_COMPANY_ALIASES.items():
         if known_code in by_code:
             continue

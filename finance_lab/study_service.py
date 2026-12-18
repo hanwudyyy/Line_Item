@@ -1264,6 +1264,7 @@ class StudyService:
             parent_plan_id=parent_plan_id,
             backend=backend,
             pending_clarification=pending_clar,
+            annual_only=True,
         )
         revision = int(ws['revision'])
         digest = compute_candidate_digest(

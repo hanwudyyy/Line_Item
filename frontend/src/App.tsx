@@ -640,7 +640,7 @@ export default function App() {
   const researchFollowable = Boolean(
     research &&
       !research.scope_advice?.issues?.length &&
-      (['done', 'budget_exhausted', 'needs_clarification'].includes(research.status) ||
+      (['done', 'budget_exhausted', 'needs_clarification', 'rejected'].includes(research.status) ||
         (research.status === 'cancelled' && research.results.length > 0)),
   );
   const follow: FollowTarget | null = research
@@ -919,6 +919,7 @@ export default function App() {
                       onAnswer={(opt) => void startResearch(opt, undefined, research.run_id)}
                       onClose={() => setResearch(null)}
                       onOpenModelSettings={() => setModelOpen(true)}
+                      onOfflineRetry={() => void startResearch(research.question, 'rule', research.parent_run_id || undefined)}
                       onSwitchSample={(k, q) => void switchAndPrefill(k, q)}
                       onAsk={(q) => {
                         setQuestion(q);

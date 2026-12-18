@@ -34,7 +34,7 @@ from .ops import OP_SPECS, OPS_VERSION, OpsValidationError, Panel, op_catalog, r
 from .ops.compile import compile_task_plan
 from .kernels import dupont_contributions
 from .topics import detect_topic
-from .research_progress import checkpoint, current
+from .research_progress import Cancelled, checkpoint, current
 from .hypotheses import STATUS_ZH as HYP_STATUS_ZH, evaluate as evaluate_hypotheses, guide_catalog, required_steps, validate_hypotheses
 
 RESEARCH_VERSION = 'g2-research-v2'
@@ -699,6 +699,45 @@ def _execute(record: dict, panel: Panel) -> None:
     checkpoint()
 
 
+def _execute_added(record: dict, panel: Panel, base: int, who: str) -> bool:
+    """G3-4：执行补充步骤（审视追加、兜底参照、假设检验）；补充步骤运行失败时保留主结果。
+
+    base 为补充前的步骤数。失败时逐步重试找出第一个出错的补充步骤，它和其后的补充步骤
+    （后面的步骤可能引用它）一并撤下，已有结果按撤下后的程序重算，并写明未完成的原因。返回是否全部执行。"""
+    try:
+        _execute(record, panel)
+        return True
+    except Cancelled:
+        raise
+    except Exception as first:  # noqa: BLE001 - 补充步骤的任何运行错误都不能拖垮主结果
+        if base <= 0:
+            raise
+        added = record['steps'][base:]
+        keep = base
+        err: Exception = first
+        for i in range(1, len(added) + 1):
+            record['steps'] = record['steps'][:base] + added[:i]
+            try:
+                _execute(record, panel)
+                keep = base + i
+            except Cancelled:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                err = exc
+                break
+        dropped = added[keep - base:]
+        record['steps'] = record['steps'][:base] + added[:keep - base]
+        _execute(record, panel)
+        record['guards'] = [g for g in record.get('guards') or [] if int(g['step'][1:]) <= len(record['steps'])]
+        msg = str(err).strip() or type(err).__name__
+        for st in dropped:
+            record['unfinished'].append(f'{who}补充的“{st.get("reason") or st["op"]}”运行失败，已撤下并保留主结果：{msg[:200]}')
+        record['actions'].append({'actor': 'program', 'action': 'drop_failed_steps', 'round': record['round'], 'at': _now(),
+                                  'reason': f'{len(dropped)} 个补充步骤运行失败，已撤下，主结果不受影响',
+                                  'steps': [f'R{base + (keep - base) + j + 1}' for j in range(len(dropped))]})
+        return False
+
+
 def _apply_guards(record: dict, panel: Panel) -> None:
     adds = guard_steps(record, panel)
     if not adds:
@@ -716,6 +755,7 @@ def _apply_guards(record: dict, panel: Panel) -> None:
     adds = ok_adds
     room = record['budget']['op_steps'] - len(record['steps'])
     use, skipped = adds[:max(0, room)], adds[max(0, room):]
+    base = len(record['steps'])
     for a in use:
         covers = a.pop('covers')
         record['steps'].append({**a, 'actor': 'guard', 'round': record['round'], 'sub_question': None})
@@ -726,7 +766,7 @@ def _apply_guards(record: dict, panel: Panel) -> None:
         record['actions'].append({'actor': 'guard', 'action': 'add_reference', 'round': record['round'], 'at': _now(),
                                   'reason': '出现“只有一个时间点”信号，程序自动补往年与同业参照',
                                   'steps': [g['step'] for g in record['guards'][-len(use):]]})
-        _execute(record, panel)
+        _execute_added(record, panel, base, '程序')
 
 
 def _check_hypotheses(record: dict, panel: Panel) -> None:
@@ -739,12 +779,13 @@ def _check_hypotheses(record: dict, panel: Panel) -> None:
         room = record['budget']['op_steps'] - len(record['steps'])
         use, skipped = adds[:max(0, room)], adds[max(0, room):]
         if use:
+            base = len(record['steps'])
             accepted, _ = _try_append(record, [{k: v for k, v in a.items()} for a in use], panel, 'hypothesis', record['round'])
             if accepted:
                 record['actions'].append({'actor': 'program', 'action': 'add_checks', 'round': record['round'], 'at': _now(),
                                           'reason': '为检验假设补充所需的分析',
                                           'steps': [f'R{record["steps"].index(a) + 1}' for a in accepted]})
-                _execute(record, panel)
+                _execute_added(record, panel, base, '假设检验')
         for a in skipped:
             record['unfinished'].append(f'假设检验因预算不足未执行：{a["reason"]}')
     record['hypotheses'] = evaluate_hypotheses(hyps, record['results'], panel, record.get('currency') or 'CNY')
@@ -977,11 +1018,15 @@ class ResearchEngine:
             record['round'] += 1
         actor = pend['steps'][0].get('actor') or 'model'
         raw = [{k: v for k, v in s.items() if k not in ('actor', 'round')} for s in pend['steps']]
+        base = len(record['steps'])
         accepted, notes = _try_append(record, raw, self.panel, actor, record['round'])
         record['actions'].append({'actor': 'user', 'action': 'confirm', 'round': record['round'], 'at': _now(),
                                   'reason': '用户确认执行', 'steps': [f'R{record["steps"].index(s) + 1}' for s in accepted],
                                   **({'notes': notes} if notes else {})})
-        _execute(record, self.panel)
+        if pend['kind'] == 'review':
+            _execute_added(record, self.panel, base, '模型')
+        else:
+            _execute(record, self.panel)
         if record['understanding'].get('source') == 'quarter':
             _finish(record, self.panel)
             return record
@@ -1079,6 +1124,7 @@ class ResearchEngine:
                 record['limitations'] = build_limitations(record)
                 return record
             record['round'] += 1
+            base = len(record['steps'])
             try:
                 accepted, more = _try_append(record, steps, self.panel, 'model', record['round'])
             except OpsValidationError as exc:
@@ -1092,7 +1138,9 @@ class ResearchEngine:
             if not accepted:
                 _finish(record, self.panel)
                 return record
-            _execute(record, self.panel)
+            if not _execute_added(record, self.panel, base, '模型'):
+                _finish(record, self.panel)
+                return record
 
     def decline(self, record: dict) -> dict:
         return self.conclude(self._decline(record))

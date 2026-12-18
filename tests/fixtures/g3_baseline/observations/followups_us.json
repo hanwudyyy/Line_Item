@@ -19,7 +19,9 @@
   },
   "export_limited": null,
   "facts": [
-   "2020、2024 年，福特汽车（Ford Motor）与通用汽车（General Motors）的销售净利率之差（前者减后者）依次为 -6.16 个百分点、0.00 个百分点；2020 年是通用汽车（General Motors）更高，2024 年是福特汽车（Ford Motor）更高。",
+   "通用汽车（General Motors）销售净利率在 2020–2021 年上升，2021 年为高点 7.83%，此后连续 3 年下降，2024 年为 3.18%，比 2021 年减少 4.65 个百分点。",
+   "福特汽车（Ford Motor）销售净利率在 2021–2022 年下降，2022 年为低点 -1.36%，此后连续 2 年回升，2024 年为 3.19%，比 2022 年增加 4.55 个百分点。",
+   "2020–2024 年，福特汽车（Ford Motor）与通用汽车（General Motors）的销售净利率之差（前者减后者）依次为 -6.16 个百分点、5.31 个百分点、-7.56 个百分点、-3.27 个百分点、0.00 个百分点；2020、2022、2023 年是通用汽车（General Motors）更高，2024 年是福特汽车（Ford Motor）更高。",
    "2020 年销售净利率：通用汽车（General Motors）为 5.16%，福特汽车（Ford Motor）为 -1.00%；最高的通用汽车（General Motors）高于最低的福特汽车（Ford Motor） 6.16 个百分点。",
    "2024 年销售净利率：福特汽车（Ford Motor）为 3.19%，通用汽车（General Motors）为 3.18%；最高的福特汽车（Ford Motor）高于最低的通用汽车（General Motors） 0.00 个百分点。"
   ],
@@ -29,7 +31,7 @@
   "program_run": {
    "dataset": "feb4255079e78a79801cf354abaa7ee499742de7f44c3820121983f91da4d04c",
    "ops_version": "g3-ops-v6",
-   "program_digest": "995235ade1644f1eb65b70f889e8f25da0ff8b23019a5331b49e844e51554d19"
+   "program_digest": "858e4eaf3f785ace95e784e23069fc85df32e46bb91568fe3e9d24ed869311a5"
   },
   "q": "福特和通用汽车 2020–2024 年的净利率",
   "results": [
@@ -61,7 +63,7 @@
       "contract": "fin-value-v1",
       "currency": null,
       "n_missing": 0,
-      "n_values": 4,
+      "n_values": 10,
       "units": [
        "%"
       ]
@@ -123,6 +125,150 @@
           "code": "F",
           "name": "福特汽车（Ford Motor）",
           "value": {
+           "fraction": "199000/15149",
+           "value": 13.136180606
+          }
+         },
+         "lowest": {
+          "code": "GM",
+          "name": "通用汽车（General Motors）",
+          "value": {
+           "fraction": "248625/31751",
+           "value": 7.830462033
+          }
+         },
+         "missing": [],
+         "n": 2,
+         "rows": [
+          {
+           "code": "F",
+           "name": "福特汽车（Ford Motor）",
+           "rank": 1,
+           "tie_count": 1,
+           "value": {
+            "fraction": "199000/15149",
+            "value": 13.136180606
+           }
+          },
+          {
+           "code": "GM",
+           "name": "通用汽车（General Motors）",
+           "rank": 2,
+           "tie_count": 1,
+           "value": {
+            "fraction": "248625/31751",
+            "value": 7.830462033
+           }
+          }
+         ],
+         "spread": {
+          "fraction": "2552028875/480995899",
+          "value": 5.305718573
+         },
+         "year": 2021
+        },
+        {
+         "all_equal": false,
+         "highest": {
+          "code": "GM",
+          "name": "通用汽车（General Motors）",
+          "value": {
+           "fraction": "64720/10449",
+           "value": 6.193894153
+          }
+         },
+         "lowest": {
+          "code": "F",
+          "name": "福特汽车（Ford Motor）",
+          "value": {
+           "fraction": "-215200/158057",
+           "value": -1.36153413
+          }
+         },
+         "missing": [],
+         "n": 2,
+         "rows": [
+          {
+           "code": "GM",
+           "name": "通用汽车（General Motors）",
+           "rank": 1,
+           "tie_count": 1,
+           "value": {
+            "fraction": "64720/10449",
+            "value": 6.193894153
+           }
+          },
+          {
+           "code": "F",
+           "name": "福特汽车（Ford Motor）",
+           "rank": 2,
+           "tie_count": 1,
+           "value": {
+            "fraction": "-215200/158057",
+            "value": -1.36153413
+           }
+          }
+         ],
+         "spread": {
+          "fraction": "12478073840/1651537593",
+          "value": 7.555428283
+         },
+         "year": 2022
+        },
+        {
+         "all_equal": false,
+         "highest": {
+          "code": "GM",
+          "name": "通用汽车（General Motors）",
+          "value": {
+           "fraction": "492000/85921",
+           "value": 5.726190338
+          }
+         },
+         "lowest": {
+          "code": "F",
+          "name": "福特汽车（Ford Motor）",
+          "value": {
+           "fraction": "432900/176191",
+           "value": 2.456992695
+          }
+         },
+         "missing": [],
+         "n": 2,
+         "rows": [
+          {
+           "code": "GM",
+           "name": "通用汽车（General Motors）",
+           "rank": 1,
+           "tie_count": 1,
+           "value": {
+            "fraction": "492000/85921",
+            "value": 5.726190338
+           }
+          },
+          {
+           "code": "F",
+           "name": "福特汽车（Ford Motor）",
+           "rank": 2,
+           "tie_count": 1,
+           "value": {
+            "fraction": "432900/176191",
+            "value": 2.456992695
+           }
+          }
+         ],
+         "spread": {
+          "fraction": "49490771100/15138506911",
+          "value": 3.269197642
+         },
+         "year": 2023
+        },
+        {
+         "all_equal": false,
+         "highest": {
+          "code": "F",
+          "name": "福特汽车（Ford Motor）",
+          "value": {
            "fraction": "73675/23124",
            "value": 3.186083723
           }
@@ -177,6 +323,18 @@
       "2020": {
        "F": "2020-12-31",
        "GM": "2020-12-31"
+      },
+      "2021": {
+       "F": "2021-12-31",
+       "GM": "2021-12-31"
+      },
+      "2022": {
+       "F": "2022-12-31",
+       "GM": "2022-12-31"
+      },
+      "2023": {
+       "F": "2023-12-31",
+       "GM": "2023-12-31"
       },
       "2024": {
        "F": "2024-12-31",
@@ -248,6 +406,192 @@
       },
       {
        "accounting_standard": "US GAAP",
+       "available_on": "2022-02-04",
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "F",
+       "currency": null,
+       "evidence": [
+        "0000037996-22-000013"
+       ],
+       "id": "V792b27664a49",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": "2021-12-31",
+        "fiscal_year": 2021,
+        "key": "2021",
+        "label": "2021 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "199000/15149",
+        "value": 13.136180606
+       }
+      },
+      {
+       "accounting_standard": "US GAAP",
+       "available_on": "2022-02-02",
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "GM",
+       "currency": null,
+       "evidence": [
+        "0001467858-22-000034"
+       ],
+       "id": "V54fff9402a0d",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": "2021-12-31",
+        "fiscal_year": 2021,
+        "key": "2021",
+        "label": "2021 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "248625/31751",
+        "value": 7.830462033
+       }
+      },
+      {
+       "accounting_standard": "US GAAP",
+       "available_on": "2023-01-31",
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "GM",
+       "currency": null,
+       "evidence": [
+        "0001467858-23-000029"
+       ],
+       "id": "Ve64d75ac626d",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": "2022-12-31",
+        "fiscal_year": 2022,
+        "key": "2022",
+        "label": "2022 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "64720/10449",
+        "value": 6.193894153
+       }
+      },
+      {
+       "accounting_standard": "US GAAP",
+       "available_on": "2023-02-03",
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "F",
+       "currency": null,
+       "evidence": [
+        "0000037996-23-000012"
+       ],
+       "id": "Ve98f71c90ecf",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": "2022-12-31",
+        "fiscal_year": 2022,
+        "key": "2022",
+        "label": "2022 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "-215200/158057",
+        "value": -1.36153413
+       }
+      },
+      {
+       "accounting_standard": "US GAAP",
+       "available_on": "2024-01-30",
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "GM",
+       "currency": null,
+       "evidence": [
+        "0001467858-24-000031"
+       ],
+       "id": "V0ea437fa5b5c",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": "2023-12-31",
+        "fiscal_year": 2023,
+        "key": "2023",
+        "label": "2023 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "492000/85921",
+        "value": 5.726190338
+       }
+      },
+      {
+       "accounting_standard": "US GAAP",
+       "available_on": "2024-02-07",
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "F",
+       "currency": null,
+       "evidence": [
+        "0000037996-24-000009"
+       ],
+       "id": "Vd747ed67b925",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": "2023-12-31",
+        "fiscal_year": 2023,
+        "key": "2023",
+        "label": "2023 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "432900/176191",
+        "value": 2.456992695
+       }
+      },
+      {
+       "accounting_standard": "US GAAP",
        "available_on": "2025-02-06",
        "basis": {
         "alignment": "fiscal",
@@ -311,6 +655,9 @@
      ],
      "years": [
       2020,
+      2021,
+      2022,
+      2023,
       2024
      ]
     },
@@ -318,6 +665,9 @@
     "signals": [],
     "summary": [
      "R1 2020 年销售净利率：通用汽车（General Motors） 5.16%，福特汽车（Ford Motor） -1.00%；最高的通用汽车（General Motors）比最低的福特汽车（Ford Motor）高 6.16 个百分点",
+     "R1 2021 年销售净利率：福特汽车（Ford Motor） 13.14%，通用汽车（General Motors） 7.83%；最高的福特汽车（Ford Motor）比最低的通用汽车（General Motors）高 5.31 个百分点",
+     "R1 2022 年销售净利率：通用汽车（General Motors） 6.19%，福特汽车（Ford Motor） -1.36%；最高的通用汽车（General Motors）比最低的福特汽车（Ford Motor）高 7.56 个百分点",
+     "R1 2023 年销售净利率：通用汽车（General Motors） 5.73%，福特汽车（Ford Motor） 2.46%；最高的通用汽车（General Motors）比最低的福特汽车（Ford Motor）高 3.27 个百分点",
      "R1 2024 年销售净利率：福特汽车（Ford Motor） 3.19%，通用汽车（General Motors） 3.18%；最高的福特汽车（Ford Motor）比最低的通用汽车（General Motors）高 0.00 个百分点"
     ]
    }
@@ -336,6 +686,9 @@
      ],
      "years": [
       2020,
+      2021,
+      2022,
+      2023,
       2024
      ]
     },
@@ -373,6 +726,9 @@
   },
   "export_limited": null,
   "facts": [
+   "通用汽车（General Motors）销售净利率在 2020–2021 年上升，2021 年为高点 7.83%，此后连续 3 年下降，2024 年为 3.18%，比 2021 年减少 4.65 个百分点。",
+   "特斯拉（Tesla）销售净利率在 2020–2023 年上升，2023 年为高点 15.47%，此后下降，2024 年为 7.32%，比 2023 年减少 8.15 个百分点。",
+   "福特汽车（Ford Motor）销售净利率在 2021–2022 年下降，2022 年为低点 -1.36%，此后连续 2 年回升，2024 年为 3.19%，比 2022 年增加 4.55 个百分点。",
    "2020 年销售净利率：通用汽车（General Motors）为 5.16%，特斯拉（Tesla）为 2.73%，福特汽车（Ford Motor）为 -1.00%；最高的通用汽车（General Motors）高于最低的福特汽车（Ford Motor） 6.16 个百分点。",
    "2024 年销售净利率：特斯拉（Tesla）为 7.32%，福特汽车（Ford Motor）为 3.19%，通用汽车（General Motors）为 3.18%；最高的特斯拉（Tesla）高于最低的通用汽车（General Motors） 4.14 个百分点。"
   ],
@@ -382,7 +738,7 @@
   "program_run": {
    "dataset": "feb4255079e78a79801cf354abaa7ee499742de7f44c3820121983f91da4d04c",
    "ops_version": "g3-ops-v6",
-   "program_digest": "856d8e43d6fd143e69046c5318400d8981e30b1be6bac4ca2cf50d778edde182"
+   "program_digest": "6007ee9da4d4d980fec989011fbd442c0396d549ed717d63c28dea4003b04fe5"
   },
   "q": "再加上特斯拉",
   "results": [
@@ -418,7 +774,7 @@
       "contract": "fin-value-v1",
       "currency": null,
       "n_missing": 0,
-      "n_values": 6,
+      "n_values": 15,
       "units": [
        "%"
       ]
@@ -483,6 +839,180 @@
           "value": 6.164218399
          },
          "year": 2020
+        },
+        {
+         "all_equal": false,
+         "highest": {
+          "code": "F",
+          "name": "福特汽车（Ford Motor）",
+          "value": {
+           "fraction": "199000/15149",
+           "value": 13.136180606
+          }
+         },
+         "lowest": {
+          "code": "GM",
+          "name": "通用汽车（General Motors）",
+          "value": {
+           "fraction": "248625/31751",
+           "value": 7.830462033
+          }
+         },
+         "missing": [],
+         "n": 3,
+         "rows": [
+          {
+           "code": "F",
+           "name": "福特汽车（Ford Motor）",
+           "rank": 1,
+           "tie_count": 1,
+           "value": {
+            "fraction": "199000/15149",
+            "value": 13.136180606
+           }
+          },
+          {
+           "code": "TSLA",
+           "name": "特斯拉（Tesla）",
+           "rank": 2,
+           "tie_count": 1,
+           "value": {
+            "fraction": "564400/53823",
+            "value": 10.486223362
+           }
+          },
+          {
+           "code": "GM",
+           "name": "通用汽车（General Motors）",
+           "rank": 3,
+           "tie_count": 1,
+           "value": {
+            "fraction": "248625/31751",
+            "value": 7.830462033
+           }
+          }
+         ],
+         "spread": {
+          "fraction": "2552028875/480995899",
+          "value": 5.305718573
+         },
+         "year": 2021
+        },
+        {
+         "all_equal": false,
+         "highest": {
+          "code": "TSLA",
+          "name": "特斯拉（Tesla）",
+          "value": {
+           "fraction": "629350/40731",
+           "value": 15.451376102
+          }
+         },
+         "lowest": {
+          "code": "F",
+          "name": "福特汽车（Ford Motor）",
+          "value": {
+           "fraction": "-215200/158057",
+           "value": -1.36153413
+          }
+         },
+         "missing": [],
+         "n": 3,
+         "rows": [
+          {
+           "code": "TSLA",
+           "name": "特斯拉（Tesla）",
+           "rank": 1,
+           "tie_count": 1,
+           "value": {
+            "fraction": "629350/40731",
+            "value": 15.451376102
+           }
+          },
+          {
+           "code": "GM",
+           "name": "通用汽车（General Motors）",
+           "rank": 2,
+           "tie_count": 1,
+           "value": {
+            "fraction": "64720/10449",
+            "value": 6.193894153
+           }
+          },
+          {
+           "code": "F",
+           "name": "福特汽车（Ford Motor）",
+           "rank": 3,
+           "tie_count": 1,
+           "value": {
+            "fraction": "-215200/158057",
+            "value": -1.36153413
+           }
+          }
+         ],
+         "spread": {
+          "fraction": "108238484150/6437819667",
+          "value": 16.812910232
+         },
+         "year": 2022
+        },
+        {
+         "all_equal": false,
+         "highest": {
+          "code": "TSLA",
+          "name": "特斯拉（Tesla）",
+          "value": {
+           "fraction": "1497400/96773",
+           "value": 15.473324171
+          }
+         },
+         "lowest": {
+          "code": "F",
+          "name": "福特汽车（Ford Motor）",
+          "value": {
+           "fraction": "432900/176191",
+           "value": 2.456992695
+          }
+         },
+         "missing": [],
+         "n": 3,
+         "rows": [
+          {
+           "code": "TSLA",
+           "name": "特斯拉（Tesla）",
+           "rank": 1,
+           "tie_count": 1,
+           "value": {
+            "fraction": "1497400/96773",
+            "value": 15.473324171
+           }
+          },
+          {
+           "code": "GM",
+           "name": "通用汽车（General Motors）",
+           "rank": 2,
+           "tie_count": 1,
+           "value": {
+            "fraction": "492000/85921",
+            "value": 5.726190338
+           }
+          },
+          {
+           "code": "F",
+           "name": "福特汽车（Ford Motor）",
+           "rank": 3,
+           "tie_count": 1,
+           "value": {
+            "fraction": "432900/176191",
+            "value": 2.456992695
+           }
+          }
+         ],
+         "spread": {
+          "fraction": "221935371700/17050531643",
+          "value": 13.016331476
+         },
+         "year": 2023
         },
         {
          "all_equal": false,
@@ -555,6 +1085,21 @@
        "F": "2020-12-31",
        "GM": "2020-12-31",
        "TSLA": "2020-12-31"
+      },
+      "2021": {
+       "F": "2021-12-31",
+       "GM": "2021-12-31",
+       "TSLA": "2021-12-31"
+      },
+      "2022": {
+       "F": "2022-12-31",
+       "GM": "2022-12-31",
+       "TSLA": "2022-12-31"
+      },
+      "2023": {
+       "F": "2023-12-31",
+       "GM": "2023-12-31",
+       "TSLA": "2023-12-31"
       },
       "2024": {
        "F": "2024-12-31",
@@ -658,6 +1203,285 @@
       },
       {
        "accounting_standard": "US GAAP",
+       "available_on": "2022-02-04",
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "F",
+       "currency": null,
+       "evidence": [
+        "0000037996-22-000013"
+       ],
+       "id": "V792b27664a49",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": "2021-12-31",
+        "fiscal_year": 2021,
+        "key": "2021",
+        "label": "2021 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "199000/15149",
+        "value": 13.136180606
+       }
+      },
+      {
+       "accounting_standard": "US GAAP",
+       "available_on": "2022-02-07",
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "TSLA",
+       "currency": null,
+       "evidence": [
+        "0000950170-22-000796"
+       ],
+       "id": "V64eb4624cc5c",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": "2021-12-31",
+        "fiscal_year": 2021,
+        "key": "2021",
+        "label": "2021 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "564400/53823",
+        "value": 10.486223362
+       }
+      },
+      {
+       "accounting_standard": "US GAAP",
+       "available_on": "2022-02-02",
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "GM",
+       "currency": null,
+       "evidence": [
+        "0001467858-22-000034"
+       ],
+       "id": "V54fff9402a0d",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": "2021-12-31",
+        "fiscal_year": 2021,
+        "key": "2021",
+        "label": "2021 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "248625/31751",
+        "value": 7.830462033
+       }
+      },
+      {
+       "accounting_standard": "US GAAP",
+       "available_on": "2023-01-31",
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "TSLA",
+       "currency": null,
+       "evidence": [
+        "0000950170-23-001409"
+       ],
+       "id": "Vb5bc2c3d0c2d",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": "2022-12-31",
+        "fiscal_year": 2022,
+        "key": "2022",
+        "label": "2022 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "629350/40731",
+        "value": 15.451376102
+       }
+      },
+      {
+       "accounting_standard": "US GAAP",
+       "available_on": "2023-01-31",
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "GM",
+       "currency": null,
+       "evidence": [
+        "0001467858-23-000029"
+       ],
+       "id": "Ve64d75ac626d",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": "2022-12-31",
+        "fiscal_year": 2022,
+        "key": "2022",
+        "label": "2022 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "64720/10449",
+        "value": 6.193894153
+       }
+      },
+      {
+       "accounting_standard": "US GAAP",
+       "available_on": "2023-02-03",
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "F",
+       "currency": null,
+       "evidence": [
+        "0000037996-23-000012"
+       ],
+       "id": "Ve98f71c90ecf",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": "2022-12-31",
+        "fiscal_year": 2022,
+        "key": "2022",
+        "label": "2022 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "-215200/158057",
+        "value": -1.36153413
+       }
+      },
+      {
+       "accounting_standard": "US GAAP",
+       "available_on": "2024-01-29",
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "TSLA",
+       "currency": null,
+       "evidence": [
+        "0001628280-24-002390"
+       ],
+       "id": "Vbf2e4ab4bea2",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": "2023-12-31",
+        "fiscal_year": 2023,
+        "key": "2023",
+        "label": "2023 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "1497400/96773",
+        "value": 15.473324171
+       }
+      },
+      {
+       "accounting_standard": "US GAAP",
+       "available_on": "2024-01-30",
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "GM",
+       "currency": null,
+       "evidence": [
+        "0001467858-24-000031"
+       ],
+       "id": "V0ea437fa5b5c",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": "2023-12-31",
+        "fiscal_year": 2023,
+        "key": "2023",
+        "label": "2023 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "492000/85921",
+        "value": 5.726190338
+       }
+      },
+      {
+       "accounting_standard": "US GAAP",
+       "available_on": "2024-02-07",
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "F",
+       "currency": null,
+       "evidence": [
+        "0000037996-24-000009"
+       ],
+       "id": "Vd747ed67b925",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": "2023-12-31",
+        "fiscal_year": 2023,
+        "key": "2023",
+        "label": "2023 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "432900/176191",
+        "value": 2.456992695
+       }
+      },
+      {
+       "accounting_standard": "US GAAP",
        "available_on": "2025-01-30",
        "basis": {
         "alignment": "fiscal",
@@ -752,6 +1576,9 @@
      ],
      "years": [
       2020,
+      2021,
+      2022,
+      2023,
       2024
      ]
     },
@@ -759,6 +1586,9 @@
     "signals": [],
     "summary": [
      "R1 2020 年销售净利率：通用汽车（General Motors） 5.16%，特斯拉（Tesla） 2.73%，福特汽车（Ford Motor） -1.00%；最高的通用汽车（General Motors）比最低的福特汽车（Ford Motor）高 6.16 个百分点",
+     "R1 2021 年销售净利率：福特汽车（Ford Motor） 13.14%，特斯拉（Tesla） 10.49%，通用汽车（General Motors） 7.83%；最高的福特汽车（Ford Motor）比最低的通用汽车（General Motors）高 5.31 个百分点",
+     "R1 2022 年销售净利率：特斯拉（Tesla） 15.45%，通用汽车（General Motors） 6.19%，福特汽车（Ford Motor） -1.36%；最高的特斯拉（Tesla）比最低的福特汽车（Ford Motor）高 16.81 个百分点",
+     "R1 2023 年销售净利率：特斯拉（Tesla） 15.47%，通用汽车（General Motors） 5.73%，福特汽车（Ford Motor） 2.46%；最高的特斯拉（Tesla）比最低的福特汽车（Ford Motor）高 13.02 个百分点",
      "R1 2024 年销售净利率：特斯拉（Tesla） 7.32%，福特汽车（Ford Motor） 3.19%，通用汽车（General Motors） 3.18%；最高的特斯拉（Tesla）比最低的通用汽车（General Motors）高 4.14 个百分点"
     ]
    }
@@ -778,6 +1608,9 @@
      ],
      "years": [
       2020,
+      2021,
+      2022,
+      2023,
       2024
      ]
     },
@@ -788,7 +1621,7 @@
   "understanding": {
    "clarification": null,
    "errors": null,
-   "intent": "福特汽车（Ford Motor）、通用汽车（General Motors）、特斯拉（Tesla） · 2020、2024 年 · 销售净利率",
+   "intent": "福特汽车（Ford Motor）、通用汽车（General Motors）、特斯拉（Tesla） · 2020、2021、2022、2023、2024 年 · 销售净利率",
    "reason": null,
    "source": "branch"
   },

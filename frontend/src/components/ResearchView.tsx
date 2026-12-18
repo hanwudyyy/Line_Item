@@ -758,6 +758,8 @@ interface Props {
   onAnswer: (text: string) => void;
   onClose: () => void;
   onOpenModelSettings: () => void;
+  /** G3-4：模型不可用时由用户选择改用内置规则离线回答（程序不自动改用） */
+  onOfflineRetry?: () => void;
   onSwitchSample: (sample: string, question: string) => void;
   onAsk: (question: string) => void;
   onImport: () => void;
@@ -807,7 +809,7 @@ function ContinuationNote({ c, busy, onOpen }: { c: Continuation; busy: boolean;
   );
 }
 
-export function ResearchView({ record, busy, onFollow, onParent, onConfirm, onConfirmAll, onDecline, onAnswer, onClose, onOpenModelSettings, onSwitchSample, onAsk, onImport, sampleTitle }: Props) {
+export function ResearchView({ record, busy, onFollow, onParent, onConfirm, onConfirmAll, onDecline, onAnswer, onClose, onOpenModelSettings, onOfflineRetry, onSwitchSample, onAsk, onImport, sampleTitle }: Props) {
   const [advice, setAdvice] = useState<ScopeAdviceData | null>(record.scope_advice || null);
   const failedish = ['rejected', 'missing_data', 'failed', 'needs_clarification', 'needs_model'].includes(record.status);
   useEffect(() => {
@@ -882,7 +884,16 @@ export function ResearchView({ record, busy, onFollow, onParent, onConfirm, onCo
                 </ul>
               </Disclosure>
             )}
-            <p className="muted small">可以换个问法、换一个数据集，或在左上角“数据集”里导入需要的公司。</p>
+            {u.model_error && onOfflineRetry ? (
+              <div className="plan-actions">
+                <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={onOfflineRetry}>
+                  用内置规则离线回答
+                </button>
+                <span className="muted small">不调用模型，由内置规则理解问题；规则理解不了的问法会说明原因。</span>
+              </div>
+            ) : (
+              <p className="muted small">可以换个问法、换一个数据集，或在左上角“数据集”里导入需要的公司。</p>
+            )}
           </Callout>
         )
       )}

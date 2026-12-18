@@ -173,9 +173,9 @@
    "id": "quick_cn_quarter_unsupported",
    "group": "clean",
    "title": "快速回答·季度问题（应交给深入研究或说明）",
-   "digest": "3c6e8e8db2a91469c228ed5d705536dc4d9512df70d0402c16f52dce9f227e16",
+   "digest": "c417b4008aeb17ded2d3c932fa3fbee78d0c1cbd183d7dfae37299330c52cf4e",
    "counts": {
-    "program_runs": 1,
+    "program_runs": 0,
     "task_runs": 0,
     "model_calls": 0
    },
@@ -193,8 +193,8 @@
     }
    },
    "seconds": [
-    1.88,
-    1.9
+    2.21,
+    1.41
    ]
   },
   {
@@ -453,7 +453,7 @@
    "id": "followups_us",
    "group": "clean",
    "title": "年度追问：再加上、以后、截至某日、哪家最高",
-   "digest": "c3f9c870ab6766a8c3728a9c4cacd81126ec4291ad5eaa1a7c3eac9ec826b2a9",
+   "digest": "288c0ca5b3a0a02d4881f0d4eae38da62aadbb12de0775279a197401a4bdfd13",
    "counts": {
     "program_runs": 5,
     "task_runs": 0,
@@ -473,8 +473,8 @@
     }
    },
    "seconds": [
-    2.41,
-    2.39
+    2.48,
+    2.46
    ]
   },
   {
@@ -645,7 +645,7 @@
    "id": "local_xm_six_rounds",
    "group": "local",
    "title": "真实跨市场六轮（规则路径）",
-   "digest": "8773e8f17f87103e685f2febe359e052db0835ac2025059c6b4c4cbb9486f04a",
+   "digest": "6585f9b0550a14c01ce60acfcf051fdbbad1baf2f532179a854cd40f3d2b826d",
    "counts": {
     "program_runs": 5,
     "task_runs": 0,
@@ -665,8 +665,8 @@
     }
    },
    "seconds": [
-    6.1,
-    5.92
+    5.98,
+    6.01
    ]
   },
   {

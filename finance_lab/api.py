@@ -775,7 +775,7 @@ def create_app(
             if parent:
                 if parent['sample'] != req.sample or not parent.get('snapshot'):
                     raise ResearchConflict('请在原研究所属样本内追问')
-                if parent['status'] not in ('done', 'budget_exhausted', 'needs_clarification', 'cancelled'):
+                if parent['status'] not in ('done', 'budget_exhausted', 'needs_clarification', 'cancelled', 'rejected'):
                     raise ResearchConflict('请先完成当前研究')
                 blob, meta = _record_data(parent)
                 eng = _engine_from(session_id, blob, meta, req.engine)

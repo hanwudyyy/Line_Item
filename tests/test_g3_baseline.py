@@ -61,10 +61,10 @@ def test_behavior_matches_baseline(sc):
         pytest.fail('行为与基线不一致：\n' + '\n'.join(detail))
 
 
-# ---------------------------------------------------------------- 旧错误：按修复后的预期断言（strict xfail）
-# 修好后这些测试会变成“意外通过”并报错，届时去掉 xfail 标记、在该阶段验收记录中写明。
+# ---------------------------------------------------------------- G3-0 记录的旧错误，G3-4 已修（原为 strict xfail）
+# 1 快答把季度问题按年报回答 → 快答入口拒绝并引导到深入研究；2 拒绝后按建议追问得 409 → 允许并只改追问的条件；
+# 3 规则路径不认日韩简称 → 读取组内维护的中文名对照表。详见 docs/G3-4_规划审视与模型调用验收记录.md
 
-@pytest.mark.xfail(strict=True, reason='旧错误：快答接口把季度问题按年报回答（页面已把季度问题送深入研究，接口未拦截）；G3-3/G3-4 修')
 def test_quick_parse_does_not_answer_quarter_question_with_annual_data():
     from tests.g3_baseline import environment
     with environment() as env:
@@ -74,7 +74,6 @@ def test_quick_parse_does_not_answer_quarter_question_with_annual_data():
     assert cand['status'] not in ('executable', 'executable_with_defaults') or cand['plan'].get('period')
 
 
-@pytest.mark.xfail(strict=True, reason='旧错误：研究被拒绝后（拒绝理由建议改问比率），按建议追问却得到 409“请先完成当前研究”；G3-4 修')
 def test_followup_after_rejection_is_accepted(tmp_path):
     from tests.g3_baseline import environment, xm_patches
     with environment(extra_patches=xm_patches(tmp_path)) as env:
@@ -87,7 +86,6 @@ def test_followup_after_rejection_is_accepted(tmp_path):
     assert nxt.status_code == 200
 
 
-@pytest.mark.xfail(strict=True, reason='旧错误：规则路径不认公司简称（“丰田”漏掉丰田汽车，模型路径能识别）；G3-4 或中文名对照表补简称')
 def test_rule_resolver_accepts_common_short_names():
     from finance_lab.topics import resolve_companies
     from tests.test_g2_13_b7_review import _panel

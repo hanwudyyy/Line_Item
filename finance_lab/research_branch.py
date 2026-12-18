@@ -14,11 +14,45 @@ SINCE = re.compile(r'(?:19|20)\d{2}\s*年?\s*(?:以后|之后|以来|起|开始)
 UNTIL = re.compile(r'(?:19|20)\d{2}\s*年?\s*(?:以前|之前|为止)')
 
 
+def _after_rejection(eng, rec, parent):
+    """G3-4：上一轮被拒绝（如跨币种金额），按拒绝理由的建议追问（“改问净利率”）。
+
+    只改用户这次明确提出的条件：公司、年份沿用被拒绝的原问题，指标等取追问里的。
+    新计划照常校验，仍不可比时会再次被拒绝。"""
+    panel, q = eng.panel, rec['question']
+    if eng.client is not None:
+        prev = {'question': parent['question'], 'steps': [], 'state': {},
+                'rejected': (parent.get('understanding') or {}).get('reason')}
+        return eng.plan(rec, {'previous': prev})
+    pq = parent['question']
+    own, base = resolve_companies(q, panel), resolve_companies(pq, panel)
+    if own['ambiguous'] or own['outside']:
+        raise ValueError('追问中的公司不明确或不在原样本中，请填写完整公司名称')
+    codes = own['codes'] or base['codes']
+    metrics = extract_mentioned_metrics(q) or extract_mentioned_metrics(pq)
+    years = sorted(set(int(x) for x in re.findall(r'(?<!\d)(?:19|20)\d{2}(?!\d)', q))) or \
+        sorted(set(int(x) for x in re.findall(r'(?<!\d)(?:19|20)\d{2}(?!\d)', pq))) or [max(panel.years)]
+    if codes and metrics and all(y in panel.years for y in years) and not own['codes'] and extract_mentioned_metrics(q):
+        a = {'metrics': metrics, 'years': years}
+        step = ({'op': 'series', 'args': {**a, 'company': codes[0]}} if len(codes) == 1
+                else {'op': 'company_compare', 'args': {**a, 'companies': codes}})
+        title = ('、'.join(panel.name(c) for c in codes) + ' · ' + '、'.join(map(str, years)) + ' 年 · '
+                 + '、'.join(get_metric(m)['zh_name'] for m in metrics))
+        rec['understanding'] = {'source': 'branch', 'after_rejection': parent['run_id']}
+        return eng._accept_plan(rec, {'intent': title, 'sub_questions': [{'id': 'Q1', 'text': title}],
+            'steps': [{**step, 'reason': '按上一轮拒绝理由的建议改问，公司与年份沿用原问题', 'sub_question': 'Q1'}]},
+            source='branch')
+    rec['question'] = pq + '（' + q + '）'
+    return eng.plan(rec, {})
+
+
 def plan_branch(eng, rec, parent, chain=None):
     panel = eng.panel
     q = rec['question']
     if _detect_out_of_bounds(_normalize_text(q)):
         return eng.plan(rec, {})
+    if parent['status'] == 'rejected':
+        return _after_rejection(eng, rec, parent)
     from .quarter_research import REQUEST, plan as quarter_plan
     if eng.client is None:
         planned = quarter_plan(eng, rec, parent)

@@ -68,6 +68,9 @@ def resolve_companies(question: str, panel: Panel) -> dict[str, Any]:
     return {'codes': [], 'ambiguous': res['candidates'], 'outside': None}
 
 
+_YEAR_RANGE_RE = re.compile(r'(?:19|20)\d{2}\s*年?\s*(?:至|到|[-~—–－～])\s*(?:19|20)\d{2}')
+
+
 def _years_asked(question: str, panel: Panel) -> tuple[list[int], int | None]:
     ys = sorted({int(m) for m in re.findall(r'(?<!\d)((?:19|20)\d{2})(?!\d)', question)})
     m = _RECENT_RE.search(question)
@@ -437,7 +440,9 @@ def _compare_plan(question: str, panel: Panel, template: str, codes: list[str]) 
         return {'status': 'missing_data', 'topic': 'company_compare',
                 'reason': f'{"、".join(map(str, out_of))} 年不在所选公司共同有数据的年份内（{avail[0]}–{avail[-1]}）'}
     if ys:
-        years = ys if len(ys) <= 2 else [y for y in avail if ys[0] <= y <= ys[-1]]
+        # “2016–2025 年”“2016 至 2025 年”是区间，取区间内各年；“2022 和 2024 年”只比这两年（G3-4）
+        ranged = len(ys) == 2 and _YEAR_RANGE_RE.search(question)
+        years = ys if len(ys) <= 2 and not ranged else [y for y in avail if ys[0] <= y <= ys[-1]]
         main = ys[-1]
     elif recent:
         years = avail[-recent:]

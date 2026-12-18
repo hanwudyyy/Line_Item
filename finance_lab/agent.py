@@ -617,6 +617,12 @@ class ResearchAgent:
         primary_result_id: str | None = None
         per_company_summary: list[dict] = []
         model_requests = 0
+        # G3-4：补充检查的模型请求经统一模型网关，额度为补充轮数，调用日志随结果保存
+        model_record: dict[str, Any] = {'budget': {'model_calls': int(self.max_extra_rounds)}}
+        gateway = None
+        if self.llm_client is not None:
+            from .model_gateway import ModelGateway
+            gateway = ModelGateway(self.llm_client, model_record, keep_client_retries=True)
         valid_proposals = 0
         executed_checks = 0
         completed_comparisons = 0
@@ -664,6 +670,10 @@ class ResearchAgent:
                 'degraded_mode': degraded_mode,
                 'service_error': service_error,
                 'mandatory_checks': mandatory_checks_out,
+                'model_usage': {k: (model_record.get('usage') or {}).get(k, 0)
+                                for k in ('model_calls', 'successes', 'failures')},
+                'model_call_log': [{k: e.get(k) for k in ('role', 'prompt_version', 'ok', 'error', 'latency_ms', 'model')}
+                                   for e in model_record.get('model_calls') or []],
                 'run_metrics': {
                     'model_requests': model_requests,
                     'valid_proposals': valid_proposals,
@@ -1048,13 +1058,15 @@ class ResearchAgent:
                     'tool_schemas': get_tool_schemas(),
                     'skills': stage_skills,
                 }
+                from .model_gateway import ModelBudgetExceeded
                 try:
                     model_requests += 1
-                    llm_out = self.llm_client.complete_json(
-                        _AGENT_SYSTEM_PROMPT,
-                        prompt_payload,
-                        prompt_version=AGENT_PROMPT_VERSION,
-                    )
+                    llm_out = gateway.call('explorer', _AGENT_SYSTEM_PROMPT, prompt_payload, AGENT_PROMPT_VERSION, full=True)
+                except ModelBudgetExceeded:
+                    model_requests -= 1  # 未发送
+                    stop_reason = 'budget_exhausted'
+                    stop_explanation = f'补充检查的模型请求已达上限（{self.max_extra_rounds} 次），停止补充检查。'
+                    break
                 except LLMServiceError as exc:
                     degraded_mode = True
                     run_mode = 'degraded_fallback'

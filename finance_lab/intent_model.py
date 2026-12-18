@@ -100,9 +100,15 @@ class ModelIntentBackend:
     prompt_version = 'a1-intent-v4'
     supports_validation_retry = True
 
-    def __init__(self, client: LLMClient):
+    # G3-4：一次提问最多两次模型请求（首次理解 + 一次按校验意见重试），经统一模型网关计数与记录
+    MAX_MODEL_CALLS = 2
+
+    def __init__(self, client: LLMClient, *, max_calls: int = MAX_MODEL_CALLS):
+        from .model_gateway import ModelGateway
         self.client = client
         self.last_normalization_notes: list[str] = []
+        self.record: dict[str, Any] = {'budget': {'model_calls': int(max_calls)}}
+        self.gateway = ModelGateway(client, self.record, keep_client_retries=True)
 
     def _build_payload(
         self,
@@ -203,11 +209,12 @@ class ModelIntentBackend:
             pending_clarification=pending_clarification,
             validation_feedback=validation_feedback,
         )
-        response = self.client.complete_json(
-            _SYSTEM_PROMPT_A1B,
-            payload,
-            prompt_version=self.prompt_version,
-        )
+        from .model_gateway import ModelBudgetExceeded
+        try:
+            response = self.gateway.call('intent', _SYSTEM_PROMPT_A1B, payload, self.prompt_version, full=True)
+        except ModelBudgetExceeded as exc:
+            from .llm_client import LLMServiceError
+            raise LLMServiceError('budget_exhausted', f'本次提问的模型调用已达上限：{exc}') from exc
         normalized, norm_notes = _normalize_model_candidate(dict(response['parsed']))
         self.last_normalization_notes = norm_notes
         if self.client.call_logs:

@@ -709,6 +709,14 @@ def _authorize_parent_plan(parent_plan: dict, context: dict) -> dict | None:
     return None
 
 
+# G3-4：季度口径只在深入研究里计算（期间合约与季度快照）。与页面的入口判断同一组写法。
+_QUARTER_WORDING = re.compile(r'季度|单季|财季|季报|季末|[一二三四五六七八九十两\d]个?季|Q[1-4]|TTM|滚动四季|滚动十二个月', re.I)
+
+
+def quarter_wording(text: str) -> bool:
+    return bool(_QUARTER_WORDING.search(text or ''))
+
+
 def _detect_out_of_bounds(norm_text: str) -> dict | None:
     low = norm_text.lower()
     compact_low = re.sub(r'\s+', '', low)
@@ -3686,6 +3694,7 @@ def interpret_question(
     parent_plan_id: str | None = None,
     backend: IntentBackend | None = None,
     pending_clarification: dict | None = None,
+    annual_only: bool = False,
 ) -> dict:
     """Unified A1a validation entrypoint across all intent backends."""
     token = _DATASET_CURRENCY.set(_ccy.normalize(context.get('currency') or context.get('unit')))
@@ -3697,6 +3706,7 @@ def interpret_question(
             parent_plan_id=parent_plan_id,
             backend=backend,
             pending_clarification=pending_clarification,
+            annual_only=annual_only,
         )
     finally:
         _DATASET_CURRENCY.reset(token)
@@ -3710,7 +3720,9 @@ def _interpret_question_inner(
     parent_plan_id: str | None = None,
     backend: IntentBackend | None = None,
     pending_clarification: dict | None = None,
+    annual_only: bool = False,
 ) -> dict:
+    """annual_only：快速回答只按年报计算，季度问法直接拒绝并引导到深入研究（G3-4）。"""
     active_backend: IntentBackend = backend or RuleIntentBackend()
     mode = getattr(active_backend, 'mode', 'custom')
     parent_copy = deepcopy(parent_plan) if parent_plan is not None else None
@@ -3739,6 +3751,11 @@ def _interpret_question_inner(
 
     # 2. Enforce out-of-bounds guard regardless of backend
     oob = _detect_out_of_bounds(_normalize_text(question))
+    if oob is None and annual_only and quarter_wording(_normalize_text(question)):
+        # G3-4：快速回答只按年报计算，季度问题不能用年报回答（模型与规则都在这里拦）
+        oob = {'code': 'needs_research',
+               'reason': '这是季度口径的问题。快速回答只按年报计算，请改用“深入研究”查询季度数据；'
+                         '如果只想看全年数据，请去掉“季度”等字样后再问。'}
     if oob is not None:
         return {
             'status': 'rejected',
