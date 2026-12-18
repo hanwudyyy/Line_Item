@@ -16,7 +16,7 @@ from typing import Any, Callable
 
 from ...core import ROOT
 from ..base import SourceError
-from ..credentials import KEY_ENV, configured
+from ..credentials import configured
 from ..sample_files import atomic_write
 from .build import annual_docs, build_jp_sample
 from .client import EdinetClient
@@ -93,8 +93,7 @@ def _days(client: EdinetClient) -> tuple[list[str], list[str]]:
 def preflight() -> dict[str, Any]:
     problems, notes = [], []
     if not configured()['edinet_api']:
-        problems.append({'code': 'missing_key', 'message': f'未配置 EDINET 密钥。请在 finance-lab/.env 中填写 '
-                                                           f'{KEY_ENV["edinet_api"]}，保存后点「重新检查」。'})
+        problems.append({'code': 'missing_key', 'message': '还没有配置 EDINET 密钥，请在上方填写。'})
     if not (RAW / 'codelist' / CODELIST_CSV).is_file():
         notes.append('首次导入会自动下载 EDINET 公司名单。')
     _, missing = _days(EdinetClient(offline=True))

@@ -64,8 +64,8 @@ flowchart TD
 
 - **美股**　在「数据集管理 → 美股 → SEC 联系方式」中填写英文名称和有效联系邮箱（保存在本机 `data/settings/sec_contact.json`，不进 git）；也可以沿用根目录 `.env` 中的 `SEC_USER_AGENT`，界面填写的优先。在「数据集管理」中按 SIC 选择行业。设置进程环境变量 `FINANCE_LAB_EDGAR_OFFLINE=1` 可限制为只读缓存。
 - **A 股**　可按行业导入，也可填写组合名称和股票代码。数据由 API 进程通过 AKShare 读取东方财富年报，`akshare` 已列入 `requirements.lock.txt`，旧环境需重新运行 `make setup`。网页新导入的行业样本（`cn_csrc_*`）不进 git。设置 `FINANCE_LAB_CN_OFFLINE=1` 可限制为只读缓存。
-- **日本**　在 `.env` 填写 `EDINET_API_KEY` 后按东证 33 业种导入，金融类四个业种暂不支持。首次导入会下载约 600 MB 的书类一览，各行业共用。
-- **韩国**　在 `.env` 填写 `OPENDART_API_KEY` 后按 KSIC 行业导入。接口速度波动较大。日本、韩国样本的转发授权未核实，只保存在本机，不进 git。
+- **日本**　在「数据集管理 → 日本」填写 EDINET 密钥（保存在本机 `data/settings/source_keys.json`，不进 git），或在 `.env` 填写 `EDINET_API_KEY`，界面填写的优先。按东证 33 业种导入，金融类四个业种暂不支持。首次导入会下载约 600 MB 的书类一览，各行业共用。
+- **韩国**　在「数据集管理 → 韩国」填写 OpenDART 密钥，或在 `.env` 填写 `OPENDART_API_KEY`。按 KSIC 行业导入。接口速度波动较大。日本、韩国样本的转发授权未核实，只保存在本机，不进 git。
 
 四个市场共用一个后台任务，一次只导入一个，可以取消；下载过的部分保留在本机，再次导入会接着用。导入失败或取消时原样本不变。网页只导入年报，季度数据用 `scripts/build_*_periods.py` 构建。行业目录与选样规则在 `finance_lab/sources/{cn,jp,kr}/industry.py`。
 

@@ -150,6 +150,9 @@ SAMPLES = _SampleRegistry()
 # c15_periods 不退役：它的季度原文授权未核实，导出只给定位；并入 c15 会让纯年度研究也无法分享数值。
 RETIRED_SAMPLES: dict[str, str] = {'demo': 'c15', 'annual': 'c15'}
 
+# G3R：随仓库提供和内置的样本，不在「已导入」列表与数据集下拉框显示；文件保留，旧研究、公司搜索和 A 股行业页照常可用。
+HIDDEN_SAMPLES = frozenset({'cn_csrc_c36_vehicles', 'cn_csrc_c39_semis', 'cn_csrc_c15_beverages', 'c15_periods'})
+
 
 def active_samples() -> list[str]:
     """可供选择的样本 key（不含退役样本）。"""

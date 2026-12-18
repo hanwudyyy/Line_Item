@@ -72,7 +72,7 @@ export function DataPanel({
   const cur = samples.find((s) => s.key === shown);
   const cov = catalog?.coverage;
   const title = (s: SampleInfo | undefined) => (s?.title || shown).replace(/（\d+家.*$/, '').replace(/ \d{4}–\d{4}$/, '');
-  const pickable = samples.filter((s) => !s.retired || s.key === shown);
+  const pickable = samples.filter((s) => (!s.retired && !s.hidden) || s.key === shown);
   const us = pickable.filter((s) => s.market === 'us');
   const cnCustom = pickable.filter((s) => s.market === 'cn' && s.custom);
   const cn = pickable.filter((s) => (s.market === 'cn' || !s.market) && !s.custom);

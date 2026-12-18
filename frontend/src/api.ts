@@ -13,6 +13,7 @@ import type { QuickAnswer,
   ImportMarket,
   ImportPreflight,
   MarketIndustry,
+  SourceKeyStatus,
   DatasetStorage,
   IndustryOption,
   ParseResponse,
@@ -106,6 +107,10 @@ export const api = {
   saveSecContact: (p: { name: string; email: string }) =>
     request<SecContactStatus>('/api/v1/sec-contact', { method: 'PUT', body: JSON.stringify(p) }),
   clearSecContact: () => request<SecContactStatus>('/api/v1/sec-contact', { method: 'DELETE' }),
+  sourceKey: (market: 'jp' | 'kr') => request<SourceKeyStatus>(`/api/v1/source-keys/${market}`),
+  saveSourceKey: (market: 'jp' | 'kr', key: string) =>
+    request<SourceKeyStatus>(`/api/v1/source-keys/${market}`, { method: 'PUT', body: JSON.stringify({ key }) }),
+  clearSourceKey: (market: 'jp' | 'kr') => request<SourceKeyStatus>(`/api/v1/source-keys/${market}`, { method: 'DELETE' }),
   industries: () => request<{ industries: IndustryOption[]; job: BuildJob | null }>('/api/v1/industries'),
 
   marketIndustries: (market: ImportMarket) =>

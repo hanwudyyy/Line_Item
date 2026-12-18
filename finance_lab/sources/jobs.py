@@ -6,11 +6,14 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 import uuid
 from typing import Any, Callable
 
+from ..core import ROOT
+from ..llm_client import _read_dotenv
 from . import industries
 from .base import BuildCancelled, SourceError
 from .credentials import KEY_ENV, MissingKey, api_key, redact_text
@@ -20,11 +23,13 @@ Report = Callable[[str, int, int, str], None]
 
 def _secrets() -> list[str]:
     out = []
-    for sid in KEY_ENV:
+    env = _read_dotenv(ROOT / '.env')
+    for sid, name in KEY_ENV.items():
         try:
             out.append(api_key(sid))
         except MissingKey:
             pass
+        out += [v for v in (os.getenv(name), env.get(name)) if v]  # 界面填写的优先时，另一份也要遮住
     return out
 
 

@@ -35,6 +35,20 @@ def _atomic(path: Path, data: bytes) -> None:
     os.replace(tmp, path)
 
 
+BAD_KEY = 'EDINET 拒绝了这个密钥，请检查是否填写正确或已失效。'
+
+
+def _key_rejected(body: bytes) -> bool:
+    """密钥无效时 EDINET 也可能以 HTTP 200 返回一段 JSON，状态码写在正文里。"""
+    if len(body) > 2000 or not body.lstrip().startswith(b'{'):
+        return False
+    try:
+        data = {str(k).lower(): v for k, v in json.loads(body).items()}
+    except ValueError:
+        return False
+    return str(data.get('statuscode')) in ('401', '403')
+
+
 class EdinetClient:
     def __init__(self, cache_dir: Path | None = None, *, offline: bool | None = None, min_interval_s: float = 0.4,
                  opener=None):
@@ -59,8 +73,13 @@ class EdinetClient:
                 for attempt in range(4):
                     try:
                         with self._opener(url, timeout=120) as resp:
-                            return resp.read(), resp.headers.get('Content-Type', '')
+                            body, ctype = resp.read(), resp.headers.get('Content-Type', '')
+                        if _key_rejected(body):
+                            raise SourceError('bad_key', BAD_KEY)
+                        return body, ctype
                     except urllib.error.HTTPError as exc:
+                        if exc.code in (401, 403):
+                            raise SourceError('bad_key', BAD_KEY) from None
                         if exc.code == 404:
                             raise SourceError('not_found', f'EDINET {path} 不存在（可能已超出 10 年保存期）') from None
                         if attempt == 3:

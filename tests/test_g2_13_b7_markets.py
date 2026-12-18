@@ -151,7 +151,7 @@ def test_dart_client_rate_limit_and_bad_key_errors_hide_key(tmp_path, monkeypatc
     assert e.value.code == 'rate_limited'
     with pytest.raises(SourceError) as e:
         c.statements('00126380', 2023, '11011')
-    assert e.value.code == 'source_error' and FAKE_KEY not in str(e.value)
+    assert e.value.code == 'bad_key' and FAKE_KEY not in str(e.value)
     assert not list(tmp_path.rglob('*.json'))  # 出错的返回不缓存
 
 

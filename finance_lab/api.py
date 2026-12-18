@@ -38,6 +38,7 @@ from .research_store import (
 from .sources.cn.build import parse_codes
 from .sources.selection import selection_funnel
 from .sources import industries as industry_catalog
+from .sources.credentials import clear_panel_key, panel_status, save_panel_key
 from .sources.jobs import BuildManager
 from .sources.sample_files import recover as recover_samples
 from .sources.storage_info import cleanup_orphan_cache, delete_sample, storage_report
@@ -54,7 +55,7 @@ from .llm_client import (
     validate_custom_base_url,
 )
 from .currency import normalize as normalize_currency
-from .samples import RETIRED_SAMPLES, SAMPLES, built_roots, load_sample
+from .samples import HIDDEN_SAMPLES, RETIRED_SAMPLES, SAMPLES, built_roots, load_sample
 from .sources.base import SourceError
 from . import question_log
 from .sources.edgar import web as edgar_web
@@ -361,6 +362,10 @@ class _SecContactReq(BaseModel):
     email: str = Field(min_length=3, max_length=120)
 
 
+class _SourceKeyReq(BaseModel):
+    key: str = ''  # 长度与字符在保存时校验：框架的校验错误会回显输入
+
+
 class _BuildReq(BaseModel):
     """美股传 sic；日本、韩国、A 股按行业传 market 与 key。"""
 
@@ -607,6 +612,9 @@ def create_app(
         for x in cn:
             if x['key'] in RETIRED_SAMPLES:
                 x.update(retired=True, replaced_by=RETIRED_SAMPLES[x['key']])
+        for x in us + cn:
+            if x['key'] in HIDDEN_SAMPLES:
+                x['hidden'] = True
         return us + cn
 
     def _sample_info(sample: str) -> dict[str, Any]:
@@ -927,6 +935,7 @@ def create_app(
         refs = _research_store().references()
         for it in rep['items']:
             it.update({k: info.get(it['key'], {}).get(k) for k in ('title', 'market', 'built_at')})
+            it['hidden'] = it['key'] in HIDDEN_SAMPLES
             it['research_refs'] = refs['by_sample'].get(it['key'], 0)
         rep['snapshot_bytes'] = sum(f.stat().st_size for f in SNAPSHOT_ROOT.rglob('*') if f.is_file()) if SNAPSHOT_ROOT.is_dir() else 0
         return rep
@@ -1002,6 +1011,27 @@ def create_app(
         _get_or_issue_session(request, response)
         clear_contact()
         return contact_status()
+
+    # ---------------- 日本、韩国来源密钥：界面填写，保存在本机，接口不返回密钥内容 ----------------
+    @app.get('/api/v1/source-keys/{market}')
+    def get_source_key(market: Literal['jp', 'kr'], request: Request, response: Response) -> dict[str, Any]:
+        _get_or_issue_session(request, response)
+        return panel_status(market)
+
+    @app.put('/api/v1/source-keys/{market}')
+    def put_source_key(market: Literal['jp', 'kr'], req: _SourceKeyReq, request: Request, response: Response) -> dict[str, Any]:
+        _get_or_issue_session(request, response)
+        try:
+            save_panel_key(market, req.key)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail={'code': 'invalid_key', 'message': str(exc)}) from exc
+        return panel_status(market)
+
+    @app.delete('/api/v1/source-keys/{market}')
+    def delete_source_key(market: Literal['jp', 'kr'], request: Request, response: Response) -> dict[str, Any]:
+        _get_or_issue_session(request, response)
+        clear_panel_key(market)
+        return panel_status(market)
 
     @app.get('/api/v1/industries')
     def list_industries(request: Request, response: Response,

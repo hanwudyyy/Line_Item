@@ -13,6 +13,8 @@ export interface SampleInfo {
   custom?: boolean;
   /** 退役的开发数据集：不进选择列表，旧研究仍可按它打开 */
   retired?: boolean;
+  /** 不在列表和下拉框显示，仍可通过旧研究、搜索或行业页打开 */
+  hidden?: boolean;
   replaced_by?: string;
 }
 
@@ -26,6 +28,7 @@ export interface DatasetStorage {
   exclusive_cache_bytes: number;
   /** 另有季度数据；年度数值变化后需要重建 */
   has_periods: boolean;
+  hidden?: boolean;
   deletable: boolean;
   delete_note: string | null;
 }
@@ -637,6 +640,14 @@ export interface ResearchHypothesis {
   supporting?: HypothesisEvidence[];
   contradicting?: HypothesisEvidence[];
   missing?: HypothesisEvidence[];
+}
+
+export interface SourceKeyStatus {
+  market: 'jp' | 'kr';
+  configured: boolean;
+  /** panel：界面填写；env：环境变量或 .env */
+  source: 'panel' | 'env' | null;
+  env_name: string;
 }
 
 export interface SecContactStatus {

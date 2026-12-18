@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ApiError, api } from '../api';
 import type { BuildJob, DatasetStorage, ImportMarket, ImportPreflight, MarketIndustry } from '../types';
+import { SourceKeyPanel } from './SourceKeyPanel';
 import { Callout, Spinner } from './ui';
 
 const RULES: Record<ImportMarket, string> = {
@@ -33,6 +34,7 @@ export function RebuildConfirm({ storage, onConfirm, onCancel }: { storage?: Dat
 export function MarketIndustryList({
   market,
   running,
+  keyRejected,
   refreshKey,
   sizeText,
   onStarted,
@@ -40,6 +42,8 @@ export function MarketIndustryList({
 }: {
   market: ImportMarket;
   running: boolean;
+  /** 上次导入因密钥被来源拒绝而失败 */
+  keyRejected: boolean;
   /** 变化时重新读取列表（导入结束、删除之后） */
   refreshKey: number;
   sizeText: (s?: DatasetStorage | null) => string;
@@ -86,6 +90,7 @@ export function MarketIndustryList({
 
   return (
     <>
+      {market !== 'cn' && <SourceKeyPanel market={market} forceOpen={keyRejected} disabled={running} onChanged={() => void load()} />}
       {check && !check.ready && (
         <Callout
           tone="warn"

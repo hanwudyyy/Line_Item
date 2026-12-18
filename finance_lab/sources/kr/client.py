@@ -98,6 +98,8 @@ class DartClient:
                     raise SourceError('format_changed', f'OpenDART {endpoint} 返回内容不完整（已重试 3 次）') from None
                 time.sleep(2 * (attempt + 1))
         status = str(data.get('status'))
+        if status in ('010', '011', '012', '901'):
+            raise SourceError('bad_key', 'OpenDART 拒绝了这个密钥，请检查是否填写正确、已启用或已过期。', {'status': status})
         if status not in ('000', NO_DATA):
             raise SourceError('rate_limited' if status == '020' else 'source_error',
                               f'OpenDART {endpoint} 返回 {status}：{data.get("message")}', {'status': status})
@@ -115,6 +117,11 @@ class DartClient:
         if p.is_file():
             return json.loads(p.read_text(encoding='utf-8'))
         raw = self._raw('corpCode.xml', {})
+        if not raw.startswith(b'PK'):  # 出错时返回 XML 说明而不是压缩包
+            bad = any(f'<status>{s}</status>'.encode() in raw for s in ('010', '011', '012', '901'))
+            raise SourceError('bad_key' if bad else 'format_changed',
+                              'OpenDART 拒绝了这个密钥，请检查是否填写正确、已启用或已过期。' if bad else
+                              'OpenDART 公司代码表没有返回压缩包，请稍后重试')
         with zipfile.ZipFile(io.BytesIO(raw)) as z:
             root = ElementTree.fromstring(z.read(z.namelist()[0]))
         rows = []

@@ -15,7 +15,7 @@ from typing import Any, Callable
 
 from ...core import ROOT
 from ..base import SourceError
-from ..credentials import KEY_ENV, configured
+from ..credentials import configured
 from ..sample_files import atomic_write
 from .build import build_kr_sample
 from .client import DartClient
@@ -52,8 +52,7 @@ def source_code(spec: dict[str, Any]) -> str:
 def preflight() -> dict[str, Any]:
     problems, notes = [], []
     if not configured()['opendart_api']:
-        problems.append({'code': 'missing_key', 'message': f'未配置 OpenDART 密钥。请在 finance-lab/.env 中填写 '
-                                                           f'{KEY_ENV["opendart_api"]}，保存后点「重新检查」。'})
+        problems.append({'code': 'missing_key', 'message': '还没有配置 OpenDART 密钥，请在上方填写。'})
     if not (RAW / 'kind_corplist.html').is_file():
         notes.append('首次导入会自动下载 KRX 上市公司名单。')
     return {'problems': problems, 'notes': notes}

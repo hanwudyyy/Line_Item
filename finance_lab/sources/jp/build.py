@@ -197,7 +197,7 @@ def build_jp_sample(key: str, spec: dict, candidates: list[dict], excluded: list
             try:
                 files, meta = client.csv_files(doc['docID'])
             except SourceError as exc:
-                if exc.code == 'network_error':  # 断网不能当成「没有年报」
+                if exc.code in ('network_error', 'bad_key'):  # 断网或密钥失效不能当成「没有年报」
                     raise
                 skipped[y] = exc.code
                 continue

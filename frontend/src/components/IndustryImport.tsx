@@ -68,7 +68,7 @@ export function IndustryImport({
     const [r, d] = await Promise.all([api.industries(), api.datasets()]);
     setItems(r.industries);
     setJob(r.job);
-    setStores(d.items);
+    setStores(d.items.filter((s) => !s.hidden));
     setTotals(d.total_cache_bytes);
     setShared(d.shared_bytes || {});
     setUnref(d.unreferenced_cache_bytes || 0);
@@ -367,6 +367,7 @@ export function IndustryImport({
                 key={tab}
                 market={tab}
                 running={running}
+                keyRejected={job?.state === 'failed' && job.error?.code === 'bad_key' && job.sample.startsWith(`${tab}_`)}
                 refreshKey={listVersion}
                 sizeText={sizeText}
                 onStarted={(next) => {
@@ -442,7 +443,7 @@ export function IndustryImport({
                 ))}
               </ul>
               <p className="muted small">
-                删除会移除样本文件和只属于它的原始缓存，之后需要重新联网导入；已导出的复算包自带数据，不受影响。“清理未引用的缓存”会删掉导入时被排除公司的原始响应，之后重新导入这些行业需要联网。随仓库提供的 A 股样本和跨市场组合不能删除。
+                删除会移除样本文件和只属于它的原始缓存，之后需要重新联网导入；已导出的复算包自带数据，不受影响。“清理未引用的缓存”会删掉导入时被排除公司的原始响应，之后重新导入这些行业需要联网。跨市场组合由脚本生成，不能在这里删除。
               </p>
             </>
           )}

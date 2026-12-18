@@ -109,12 +109,12 @@ def test_one_build_at_a_time_and_cancel(monkeypatch, ready):
     assert job['state'] == 'cancelled' and job['error'] is None and not job['cancelling']
 
 
-def test_preflight_blocks_start_and_names_the_variable_only(monkeypatch):
+def test_preflight_blocks_start_and_names_the_source(monkeypatch):
     for name in ('EDINET_API_KEY', 'OPENDART_API_KEY'):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr('finance_lab.sources.credentials._read_dotenv', lambda p: {})
     m = BuildManager()
-    for market, key, name in (('jp', 'jp_tse33_air', 'EDINET_API_KEY'), ('kr', 'kr_ksic_semis', 'OPENDART_API_KEY')):
+    for market, key, name in (('jp', 'jp_tse33_air', 'EDINET'), ('kr', 'kr_ksic_semis', 'OpenDART')):
         with pytest.raises(SourceError) as e:
             m.start_industry(market, key)
         assert e.value.code == 'missing_key' and name in str(e.value)
