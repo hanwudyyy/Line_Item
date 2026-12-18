@@ -1,8 +1,12 @@
 """G3R：日本、韩国、A 股按行业导入的统一入口。行业清单与选样规则在各市场的 ``industry.py``。"""
 from __future__ import annotations
 
+import csv
+from pathlib import Path
 from typing import Any, Callable
 
+from ..samples import SAMPLES
+from ..schema import FIELD_REGISTRY
 from .base import SourceError
 from .cn import industry as cn
 from .jp import industry as jp
@@ -14,6 +18,9 @@ CONFIRM_ABOVE = 150  # 预计公司数超过它时，页面要求先确认
 
 # 每家公司约需秒数与缓存 MB，按 2026-12 本机联网构建的缓存记录估计；已有缓存时更快
 _PER_COMPANY = {'cn': (7, 0.5), 'jp': (8.5, 1.05), 'kr': (16, 0.4)}
+
+CORE_FIELDS = ('revenue', 'cost_of_revenue', 'operating_profit', 'profit', 'assets', 'total_liabilities', 'total_equity',
+               'current_assets', 'current_liabilities', 'ar', 'inventory', 'operating_cash_flow')
 
 
 def get_spec(market: str, key: str) -> dict[str, Any]:
@@ -50,4 +57,17 @@ def options(market: str, built: set[str], sizes: dict[str, Any]) -> list[dict[st
 def build(market: str, key: str, *, offline: bool = False,
           progress: Callable[[str, int, int, str], None] | None = None) -> dict[str, Any]:
     get_spec(market, key)
-    return MARKETS[market].build(key, offline=offline, progress=progress)
+    res = MARKETS[market].build(key, offline=offline, progress=progress)
+    return {**res, 'low_coverage': low_coverage(SAMPLES[res['sample']][1])}
+
+
+def low_coverage(panel_csv: Path, *, below: float = 0.6) -> list[dict[str, Any]]:
+    """常用字段中有值比例偏低的，导入完成后提示；缺值的指标照常拒绝计算，不补数。"""
+    with Path(panel_csv).open(encoding='utf-8') as fh:
+        rows = list(csv.DictReader(fh))
+    out = []
+    for f in CORE_FIELDS:
+        share = sum(bool(r.get(f)) for r in rows) / len(rows) if rows else 0
+        if share < below:
+            out.append({'field': f, 'zh': FIELD_REGISTRY[f]['zh_name'], 'pct': round(100 * share)})
+    return out

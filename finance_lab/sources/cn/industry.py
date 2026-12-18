@@ -51,6 +51,10 @@ INDUSTRIES: dict[str, dict[str, Any]] = {
 }
 
 
+# 随仓库提供，页面不能删除
+BUNDLED = frozenset({'cn_csrc_c36_vehicles', 'cn_csrc_c39_semis', 'cn_csrc_c15_beverages'})
+
+
 def source_code(spec: dict[str, Any]) -> str:
     return f'证监会 {spec["csrc"]}'
 

@@ -35,6 +35,12 @@ def _atomic(path: Path, data: bytes) -> None:
     os.replace(tmp, path)
 
 
+def cache_name(endpoint: str, params: dict[str, str]) -> str:
+    """缓存文件的相对路径；占用空间统计与删除也按它推算归属。"""
+    tag = endpoint + '?' + urlencode(sorted(params.items()))
+    return f"{endpoint.split('.')[0]}/{hashlib.sha256(tag.encode()).hexdigest()[:24]}.json"
+
+
 class DartClient:
     def __init__(self, cache_dir: Path | None = None, *, offline: bool | None = None, min_interval_s: float = 0.12,
                  opener=None):
@@ -48,9 +54,7 @@ class DartClient:
 
     # ---------- 缓存 ----------
     def _path(self, endpoint: str, params: dict[str, str]) -> Path:
-        tag = endpoint + '?' + urlencode(sorted(params.items()))
-        h = hashlib.sha256(tag.encode()).hexdigest()[:24]
-        return self.cache_dir / endpoint.split('.')[0] / f'{h}.json'
+        return self.cache_dir / cache_name(endpoint, params)
 
     def _raw(self, endpoint: str, params: dict[str, str]) -> bytes:
         if self.offline:

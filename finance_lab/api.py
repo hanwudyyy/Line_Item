@@ -935,8 +935,8 @@ def create_app(
     def delete_dataset(key: str, request: Request, response: Response, purge_cache: bool = Query(default=True)) -> dict[str, Any]:
         _get_or_issue_session(request, response)
         job = build_manager.status()
-        if job and job.get('state') == 'running' and job.get('sample') == key:
-            raise HTTPException(status_code=409, detail={'code': 'build_busy', 'message': '该数据集正在导入，不能删除'})
+        if job and job.get('state') == 'running':  # 正在导入的样本可能共用同一批缓存
+            raise HTTPException(status_code=409, detail={'code': 'build_busy', 'message': '正在导入数据，完成或取消后再删除'})
         try:
             res = delete_sample(key, purge_cache=purge_cache)
             # 被研究引用的样本版本已保存在快照中，删除目录后旧研究仍可打开、继续和导出
@@ -953,6 +953,9 @@ def create_app(
     @app.post('/api/v1/datasets/cache/cleanup')
     def cleanup_cache(request: Request, response: Response) -> dict[str, Any]:
         _get_or_issue_session(request, response)
+        job = build_manager.status()
+        if job and job.get('state') == 'running':  # 刚下载、还没有写进样本的缓存会被当成未引用
+            raise HTTPException(status_code=409, detail={'code': 'build_busy', 'message': '正在导入数据，完成或取消后再清理'})
         res = cleanup_orphan_cache()
         current = set()
         for k in SAMPLES:
