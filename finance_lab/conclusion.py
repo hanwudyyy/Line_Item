@@ -33,7 +33,7 @@ from .hypotheses import HEDGE_WORDS, STATUS_ZH as HYP_STATUS_ZH, guard_phrases, 
 from .llm_client import LLMClient, LLMServiceError
 from .writing_guide import WRITING_GUIDE, WRITING_GUIDE_VERSION
 
-CONCLUSION_VERSION = 'g2-13-conclusion-v5'  # v5：写作指南与核验分开，数字可由程序回填，拦截把经营原因写成结论；v4：附带内容块（blocks）； v2：结论附带程序提取的发现（findings）；v3：发现补齐六类，并拦截无门槛扫描依据的“稳健”说法
+CONCLUSION_VERSION = 'g2-13-conclusion-v6'  # v6（G3-5）：解读须与所依据事实的指标和比较范围相符； v5：写作指南与核验分开，数字可由程序回填，拦截把经营原因写成结论；v4：附带内容块（blocks）； v2：结论附带程序提取的发现（findings）；v3：发现补齐六类，并拦截无门槛扫描依据的“稳健”说法
 WRITER_PROMPT_VERSION = 'g2-writer-v5'
 MAX_REWRITES = 1  # G2-13 A4：只重写被拒的条目，最多一次，且服从剩余额度
 
@@ -898,9 +898,34 @@ def verify_fact(fact: Any, cat: dict[str, dict[str, Any]], results: list[dict], 
     return {'ok': not errs, 'errors': errs, 'numbers_checked': len(extract_numbers(text))}
 
 
+# G3-5：说“同业/同行位置”的解读，必须依据含同业比较的结果；这些操作只看单家公司自身
+_SELF_ONLY_OPS = frozenset({'series', 'quarter_series', 'trend', 'decompose', 'derive', 'cash_quality'})
+_PEER_WORDING = re.compile(r'同业|同行|中位数|四分位|四分之一|中间一半|分位')
+
+
+def scope_errors(text: str, refs: list[str], cat: dict[str, dict[str, Any]], results: list[dict]) -> list[str]:
+    """解读的比较范围与指标须落在所依据的事实上（引用换成别的事实时能被发现）。"""
+    from .company_resolver import extract_mentioned_metrics
+
+    ops = {r.get('result_id'): r.get('op') for r in results or [] if isinstance(r, dict)}
+    errs = []
+    srcs = set()
+    for ref in refs:
+        head = str(ref).split(':', 1)[0]
+        srcs.add(((cat.get(ref) or {}).get('formula') or {}).get('src') if head.startswith('X') else head)
+    used_ops = {ops.get(s) for s in srcs if s}
+    if _PEER_WORDING.search(text) and used_ops and used_ops <= _SELF_ONLY_OPS:
+        errs.append('解读谈的是同业位置，但所依据的事实只来自单家公司自身的数据')
+    have = {m for ref in refs for m in (cat.get(ref) or {}).get('metrics') or []}
+    said = set(extract_mentioned_metrics(text, include_raw=False))
+    if have and said - have:
+        errs.append('解读提到的指标不在所依据的事实中')
+    return errs
+
+
 def verify_interpretation(item: Any, facts_ok: dict[str, dict], cat: dict[str, dict[str, Any]],
                           company_names: list[str] | None = None, guards: list[dict] | None = None,
-                          robust: bool = False, causes: bool = False) -> dict[str, Any]:
+                          robust: bool = False, causes: bool = False, scope: list[dict] | None = None) -> dict[str, Any]:
     if not isinstance(item, dict) or not isinstance(item.get('text'), str) or not item['text'].strip():
         return {'ok': False, 'errors': ['解读缺少文本']}
     based = item.get('based_on')
@@ -921,6 +946,8 @@ def verify_interpretation(item: Any, facts_ok: dict[str, dict], cat: dict[str, d
         errs += robust_claim_errors(item['text'], refs, cat)
     if causes:
         errs += placeholder_errors(item['text']) + cause_claim_errors(item['text']) + double_negative_errors(item['text'])
+    if scope is not None:
+        errs += scope_errors(item['text'], refs, cat, scope)
     return {'ok': not errs, 'errors': errs}
 
 
@@ -1436,7 +1463,7 @@ def write_conclusion(record: dict, client: Any, company_names: list[str]) -> dic
                 else:
                     rejected.append({'id': f['id'], 'text': f.get('text'), 'errors': chk['errors'], 'layer': 'fact'})
             for it in interps:
-                chk = verify_interpretation(it, kept_f, cat, company_names, guards=guards, robust=robust, causes=causes)
+                chk = verify_interpretation(it, kept_f, cat, company_names, guards=guards, robust=robust, causes=causes, scope=results)
                 if chk['ok']:
                     kept_i[it['id']] = {k: it[k] for k in ('id', 'text', 'based_on')}
                 else:
@@ -1476,7 +1503,7 @@ def write_conclusion(record: dict, client: Any, company_names: list[str]) -> dic
             # 后一轮改写可能沿用编号改写了某条事实，先前接受的解读、大白话和总结要按最终事实重新核对，
             # 否则保存时通过、复算时不通过（G2-13 冻结基线时发现）
             for iid, it in list(kept_i.items()):
-                chk = verify_interpretation(it, kept_f, cat, company_names, guards=guards, robust=robust, causes=causes)
+                chk = verify_interpretation(it, kept_f, cat, company_names, guards=guards, robust=robust, causes=causes, scope=results)
                 if not chk['ok']:
                     kept_i.pop(iid)
                     rejected.append({'id': iid, 'text': it.get('text'), 'errors': chk['errors'], 'layer': 'interpretation'})
@@ -1497,7 +1524,7 @@ def write_conclusion(record: dict, client: Any, company_names: list[str]) -> dic
         draft = rule_draft(record, cat, findings)
         draft['facts'] = [f for f in draft['facts'] if verify_fact(f, cat, results, company_names, guards=guards, robust=robust, causes=causes)['ok']]
         ok_ids = {f['id']: f for f in draft['facts']}
-        draft['interpretations'] = [i for i in draft['interpretations'] if verify_interpretation(i, ok_ids, cat, company_names, guards=guards, robust=robust, causes=causes)['ok']]
+        draft['interpretations'] = [i for i in draft['interpretations'] if verify_interpretation(i, ok_ids, cat, company_names, guards=guards, robust=robust, causes=causes, scope=results)['ok']]
         ok_i = {i['id']: i for i in draft['interpretations']}
         if draft.get('takeaway') and not verify_plain(draft['takeaway'], ok_ids, ok_i, cat, company_names, guards=guards, robust=robust, causes=causes)['ok']:
             draft['takeaway'] = None
@@ -1537,6 +1564,7 @@ def reverify_conclusion(conclusion: dict, record: dict, company_names: list[str]
     robust = False
     m = re.match(r'g2-13-conclusion-v(\d+)$', str(conclusion.get('version') or ''))
     causes = bool(m) and int(m.group(1)) >= 5  # v5 起才拦截经营原因与未回填的占位
+    scoped = bool(m) and int(m.group(1)) >= 6  # v6 起解读须与所依据事实的范围、指标相符（旧版本按原规则核对）
     if conclusion.get('findings'):  # g2-13-conclusion-v2 起：发现及其数值也须能从结果重算
         from .findings import FINDINGS_V1, findings_catalog, verify_findings
 
@@ -1558,7 +1586,8 @@ def reverify_conclusion(conclusion: dict, record: dict, company_names: list[str]
                 errs.append({'id': f.get('id'), 'errors': ['引用数值的显示值与重算不一致']})
     ok_interps = {}
     for it in conclusion.get('interpretations') or []:
-        chk = verify_interpretation(it, ok_facts, cat, company_names, guards=guards, robust=robust, causes=causes)
+        chk = verify_interpretation(it, ok_facts, cat, company_names, guards=guards, robust=robust, causes=causes,
+                                    scope=(record.get('results') or []) if scoped else None)
         if not chk['ok']:
             errs.append({'id': it.get('id'), 'errors': chk['errors']})
         else:

@@ -1250,8 +1250,8 @@ def generate_study_report(
         'expected_metadata_sha256': snapshot_info['metadata_sha256'],
         'expected_row_count': int(snapshot_info['row_count']),
         'reimport_instructions': (
-            '本导出包不含原始私有/本地 dataset.csv，但 report.md 第六节与 provenance.json 含逐企业财务原值，仅供本地使用；离线复算请使用原始 CSV 执行：'
-            f'.isolated/bin/python -m finance_lab.replay <bundle_dir_or_zip> --csv <原始CSV路径> '
+            '本导出包不含原始私有/本地 dataset.csv，但 report.md 第六节与 provenance.json 含逐企业财务原值，仅供本地使用；离线复算请使用原始 CSV 与口径元数据执行（只给 CSV 时操作程序不复算，不算通过）：'
+            f'.isolated/bin/python -m finance_lab.replay <bundle_dir_or_zip> --csv <原始CSV路径> --meta <口径元数据JSON路径> '
             f"(预期 dataset_sha256={snapshot_info['dataset_sha256']})"
             if not shareable
             else '本导出包已随附可分享样本 dataset.csv，可直接执行离线复算。'
@@ -1410,7 +1410,7 @@ def _render_report_markdown(
     lines.append(f'- **运行方式**：`{run_mode}` · **模型版本**：`{model_version or "none"}` · **提示版本**：`{prompt_version or AGENT_PROMPT_VERSION}`')
     lines.append(f'- **字典与规则版本**：指标字典 `{DICT_VERSION}` · 方法指南 `{SKILLS_VERSION}` · 计算规则 `{RULE_VERSION}`')
     lines.append(
-        f'- **数据打包边界**：{"可分享（随包附带 dataset.csv）" if shareable else "仅本地（不打包原始 dataset.csv，但第 6 节与 provenance.json 含逐企业原值，仅供本地使用；复算需附 --csv）"} — {share_reason}'
+        f'- **数据打包边界**：{"可分享（随包附带 dataset.csv）" if shareable else "仅本地（不打包原始 dataset.csv，但第 6 节与 provenance.json 含逐企业原值，仅供本地使用；复算需附 --csv 与 --meta）"} — {share_reason}'
     )
     lines.append('')
 
@@ -1614,7 +1614,7 @@ def _render_report_markdown(
             f"`rejected_requests={run_metrics.get('rejected_requests', 0)}`、"
             f"`skipped_requests={run_metrics.get('skipped_requests', 0)}`；该次数属于单次小规模运行观测，不能外推为长期模型成功率。"
         )
-    lines.append(f"- **离线复算命令**：`python -m finance_lab.replay <导出包路径> {'--csv <原始CSV>' if not shareable else ''}`")
+    lines.append(f"- **离线复算命令**：`python -m finance_lab.replay <导出包路径> {'--csv <原始CSV> --meta <口径元数据JSON>' if not shareable else ''}`")
     if not shareable:
         lines.append('- **本地数据提醒**：当前导出包已省略 `dataset.csv`，但报告第 6 节与 `provenance.json` 仍包含逐企业财务原值，**仅供本地使用，请勿作为公开样例直接对外分发**。')
     lines.append('')

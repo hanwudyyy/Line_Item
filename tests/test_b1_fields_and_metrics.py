@@ -591,8 +591,13 @@ def test_v2_standard_replay_csv_db_dir_zip_and_tamper(tmp_path):
     zip_path = tmp_path / 'export_bundle.zip'
     zip_path.write_bytes(build_report_bundle_zip(bundle))
 
-    assert verify_bundle(export_dir, csv_path=csv_file)['ok'] is True
-    assert verify_bundle(zip_path, csv_path=csv_file)['ok'] is True
+    # G3-5：私有样本的包不随附口径元数据；只给 CSV 时操作程序记录未复算，不能算作通过
+    only_csv = verify_bundle(export_dir, csv_path=csv_file)
+    assert only_csv['ok'] is False and {m['field'] for m in only_csv['mismatches']} == {'missing_inputs'}
+    meta_file = tmp_path / 'v2_synth.meta.json'
+    meta_file.write_text(json.dumps(meta, ensure_ascii=False), encoding='utf-8')
+    assert verify_bundle(export_dir, csv_path=csv_file, meta_path=meta_file)['ok'] is True
+    assert verify_bundle(zip_path, csv_path=csv_file, meta_path=meta_file)['ok'] is True
 
     # Tamper a group value in results.json AND recompute file sha256 -> replay must still catch mismatch
     tamper_dir = tmp_path / 'tamper_dir'

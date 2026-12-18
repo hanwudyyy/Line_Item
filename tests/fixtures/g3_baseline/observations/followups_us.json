@@ -5,6 +5,7 @@
    "files": [
     "data/panel.csv",
     "data/panel.json",
+    "facts.json",
     "manifest.json",
     "report.md",
     "research.json"
@@ -712,6 +713,7 @@
    "files": [
     "data/panel.csv",
     "data/panel.json",
+    "facts.json",
     "manifest.json",
     "report.md",
     "research.json"
@@ -1634,6 +1636,7 @@
    "files": [
     "data/panel.csv",
     "data/panel.json",
+    "facts.json",
     "manifest.json",
     "report.md",
     "research.json"
@@ -2574,6 +2577,7 @@
    "files": [
     "data/panel.csv",
     "data/panel.json",
+    "facts.json",
     "manifest.json",
     "report.md",
     "research.json"

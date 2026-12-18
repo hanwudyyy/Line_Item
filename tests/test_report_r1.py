@@ -414,7 +414,12 @@ def test_r1_shareable_vs_local_only_boundary(tmp_path):
     # Save external private CSV & wrong CSV to test offline --csv recomputation
     priv_csv = tmp_path / 'private_local.csv'
     priv_csv.write_bytes(blob)
-    assert verify_bundle(bundle_dir, csv_path=priv_csv)['ok'] is True
+    # G3-5：本地包不随附口径元数据；只给 CSV 时操作程序记录未复算，不算通过，另给元数据后完整复算
+    only_csv = verify_bundle(bundle_dir, csv_path=priv_csv)
+    assert only_csv['ok'] is False and [m['field'] for m in only_csv['mismatches']] == ['missing_inputs']
+    priv_meta = tmp_path / 'private_local.json'
+    priv_meta.write_text(json.dumps(local_meta, ensure_ascii=False), encoding='utf-8')
+    assert verify_bundle(bundle_dir, csv_path=priv_csv, meta_path=priv_meta)['ok'] is True
 
     wrong_csv = tmp_path / 'wrong.csv'
     annual_blob, _, _ = load_sample('annual')

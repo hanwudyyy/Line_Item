@@ -273,10 +273,13 @@ def _resolve_bundle_csv(reader: _BundleReader, manifest: dict, csv_path: Path | 
     raise ValueError(f'该导出包未随附原始数据，请使用 --csv 提供原始文件。{hint}')
 
 
-def _resolve_bundle_meta(reader: _BundleReader, manifest: dict) -> dict | None:
-    """口径元数据：研究包随附的 dataset.json；否则按数据集摘要找内置样本的元数据。"""
+def _resolve_bundle_meta(reader: _BundleReader, manifest: dict, meta_path: Path | str | None = None) -> dict | None:
+    """口径元数据：研究包随附的 dataset.json；用户另行提供的元数据文件（私有样本，G3-5）；否则按数据集摘要找内置样本。"""
     if reader.exists('dataset.json'):
         meta = reader.read_json('dataset.json')
+        return meta if isinstance(meta, dict) else None
+    if meta_path is not None:
+        meta = json.loads(Path(meta_path).read_text(encoding='utf-8'))
         return meta if isinstance(meta, dict) else None
     expected_sha = manifest.get('dataset_sha256')
     for key in SAMPLES:
@@ -362,6 +365,10 @@ def _verify_members_csv_for_plan(
             break
 
     return mismatches
+
+
+def _json_canon(obj: Any) -> str:
+    return json.dumps(obj, ensure_ascii=False, sort_keys=True, default=str)
 
 
 def _verify_claims_against_recomputed(
@@ -496,6 +503,10 @@ def _verify_claims_against_recomputed(
             exp_text = tv.get('rendered_text')
             if exp_text and entry.get('rendered_text') and entry.get('rendered_text') != exp_text:
                 _add('rendered_text', exp_text, entry.get('rendered_text'), f'声明 {cid} 文本与重算不一致')
+            # G3-5：声明随附的“重算值”也须与本次重算一致（只改这一处、重算文件哈希时也能发现）
+            if 'recomputed' in entry and tv.get('recomputed') is not None and \
+                    _json_canon(entry.get('recomputed')) != _json_canon(tv.get('recomputed')):
+                _add('recomputed', tv.get('recomputed'), entry.get('recomputed'), f'声明 {cid} 随附的重算值与本次重算不一致')
 
         elif kind == 'cross_plan_comparison':
             comp_rid = str(claim_obj.get('compare_result_id') or (entry.get('result_ids') or ['', ''])[-1]).strip()
@@ -1447,7 +1458,8 @@ def _verify_mandatory_checks_archive(
     return mismatches
 
 
-def verify_bundle(bundle_path: Path | str, *, csv_path: Path | str | None = None) -> dict:
+def verify_bundle(bundle_path: Path | str, *, csv_path: Path | str | None = None,
+                  meta_path: Path | str | None = None) -> dict:
     """Offline recompute and verify an entire R1 bundle (directory or .zip), pinpointing any tampering."""
     bp = Path(bundle_path)
     if bp.is_dir() and (bp / 'missing_inputs.json').is_file():
@@ -2113,7 +2125,8 @@ def verify_bundle(bundle_path: Path | str, *, csv_path: Path | str | None = None
             else:
                 ops_bad, quick_ops = verify_ops_file(
                     reader.read_json('ops.json'), plans_data.get('plans') or [], results_data.get('results') or [],
-                    csv_blob, _resolve_bundle_meta(reader, manifest))
+                    csv_blob, _resolve_bundle_meta(reader, manifest, meta_path),
+                    meta_in_bundle=reader.exists('dataset.json') or meta_path is not None)
                 for m in ops_bad:
                     semantic_mismatches.append({'snapshot_id': snapshot_id, 'call_id': None, 'tool_name': None,
                                                 'claim_id': None, 'expected': None, 'actual': None, **m})
@@ -2169,13 +2182,14 @@ def main() -> None:
     parser = argparse.ArgumentParser(description='离线复算下载的财报研究记录或 R1 导出包')
     parser.add_argument('target', type=Path, help='单个结果 JSON 文件，或 R1 导出包目录 / .zip')
     parser.add_argument('--csv', type=Path, help='本地原始 CSV 文件路径（非可分享包必填）')
+    parser.add_argument('--meta', type=Path, help='本地口径元数据 JSON（私有样本的包不随附 dataset.json 时用于操作程序复算）')
     parser.add_argument('--json', action='store_true', dest='as_json', help='以 JSON 格式输出复算与定位结果')
     args = parser.parse_args()
 
     target: Path = args.target
     try:
         if target.is_dir() or (target.is_file() and target.suffix.lower() == '.zip'):
-            verdict = verify_bundle(target, csv_path=args.csv)
+            verdict = verify_bundle(target, csv_path=args.csv, meta_path=args.meta)
             if args.as_json:
                 print(json.dumps(verdict, ensure_ascii=False, indent=2))
                 if not verdict['ok']:

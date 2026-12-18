@@ -249,6 +249,11 @@ def build_research_bundle(record: dict, blob: bytes, metadata: dict | None, *, v
         'data/panel.csv': blob,
         'data/panel.json': json.dumps(export_meta or {}, ensure_ascii=False, indent=1, sort_keys=True).encode('utf-8'),
     }
+    from .fact_ledger import build_ledger
+
+    ledger = build_ledger(body)
+    if ledger is not None:  # G3-5：统一事实记录（页面、报告、图表与下载包同一套事实编号）
+        files['facts.json'] = json.dumps(ledger, ensure_ascii=False, indent=1, sort_keys=True).encode('utf-8')
     if denied:
         # A restricted value can occur in the result, narrative, model payload and raw panel.
         # Keep only public document locations and digests in either variant.
@@ -285,10 +290,58 @@ def content_versions(record: dict) -> dict[str, Any]:
     """导出包记录的内容版本：结论、发现、内容块、撰写提示词与写作指南。"""
     c = record.get('conclusion') or {}
     w = c.get('writer') or {}
+    from .fact_ledger import LEDGER_VERSION
+
     out = {'conclusion': c.get('version'), 'findings': (c.get('findings') or {}).get('version'),
+           'facts': LEDGER_VERSION if (c.get('facts') or c.get('interpretations')) else None,
            'blocks': (c.get('blocks') or {}).get('version'), 'writer_prompt': w.get('prompt_version'),
            'writing_guide': w.get('guide_version'), 'ops': record.get('ops_version'), 'dataset_sha256': record.get('dataset')}
     return {k: v for k, v in out.items() if v}
+
+
+def _snapshot_mismatches(record: dict, blob: bytes, meta: Any) -> list[dict[str, Any]]:
+    """G3-5：快照编号、样本摘要与数据集版本都能由包内的样本和口径元数据重新计算，逐项比对。
+
+    文件哈希被一并重算时，改动来源清单、数据集版本或快照编号仍会在这里被发现。"""
+    snap = record.get('snapshot')
+    if not isinstance(snap, dict) or not snap:
+        return []
+    out = []
+    sha = _sha(blob)
+    meta_sha = hashlib.sha256(json.dumps(meta or {}, ensure_ascii=False, sort_keys=True).encode('utf-8')).hexdigest()
+
+    def bad(what: str) -> None:
+        out.append({'file': 'research.json', 'field': 'snapshot', 'message': f'快照的{what}与包内样本和口径元数据重新计算的不一致'})
+
+    if 'sha256' in snap and snap['sha256'] != sha:
+        bad('样本摘要')
+    if 'bytes' in snap and snap['bytes'] != len(blob):
+        bad('样本大小')
+    if 'id' in snap and snap['id'] != f'{sha}-{meta_sha[:16]}':
+        bad('编号')
+    if isinstance(snap.get('dataset_version'), dict):
+        from .dataset_reader import dataset_version
+
+        if snap['dataset_version'] != dataset_version(blob, meta if isinstance(meta, dict) else None):
+            bad('数据集版本（含来源清单与季度版本）')
+    return out
+
+
+def _declared_inputs_missing(manifest: dict, record: dict, files: dict[str, bytes]) -> list[dict[str, Any]]:
+    """G3-5：清单声明了的内容缺失时不得算作通过（报告、结论、事实记录）。"""
+    out = []
+    cv = manifest.get('content_versions') or {}
+
+    def miss(what: str, where: str) -> None:
+        out.append({'file': where, 'field': 'missing_inputs', 'message': f'清单声明了{what}，但包内没有'})
+
+    if manifest.get('report_version') and 'report.md' not in files:
+        miss('可读报告', 'report.md')
+    if cv.get('conclusion') and not record.get('conclusion'):
+        miss('结论', 'research.json')
+    if cv.get('facts') and 'facts.json' not in files:
+        miss('统一事实记录', 'facts.json')
+    return out
 
 
 def verify_research_bundle(path_or_bytes: Path | str | bytes) -> dict[str, Any]:
@@ -325,6 +378,12 @@ def verify_research_bundle(path_or_bytes: Path | str | bytes) -> dict[str, Any]:
     blob = files['data/panel.csv']
     if _sha(blob) != record.get('dataset'):
         mismatches.append({'file': 'data/panel.csv', 'field': 'dataset', 'message': '样本与研究记录的数据集摘要不一致'})
+    try:
+        panel_meta = json.loads(files['data/panel.json'])
+    except ValueError:
+        panel_meta = None
+    mismatches += _snapshot_mismatches(record, blob, panel_meta)
+    mismatches += _declared_inputs_missing(manifest, record, files)
     results_checked = 0
     file_mismatches = len(mismatches)
     status = record.get('status')
@@ -398,6 +457,15 @@ def verify_research_bundle(path_or_bytes: Path | str | bytes) -> dict[str, Any]:
             for e in reverify_conclusion(record['conclusion'], record, company_names(Panel.from_blob(blob))):
                 mismatches.append({'file': 'research.json', 'field': 'conclusion', 'claim_id': e['id'],
                                    'message': '结论声明未通过重新核对：' + '；'.join(e['errors'])})
+    if 'facts.json' in files and record.get('results'):  # G3-5：统一事实记录须能由研究记录重新生成
+        from .fact_ledger import verify_ledger
+
+        try:
+            stored_ledger = json.loads(files['facts.json'])
+        except ValueError:
+            stored_ledger = None
+        for msg in verify_ledger(stored_ledger, record):
+            mismatches.append({'file': 'facts.json', 'field': 'facts', 'message': msg})
     # G2-05：分别报告文件完整性、可复算结果与语义核验，零结果不再笼统地算作“通过”
     files_ok = file_mismatches == 0
     if not record.get('results'):
@@ -406,7 +474,7 @@ def verify_research_bundle(path_or_bytes: Path | str | bytes) -> dict[str, Any]:
         replay = 'replayed' if not any(m.get('result_id') or m.get('field') in ('program_digest', 'ops_version', 'dataset')
                                        for m in mismatches[file_mismatches:]) else 'mismatch'
     concl = record.get('conclusion')
-    if any(m.get('field') == 'filing_evidence' for m in mismatches):
+    if any(m.get('field') in ('filing_evidence', 'snapshot', 'missing_inputs', 'facts') for m in mismatches):
         semantic = 'failed'
     elif not concl:
         semantic = 'not_applicable'

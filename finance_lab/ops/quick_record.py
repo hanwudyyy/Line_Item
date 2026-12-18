@@ -191,7 +191,8 @@ def build_ops_file(plans: list[dict], results: list[dict], blob: bytes, meta: di
             'meta_sha256': meta_digest(meta), 'entries': entries}
 
 
-def verify_ops_file(ops_file: Any, plans: list[dict], results: list[dict], blob: bytes, meta: dict | None) -> tuple[list[dict], dict]:
+def verify_ops_file(ops_file: Any, plans: list[dict], results: list[dict], blob: bytes, meta: dict | None,
+                    *, meta_in_bundle: bool = False) -> tuple[list[dict], dict]:
     """复核 ``ops.json``。返回 (不一致清单, 统计)；不一致项的格式与研究包复核的其它条目相同。"""
     bad: list[dict] = []
     stats = {'replayed': 0, 'not_compiled': 0}
@@ -203,8 +204,13 @@ def verify_ops_file(ops_file: Any, plans: list[dict], results: list[dict], blob:
         add(None, None, 'format', '操作程序记录的格式无法识别')
         return bad, stats
     if ops_file.get('meta_sha256') != meta_digest(meta):
-        # 本地私有数据的研究包不随附 dataset.json：不算失败（任务插件复算照常），只说明本项跳过
+        if meta_in_bundle:
+            # G3-5：包内随附的口径元数据（币种、来源、单位）与导出时不一致，是篡改，不能当作“缺少元数据”跳过
+            add(None, None, 'metadata', '随附的口径元数据（dataset.json）与导出时记录的摘要不一致，币种、来源或口径可能被改动')
+            return bad, stats
+        # 本地私有数据的研究包不随附 dataset.json：任务插件复算照常，但操作程序未复算，不能算作全部通过
         stats['skipped'] = '没有取得导出时的口径元数据（dataset.json），未按操作程序复算'
+        add(None, None, 'missing_inputs', '缺少导出时的口径元数据（dataset.json），操作程序记录未复算')
         return bad, stats
     by_plan = {p['plan_id']: p for p in plans if isinstance(p, dict) and 'plan_id' in p}
     by_rid = {e.get('result_id'): e for e in ops_file.get('entries') or [] if isinstance(e, dict)}
