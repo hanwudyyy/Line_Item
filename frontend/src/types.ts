@@ -24,6 +24,30 @@ export interface DatasetStorage {
   sample_bytes: number;
   cache_bytes: number;
   exclusive_cache_bytes: number;
+  /** 另有季度数据；年度数值变化后需要重建 */
+  has_periods: boolean;
+  deletable: boolean;
+  delete_note: string | null;
+}
+
+/** 可按行业导入的非美股市场 */
+export type ImportMarket = 'cn' | 'jp' | 'kr';
+
+export interface MarketIndustry {
+  key: string;
+  sample: string;
+  market: ImportMarket;
+  zh: string;
+  source_code: string;
+  built: boolean;
+  storage?: DatasetStorage | null;
+  estimate: { companies: number; minutes: number; mb: number; confirm: boolean };
+}
+
+export interface ImportPreflight {
+  ready: boolean;
+  problems: Array<{ code: string; message: string }>;
+  notes: string[];
 }
 
 export interface IndustryOption {
@@ -40,13 +64,14 @@ export interface BuildJob {
   sic: string;
   sample: string;
   label: string;
-  state: 'running' | 'done' | 'failed';
+  state: 'running' | 'done' | 'failed' | 'cancelled';
+  cancelling?: boolean;
   stage: string;
   done: number;
   total: number;
   message: string;
   error: { code: string; message: string } | null;
-  result: { members: number; rows: number } | null;
+  result: { members: number; low_coverage?: Array<{ field: string; zh: string; pct: number }> } | null;
 }
 
 export interface MetricInfo {

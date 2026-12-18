@@ -94,7 +94,7 @@ def preflight() -> dict[str, Any]:
     problems, notes = [], []
     if not configured()['edinet_api']:
         problems.append({'code': 'missing_key', 'message': f'未配置 EDINET 密钥。请在 finance-lab/.env 中填写 '
-                                                           f'{KEY_ENV["edinet_api"]}，保存后刷新。'})
+                                                           f'{KEY_ENV["edinet_api"]}，保存后点「重新检查」。'})
     if not (RAW / 'codelist' / CODELIST_CSV).is_file():
         notes.append('首次导入会自动下载 EDINET 公司名单。')
     _, missing = _days(EdinetClient(offline=True))

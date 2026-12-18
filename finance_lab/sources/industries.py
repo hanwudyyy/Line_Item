@@ -17,7 +17,7 @@ MARKET_ZH = {'cn': 'A股', 'jp': '日股', 'kr': '韩股'}
 CONFIRM_ABOVE = 150  # 预计公司数超过它时，页面要求先确认
 
 # 每家公司约需秒数与缓存 MB，按 2026-12 本机联网构建的缓存记录估计；已有缓存时更快
-_PER_COMPANY = {'cn': (7, 0.5), 'jp': (8.5, 1.05), 'kr': (16, 0.4)}
+_PER_COMPANY = {'cn': (7, 0.5), 'jp': (8.5, 1.05), 'kr': (30, 0.4)}  # 韩国接口每次约 1–11 秒，波动大
 
 CORE_FIELDS = ('revenue', 'cost_of_revenue', 'operating_profit', 'profit', 'assets', 'total_liabilities', 'total_equity',
                'current_assets', 'current_liabilities', 'ar', 'inventory', 'operating_cash_flow')

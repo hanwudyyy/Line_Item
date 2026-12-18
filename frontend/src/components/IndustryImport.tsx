@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, api } from '../api';
+import { MarketIndustryList, RebuildConfirm } from './MarketIndustryList';
 import type { BuildJob, DatasetStorage, IndustryOption } from '../types';
 import { Callout, Spinner } from './ui';
 import { SecContactPanel } from './SecContactPanel';
@@ -9,6 +10,8 @@ const TEMPLATE_ZH: Record<string, string> = { general: '一般企业', bank: '�
 const STAGE_ZH: Record<string, string> = {
   pending: '准备中',
   listing: '读取行业公司名单',
+  scanning: '补齐 EDINET 书类一览',
+  confirming: '核对公司行业',
   sizing: '按规模预筛',
   companies: '下载并核对年报数据',
   writing: '写入样本',
@@ -22,9 +25,11 @@ export function fmtBytes(n?: number | null): string {
   return `${(n / 1024 ** 3).toFixed(2)} GB`;
 }
 
-type Tab = 'us' | 'cn' | 'manage';
+type Tab = 'us' | 'cn' | 'jp' | 'kr' | 'manage';
 
-/** 数据集管理：导入美股行业、导入 A 股自选组合、查看占用空间并删除。 */
+const JOB_STATE_ZH: Record<BuildJob['state'], string> = { running: '进行中', done: '已完成', failed: '失败', cancelled: '已取消' };
+
+/** 数据集管理：按行业或自选公司导入样本、查看占用空间并删除。 */
 export function IndustryImport({
   open,
   onClose,
@@ -42,7 +47,11 @@ export function IndustryImport({
   const [items, setItems] = useState<IndustryOption[]>([]);
   const [stores, setStores] = useState<DatasetStorage[]>([]);
   const [totals, setTotals] = useState<Record<string, number>>({});
+  const [shared, setShared] = useState<Record<string, number>>({});
   const [unref, setUnref] = useState(0);
+  const [cnMode, setCnMode] = useState<'industry' | 'custom'>('industry');
+  const [rebuildSic, setRebuildSic] = useState<string | null>(null);
+  const [listVersion, setListVersion] = useState(0);
   const [job, setJob] = useState<BuildJob | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -51,6 +60,7 @@ export function IndustryImport({
   const [cnName, setCnName] = useState('');
   const [cnCodes, setCnCodes] = useState('');
   const [confirmKey, setConfirmKey] = useState<string | null>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const timer = useRef<number | null>(null);
   const prevState = useRef<string | undefined>(undefined);
 
@@ -60,7 +70,9 @@ export function IndustryImport({
     setJob(r.job);
     setStores(d.items);
     setTotals(d.total_cache_bytes);
+    setShared(d.shared_bytes || {});
     setUnref(d.unreferenced_cache_bytes || 0);
+    setListVersion((v) => v + 1);
     return r.job;
   }, []);
 
@@ -83,12 +95,17 @@ export function IndustryImport({
     prevState.current = job?.state;
   }, [job, refresh, onChanged]);
 
+  // 在长列表下方点导入时，回到顶部显示进度。
+  useEffect(() => {
+    if (job?.state === 'running') bodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [job?.state]);
+
   // 导入进行中时每秒刷新进度。
   useEffect(() => {
     if (!open || job?.state !== 'running') return;
     timer.current = window.setInterval(() => {
       api
-        .industries()
+        .importJob()
         .then((r) => setJob(r.job))
         .catch(() => undefined);
     }, 1000);
@@ -110,6 +127,7 @@ export function IndustryImport({
 
   const start = async (sic: string) => {
     setError(null);
+    setRebuildSic(null);
     try {
       setJob((await api.buildIndustry(sic)).job);
     } catch (e) {
@@ -122,6 +140,14 @@ export function IndustryImport({
       setJob((await api.buildCn(cnName.trim() || '自选组合', cnCodes)).job);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : '无法开始导入');
+    }
+  };
+  const cancelJob = async () => {
+    setError(null);
+    try {
+      setJob((await api.cancelImport()).job);
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : '取消失败');
     }
   };
   const remove = async (key: string) => {
@@ -153,6 +179,7 @@ export function IndustryImport({
     s ? `样本 ${fmtBytes(s.sample_bytes)} · 缓存 ${fmtBytes(s.exclusive_cache_bytes)}` : '';
   const totalSample = stores.reduce((a, s) => a + s.sample_bytes, 0);
   const totalCache = Object.values(totals).reduce((a, b) => a + b, 0);
+  const totalShared = Object.values(shared).reduce((a, b) => a + b, 0);
   const codeCount = new Set(cnCodes.match(/(?<!\d)\d{6}(?!\d)/g) || []).size;
   // 无法识别的片段（不是 6 位数字），提示用户检查
   const badTokens = cnCodes.split(/[\s,，、;；]+/).filter((t) => t && !/^\d{6}$/.test(t));
@@ -164,10 +191,16 @@ export function IndustryImport({
         ? `最多 60 只，当前 ${codeCount} 只，请删减后再导入`
         : null;
 
-  const deleteBtn = (key: string) =>
-    confirmKey === key ? (
+  const deleteBtn = ({ key, market, has_periods, deletable, delete_note }: DatasetStorage) =>
+    !deletable ? (
+      <span className="muted small">{delete_note}</span>
+    ) : confirmKey === key ? (
       <span className="confirm-inline">
-        <span className="small">删除样本和独占缓存？</span>
+        <span className="small">
+          删除样本和独占缓存？
+          {has_periods && '它的季度数据也会无法使用。'}
+          {market === 'jp' && 'EDINET 只保留约 10 年，最早的报告以后可能下载不到。'}
+        </span>
         <button type="button" className="btn btn-danger btn-sm" onClick={() => remove(key)}>
           确认删除
         </button>
@@ -180,6 +213,21 @@ export function IndustryImport({
         删除
       </button>
     );
+
+  const cnSwitch = tab === 'cn' && (
+    <div className="seg" role="group" aria-label="A 股导入方式">
+      {(
+        [
+          ['industry', '按行业'],
+          ['custom', '自选组合'],
+        ] as const
+      ).map(([k, label]) => (
+        <button key={k} type="button" className={clsx('seg-btn', cnMode === k && 'on')} aria-pressed={cnMode === k} onClick={() => setCnMode(k)}>
+          {label}
+        </button>
+      ))}
+    </div>
+  );
 
   return (
     <div className="drawer-backdrop modal-backdrop" onClick={onClose}>
@@ -196,23 +244,25 @@ export function IndustryImport({
         <div className="tabs-row" role="tablist">
           {(
             [
-              ['us', '美股行业'],
-              ['cn', 'A 股自选组合'],
+              ['us', '美股'],
+              ['cn', 'A 股'],
+              ['jp', '日本'],
+              ['kr', '韩国'],
               ['manage', `已导入（${stores.length}）`],
             ] as Array<[Tab, string]>
           ).map(([k, label]) => (
-            <button key={k} type="button" role="tab" aria-selected={tab === k} className={clsx('tab', tab === k && 'on')} onClick={() => { setTab(k); setNotice(null); setError(null); }}>
+            <button key={k} type="button" role="tab" aria-selected={tab === k} className={clsx('tab', tab === k && 'on')} onClick={() => { setTab(k); setNotice(null); setError(null); setRebuildSic(null); }}>
               {label}
             </button>
           ))}
         </div>
-        <div className="modal-body">
+        <div className="modal-body" ref={bodyRef}>
           {job && (
             <div className={`import-job ${job.state}`} aria-live="polite">
               <div className="import-job-head">
                 <b>{job.label}</b>
                 <span className="muted small">
-                  {job.state === 'running' ? STAGE_ZH[job.stage] || job.stage : job.state === 'done' ? '已完成' : '失败'}
+                  {job.cancelling ? '正在取消…' : job.state === 'running' ? STAGE_ZH[job.stage] || job.stage : JOB_STATE_ZH[job.state]}
                 </span>
               </div>
               {running && (
@@ -220,10 +270,15 @@ export function IndustryImport({
                   <div className="progress">
                     <span style={{ width: `${pct ?? 8}%` }} />
                   </div>
-                  <p className="muted small">
-                    {job.message}
-                    {pct !== null && ` · ${job.done}/${job.total}`}
-                  </p>
+                  <div className="import-job-done">
+                    <p className="muted small">
+                      {job.message}
+                      {pct !== null && ` · ${job.done}/${job.total}`}
+                    </p>
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={cancelJob} disabled={job.cancelling}>
+                      取消导入
+                    </button>
+                  </div>
                 </>
               )}
               {job.state === 'done' && (
@@ -234,6 +289,13 @@ export function IndustryImport({
                   </button>
                 </div>
               )}
+              {job.state === 'done' && Boolean(job.result?.low_coverage?.length) && (
+                <p className="muted small">
+                  这些字段多数公司没有单独披露，相关指标可能无法计算：
+                  {job.result?.low_coverage?.map((f) => `${f.zh}（${f.pct}% 有值）`).join('、')}
+                </p>
+              )}
+              {job.state === 'cancelled' && <p className="small">{job.message}</p>}
               {job.state === 'failed' && <Callout tone="error">{job.error?.message || job.message}</Callout>}
             </div>
           )}
@@ -267,7 +329,7 @@ export function IndustryImport({
                   .filter((it) => !q || it.zh.includes(q) || it.sic.startsWith(q))
                   .sort((a, b) => Number(b.built) - Number(a.built))
                   .map((it) => (
-                    <li key={it.sic}>
+                    <li key={it.sic} className={rebuildSic === it.sic ? 'asking' : undefined}>
                       <div>
                         <b>{it.zh}</b>
                         <span className="muted small">
@@ -275,9 +337,11 @@ export function IndustryImport({
                           {it.built && ` · ${sizeText(it.storage)}`}
                         </span>
                       </div>
-                      {it.built ? (
+                      {rebuildSic === it.sic ? (
+                        <RebuildConfirm storage={it.storage} onConfirm={() => void start(it.sic)} onCancel={() => setRebuildSic(null)} />
+                      ) : it.built ? (
                         <div className="industry-actions">
-                          <button type="button" className="btn btn-ghost btn-sm" onClick={() => start(it.sic)} disabled={running}>
+                          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setRebuildSic(it.sic)} disabled={running}>
                             重新导入
                           </button>
                           <button type="button" className="btn btn-secondary btn-sm" onClick={() => onOpenSample(it.sample)}>
@@ -296,8 +360,25 @@ export function IndustryImport({
                 选样规则：有交易代码、最近一年营收不低于 1 亿美元（金融业按总资产 10 亿美元）、2021–2025 至少一年有原始 10-K 和可用数据，查询时按年份和指标筛选。大行业首次导入需要几分钟，原始响应缓存在本机（大行业可达数百 MB，可在“已导入”中删除）。
               </p>
             </>
+          ) : tab === 'jp' || tab === 'kr' || (tab === 'cn' && cnMode === 'industry') ? (
+            <>
+              {cnSwitch}
+              <MarketIndustryList
+                key={tab}
+                market={tab}
+                running={running}
+                refreshKey={listVersion}
+                sizeText={sizeText}
+                onStarted={(next) => {
+                  setNotice(null);
+                  setJob(next);
+                }}
+                onOpenSample={onOpenSample}
+              />
+            </>
           ) : tab === 'cn' ? (
             <div className="cn-form">
+              {cnSwitch}
               <label className="field">
                 <span className="small">组合名称</span>
                 <input className="text-input" value={cnName} placeholder="例如：新能源车、白酒龙头" maxLength={30} required aria-invalid={!cnName.trim() && cnCodes.trim() !== ''} onChange={(e) => setCnName(e.target.value)} />
@@ -335,6 +416,7 @@ export function IndustryImport({
                   原始缓存合计 <b>{fmtBytes(totalCache)}</b>
                 </span>
                 <span className="muted small">其中 {fmtBytes(unref)} 未被任何数据集引用</span>
+                <span className="muted small">另有共用名单与书类一览 {fmtBytes(totalShared)}，各行业都要用，不会清理</span>
                 <button type="button" className="btn btn-ghost btn-sm" onClick={cleanup} disabled={running || unref <= 0}>
                   清理未引用的缓存
                 </button>
@@ -346,7 +428,7 @@ export function IndustryImport({
                       <b>{(s.title || s.key).replace(/^美股·/, '')}</b>
                       <span className="muted small">
                         {({ cn: 'A 股', jp: '日本', kr: '韩国', xm: '跨市场' } as Record<string, string>)[s.market || ''] || '美股'} · {sizeText(s)}
-                        {s.cache_bytes > s.exclusive_cache_bytes && `（另有 ${fmtBytes(s.cache_bytes - s.exclusive_cache_bytes)} 与其他数据集共用）`}
+                        {s.cache_bytes > s.exclusive_cache_bytes && `（另有 ${fmtBytes(s.cache_bytes - s.exclusive_cache_bytes)} 与其他数据集或季度数据共用）`}
                         {s.key === currentSample && ' · 当前使用中'}
                       </span>
                     </div>
@@ -354,13 +436,13 @@ export function IndustryImport({
                       <button type="button" className="btn btn-secondary btn-sm" onClick={() => onOpenSample(s.key)}>
                         打开
                       </button>
-                      {deleteBtn(s.key)}
+                      {deleteBtn(s)}
                     </div>
                   </li>
                 ))}
               </ul>
               <p className="muted small">
-                删除会移除样本文件和只属于它的原始缓存，之后需要重新联网导入；已导出的复算包自带数据，不受影响。“清理未引用的缓存”会删掉导入时被排除公司的原始响应，之后重新导入这些行业需要联网。内置的 A 股对照样本不能删除。
+                删除会移除样本文件和只属于它的原始缓存，之后需要重新联网导入；已导出的复算包自带数据，不受影响。“清理未引用的缓存”会删掉导入时被排除公司的原始响应，之后重新导入这些行业需要联网。随仓库提供的 A 股样本和跨市场组合不能删除。
               </p>
             </>
           )}

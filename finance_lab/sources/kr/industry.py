@@ -53,7 +53,7 @@ def preflight() -> dict[str, Any]:
     problems, notes = [], []
     if not configured()['opendart_api']:
         problems.append({'code': 'missing_key', 'message': f'未配置 OpenDART 密钥。请在 finance-lab/.env 中填写 '
-                                                           f'{KEY_ENV["opendart_api"]}，保存后刷新。'})
+                                                           f'{KEY_ENV["opendart_api"]}，保存后点「重新检查」。'})
     if not (RAW / 'kind_corplist.html').is_file():
         notes.append('首次导入会自动下载 KRX 上市公司名单。')
     return {'problems': problems, 'notes': notes}

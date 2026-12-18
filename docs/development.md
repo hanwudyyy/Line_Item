@@ -60,10 +60,14 @@ flowchart TD
 
 ## 联网取数
 
-随仓库提供的样本可直接使用。每份新面板保存在 `samples/edgar/` 或 `samples/cn/` 的独立子目录，`provenance.json` 用于追溯数据来源。导入和删除会修改本机样本目录。提交前检查自选组合与新增文件，清理缓存前先确认是否还需要离线重建。
+随仓库提供的样本可直接使用。每份新面板保存在 `samples/<市场>/` 的独立子目录，`provenance.json` 用于追溯数据来源。导入和删除会修改本机样本目录。提交前检查自选组合与新增文件，清理缓存前先确认是否还需要离线重建。
 
-- **美股**　在「数据集管理 → 美股行业 → SEC 联系方式」中填写英文名称和有效联系邮箱（保存在本机 `data/settings/sec_contact.json`，不进 git）；也可以沿用根目录 `.env` 中的 `SEC_USER_AGENT`，界面填写的优先。在「数据集管理」中按 SIC 选择行业。设置进程环境变量 `FINANCE_LAB_EDGAR_OFFLINE=1` 可限制为只读缓存。
-- **A 股**　在「数据集管理」中填写组合名称和股票代码。网页取数由 API 进程直接调用 AKShare 读取东方财富年报。若使用默认的 `make api`，需先在该环境执行 `.isolated/bin/python -m pip install "akshare==1.20.78"` 并重启服务。此操作会增加锁文件外的可选依赖。`make setup-source` 只安装独立取数环境。设置进程环境变量 `FINANCE_LAB_CN_OFFLINE=1` 可限制为只读缓存。
+- **美股**　在「数据集管理 → 美股 → SEC 联系方式」中填写英文名称和有效联系邮箱（保存在本机 `data/settings/sec_contact.json`，不进 git）；也可以沿用根目录 `.env` 中的 `SEC_USER_AGENT`，界面填写的优先。在「数据集管理」中按 SIC 选择行业。设置进程环境变量 `FINANCE_LAB_EDGAR_OFFLINE=1` 可限制为只读缓存。
+- **A 股**　可按行业导入，也可填写组合名称和股票代码。数据由 API 进程通过 AKShare 读取东方财富年报，`akshare` 已列入 `requirements.lock.txt`，旧环境需重新运行 `make setup`。网页新导入的行业样本（`cn_csrc_*`）不进 git。设置 `FINANCE_LAB_CN_OFFLINE=1` 可限制为只读缓存。
+- **日本**　在 `.env` 填写 `EDINET_API_KEY` 后按东证 33 业种导入，金融类四个业种暂不支持。首次导入会下载约 600 MB 的书类一览，各行业共用。
+- **韩国**　在 `.env` 填写 `OPENDART_API_KEY` 后按 KSIC 行业导入。接口速度波动较大。日本、韩国样本的转发授权未核实，只保存在本机，不进 git。
+
+四个市场共用一个后台任务，一次只导入一个，可以取消；下载过的部分保留在本机，再次导入会接着用。导入失败或取消时原样本不变。网页只导入年报，季度数据用 `scripts/build_*_periods.py` 构建。行业目录与选样规则在 `finance_lab/sources/{cn,jp,kr}/industry.py`。
 
 ## 季度数据与版本管理
 

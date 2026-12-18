@@ -10,6 +10,9 @@ import type { QuickAnswer,
   ModelConfigStatus,
   ModelTestResponse,
   BuildJob,
+  ImportMarket,
+  ImportPreflight,
+  MarketIndustry,
   DatasetStorage,
   IndustryOption,
   ParseResponse,
@@ -105,12 +108,21 @@ export const api = {
   clearSecContact: () => request<SecContactStatus>('/api/v1/sec-contact', { method: 'DELETE' }),
   industries: () => request<{ industries: IndustryOption[]; job: BuildJob | null }>('/api/v1/industries'),
 
+  marketIndustries: (market: ImportMarket) =>
+    request<{ industries: MarketIndustry[]; preflight: ImportPreflight; job: BuildJob | null }>(`/api/v1/industries?market=${market}`),
+
+  buildMarketIndustry: (market: ImportMarket, key: string) => post<{ job: BuildJob }>('/api/v1/industries/build', { market, key }),
+
+  importJob: () => request<{ job: BuildJob | null }>('/api/v1/industries/job'),
+
+  cancelImport: () => post<{ job: BuildJob }>('/api/v1/industries/cancel', {}),
+
   buildIndustry: (sic: string) => post<{ job: BuildJob }>('/api/v1/industries/build', { sic }),
 
   buildCn: (name: string, codes: string) => post<{ job: BuildJob }>('/api/v1/cn/build', { name, codes }),
 
   datasets: () =>
-    request<{ items: DatasetStorage[]; total_cache_bytes: Record<string, number>; unreferenced_cache_bytes: number; note: string }>('/api/v1/datasets'),
+    request<{ items: DatasetStorage[]; total_cache_bytes: Record<string, number>; shared_bytes: Record<string, number>; unreferenced_cache_bytes: number; note: string }>('/api/v1/datasets'),
 
   deleteDataset: (key: string, purgeCache = true) =>
     request<{ key: string; freed_sample_bytes: number; freed_cache_bytes: number }>(

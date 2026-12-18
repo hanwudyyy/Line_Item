@@ -2253,3 +2253,7 @@ html { scroll-padding-bottom: 180px; }
 @keyframes thinking-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
 @keyframes thinking-in { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .thinking-word, .thinking-text { animation: none; } .thinking-word { color: var(--muted); background: none; } }
+.industry-list li.asking { flex-direction: column; align-items: stretch; gap: 6px; }
+.import-confirm { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.import-confirm p { margin: 0; flex: 1 1 260px; }
+.modal-body > .seg, .cn-form > .seg { align-self: flex-start; }
