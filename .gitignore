@@ -25,3 +25,7 @@ frontend/*.tsbuildinfo
 /samples/xm/
 /samples/periods/jp_*/
 /samples/periods/kr_*/
+# G3R：导入时的暂存目录；东方财富数据再分发受限，网页新导入的 A 股行业样本不进仓库（已入库的三个不受影响）。
+/samples/*/.staging-*/
+/samples/*/.old-*/
+/samples/cn/cn_csrc_*/

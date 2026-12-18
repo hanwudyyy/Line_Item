@@ -54,6 +54,8 @@ def _scan_signature() -> tuple:
         if not root.is_dir():
             continue
         for d in sorted(root.iterdir()):
+            if d.name.startswith('.'):  # 导入时的暂存目录
+                continue
             mp, cp = d / 'panel.json', d / 'panel.csv'
             sig.append((str(d), _stat_sig(mp), _stat_sig(cp)))
     return tuple(sig)

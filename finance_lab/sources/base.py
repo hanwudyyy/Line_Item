@@ -47,6 +47,10 @@ class SourceError(RuntimeError):
         return {'code': self.code, 'message': str(self), 'details': self.details}
 
 
+class BuildCancelled(Exception):
+    """用户取消导入。不继承 SourceError，避免被「单家公司取数失败」的处理吞掉。"""
+
+
 @dataclass
 class FieldValue:
     """One canonical field value for one company-year, with where it came from."""

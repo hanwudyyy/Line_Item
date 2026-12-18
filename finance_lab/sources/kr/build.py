@@ -14,11 +14,12 @@ import json
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from ...core import ROOT
 from ...schema import ALL_REGISTERED_FIELDS
 from ..base import FISCAL_YEAR_RULE, SourceError
+from ..sample_files import write_sample
 from .client import NO_DATA, DartClient
 
 KR_ROOT = ROOT / 'samples/kr'
@@ -133,7 +134,8 @@ def load_names(market: str) -> dict[str, dict]:
 
 def build_kr_sample(key: str, spec: dict, candidates: list[dict], excluded: list[dict], *, years: tuple[int, ...],
                     client: DartClient, min_years: int = 5, listed_count: int | None = None,
-                    out_root: Path | None = None, selection_rules: list[str] | None = None) -> dict[str, Any]:
+                    out_root: Path | None = None, selection_rules: list[str] | None = None,
+                    progress: Callable[[str, int, int, str], None] | None = None) -> dict[str, Any]:
     """candidates: [{stock_code, corp_code, name, name_en, market, list_date, ksic, industry}]"""
     names = load_names('kr')
     fields = list(ALL_REGISTERED_FIELDS)
@@ -144,10 +146,12 @@ def build_kr_sample(key: str, spec: dict, candidates: list[dict], excluded: list
     members: list[dict] = []
     fetches: list[dict] = []
     excluded = list(excluded)
-    for c in candidates:
+    say = progress or (lambda *a: None)
+    for i, c in enumerate(candidates):
         got: dict[int, list[dict]] = {}
         missing = []
         for y in years:
+            say('companies', i, len(candidates), f'读取 {c["name"]} 的事业报告（{y} 年）')
             try:
                 data, meta = client.statements(c['corp_code'], y, ANNUAL, 'CFS')
             except SourceError as exc:
@@ -192,6 +196,7 @@ def build_kr_sample(key: str, spec: dict, candidates: list[dict], excluded: list
                         'missing_years': missing})
     if not members:
         raise SourceError('empty_sample', f'{key} 没有满足规则的公司', {'excluded': excluded})
+    say('writing', len(candidates), len(candidates), '写入样本文件')
     rows_out.sort(key=lambda r: (r[0], int(r[3])))
     buf = io.StringIO()
     w = csv.writer(buf, lineterminator='\n')
@@ -240,10 +245,6 @@ def build_kr_sample(key: str, spec: dict, candidates: list[dict], excluded: list
         'source_fetch_count': len(fetches),
     }
     out = (out_root or KR_ROOT) / key
-    out.mkdir(parents=True, exist_ok=True)
-    (out / 'panel.csv').write_bytes(buf.getvalue().encode('utf-8'))
-    (out / 'panel.json').write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding='utf-8')
-    (out / 'provenance.json').write_text(json.dumps({'fetches': fetches, 'values': provenance}, ensure_ascii=False),
-                                         encoding='utf-8')
+    write_sample(out, buf.getvalue().encode('utf-8'), meta, {'fetches': fetches, 'values': provenance})
     return {'sample': key, 'members': len(members), 'excluded': reasons,
             'coverage': meta['coverage_by_year'], 'network': client.stats['network'], 'cache': client.stats['cache']}

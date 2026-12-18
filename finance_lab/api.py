@@ -9,14 +9,14 @@ import uuid
 from contextlib import asynccontextmanager
 from copy import deepcopy
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from .core import decode_csv_bytes
 from .dictionary import list_metrics
@@ -37,6 +37,9 @@ from .research_store import (
 )
 from .sources.cn.build import parse_codes
 from .sources.selection import selection_funnel
+from .sources import industries as industry_catalog
+from .sources.jobs import BuildManager
+from .sources.sample_files import recover as recover_samples
 from .sources.storage_info import cleanup_orphan_cache, delete_sample, storage_report
 from .intent import ModelIntentBackend, _summarize_plan_zh
 from .step_compare import compare_steps
@@ -51,7 +54,7 @@ from .llm_client import (
     validate_custom_base_url,
 )
 from .currency import normalize as normalize_currency
-from .samples import RETIRED_SAMPLES, SAMPLES, load_sample
+from .samples import RETIRED_SAMPLES, SAMPLES, built_roots, load_sample
 from .sources.base import SourceError
 from . import question_log
 from .sources.edgar import web as edgar_web
@@ -359,7 +362,17 @@ class _SecContactReq(BaseModel):
 
 
 class _BuildReq(BaseModel):
-    sic: str = Field(pattern=r'^\d{4}$')
+    """美股传 sic；日本、韩国、A 股按行业传 market 与 key。"""
+
+    sic: str | None = Field(default=None, pattern=r'^\d{4}$')
+    market: Literal['cn', 'jp', 'kr'] | None = None
+    key: str | None = Field(default=None, pattern=r'^[a-z0-9_]{3,60}$')
+
+    @model_validator(mode='after')
+    def _one_target(self) -> '_BuildReq':
+        if (self.sic is None) == (self.market is None) or (self.market is None) != (self.key is None):
+            raise ValueError('请传 sic，或同时传 market 与 key')
+        return self
 
 
 class _CnBuildReq(BaseModel):
@@ -503,7 +516,9 @@ def create_app(
     )
 
     state_lock = threading.RLock()
-    build_manager = edgar_web.BuildManager()
+    build_manager = BuildManager()
+    for root in built_roots():
+        recover_samples(root)
     agent_controls: dict[tuple[str, str], dict[str, Any]] = {}
     session_llm_configs: dict[str, LLMConfig] = {}
     verified_drafts: dict[str, str] = {}
@@ -986,18 +1001,38 @@ def create_app(
         return contact_status()
 
     @app.get('/api/v1/industries')
-    def list_industries(request: Request, response: Response) -> dict[str, Any]:
+    def list_industries(request: Request, response: Response,
+                        market: Literal['us', 'cn', 'jp', 'kr'] = Query(default='us')) -> dict[str, Any]:
         _get_or_issue_session(request, response)
+        if market != 'us':
+            sizes = {it['key']: it for it in storage_report()['items']}
+            return {'market': market, 'industries': industry_catalog.options(market, set(SAMPLES), sizes),
+                    'preflight': industry_catalog.preflight(market), 'job': build_manager.status()}
         return {'industries': edgar_web.industry_options(), 'job': build_manager.status()}
 
     @app.post('/api/v1/industries/build')
     def build_industry(req: _BuildReq, request: Request, response: Response) -> dict[str, Any]:
         _get_or_issue_session(request, response)
         try:
-            job = build_manager.start(req.sic)
+            job = build_manager.start(req.sic) if req.sic else build_manager.start_industry(req.market, req.key)
+        except SourceError as exc:
+            status = {'build_busy': 409, 'unknown_industry': 404}.get(exc.code, 400)
+            raise HTTPException(status_code=status, detail=exc.to_dict()) from exc
+        return {'job': job}
+
+    @app.get('/api/v1/industries/job')
+    def industry_job(request: Request, response: Response) -> dict[str, Any]:
+        """只读任务进度，供页面轮询，不重新统计占用空间。"""
+        _get_or_issue_session(request, response)
+        return {'job': build_manager.status()}
+
+    @app.post('/api/v1/industries/cancel')
+    def cancel_industry(request: Request, response: Response) -> dict[str, Any]:
+        _get_or_issue_session(request, response)
+        try:
+            return {'job': build_manager.cancel()}
         except SourceError as exc:
             raise HTTPException(status_code=409, detail=exc.to_dict()) from exc
-        return {'job': job}
 
     @app.get('/api/v1/catalog')
     def get_catalog(request: Request, response: Response, sample: str = Query(default='c15')) -> dict[str, Any]:

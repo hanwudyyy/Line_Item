@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import csv
 import io
-import json
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
@@ -13,6 +12,7 @@ from typing import Any, Callable
 from ...core import ROOT
 from ...schema import ALL_REGISTERED_FIELDS
 from ..base import FISCAL_YEAR_RULE, SEC_SIC_STANDARD, SEC_SIC_VERSION, CompanyYear, SourceError
+from ..sample_files import write_sample
 from .client import EdgarClient
 from .concepts import CONCEPTS
 from .extract import annual_filings, annual_filings_from_facts, extract_company_years, merge_filings
@@ -283,12 +283,7 @@ def _build_panel(sic, years, client, out_dir, progress, candidates, exclusions,
                             if v.value is not None and v.filed != r.filed},
         }
     out = Path(out_dir) if out_dir else sample_dir(sic)
-    out.mkdir(parents=True, exist_ok=True)
-    (out / 'panel.csv').write_bytes(csv_bytes)
-    (out / 'panel.json').write_text(json.dumps(metadata, ensure_ascii=False, indent=1), encoding='utf-8')
-    (out / 'provenance.json').write_text(
-        json.dumps({'fetches': fetches, 'values': provenance}, ensure_ascii=False), encoding='utf-8'
-    )
+    write_sample(out, csv_bytes, metadata, {'fetches': fetches, 'values': provenance})
     progress.update('done', len(candidates), len(candidates), f'完成：{len(members)} 家公司')
     return {
         'sample': sample_key(sic),

@@ -10,7 +10,6 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
-import json
 import re
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -20,6 +19,7 @@ from typing import Any, Callable
 from ...core import ROOT
 from ...schema import ALL_REGISTERED_FIELDS
 from ..base import SourceError
+from ..sample_files import write_sample
 from .client import AkClient, em_symbol
 
 CN_ROOT = ROOT / 'samples/cn'
@@ -135,9 +135,13 @@ def build_cn_sample(
     progress: Callable[[str, int, int, str], None] | None = None,
     min_years: int | None = None,
     selection: dict[str, Any] | None = None,
+    pool: dict[str, Any] | None = None,
+    on_fetch_error: Callable[[str, SourceError, int], None] | None = None,
 ) -> dict[str, Any]:
     """min_years=None：窗口内每年都要有年报（平衡面板）；给定整数时保留至少有这么多年年报的公司，
-    缺的年份不写行（非平衡面板）。selection 覆盖行业、选样规则和名单来源等元数据（按行业建样时用）。"""
+    缺的年份不写行（非平衡面板）。selection 覆盖行业、选样规则和名单来源等元数据（按行业建样时用）。
+    pool={'listed_count', 'excluded'}：取数前的候选数与已排除公司，并入排除统计。
+    on_fetch_error(代码, 异常, 连续失败次数) 可抛异常中止构建；不给时把该公司记为 fetch_failed。"""
     client = client or AkClient()
     name = (name or '').strip()[:30] or '自选组合'
     say = progress or (lambda *a: None)
@@ -148,6 +152,7 @@ def build_cn_sample(
     names: dict[str, str] = {}
     have: dict[str, list[int]] = {}
     non_cny: dict[str, list[int]] = {}
+    failed_in_a_row = 0
     for i, code in enumerate(codes):
         say('companies', i, len(codes), f'读取 {code} 的年报三大表')
         try:
@@ -158,8 +163,12 @@ def build_cn_sample(
                 sheets[sh] = _annual(rows)
                 fetches.append({k: meta.get(k) for k in ('source', 'symbol', 'fetched_at', 'sha256', 'cache_file')})
         except SourceError as exc:
+            failed_in_a_row += 1
+            if on_fetch_error:
+                on_fetch_error(code, exc, failed_in_a_row)
             excluded.append({'code': code, 'reason': 'fetch_failed', 'detail': str(exc)})
             continue
+        failed_in_a_row = 0
         foreign = sorted({y for y in years for sh in sheets.values()
                           if y in sh and str(sh[y].get('CURRENCY') or 'CNY') != 'CNY'})
         if foreign:  # 例如中芯国际科创板上市前的年报以美元列示，不与人民币年份混在一起
@@ -229,6 +238,8 @@ def build_cn_sample(
     key = sel.get('key') or sample_key(name, sorted(fetched))
     out_dir = (out_root or CN_ROOT) / key
     reasons: dict[str, int] = {}
+    if pool:
+        excluded = [*pool['excluded'], *excluded]
     for e in excluded:
         reasons[e['reason']] = reasons.get(e['reason'], 0) + 1
     rules = sel.get('selection_rules') or [
@@ -256,7 +267,9 @@ def build_cn_sample(
         'value_states': value_states,
         'license_scope': '公开年报数据，仅供研究使用',
         'selection_rules': rules,
-        'exclusions_summary': sel.get('exclusions_summary') or
+        'exclusions_summary': {'listed_count': pool['listed_count'], 'member_count': len(fetched),
+                               'excluded_count': len(excluded), 'by_reason': reasons, 'excluded': excluded} if pool else
+        sel.get('exclusions_summary') or
         {'member_count': len(fetched), 'listed_count': len(codes), 'by_reason': reasons, 'excluded': excluded},
         'members': [{'code': c, 'name': names[c], 'aliases': [names[c]], 'org_type': org[c]} for c in sorted(fetched)],
         'periods': {c: {str(y): {'period_end': f'{y}-12-31',
@@ -272,8 +285,5 @@ def build_cn_sample(
         'provenance_file': 'provenance.json',
         'source_fetch_count': len(fetches),
     }
-    out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / 'panel.csv').write_bytes(csv_bytes)
-    (out_dir / 'panel.json').write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding='utf-8')
-    (out_dir / 'provenance.json').write_text(json.dumps({'fetches': fetches, 'values': provenance}, ensure_ascii=False), encoding='utf-8')
+    write_sample(out_dir, csv_bytes, meta, {'fetches': fetches, 'values': provenance})
     return {'sample': key, 'label': label, 'members': len(fetched), 'excluded': excluded, 'template': template, 'dir': str(out_dir)}

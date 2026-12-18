@@ -17,11 +17,12 @@ import re
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from ...core import ROOT
 from ...schema import ALL_REGISTERED_FIELDS
 from ..base import FISCAL_YEAR_RULE, SourceError, fiscal_year_label
+from ..sample_files import write_sample
 from .client import EdinetClient
 
 JP_ROOT = ROOT / 'samples/jp'
@@ -144,10 +145,13 @@ def pick(facts: dict[str, tuple[str, Decimal, str]], field: str,
     return None, None
 
 
-def annual_docs(client: EdinetClient, days: list[str], codes: set[str]) -> dict[str, list[dict]]:
+def annual_docs(client: EdinetClient, days: list[str], codes: set[str],
+                progress: Callable[[str, int, int, str], None] | None = None) -> dict[str, list[dict]]:
     """在已缓存的书类一览中找目标公司的有价证券报告书原始提交。"""
     out: dict[str, list[dict]] = {}
-    for d in days:
+    for i, d in enumerate(days):
+        if progress and i % 100 == 0:
+            progress('listing', i, len(days), f'在书类一览中查找年报（{d}）')
         for doc in client.documents(d):
             if (doc.get('edinetCode') in codes and doc.get('docTypeCode') == ANNUAL_DOC
                     and doc.get('withdrawalStatus') == '0' and doc.get('periodEnd')):
@@ -169,13 +173,16 @@ def load_names() -> dict[str, dict]:
 
 def build_jp_sample(key: str, spec: dict, candidates: list[dict], excluded: list[dict], docs: dict[str, list[dict]], *,
                     years: tuple[int, ...], client: EdinetClient, min_years: int = 5, listed_count: int,
-                    selection_rules: list[str], out_root: Path | None = None) -> dict[str, Any]:
+                    selection_rules: list[str], out_root: Path | None = None,
+                    progress: Callable[[str, int, int, str], None] | None = None) -> dict[str, Any]:
     """candidates: [{edinet_code, sec_code, name, name_en, fy_end, industry}]"""
     names = load_names()
     fields = list(ALL_REGISTERED_FIELDS)
     rows_out, provenance, value_states, periods, members, fetches = [], {}, {}, {}, [], []
     excluded = list(excluded)
-    for c in candidates:
+    say = progress or (lambda *a: None)
+    for i, c in enumerate(candidates):
+        say('companies', i, len(candidates), f'读取 {c["name"]} 的有价证券报告书')
         by_year: dict[int, dict] = {}
         for doc in sorted(docs.get(c['edinet_code'], []), key=lambda d: d['submitDateTime']):
             y = fiscal_year_label(doc['periodEnd'])
@@ -186,9 +193,12 @@ def build_jp_sample(key: str, spec: dict, candidates: list[dict], excluded: list
             if doc.get('csvFlag') != '1':
                 skipped[y] = 'no_csv'
                 continue
+            say('companies', i, len(candidates), f'读取 {c["name"]} 的有价证券报告书（{y} 财年）')
             try:
                 files, meta = client.csv_files(doc['docID'])
             except SourceError as exc:
+                if exc.code == 'network_error':  # 断网不能当成「没有年报」
+                    raise
                 skipped[y] = exc.code
                 continue
             main = [t for n, t in files.items() if '/jpcrp' in n]
@@ -233,6 +243,7 @@ def build_jp_sample(key: str, spec: dict, candidates: list[dict], excluded: list
                         'standard_switch_years': switch, 'missing_years': [y for y in years if y not in got]})
     if not members:
         raise SourceError('empty_sample', f'{key} 没有满足规则的公司', {'excluded': excluded})
+    say('writing', len(candidates), len(candidates), '写入样本文件')
     rows_out.sort(key=lambda r: (r[0], int(r[3])))
     buf = io.StringIO()
     w = csv.writer(buf, lineterminator='\n')
@@ -279,10 +290,6 @@ def build_jp_sample(key: str, spec: dict, candidates: list[dict], excluded: list
         'source_fetch_count': len(fetches),
     }
     out = (out_root or JP_ROOT) / key
-    out.mkdir(parents=True, exist_ok=True)
-    (out / 'panel.csv').write_bytes(buf.getvalue().encode('utf-8'))
-    (out / 'panel.json').write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding='utf-8')
-    (out / 'provenance.json').write_text(json.dumps({'fetches': fetches, 'values': provenance}, ensure_ascii=False),
-                                         encoding='utf-8')
+    write_sample(out, buf.getvalue().encode('utf-8'), meta, {'fetches': fetches, 'values': provenance})
     return {'sample': key, 'members': len(members), 'excluded': reasons, 'coverage': meta['coverage_by_year'],
             'network': client.stats['network'], 'cache': client.stats['cache']}

@@ -1,15 +1,12 @@
-"""Web-facing helpers for EDGAR samples: catalog entries, example questions, background builds."""
+"""Web-facing helpers for EDGAR samples: catalog entries, example questions."""
 from __future__ import annotations
 
 import csv
-import threading
-import time
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from ...samples import SAMPLES, sample_metadata
-from ..base import SourceError
-from .build import BuildProgress, build_industry_sample, sample_key
+from .build import sample_key
 from .industry import SIC_INDUSTRIES, industry_label, statement_template
 
 
@@ -132,93 +129,6 @@ def _examples_for(key: str) -> list[dict[str, str]]:
             # 银行、保险没有经营性应收账款（G1-B 适用性），改用营收增速分组
             out.append({'task': 'compare', 'question': f'{years[-3]}年营收增速高于10%的公司，次年ROA更容易下降吗'})
     return out
-
-
-class BuildManager:
-    """One background industry build at a time; status is polled by the UI."""
-
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._job: dict[str, Any] | None = None
-
-    def status(self) -> dict[str, Any] | None:
-        with self._lock:
-            return dict(self._job) if self._job else None
-
-    def start(self, sic: str) -> dict[str, Any]:
-        with self._lock:
-            if self._job and self._job['state'] == 'running':
-                raise SourceError('build_busy', f"正在导入 SIC {self._job['sic']}，请等待完成")
-            self._job = {
-                'sic': sic,
-                'sample': sample_key(sic),
-                'label': industry_label(sic),
-                'state': 'running',
-                'stage': 'pending',
-                'done': 0,
-                'total': 0,
-                'message': '准备中',
-                'started_at': time.time(),
-                'result': None,
-                'error': None,
-            }
-            job = dict(self._job)
-
-        def on_progress(p: BuildProgress) -> None:
-            with self._lock:
-                if self._job and self._job['sic'] == sic:
-                    self._job.update(stage=p.stage, done=p.done, total=p.total, message=p.message)
-
-        def run() -> None:
-            try:
-                res = build_industry_sample(sic, progress=BuildProgress(callback=on_progress))
-                upd = {'state': 'done', 'result': res, 'message': f"完成：{res['members']} 家公司"}
-            except SourceError as exc:
-                upd = {'state': 'failed', 'error': exc.to_dict(), 'message': str(exc)}
-            except Exception as exc:  # noqa: BLE001 - surface unexpected failures to the UI
-                upd = {'state': 'failed', 'error': {'code': 'internal_error', 'message': str(exc)}, 'message': str(exc)}
-            with self._lock:
-                if self._job and self._job['sic'] == sic:
-                    self._job.update(upd, finished_at=time.time())
-
-        threading.Thread(target=run, name=f'edgar-build-{sic}', daemon=True).start()
-        return job
-
-    def start_cn(self, name: str, codes: list[str]) -> dict[str, Any]:
-        """A 股自选组合导入（与美股行业导入共用一个后台任务槽）。"""
-        from ..cn.build import build_cn_sample, sample_key as cn_key
-
-        token = f'cn:{cn_key(name, codes)}'
-        with self._lock:
-            if self._job and self._job['state'] == 'running':
-                raise SourceError('build_busy', f"正在导入 {self._job['label']}，请等待完成")
-            self._job = {
-                'sic': token, 'kind': 'cn', 'sample': cn_key(name, codes), 'label': f'A股·{(name or "自选组合").strip()[:30]}',
-                'state': 'running', 'stage': 'pending', 'done': 0, 'total': len(codes), 'message': '准备中',
-                'started_at': time.time(), 'result': None, 'error': None,
-            }
-            job = dict(self._job)
-
-        def on_progress(stage: str, done: int, total: int, message: str) -> None:
-            with self._lock:
-                if self._job and self._job['sic'] == token:
-                    self._job.update(stage=stage, done=done, total=total, message=message)
-
-        def run() -> None:
-            try:
-                res = build_cn_sample(name, codes, progress=on_progress)
-                upd = {'state': 'done', 'result': res, 'sample': res['sample'],
-                       'message': f"完成：{res['members']} 家公司" + (f"，排除 {len(res['excluded'])} 家" if res['excluded'] else '')}
-            except SourceError as exc:
-                upd = {'state': 'failed', 'error': exc.to_dict(), 'message': str(exc)}
-            except Exception as exc:  # noqa: BLE001
-                upd = {'state': 'failed', 'error': {'code': 'internal_error', 'message': str(exc)}, 'message': str(exc)}
-            with self._lock:
-                if self._job and self._job['sic'] == token:
-                    self._job.update(upd, finished_at=time.time())
-
-        threading.Thread(target=run, name='cn-build', daemon=True).start()
-        return job
 
 
 def industry_options() -> list[dict[str, Any]]:

@@ -15,6 +15,7 @@ from typing import Any, Callable
 
 from ...core import ROOT
 from ..base import SourceError
+from ..sample_files import atomic_write
 
 CACHE_DIR = ROOT / 'data/cache/cn'
 SHEETS = {
@@ -85,7 +86,6 @@ class AkClient:
         meta = {'source': f'akshare.{SHEETS[sheet]}', 'symbol': symbol,
                 'fetched_at': datetime.now(timezone.utc).isoformat(timespec='seconds'),
                 'sha256': hashlib.sha256(body).hexdigest(), 'rows': len(rows), 'cache_file': p.name}
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_bytes(body)
-        p.with_suffix('.meta.json').write_text(json.dumps(meta, ensure_ascii=False), encoding='utf-8')
+        atomic_write(p.with_suffix('.meta.json'), json.dumps(meta, ensure_ascii=False).encode('utf-8'))
+        atomic_write(p, body)  # 正文最后写：正文存在即表示元数据已写好
         return rows, meta

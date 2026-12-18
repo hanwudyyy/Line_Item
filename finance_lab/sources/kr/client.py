@@ -119,7 +119,7 @@ class DartClient:
             if r.get('stock_code'):
                 rows.append(r)
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(json.dumps(rows, ensure_ascii=False), encoding='utf-8')
+        _atomic(p, json.dumps(rows, ensure_ascii=False).encode('utf-8'))
         return rows
 
     def company(self, corp_code: str) -> dict[str, Any]:
