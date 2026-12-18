@@ -1,6 +1,6 @@
-"""旧操作 ``quarter_series``：只用于复算 B4 试点时期（g1c-ops-v5 及以前）的季度研究。
+"""旧操作 ``quarter_series``：只用于复算历史季度研究（B4 试点，以及 G3-6 以前写入的 g3-ops-v6 记录）。
 
-新计划用 ``series`` / ``company_compare`` 的 ``period`` 参数，当前版本的操作集拒绝本操作。
+新计划用 ``series`` / ``company_compare`` 的 ``period`` 参数，新请求使用本操作会被拒绝。
 """
 import json
 

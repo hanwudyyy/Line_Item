@@ -1,8 +1,11 @@
 """G3-7：兼容代码的隔离边界，以及新计算不再经过旧执行器。"""
 import ast
+import hashlib
 import json
 import re
 import sys
+from collections import Counter
+from copy import deepcopy
 from pathlib import Path
 
 import pytest
@@ -11,14 +14,14 @@ from fastapi.testclient import TestClient
 from finance_lab.api import create_app
 from finance_lab.compat import task_executor
 from finance_lab.ops.confirmed import execute
-from finance_lab.ops.engine import OpsValidationError, replay_program, run_program
+from finance_lab.ops.engine import OPS_VERSION, OpsValidationError, replay_program, run_program
 from finance_lab.ops.equivalence import generate_plans
 from finance_lab.ops.golden import edge_plans
 from finance_lab.ops.panel import Panel
-from finance_lab.query import resolve_ops_source
+from finance_lab.query import execute_confirmed_plan, resolve_ops_source
 from finance_lab.replay import verify_bundle
 from finance_lab.samples import load_sample
-from finance_lab.storage import RULE_VERSION, import_snapshot
+from finance_lab.storage import RULE_VERSION, _connect, get_snapshot_coverage, import_snapshot
 from finance_lab.tasks import get_task
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -28,7 +31,7 @@ PKG = ROOT / 'finance_lab'
 ALLOWED = {
     'query.py': '没有登记样本原文的历史快照',
     'tasks/base.py': '历史研究包复算',
-    'ops/engine.py': '按旧版本复算 quarter_series',
+    'ops/engine.py': '复算旧记录中的 quarter_series',
     'continuation.py': '读取旧季度研究的口径名称',
     'ops/golden.py': '等价核对',
     'ops/equivalence.py': '等价核对',
@@ -120,17 +123,26 @@ def test_excluding_companies_matches_old_executor(sample):
     for plan in list(generate_plans(panel, sample))[::7]:
         target = {plan.get('company_code'), *(plan.get('company_codes') or [])}
         cases.append((plan, [c for c in panel.members(plan['year'], plan['industry']) if c not in target][:2]))
-    tasks = set()
+    compared, rejected = Counter(), Counter()
     for plan, drop in cases:
         try:
             new = execute(plan, get_task(plan['task']), blob, meta, template, RULE_VERSION, exclude=set(drop))[0]
-        except ValueError:
-            continue  # 缺数据或目标公司被移除：新路径拒绝，不写结果
+        except OpsValidationError as exc:  # 样本缺少指标所需的字段
+            assert {e['code'] for e in exc.errors} == {'missing_data'}, (plan, drop, exc.errors)
+            rejected['missing_data'] += 1
+            continue
+        except ValueError as exc:  # 其他错误（如快答与操作程序不一致）一律算失败
+            assert str(exc) == '目标公司已被移除，无法计算' and plan['company_code'] in drop, (plan, drop, exc)
+            rejected['target_removed'] += 1
+            continue
         old = task_executor.execute_extended_dsl(plan, blob=blob, db_path=None, snapshot_id=None, session_id=None,
                                                  exclude_set=set(drop))
         assert json.loads(json.dumps(new)) == json.loads(json.dumps(old)), (plan, drop)
-        tasks.add(plan['task'])
-    assert tasks >= {'peer_compare', 'screen', 'compare', 'dupont', 'company_lookup'}
+        compared[plan['task']] += 1
+    assert set(compared) == {'peer_compare', 'screen', 'compare', 'dupont', 'company_lookup'}
+    assert rejected['target_removed'] == 2
+    # 多数方案必须真正比较过：拒绝变多说明覆盖在缩水
+    assert compared.total() + rejected.total() == len(cases) and compared.total() >= 0.8 * len(cases), (compared, rejected)
 
 
 def test_unregistered_snapshot_falls_back_to_compat(tmp_path):
@@ -146,7 +158,7 @@ def test_unregistered_snapshot_falls_back_to_compat(tmp_path):
     assert got['records']
 
 
-def test_quarter_series_only_replays_under_old_version():
+def test_quarter_series_is_replay_only():
     from tests.legacy_quarter import attach_pilot
     blob, _, meta = load_sample('us_sic3711')
     meta = attach_pilot('us_sic3711', blob, meta)
@@ -157,6 +169,54 @@ def test_quarter_series_only_replays_under_old_version():
         run_program(prog, panel)
     old = run_program(prog, panel, version='g1c-ops-v5')
     assert replay_program(old, blob, meta)['ok']
+
+
+def test_v6_quarter_series_saved_by_g3_6_still_replays():
+    """固定样本由 G3-6（6799499）的代码实际生成：与当前版本同为 g3-ops-v6，复算放行，新请求仍拒绝。"""
+    fx = json.loads((ROOT / 'tests/fixtures/quarter_series_v6_g3_6.json').read_text(encoding='utf-8'))
+    blob, meta, rec = fx['csv'].encode('utf-8'), fx['meta'], fx['recorded']
+    assert rec['ops_version'] == OPS_VERSION == 'g3-ops-v6'
+    rp = replay_program(rec, blob, meta)
+    assert rp['ok'] and rp['results_checked'] == 4, rp
+    with pytest.raises(OpsValidationError, match='旧版操作'):
+        run_program(rec['program'], Panel.from_blob(blob, meta))
+    bad = deepcopy(rec)
+    bad['results'][0]['output']['metrics'][0]['points'][0]['value']['value'] += 1
+    assert not replay_program(bad, blob, meta)['ok']  # 放行旧操作不等于放过改动
+
+
+def test_snapshot_keeps_its_own_metadata_when_numbers_are_unchanged(tmp_path, monkeypatch):
+    """同一份数字换了报表模板和币种：两个快照各用各的口径，读不到原口径时停止。"""
+    blob, industry, old = load_sample('c15')
+    new = {**deepcopy(old), 'statement_template': 'bank', 'currency': 'USD'}
+    db = tmp_path / 'm.duckdb'
+    a, b = (import_snapshot(db, blob, m, sample_key='c15')['snapshot_id'] for m in (old, new))
+    assert a != b
+    assert resolve_ops_source(db, a) == (blob, old)
+    assert resolve_ops_source(db, b) == (blob, new)  # 当前登记的是 old
+    monkeypatch.setattr('finance_lab.samples.load_sample', lambda key: (blob, industry, new))
+    assert resolve_ops_source(db, a) == (blob, old)  # 样本更新口径后，历史快照不变
+
+    # 按各自口径执行：银行模板不适用毛利率；context 来自另一份口径时也不受影响
+    year = 2023
+    ind = Panel.from_blob(blob, old).industries(year)[0]
+    plan = {'task': 'screen', 'sample': 'c15', 'year': year, 'industry': ind,
+            'conditions': [{'metric': 'gross_margin_pct', 'op': 'gt', 'threshold': 50}]}
+
+    def run(sid, source, template):
+        ctx = {**get_snapshot_coverage(db, sid), 'statement_template': template}
+        return execute_confirmed_plan({'status': 'executable', 'validation': {'ok': True}, 'plan': plan}, confirmed=True,
+                                      context=ctx, db_path=db, snapshot_id=sid, ops_source=source)
+    assert run(a, resolve_ops_source(db, a), 'general')['result']['records']
+    with pytest.raises(OpsValidationError, match='不适用'):
+        run(b, resolve_ops_source(db, b), 'general')
+    with pytest.raises(ValueError, match='口径与已确认快照不一致'):
+        run(a, (blob, new), 'general')
+
+    with _connect(db) as con:
+        con.execute("UPDATE sources SET metadata_json = '{}' WHERE content_sha256 = ?", [hashlib.sha256(blob).hexdigest()])
+    with pytest.raises(ValueError, match='已停止计算'):
+        resolve_ops_source(db, a)
 
 
 def test_followup_changes_export_signature(tmp_path):

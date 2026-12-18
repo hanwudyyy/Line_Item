@@ -510,7 +510,7 @@ class _Validator:
             self.err('bad_args', 'args 必须为对象')
             return
         spec = OP_SPECS[op]
-        if spec.get('legacy') and not self.allow_legacy:  # G3-7：旧操作只能按旧版本复算，不再写入新结果
+        if spec.get('legacy') and not self.allow_legacy:  # G3-7：旧操作只能复算，不再写入新结果
             self.err('legacy_op', f'{op} 是旧版操作，只用于复算旧研究；请改用 series / company_compare 的 period 参数')
             return
         replaced = (spec.get('period_replaces') or ()) if 'period' in args else ()
@@ -887,8 +887,10 @@ def _basis_zh(sig: tuple) -> str:
     return zh.get(sig[1], str(sig[1])) + tz.get(sig[3], f'·{sig[3]}')
 
 
-def validate_program(program: Any, panel: Panel, *, template: str = 'general', version: str = OPS_VERSION) -> list[dict[str, Any]]:
-    v = _Validator(panel, template, check_data=version in DATA_CHECK_VERSIONS, allow_legacy=version != OPS_VERSION)
+def validate_program(program: Any, panel: Panel, *, template: str = 'general', version: str = OPS_VERSION,
+                     replay: bool = False) -> list[dict[str, Any]]:
+    """replay 只在复算已保存的记录时为真：G3-1 至 G3-6 也用 g3-ops-v6 写过旧操作，单看版本号分不出新旧。"""
+    v = _Validator(panel, template, check_data=version in DATA_CHECK_VERSIONS, allow_legacy=replay or version != OPS_VERSION)
     if not isinstance(program, dict) or set(program) - {'steps', 'note'} or not isinstance(program.get('steps'), list):
         return [{'step': None, 'code': 'bad_program', 'message': '程序必须为 {"steps": [...]}'}]
     steps = program['steps']
@@ -1771,11 +1773,12 @@ class _Runner:
 
 
 def run_program(program: dict, panel: Panel, *, template: str = 'general', version: str = OPS_VERSION,
-                progress=None, prior: list[dict] | None = None, capture: dict | None = None) -> dict[str, Any]:
-    """校验并执行操作程序；非法程序抛出 OpsValidationError（含逐条原因）。version 用于按旧版本复算。"""
+                progress=None, prior: list[dict] | None = None, capture: dict | None = None,
+                replay: bool = False) -> dict[str, Any]:
+    """校验并执行操作程序；非法程序抛出 OpsValidationError（含逐条原因）。version 用于按旧版本复算，replay 只由 replay_program 传入。"""
     if version not in SUPPORTED_OPS_VERSIONS:
         raise OpsValidationError([{'step': None, 'code': 'ops_version', 'message': f'不支持的操作集版本 {version}'}])
-    errors = validate_program(program, panel, template=template, version=version)
+    errors = validate_program(program, panel, template=template, version=version, replay=replay)
     if version != OPS_VERSION and isinstance(program, dict):
         for i, st in enumerate(program.get('steps') or []):
             if isinstance(st, dict) and ((st.get('op') in V3_OPS and version in ('g1c-ops-v1', 'g1c-ops-v2'))
@@ -1858,7 +1861,7 @@ def replay_program(recorded: dict, blob: bytes, meta: dict | None = None) -> dic
     if recorded.get('ops_version') not in SUPPORTED_OPS_VERSIONS:
         return {'ok': False, 'mismatches': [{'field': 'ops_version', 'message': f'操作集版本 {recorded.get("ops_version")} 无法复算'}]}
     fresh = run_program(recorded['program'], panel, template=recorded.get('template') or 'general',
-                        version=recorded['ops_version'])
+                        version=recorded['ops_version'], replay=True)
     if fresh['program_digest'] != recorded.get('program_digest'):
         mismatches.append({'field': 'program_digest', 'message': '程序摘要不一致'})
     # 文本证据依赖操作类型、结果编号和截止日期，均须来自实际执行过的步骤。

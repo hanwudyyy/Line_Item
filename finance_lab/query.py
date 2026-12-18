@@ -9,7 +9,14 @@ from pathlib import Path
 
 from .core import EXPECTED_HEADER, run as run_v01
 from .intent import validate_plan
-from .storage import RULE_VERSION, _authorize_snapshot, _connect, run_from_snapshot
+from .storage import (
+    RULE_VERSION,
+    _authorize_snapshot,
+    _connect,
+    load_snapshot_metadata,
+    metadata_digest,
+    run_from_snapshot,
+)
 from .tasks import get_task, has_task
 
 _OPS = {
@@ -119,15 +126,26 @@ def _load_panel_from_snapshot(
 
 
 def resolve_ops_source(db_path, snapshot_id, session_id=None) -> tuple[bytes, dict | None] | None:
-    """快照对应的已登记样本原文与口径元数据。样本未登记或内容已变时返回 None，由兼容执行器按快照计算。"""
+    """快照对应的样本原文与口径元数据。
+
+    样本数字没变、但报表模板或币种等口径已更新时，返回快照冻结的口径，历史研究不套用新口径。
+    样本未登记或数字已变时返回 None，由兼容执行器按快照计算；冻结口径读不出来则停止。
+    """
     from .samples import SAMPLES, load_sample
 
     with _connect(db_path, read_only=True) as con:
         info = _authorize_snapshot(con, snapshot_id, session_id=session_id)
-    if info.get('sample_key') not in SAMPLES:
-        return None
-    raw, _, metadata = load_sample(info['sample_key'])
-    return (raw, metadata) if hashlib.sha256(raw).hexdigest() == info['dataset_sha256'] else None
+        if info.get('sample_key') not in SAMPLES:
+            return None
+        raw, _, metadata = load_sample(info['sample_key'])
+        if hashlib.sha256(raw).hexdigest() != info['dataset_sha256']:
+            return None
+        if metadata_digest(metadata) == info['metadata_sha256']:
+            return raw, metadata
+        frozen = load_snapshot_metadata(con, info)
+    if frozen is None:
+        raise ValueError('样本口径已更新，且读不到这份快照原来的口径，已停止计算')
+    return raw, frozen
 
 
 def execute_confirmed_plan(
@@ -182,7 +200,10 @@ def execute_confirmed_plan(
                 info = _authorize_snapshot(con, effective_snapshot_id, session_id=session_id)
             if hashlib.sha256(raw).hexdigest() != info['dataset_sha256']:
                 raise ValueError('研究样本与已确认快照不一致')
-        result, saved = execute(validated_plan, plugin, raw, meta, context.get('statement_template'), RULE_VERSION,
+            if metadata_digest(meta) != info['metadata_sha256']:
+                raise ValueError('研究样本的口径与已确认快照不一致')
+        # 报表模板只取自这份口径元数据；context 可能来自当前登记的样本
+        result, saved = execute(validated_plan, plugin, raw, meta, None, RULE_VERSION,
                                 standard=is_v01_standard, exclude=exclude_set)
     elif is_v01_standard:
         gb = validated_plan['group_by']

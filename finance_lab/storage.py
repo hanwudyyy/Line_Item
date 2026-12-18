@@ -53,7 +53,7 @@ _run_write_with_lock = run_db_write
 from .sources.base import SEC_SIC_STANDARD, sic_version_key
 from .core import ROOT
 from .dictionary import DICT_VERSION, INDICATOR_DICTIONARY, export_for_db
-from .import_csv import parse_and_validate_csv
+from .import_csv import parse_and_validate_csv, validate_metadata
 from .metrics_engine import evaluate_metric
 from .schema import ALL_REGISTERED_FIELDS, FIELD_REGISTRY, STANDARD_FIELDS
 
@@ -827,6 +827,21 @@ def _authorize_snapshot(con: duckdb.DuckDBPyConnection, snapshot_id: str, sessio
     if owner is not None and owner != session_id:
         raise PermissionError(f'无权访问其他会话的快照: {snapshot_id}')
     return info
+
+
+def metadata_digest(metadata: dict) -> str:
+    """口径元数据的摘要，与快照登记时的算法相同。"""
+    return hashlib.sha256(_canonical_json(validate_metadata(metadata)).encode('utf-8')).hexdigest()
+
+
+def load_snapshot_metadata(con: duckdb.DuckDBPyConnection, info: dict) -> dict | None:
+    """快照导入时冻结的口径元数据；没有保存或与登记摘要不符时返回 None。"""
+    source_id = _short_hash(f'dataset|{info["dataset_sha256"]}|{info["metadata_sha256"]}')
+    row = con.execute('SELECT metadata_json FROM sources WHERE source_id = ?', [source_id]).fetchone()
+    if row is None or not row[0]:
+        return None
+    meta = json.loads(row[0])
+    return meta if hashlib.sha256(_canonical_json(meta).encode('utf-8')).hexdigest() == info['metadata_sha256'] else None
 
 
 def import_snapshot(
