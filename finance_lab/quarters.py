@@ -65,10 +65,13 @@ def single_quarter(current: Disclosure, previous: Disclosure | None = None,
         prev = previous.period
         if abs(_days(start, p.period_end) - q*91) > 16 or abs(_days(start, prev.period_end) - (q-1)*91) > 16:
             raise ValueError('累计期间跨度异常')
-        if (prev.period_type != 'YTD' or prev.fiscal_year != p.fiscal_year or
-                prev.fiscal_quarter != q-1 or prev.period_start != start or
-                any(x.basis in ('amendment', 'comparative') for x in (current, previous))):
+        if prev.period_type != 'YTD' or prev.fiscal_year != p.fiscal_year or prev.fiscal_quarter != q-1 or prev.period_start != start:
             raise ValueError('累计期间或修订口径不兼容')
+        if any(x.basis == 'comparative' for x in (current, previous)):
+            raise ValueError('比较数据需要单独核对口径')
+        if any(x.basis == 'amendment' for x in (current, previous)) and (
+                current.accession, current.revision_id, current.basis) != (previous.accession, previous.revision_id, previous.basis):
+            raise ValueError('累计值来自不同修订版本，不能直接差分')
         start = (date.fromisoformat(prev.period_end) + timedelta(days=1)).isoformat()
         value -= Fraction(previous.value)
         method = 'difference'

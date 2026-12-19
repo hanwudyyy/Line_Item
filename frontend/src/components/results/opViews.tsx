@@ -109,6 +109,11 @@ function PeriodSources({ rows }: { rows: Array<{ head: string; p: Dict }> }) {
                   {e.quarter ? `${e.year} Q${e.quarter}` : `${e.year} 年`} · {e.field ? `${e.field} · ` : ''}{METHOD_ZH[e.method] || e.method} · {(e.filings || []).join(' − ')}
                   {e.rounding && ` · 累计差分与直接披露相差 ${fmtNum((n(e.rounding.difference) ?? 0) / 1e4, 0)} 万美元，在披露取整范围内，取直接披露值`}
                   {e.updated_after_as_of && ` · 来源于 ${e.updated_after_as_of} 更新过，取当前版本`}
+                  {e.revision_history && (
+                    <div className="muted">
+                      共 {e.revision_history.versions.length} 个披露版本；当前计算使用 {(e.filings || []).join(' − ')}，其余版本保留供重述核对
+                    </div>
+                  )}
                 </div>
               ))}
             </div>

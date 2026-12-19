@@ -94,6 +94,17 @@ def _cal_key(start: str | None, end: str) -> tuple[int, int]:
     return mid.year, (mid.month - 1) // 3 + 1
 
 
+def _latest_disclosure(facts: list) -> Disclosure | None:
+    if not facts:
+        return None
+    latest = max(f.filed_at for f in facts)
+    same_day = [f for f in facts if f.filed_at == latest]
+    if len({f.value for f in same_day}) != 1:
+        raise ValueError('同日披露数值冲突，请核对申报版本')
+    from .periods import encode
+    return min(same_day, key=encode)
+
+
 class QuarterBook:
     """一家公司冻结的季度披露。所有取值都从这里来，按截止日过滤。"""
 
@@ -104,6 +115,7 @@ class QuarterBook:
         self.cik, self.currency = ent.get('company_id'), ent.get('currency')
         self.blocked = (panel.quarter_blocked or {}).get(code, {})
         self.revised: dict[str, str] = {}  # 截止日之后被来源更新过的输入：申报编号 → 更新日
+        self.restatements: dict[str, dict] = {}
         self._obs: dict[tuple[str, int], dict] = {}
         self._cache: dict[tuple, Any] = {}
 
@@ -113,22 +125,39 @@ class QuarterBook:
     def obs(self, fld: str, fy: int) -> dict:
         k = (fld, fy)
         if k not in self._obs:
-            got, late = {}, {}
+            from .periods import encode
+            versions: dict[tuple[int, str], list] = {}
             for raw in self.data.get(str(fy), []):
                 if raw['field'] != fld:
                     continue
                 f = decode(json.dumps(raw))
                 p = f.period
-                if (p.company_id != self.cik or p.fiscal_year != fy or not f.filed_at or f.currency != self.currency
-                        or f.unit != self.currency or f.basis != 'reported'):
-                    raise ValueError('披露与公司、财年或币种不符')
+                if (p.company_id != self.cik or p.fiscal_year != fy or f.currency != self.currency
+                        or f.unit != self.currency or f.basis not in ('reported', 'amendment')):
+                    raise ValueError('披露与公司、财年、币种或版本口径不符')
+                if not f.filed_at:
+                    raise ValueError(f'{fy} 年{get_metric(fld)["zh_name"]}披露日期未知，不能用于截止日还原')
                 slot = (p.fiscal_quarter or 4, p.period_type)
-                if slot in got or slot in late:
-                    raise ValueError('同一期间多条披露')
-                (late if self.as_of and f.filed_at > self.as_of else got)[slot] = f
+                versions.setdefault(slot, []).append(f)
                 upd = f.revision_id[3:] if f.revision_id.startswith('em@') else None
                 if self.as_of and upd and f.filed_at <= self.as_of < upd:
                     self.revised[f.accession] = upd
+            got, late = {}, {}
+            for slot, facts in versions.items():
+                unique = {encode(f): f for f in facts}
+                if len(unique) > 1:
+                    history = [{'accession': f.accession, 'revision_id': f.revision_id, 'filed_at': f.filed_at,
+                                'value': str(Fraction(f.value))} for f in sorted(unique.values(), key=encode)]
+                    for version in unique.values():
+                        self.restatements[version.accession] = {'selection': 'latest_available', 'versions': history}
+                available = [f for f in unique.values() if not self.as_of or f.filed_at <= self.as_of]
+                future = [f for f in unique.values() if self.as_of and f.filed_at > self.as_of]
+                chosen = _latest_disclosure(available)
+                later = _latest_disclosure(future)
+                if chosen is not None:
+                    got[slot] = chosen
+                if later is not None:
+                    late[slot] = later
             self._obs[k] = {'got': got, 'late': late}
         return self._obs[k]
 
@@ -218,6 +247,10 @@ class QuarterBook:
                 ds = [self.revised[a] for a in e.get('filings') or [] if a in self.revised]
                 if ds:
                     e['updated_after_as_of'] = max(ds)
+        for e in v.evidence:
+            history = [self.restatements[a] for a in e.get('filings') or [] if a in self.restatements]
+            if history:
+                e['revision_history'] = history[0]
         return v
 
     def first_filed(self, fy: int, q: int) -> str | None:
