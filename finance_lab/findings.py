@@ -414,7 +414,9 @@ def _divergences(tracks: list[_Track], reg: _Registry) -> list[dict[str, Any]]:
 
 _DUPONT_ZH = {'net_profit_margin_parent': '归母净利率', 'asset_turnover': '总资产周转率', 'equity_multiplier': '权益乘数'}
 # 分项名称在文本中会被识别为哪个指标（核对数字时要求引用值登记了该指标）
-_DUPONT_METRIC = {'net_profit_margin_parent': 'net_margin', 'asset_turnover': 'asset_turnover'}
+_DUPONT_METRIC = {'net_profit_margin_parent': 'net_margin', 'asset_turnover': 'asset_turnover',
+                  # G5-2R1：权益乘数已是注册指标；同名因子的关联集合须包含它，否则核验时指标对不上。
+                  'equity_multiplier': 'equity_multiplier'}
 
 
 def _contributions(results: list[dict], reg: _Registry) -> list[dict[str, Any]]:

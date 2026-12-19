@@ -25,8 +25,8 @@
     }
    },
    "seconds": [
-    9.26,
-    8.71
+    5.85,
+    0.76
    ]
   },
   {
@@ -53,8 +53,8 @@
     }
    },
    "seconds": [
-    9.21,
-    9.07
+    1.17,
+    1.19
    ]
   },
   {
@@ -81,15 +81,15 @@
     }
    },
    "seconds": [
-    9.18,
-    9.0
+    1.21,
+    1.18
    ]
   },
   {
    "id": "quick_c15_dupont",
    "group": "clean",
    "title": "快速回答·dupont",
-   "digest": "36fa6319d823c5f2e7125abb87a0db44748f97b164da231584746815cf6caedb",
+   "digest": "edda72d1420a29eef9035d520fdb2bce2f3d72ec70b6c33e251d3953be9e03b7",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
@@ -109,8 +109,8 @@
     }
    },
    "seconds": [
-    8.87,
-    8.58
+    0.76,
+    0.76
    ]
   },
   {
@@ -137,8 +137,8 @@
     }
    },
    "seconds": [
-    9.04,
-    9.0
+    1.33,
+    1.29
    ]
   },
   {
@@ -165,8 +165,8 @@
     }
    },
    "seconds": [
-    2.3,
-    2.26
+    2.68,
+    2.69
    ]
   },
   {
@@ -193,15 +193,15 @@
     }
    },
    "seconds": [
-    2.21,
-    1.41
+    1.96,
+    1.71
    ]
   },
   {
    "id": "research_c15_company_lookup",
    "group": "clean",
    "title": "深入研究·规则·company_lookup",
-   "digest": "6b2a2c37b0c74e52cb74ce5670dbbc13925bcc196358f2861be8a025205e279e",
+   "digest": "0086eaf2216deef379dc54f4d77bb0be4ad3bb98c9764a19644811e942f16355",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
@@ -221,15 +221,15 @@
     }
    },
    "seconds": [
-    8.19,
-    8.14
+    0.28,
+    0.27
    ]
   },
   {
    "id": "research_c15_peer_compare",
    "group": "clean",
    "title": "深入研究·规则·peer_compare",
-   "digest": "d5c072c505f8898772f7ecd9567858be005a5f2fc3219209fc448f83fa930370",
+   "digest": "1901f73a64d560a71a27ff6294351122ed0a5c0ab13d00999aa6c83bb4256a7b",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
@@ -249,8 +249,8 @@
     }
    },
    "seconds": [
-    7.97,
-    7.97
+    0.21,
+    0.26
    ]
   },
   {
@@ -277,8 +277,8 @@
     }
    },
    "seconds": [
-    7.96,
-    8.4
+    0.2,
+    0.2
    ]
   },
   {
@@ -305,8 +305,8 @@
     }
    },
    "seconds": [
-    8.05,
-    8.0
+    0.25,
+    0.25
    ]
   },
   {
@@ -333,8 +333,8 @@
     }
    },
    "seconds": [
-    8.14,
-    8.5
+    0.19,
+    0.19
    ]
   },
   {
@@ -361,15 +361,15 @@
     }
    },
    "seconds": [
-    1.66,
-    1.9
+    1.95,
+    1.96
    ]
   },
   {
    "id": "research_compare_two",
    "group": "clean",
    "title": "深入研究·规则·两家比较",
-   "digest": "0579bd8031fb60a1f1b819d22cb1c6a0ba665d16c1a8bc1495aa100632fa50cd",
+   "digest": "4222c6e70aa419cbd036d1be704091f509f3cec02122507f2bf7e08ecfba7bce",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
@@ -389,15 +389,15 @@
     }
    },
    "seconds": [
-    1.79,
-    1.55
+    1.88,
+    1.85
    ]
   },
   {
    "id": "research_us_cash",
    "group": "clean",
    "title": "深入研究·规则·美股现金流",
-   "digest": "9a14c6846658c7687f283d9c106f0a89861a404011d3ae1584090903a197af2b",
+   "digest": "f76268bcc08ec05df5f05830f39a5f6804fe2abe440f9d4e4fe396fbbaa97e99",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
@@ -417,8 +417,8 @@
     }
    },
    "seconds": [
-    1.87,
-    1.85
+    2.16,
+    2.15
    ]
   },
   {
@@ -445,15 +445,15 @@
     }
    },
    "seconds": [
-    2.51,
-    2.4
+    2.83,
+    2.78
    ]
   },
   {
    "id": "followups_us",
    "group": "clean",
    "title": "年度追问：再加上、以后、截至某日、哪家最高",
-   "digest": "4084060571246febc5fc1a0f17cc438e3a8b28a9050c7f43f25c9ff7527128d6",
+   "digest": "009b7b3296c41b1e3dae31e4ff017dd09202de4399ede629dede38b5ef14c79d",
    "counts": {
     "program_runs": 5,
     "task_runs": 0,
@@ -473,8 +473,8 @@
     }
    },
    "seconds": [
-    2.56,
-    2.57
+    3.1,
+    3.05
    ]
   },
   {
@@ -501,15 +501,15 @@
     }
    },
    "seconds": [
-    5.75,
-    5.51
+    6.85,
+    6.85
    ]
   },
   {
    "id": "xm_synthetic",
    "group": "clean",
    "title": "合成跨市场：跨币种拒绝、受限导出、单公司金额不补跨币种参照",
-   "digest": "45a4f80ae24f657caf900a5632caf10593921cc2c864d4f2778c03c121a93af2",
+   "digest": "ded125cd70e127c84715917bc9007122fafd7b2fc693a1c9f27dbe39bf92ec72",
    "counts": {
     "program_runs": 4,
     "task_runs": 0,
@@ -527,15 +527,15 @@
     "samples": {}
    },
    "seconds": [
-    1.32,
-    1.01
+    1.3,
+    1.27
    ]
   },
   {
    "id": "model_plan_review",
    "group": "clean",
    "title": "模型路径（假模型）：规划、审视追加、兜底参照",
-   "digest": "6720e8f08258d29061e3da10cb0824e1e69de4e097ac220a1692dc45cf02bbbc",
+   "digest": "cdf15620037874b1bf66200b489fbb872e46158dcbda8c5523847d95c6a94868",
    "counts": {
     "program_runs": 3,
     "task_runs": 0,
@@ -555,8 +555,8 @@
     }
    },
    "seconds": [
-    8.17,
-    8.07
+    0.23,
+    0.22
    ]
   },
   {
@@ -583,8 +583,8 @@
     }
    },
    "seconds": [
-    8.02,
-    8.03
+    0.19,
+    0.19
    ]
   },
   {
@@ -609,8 +609,8 @@
     "samples": {}
    },
    "seconds": [
-    0.4,
-    0.38
+    0.45,
+    0.49
    ]
   },
   {
@@ -645,7 +645,7 @@
    "id": "local_xm_six_rounds",
    "group": "local",
    "title": "真实跨市场六轮（规则路径）",
-   "digest": "6585f9b0550a14c01ce60acfcf051fdbbad1baf2f532179a854cd40f3d2b826d",
+   "digest": "f7826056b376165d6b41dc9e5e0421d039363f83ca2575b1263555656be893d8",
    "counts": {
     "program_runs": 5,
     "task_runs": 0,
@@ -665,8 +665,8 @@
     }
    },
    "seconds": [
-    5.98,
-    6.01
+    7.33,
+    7.37
    ]
   },
   {
@@ -693,8 +693,8 @@
     }
    },
    "seconds": [
-    7.56,
-    7.48
+    9.25,
+    9.22
    ]
   },
   {
@@ -721,8 +721,8 @@
     }
    },
    "seconds": [
-    15.25,
-    15.17
+    18.54,
+    18.44
    ]
   }
  ]

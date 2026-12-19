@@ -131,6 +131,7 @@
         "kind": "change",
         "label": "权益乘数对贵州茅台ROE 变化的贡献",
         "metrics": [
+         "equity_multiplier",
          "roe"
         ],
         "names": [

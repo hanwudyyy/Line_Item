@@ -208,8 +208,17 @@ function useDescribe() {
         return `${a.year} 年${m(a.metric)}的同业分布${peers(a.peers)}${a.target ? `，看 ${c(a.target)} 的位置` : ''}`;
       case 'trend':
         return `${c(a.company)} ${m(a.metric)} ${a.start_year}→${a.end_year}`;
-      case 'decompose':
-        return `${c(a.company)} ${a.kind === 'dupont' ? '杜邦分解' : a.kind === 'profit' ? '净利润变化拆解' : '成本费用结构'} ${a.base_year ? `${a.base_year}→` : ''}${a.year}`;
+      case 'decompose': {
+        // G5-2R0：分解类型的显示名按完整映射，未知类型显示其 kind，不再兜底成"成本费用结构"。
+        const kindLabels: Record<string, string> = {
+          dupont: '杜邦分解', profit: '净利润变化拆解', expense_structure: '成本费用结构',
+          ccc: '现金转换周期分解', fcf_change: '自由现金流分解', roa_two_factor: 'ROA 两因素分解',
+          gross_profit_change: '毛利额变化分解', nwc_change: '净营运资本分解', expense_change: '期间费用变化分析',
+          asset_growth_structure: '资产增长结构分解', net_borrowings_change: '借款净额分解',
+          inventory_days_change: '存货周转天数分解', ar_days_change: '应收周转天数分解', rd_change: '研发投入分解',
+        };
+        return `${c(a.company)} ${kindLabels[a.kind] || a.kind} ${a.base_year ? `${a.base_year}→` : ''}${a.year}`;
+      }
       case 'screen':
         return `${a.year} 年筛选：${(a.conditions || []).map((x: any) => `${m(x.metric)} ${({ gt: '>', ge: '≥', lt: '<', le: '≤' } as any)[x.op]} ${x.threshold}`).join(' 且 ')}`;
       case 'group_compare':

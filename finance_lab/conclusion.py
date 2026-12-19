@@ -341,7 +341,8 @@ def build_catalog(results: list[dict], currency: str = 'CNY') -> dict[str, dict[
                     years=span, metrics={'roe', 'dupont_roe'})
                 labels = {'net_profit_margin_parent': '归母净利率', 'asset_turnover': '总资产周转率', 'equity_multiplier': '权益乘数'}
                 fmet = {'net_profit_margin_parent': {'net_margin', 'parent_profit'}, 'asset_turnover': {'asset_turnover'},
-                        'equity_multiplier': {'debt_to_assets', 'debt_to_equity'}}
+                        # G5-2R1：权益乘数已是注册指标，同名因子关联须包含它
+                        'equity_multiplier': {'debt_to_assets', 'debt_to_equity', 'equity_multiplier'}}
                 for k, v in dupont_contributions(o):
                     put(rid, f'contributions.{k}', v, 'percentage_point', f'{labels.get(k, k)}对 ROE 变化的贡献', nm, 'change',
                         years=span, metrics=fmet.get(k, set()) | {'roe', 'dupont_roe'})

@@ -1164,8 +1164,9 @@ class _Runner:
         q = cs['quantiles']
         if ranked:
             out['stats'] = {k: num(v) for k, v in q.items()}
-            # G5-2R3：直方图分箱由后端计算（histogram 视图使用）
-            out['stats']['histogram'] = _histogram_bins([r['value_frac'] for r in ranked])
+            # G5-2R3：直方图分箱由后端计算；仅在当前版本附加，旧研究包重放时输出不变。
+            if self.version == OPS_VERSION:
+                out['stats']['histogram'] = _histogram_bins([r['value_frac'] for r in ranked])
         if len(ranked) < SMALL_SAMPLE_N:
             sig.append(_signal('small_sample', f'有效样本只有 {len(ranked)} 家', n=len(ranked)))
         total = len(ranked) + len(excluded)
@@ -1374,8 +1375,9 @@ class _Runner:
                     entry['lowest'] = {'code': lo['code'], 'name': lo['name'], 'value': num(lo['value_frac'])}
                     entry['spread'] = num(hi['value_frac'] - lo['value_frac'])
                     entry['all_equal'] = hi['value_frac'] == lo['value_frac']
-                # G5-2R3：逐年同业分位数由后端可信计算层提供（quantile_band 等视图使用）
-                if ranked:
+                # G5-2R3：逐年同业分位数由后端可信计算层提供（quantile_band 等视图使用）。
+                # 仅在当前 OPS_VERSION 附加：旧版本重放时输出保持与旧研究包一致。
+                if ranked and self.version == OPS_VERSION:
                     _q = exact_quantiles([r['value_frac'] for r in ranked])
                     entry['median'] = num(_q['median'])
                     entry['q25'] = num(_q['q1'])

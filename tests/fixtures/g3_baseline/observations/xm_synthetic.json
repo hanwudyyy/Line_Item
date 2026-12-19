@@ -707,8 +707,20 @@
             "value": 5.0
            }
           },
+          "median": {
+           "fraction": "5/1",
+           "value": 5.0
+          },
           "missing": [],
           "n": 2,
+          "q25": {
+           "fraction": "5/1",
+           "value": 5.0
+          },
+          "q75": {
+           "fraction": "5/1",
+           "value": 5.0
+          },
           "rows": [
            {
             "code": "7203.JP",
@@ -874,8 +886,20 @@
             "value": 5.0
            }
           },
+          "median": {
+           "fraction": "5/1",
+           "value": 5.0
+          },
           "missing": [],
           "n": 2,
+          "q25": {
+           "fraction": "5/1",
+           "value": 5.0
+          },
+          "q75": {
+           "fraction": "5/1",
+           "value": 5.0
+          },
           "rows": [
            {
             "code": "7203.JP",
@@ -922,8 +946,20 @@
             "value": 5.0
            }
           },
+          "median": {
+           "fraction": "5/1",
+           "value": 5.0
+          },
           "missing": [],
           "n": 2,
+          "q25": {
+           "fraction": "5/1",
+           "value": 5.0
+          },
+          "q75": {
+           "fraction": "5/1",
+           "value": 5.0
+          },
           "rows": [
            {
             "code": "7203.JP",
@@ -970,8 +1006,20 @@
             "value": 5.0
            }
           },
+          "median": {
+           "fraction": "5/1",
+           "value": 5.0
+          },
           "missing": [],
           "n": 2,
+          "q25": {
+           "fraction": "5/1",
+           "value": 5.0
+          },
+          "q75": {
+           "fraction": "5/1",
+           "value": 5.0
+          },
           "rows": [
            {
             "code": "7203.JP",
@@ -1670,6 +1718,13 @@
        "note": "样本没有记录期末日期，无法检查财年是否对齐"
       },
       "stats": {
+       "histogram": [
+        {
+         "count": 4,
+         "hi": 5.0,
+         "lo": 5.0
+        }
+       ],
        "max": {
         "fraction": "5/1",
         "value": 5.0
