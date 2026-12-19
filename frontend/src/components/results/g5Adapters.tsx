@@ -14,10 +14,18 @@ import {
 const n = (v: unknown): number | null => {
   if (v == null) return null;
   if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+  if (typeof v === 'string') {
+    // 支持 Fraction 字符串（'a/b'）与小数/整数字符串
+    if (v.includes('/')) {
+      const [a, b] = v.split('/').map(Number);
+      return Number.isFinite(a) && Number.isFinite(b) && b !== 0 ? a / b : null;
+    }
+    const x = Number(v);
+    return Number.isFinite(x) ? x : null;
+  }
   if (typeof v === 'object' && 'fraction' in (v as Dict)) {
     const f = (v as Dict).fraction as string;
-    const [a, b] = f.split('/').map(Number);
-    return b ? a / b : null;
+    return n(f);
   }
   return null;
 };
@@ -41,9 +49,9 @@ export function FactorTreeOp({ out }: { out: Dict }) {
       base: num(out.roe_base), curr: num(out.roe_curr), contribution: num(out.delta_roe),
       children: Object.keys(labels).map((k) => ({
         id: k, label: labels[k], op: 'mul' as const,
-        base: bf[k] != null ? Number((bf[k] * 100).toFixed?.(3) ?? bf[k]) : null,
-        curr: cf[k] != null ? Number((cf[k] * 100).toFixed?.(3) ?? cf[k]) : null,
-        contribution: c[k] != null ? num(c[k]) : null,
+        base: n(bf[k]) != null ? Number(n(bf[k])!.toFixed(4)) : null,
+        curr: n(cf[k]) != null ? Number(n(cf[k])!.toFixed(4)) : null,
+        contribution: n(c[k]),
       })),
     };
   } else {
