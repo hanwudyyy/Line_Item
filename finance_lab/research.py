@@ -211,18 +211,10 @@ def summarize_result(res: dict, currency: str = 'CNY') -> list[str]:
     elif op == 'decompose':
         if not o.get('available'):
             lines.append(f'{rid} {o["name"]} {o["kind"]} 拆解无法计算：{o.get("reason")}')
-        elif o['kind'] == 'dupont':
-            labels = {'net_profit_margin_parent': '归母净利率', 'asset_turnover': '总资产周转率', 'equity_multiplier': '权益乘数'}
-            contrib = '，'.join(f'{labels[k]} {float(Fraction(v)):+.2f} 个百分点' for k, v in dupont_contributions(o))
-            lines.append(f'{rid} {o["name"]} ROE {o["base_year"]}→{o["year"]}：{_fmt(o["roe_base"], "%", currency)} → '
-                         f'{_fmt(o["roe_curr"], "%", currency)}；贡献：{contrib}')
-        elif o['kind'] == 'profit':
-            lines.append(f'{rid} {o["name"]} 净利润 {o["base_year"]}→{o["year"]} 变化 {_fmt(o["profit_change"], "元", currency)}：'
-                         f'营收变化贡献 {_fmt(o["revenue_effect"], "元", currency)}，净利率变化贡献 {_fmt(o["margin_effect"], "元", currency)}')
         else:
-            items = '，'.join(f'{i["zh_name"]} {_fmt(i["share_of_revenue_pct"], "%", currency)}'
-                              for i in o['items'] if i['share_of_revenue_pct'] is not None)
-            lines.append(f'{rid} {o["name"]} {o["year"]} 年成本费用占营收：{items or "均未披露"}')
+            # G5-2R0：分解方法注册表；未知 kind 明确报错，不再兜底成 expense_structure。
+            from .decompose_methods import get_method
+            lines.append(f'{rid} {get_method(o["kind"]).summarize(o, lambda v, u: _fmt(v, u, currency))}')
     elif op == 'screen':
         names = '、'.join(m['name'] for m in o['matched'][:10])
         lines.append(f'{rid} {o["year"]} 年筛选：{o["eligible_n"]} 家参与，{o["matched_n"]} 家入选' + (f'：{names}' if names else ''))

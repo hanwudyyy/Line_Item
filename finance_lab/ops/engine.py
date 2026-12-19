@@ -235,6 +235,12 @@ OP_SPECS: dict[str, dict[str, Any]] = {
     },
 }
 
+# G5-2R0：decompose 的 kind 枚举与说明从分解方法注册表生成（操作目录、参数校验与执行同源）。
+from ..decompose_methods import all_methods as _decompose_methods
+
+OP_SPECS['decompose']['required']['kind'] = 'enum:' + '|'.join(m.kind for m in _decompose_methods())
+OP_SPECS['decompose']['description'] = '；'.join(f'{m.kind}：{m.description}' for m in _decompose_methods())
+
 _DIFFABLE = {'series', 'cross_section', 'trend', 'decompose'}
 # 在多家公司之间比较、排名、筛选或合计的操作（B7-6 币种检查）
 _CROSS_COMPANY_OPS = {'cross_section', 'screen', 'group_compare', 'derive', 'company_compare', 'metric_pair',
@@ -1199,94 +1205,10 @@ class _Runner:
         return out, sig
 
     def op_decompose(self, a: dict) -> tuple[dict, list]:
-        code, kind, year = a['company'], a['kind'], a['year']
-        ymap = self.panel.year_map(code)
-        out: dict[str, Any] = {'company': code, 'name': self.nm(code, year), 'kind': kind, 'year': year}
-        sig = []
-        if kind == 'ccc':
-            # G5-2B：现金转换周期变化分解（应收 + 存货 − 应付，精确 Fraction，恒等式校验）
-            from ..kernels import ccc_change
-            by = a.get('base_year', year - 1)
-            dec = ccc_change(ymap, by, year)
-            out['base_year'] = by
-            out['available'] = bool(dec.get('ok'))
-            if not dec.get('ok'):
-                out['reason'] = dec.get('reason')
-                sig.append(_signal('target_missing', f'现金转换周期拆解无法计算：{dec.get("reason")}'))
-                return out, sig
-            for k in ('ccc_base_fraction', 'ccc_curr_fraction', 'delta_fraction',
-                      'contributions_fraction', 'identity_exact', 'dominant_part', 'formula', 'method_version'):
-                out[k] = deepcopy(dec[k])
-            out['ccc_base'] = num(Fraction(dec['ccc_base_fraction']))
-            out['ccc_curr'] = num(Fraction(dec['ccc_curr_fraction']))
-            out['delta'] = num(Fraction(dec['delta_fraction']))
-            out['contributions'] = {k: num(Fraction(v)) for k, v in dec['contributions_fraction'].items()}
-            out['unit'] = '天'
-            return out, sig
-        if kind == 'dupont':
-            by = a.get('base_year', year - 1)
-            order = list(a.get('chain_order') or DEFAULT_DUPONT_CHAIN_ORDER)
-            dec = evaluate_dupont_change(ymap, by, year, chain_order=order)
-            if self.capture is not None:
-                self.capture['dupont'] = dec
-            out['base_year'] = by
-            out['available'] = bool(dec.get('ok'))
-            if not dec.get('ok'):
-                out['reason'] = dec.get('reason')
-                sig.append(_signal('target_missing', f'杜邦拆解无法计算：{dec.get("reason")}'))
-                return out, sig
-            keys = ('chain_order', 'reverse_order', 'roe_base_fraction', 'roe_curr_fraction', 'delta_roe_fraction',
-                    'base_factors_fraction', 'curr_factors_fraction', 'contributions_fraction',
-                    'reverse_contributions_fraction', 'dominant_factors', 'order_sensitive', 'identity_exact')
-            for k in keys:
-                out[k] = deepcopy(dec[k])
-            out['roe_base'] = num(Fraction(dec['roe_base_fraction']))
-            out['roe_curr'] = num(Fraction(dec['roe_curr_fraction']))
-            out['delta_roe'] = num(Fraction(dec['delta_roe_fraction']))
-            if dec.get('order_sensitive'):
-                sig.append(_signal('order_sensitive', '正序与逆序替代的主导因素不同，归因对顺序敏感'))
-            return out, sig
-        if kind == 'profit':
-            by = a.get('base_year', year - 1)
-            r0, r1 = self.panel.raw(code, 'revenue', by), self.panel.raw(code, 'revenue', year)
-            p0, p1 = self.panel.raw(code, 'profit', by), self.panel.raw(code, 'profit', year)
-            out['base_year'] = by
-            if None in (r0, r1, p0, p1) or r0 <= 0 or r1 <= 0:
-                out['available'] = False
-                out['reason'] = '缺营业收入或净利润，或营业收入非正'
-                sig.append(_signal('target_missing', '净利润拆解无法计算：' + out['reason']))
-                return out, sig
-            m0, m1 = p0 / r0, p1 / r1
-            rev_effect = (r1 - r0) * m0
-            margin_effect = r1 * (m1 - m0)
-            out.update({'available': True, 'profit_base': num(p0), 'profit_curr': num(p1), 'profit_change': num(p1 - p0),
-                        'revenue_base': num(r0), 'revenue_curr': num(r1),
-                        'net_margin_base_pct': num(100 * m0), 'net_margin_curr_pct': num(100 * m1),
-                        'revenue_effect': num(rev_effect), 'margin_effect': num(margin_effect),
-                        'identity_exact': rev_effect + margin_effect == p1 - p0,
-                        'formula': '净利润变化 = (营收₁ − 营收₀) × 净利率₀ + 营收₁ × (净利率₁ − 净利率₀)'})
-            return out, sig
-        # expense_structure
-        rev = self.panel.raw(code, 'revenue', year)
-        if rev is None or rev <= 0:
-            out['available'] = False
-            out['reason'] = '缺营业收入或营业收入非正'
-            sig.append(_signal('target_missing', '费用结构无法计算：' + out['reason']))
-            return out, sig
-        items = []
-        for f in ('cost_of_revenue', 'sga_expense', 'sales_expense', 'admin_expense', 'rd_expense', 'finance_expense'):
-            if f == 'sga_expense' and self.panel.raw(code, 'sales_expense', year) is not None:
-                continue  # 已单独披露销售、管理费用时不再列合计，避免重复
-            v = self.panel.raw(code, f, year)
-            applicable = _sem.applicability(f, self.template)['ok']
-            items.append({'field': f, 'zh_name': get_metric(f)['zh_name'], 'amount': num(v),
-                          'share_of_revenue_pct': num(100 * v / rev) if v is not None else None,
-                          'applicable': applicable})
-        out.update({'available': True, 'revenue': num(rev), 'items': items})
-        miss = [i['zh_name'] for i in items if i['amount'] is None and i['applicable']]
-        if miss:
-            sig.append(_signal('high_missing', '未披露：' + '、'.join(miss)))
-        return out, sig
+        # G5-2R0：分解方法注册表分派。未知 kind 明确报错，不再兜底成 expense_structure。
+        from ..decompose_methods import get_method
+        method = get_method(a.get('kind'))
+        return method.run(self, a)
 
     def op_screen(self, a: dict) -> tuple[dict, list]:
         year = a['year']
