@@ -31,8 +31,8 @@
   "pending": [],
   "program_run": {
    "dataset": "fd411b2553a2f0efa71d6f71f6cd2ab4f88be4a8203cfd6a7511c96ec7a911af",
-   "ops_version": "g3-ops-v7",
-   "program_digest": "a0d28729379daa7f6693deaffef34c2d656c9d9ec66da9393e2f7b46bca71de5"
+   "ops_version": "g3-ops-v8",
+   "program_digest": "8f7a78a4aa64094afdeb82bfe7518f931107896eb39d89d3c5382d5b65bf5aad"
   },
   "q": "比亚迪和长城汽车谁的毛利率更高？",
   "results": [

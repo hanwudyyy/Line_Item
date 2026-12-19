@@ -51,8 +51,8 @@
   "pending": [],
   "program_run": {
    "dataset": "fd411b2553a2f0efa71d6f71f6cd2ab4f88be4a8203cfd6a7511c96ec7a911af",
-   "ops_version": "g3-ops-v7",
-   "program_digest": "eac2c6f4bd0df5c14004348a740a7da4736197ba2509e9c42793320642e2664e"
+   "ops_version": "g3-ops-v8",
+   "program_digest": "7ea19357b80423d507ed0883ea47c857e78c3abdbfbb9369df050936571a69c8"
   },
   "q": "长安汽车利润为什么下降",
   "results": [

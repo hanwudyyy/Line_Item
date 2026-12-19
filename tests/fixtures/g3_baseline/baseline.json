@@ -5,14 +5,14 @@
    "id": "quick_c15_company_lookup",
    "group": "clean",
    "title": "快速回答·company_lookup",
-   "digest": "209b947543af2261775970c8dffa1b0c6334f12b82bd723b7fd93e5890dcd123",
+   "digest": "88d16ad6a836708c7777e9ab51fc9eb9685d1c1145de10f2abf4b1152c5b4cf3",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
     "model_calls": 0
    },
    "versions": {
-    "ops_version": "g3-ops-v7",
+    "ops_version": "g3-ops-v8",
     "task_versions": {
      "company_lookup": "0.1.0",
      "compare": "0.1",
@@ -25,22 +25,22 @@
     }
    },
    "seconds": [
-    6.11,
-    0.85
+    6.3,
+    0.86
    ]
   },
   {
    "id": "quick_c15_peer_compare",
    "group": "clean",
    "title": "快速回答·peer_compare",
-   "digest": "63fd4a54d219d68d4e04d109579c2ccbb0850147c1e3a28c8ff25c60440a6cbc",
+   "digest": "cdb8800bc50e978fba8e62c714fd9d22b967e3bf41db5090cd821218d93bc377",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
     "model_calls": 0
    },
    "versions": {
-    "ops_version": "g3-ops-v7",
+    "ops_version": "g3-ops-v8",
     "task_versions": {
      "company_lookup": "0.1.0",
      "compare": "0.1",
@@ -53,7 +53,7 @@
     }
    },
    "seconds": [
-    7.44,
+    1.29,
     1.29
    ]
   },
@@ -61,14 +61,14 @@
    "id": "quick_c15_screen",
    "group": "clean",
    "title": "快速回答·screen",
-   "digest": "18862c8e8703e961434c239cbf5c6a9b726e5152727bdf53cb363bc60089e926",
+   "digest": "422a8fff75a7eab76b6dda779cf9e0be3507206c6bbe77d1704f0733f2ce2b0b",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
     "model_calls": 0
    },
    "versions": {
-    "ops_version": "g3-ops-v7",
+    "ops_version": "g3-ops-v8",
     "task_versions": {
      "company_lookup": "0.1.0",
      "compare": "0.1",
@@ -81,22 +81,22 @@
     }
    },
    "seconds": [
-    1.27,
-    1.29
+    1.43,
+    1.36
    ]
   },
   {
    "id": "quick_c15_dupont",
    "group": "clean",
    "title": "快速回答·dupont",
-   "digest": "601149d936e677b6492ce7d3c82db6b4f0bfae56bb9624e58cb126b1aaa1386f",
+   "digest": "b75b50f81d8f41a5d4fa10b88d8009d2636877f4e37671bdd64ca46fbaab1b98",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
     "model_calls": 0
    },
    "versions": {
-    "ops_version": "g3-ops-v7",
+    "ops_version": "g3-ops-v8",
     "task_versions": {
      "company_lookup": "0.1.0",
      "compare": "0.1",
@@ -109,22 +109,22 @@
     }
    },
    "seconds": [
-    0.81,
-    0.84
+    0.87,
+    0.85
    ]
   },
   {
    "id": "quick_c15_compare",
    "group": "clean",
    "title": "快速回答·compare",
-   "digest": "8247d0ab27ee308ddeeee56225ebfb05386e40ada61cb60a3605fe3b6e4fa135",
+   "digest": "ab7e6a82bba3baee3cc6c089745463c02d9bdb4189149231c1b086dffc63c2ff",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
     "model_calls": 0
    },
    "versions": {
-    "ops_version": "g3-ops-v7",
+    "ops_version": "g3-ops-v8",
     "task_versions": {
      "company_lookup": "0.1.0",
      "compare": "0.1",
@@ -137,22 +137,22 @@
     }
    },
    "seconds": [
-    1.4,
-    1.36
+    1.46,
+    1.39
    ]
   },
   {
    "id": "quick_us_sic3711_peer_compare",
    "group": "clean",
    "title": "快速回答·美股同业排名",
-   "digest": "a93e26ed4e91a9083103bdc6e71573a245a1162b61cc469ab1e4a0aac1099aa2",
+   "digest": "d19a54a70041fd8d1f5d60252976f0ad771fae22c91d8f95996d77c224d23f47",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
     "model_calls": 0
    },
    "versions": {
-    "ops_version": "g3-ops-v7",
+    "ops_version": "g3-ops-v8",
     "task_versions": {
      "company_lookup": "0.1.0",
      "compare": "0.1",
@@ -165,8 +165,8 @@
     }
    },
    "seconds": [
-    2.97,
-    2.79
+    2.81,
+    2.78
    ]
   },
   {
@@ -180,7 +180,7 @@
     "model_calls": 0
    },
    "versions": {
-    "ops_version": "g3-ops-v7",
+    "ops_version": "g3-ops-v8",
     "task_versions": {
      "company_lookup": "0.1.0",
      "compare": "0.1",
@@ -193,22 +193,22 @@
     }
    },
    "seconds": [
-    1.99,
-    1.7
+    2.13,
+    1.72
    ]
   },
   {
    "id": "research_c15_company_lookup",
    "group": "clean",
    "title": "深入研究·规则·company_lookup",
-   "digest": "2eca99087fab903917dad81b880c71195afbead12f26596419f7f4091b1931c3",
+   "digest": "d477467b50501110058278449c3f8e3bfb5bf27004cb9cfe403194336f81baba",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
     "model_calls": 0
    },
    "versions": {
-    "ops_version": "g3-ops-v7",
+    "ops_version": "g3-ops-v8",
     "task_versions": {
      "company_lookup": "0.1.0",
      "compare": "0.1",
@@ -222,327 +222,21 @@
    },
    "seconds": [
     0.29,
-    0.28
+    0.29
    ]
   },
   {
    "id": "research_c15_peer_compare",
    "group": "clean",
    "title": "深入研究·规则·peer_compare",
-   "digest": "3c3fb1f0b3b6a6f4786fea688308998639e809f034f3f0028a82886e08473940",
+   "digest": "8686e8340fabfcea87a531fe04bf0b53edf438f403926765e463e3f3760dcb48",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
     "model_calls": 0
    },
    "versions": {
-    "ops_version": "g3-ops-v7",
-    "task_versions": {
-     "company_lookup": "0.1.0",
-     "compare": "0.1",
-     "dupont": "0.1.0",
-     "peer_compare": "0.1.0",
-     "screen": "0.1"
-    },
-    "samples": {
-     "c15": "474ee28295956c2a2a2367aa224204baaf60bfc5e75bca157568473db71cfd73"
-    }
-   },
-   "seconds": [
-    0.22,
-    0.23
-   ]
-  },
-  {
-   "id": "research_c15_screen",
-   "group": "clean",
-   "title": "深入研究·规则·screen",
-   "digest": "f76ddf7242968c4341bc6dcde30e22ff218ed1ffaa998040a8b0a112eec7ee71",
-   "counts": {
-    "program_runs": 1,
-    "task_runs": 0,
-    "model_calls": 0
-   },
-   "versions": {
-    "ops_version": "g3-ops-v7",
-    "task_versions": {
-     "company_lookup": "0.1.0",
-     "compare": "0.1",
-     "dupont": "0.1.0",
-     "peer_compare": "0.1.0",
-     "screen": "0.1"
-    },
-    "samples": {
-     "c15": "474ee28295956c2a2a2367aa224204baaf60bfc5e75bca157568473db71cfd73"
-    }
-   },
-   "seconds": [
-    0.27,
-    0.22
-   ]
-  },
-  {
-   "id": "research_c15_dupont",
-   "group": "clean",
-   "title": "深入研究·规则·dupont",
-   "digest": "dd8f6a3be440f427d9b5234769e79766ddb04c7af61f29edb6ea7e617ef3fb4a",
-   "counts": {
-    "program_runs": 1,
-    "task_runs": 0,
-    "model_calls": 0
-   },
-   "versions": {
-    "ops_version": "g3-ops-v7",
-    "task_versions": {
-     "company_lookup": "0.1.0",
-     "compare": "0.1",
-     "dupont": "0.1.0",
-     "peer_compare": "0.1.0",
-     "screen": "0.1"
-    },
-    "samples": {
-     "c15": "474ee28295956c2a2a2367aa224204baaf60bfc5e75bca157568473db71cfd73"
-    }
-   },
-   "seconds": [
-    0.28,
-    0.31
-   ]
-  },
-  {
-   "id": "research_c15_compare",
-   "group": "clean",
-   "title": "深入研究·规则·compare",
-   "digest": "0fb662a18daa73ecb8c0972e84fbd63b0e91a06af69890f02236fe0747f6ab98",
-   "counts": {
-    "program_runs": 1,
-    "task_runs": 0,
-    "model_calls": 0
-   },
-   "versions": {
-    "ops_version": "g3-ops-v7",
-    "task_versions": {
-     "company_lookup": "0.1.0",
-     "compare": "0.1",
-     "dupont": "0.1.0",
-     "peer_compare": "0.1.0",
-     "screen": "0.1"
-    },
-    "samples": {
-     "c15": "474ee28295956c2a2a2367aa224204baaf60bfc5e75bca157568473db71cfd73"
-    }
-   },
-   "seconds": [
-    0.21,
-    0.2
-   ]
-  },
-  {
-   "id": "research_g2_7",
-   "group": "clean",
-   "title": "深入研究·规则·G2-7 冻结问题",
-   "digest": "3956146f5f704f60e32ac741a686b521c41eb36e63b92b197317c7126296f66d",
-   "counts": {
-    "program_runs": 1,
-    "task_runs": 0,
-    "model_calls": 0
-   },
-   "versions": {
-    "ops_version": "g3-ops-v7",
-    "task_versions": {
-     "company_lookup": "0.1.0",
-     "compare": "0.1",
-     "dupont": "0.1.0",
-     "peer_compare": "0.1.0",
-     "screen": "0.1"
-    },
-    "samples": {
-     "cn_1858ffc4": "fd411b2553a2f0efa71d6f71f6cd2ab4f88be4a8203cfd6a7511c96ec7a911af"
-    }
-   },
-   "seconds": [
-    2.06,
-    2.03
-   ]
-  },
-  {
-   "id": "research_compare_two",
-   "group": "clean",
-   "title": "深入研究·规则·两家比较",
-   "digest": "d7b34da5f88dd1326ccd81b91d527b2b01f4a6de40354114c91a6705e4b11265",
-   "counts": {
-    "program_runs": 1,
-    "task_runs": 0,
-    "model_calls": 0
-   },
-   "versions": {
-    "ops_version": "g3-ops-v7",
-    "task_versions": {
-     "company_lookup": "0.1.0",
-     "compare": "0.1",
-     "dupont": "0.1.0",
-     "peer_compare": "0.1.0",
-     "screen": "0.1"
-    },
-    "samples": {
-     "cn_1858ffc4": "fd411b2553a2f0efa71d6f71f6cd2ab4f88be4a8203cfd6a7511c96ec7a911af"
-    }
-   },
-   "seconds": [
-    1.96,
-    1.89
-   ]
-  },
-  {
-   "id": "research_us_cash",
-   "group": "clean",
-   "title": "深入研究·规则·美股现金流",
-   "digest": "2615548f19b06e22304e31db9667d3e8337c74af1864c9dd82364a2d9bacfa40",
-   "counts": {
-    "program_runs": 1,
-    "task_runs": 0,
-    "model_calls": 0
-   },
-   "versions": {
-    "ops_version": "g3-ops-v7",
-    "task_versions": {
-     "company_lookup": "0.1.0",
-     "compare": "0.1",
-     "dupont": "0.1.0",
-     "peer_compare": "0.1.0",
-     "screen": "0.1"
-    },
-    "samples": {
-     "us_sic3711": "feb4255079e78a79801cf354abaa7ee499742de7f44c3820121983f91da4d04c"
-    }
-   },
-   "seconds": [
-    2.26,
-    2.26
-   ]
-  },
-  {
-   "id": "vertical_quarter_chain",
-   "group": "clean",
-   "title": "纵向：第二季度 → 上半年累计 → 加上汽 → 截止日 → 切回年度 → 导出复算",
-   "digest": "92eb039736f5717efcfe0efa48ba528c28c10a10b239eb36308e43976bb7c1c6",
-   "counts": {
-    "program_runs": 5,
-    "task_runs": 0,
-    "model_calls": 0
-   },
-   "versions": {
-    "ops_version": "g3-ops-v7",
-    "task_versions": {
-     "company_lookup": "0.1.0",
-     "compare": "0.1",
-     "dupont": "0.1.0",
-     "peer_compare": "0.1.0",
-     "screen": "0.1"
-    },
-    "samples": {
-     "cn_1858ffc4": "fd411b2553a2f0efa71d6f71f6cd2ab4f88be4a8203cfd6a7511c96ec7a911af"
-    }
-   },
-   "seconds": [
-    3.01,
-    2.99
-   ]
-  },
-  {
-   "id": "followups_us",
-   "group": "clean",
-   "title": "年度追问：再加上、以后、截至某日、哪家最高",
-   "digest": "e119d200e5ef6a3dafd495cf472ac92921843b8f93e953ce148264b03cbd39fa",
-   "counts": {
-    "program_runs": 5,
-    "task_runs": 0,
-    "model_calls": 0
-   },
-   "versions": {
-    "ops_version": "g3-ops-v7",
-    "task_versions": {
-     "company_lookup": "0.1.0",
-     "compare": "0.1",
-     "dupont": "0.1.0",
-     "peer_compare": "0.1.0",
-     "screen": "0.1"
-    },
-    "samples": {
-     "us_sic3711": "feb4255079e78a79801cf354abaa7ee499742de7f44c3820121983f91da4d04c"
-    }
-   },
-   "seconds": [
-    3.33,
-    3.26
-   ]
-  },
-  {
-   "id": "quarter_parsing",
-   "group": "clean",
-   "title": "季度问法：列举多季、前三季度、下半年、配对子句",
-   "digest": "ffff4bbf773825b0253c7877c925ddd6cf51c54416e5c8696935dbd6861331e6",
-   "counts": {
-    "program_runs": 3,
-    "task_runs": 0,
-    "model_calls": 0
-   },
-   "versions": {
-    "ops_version": "g3-ops-v7",
-    "task_versions": {
-     "company_lookup": "0.1.0",
-     "compare": "0.1",
-     "dupont": "0.1.0",
-     "peer_compare": "0.1.0",
-     "screen": "0.1"
-    },
-    "samples": {
-     "cn_1858ffc4": "fd411b2553a2f0efa71d6f71f6cd2ab4f88be4a8203cfd6a7511c96ec7a911af"
-    }
-   },
-   "seconds": [
-    7.41,
-    7.19
-   ]
-  },
-  {
-   "id": "xm_synthetic",
-   "group": "clean",
-   "title": "合成跨市场：跨币种拒绝、受限导出、单公司金额不补跨币种参照",
-   "digest": "3dd2879325c09eff751272a3d0d8725af44fdae8f85d348a91ea38fb252c9faa",
-   "counts": {
-    "program_runs": 4,
-    "task_runs": 0,
-    "model_calls": 0
-   },
-   "versions": {
-    "ops_version": "g3-ops-v7",
-    "task_versions": {
-     "company_lookup": "0.1.0",
-     "compare": "0.1",
-     "dupont": "0.1.0",
-     "peer_compare": "0.1.0",
-     "screen": "0.1"
-    },
-    "samples": {}
-   },
-   "seconds": [
-    1.49,
-    1.48
-   ]
-  },
-  {
-   "id": "model_plan_review",
-   "group": "clean",
-   "title": "模型路径（假模型）：规划、审视追加、兜底参照",
-   "digest": "f057b9ecf2dcf24c7df4f1d837e20dc2641702d7ee36806376f6e961ffa8d827",
-   "counts": {
-    "program_runs": 3,
-    "task_runs": 0,
-    "model_calls": 5
-   },
-   "versions": {
-    "ops_version": "g3-ops-v7",
+    "ops_version": "g3-ops-v8",
     "task_versions": {
      "company_lookup": "0.1.0",
      "compare": "0.1",
@@ -556,7 +250,313 @@
    },
    "seconds": [
     0.24,
-    0.24
+    0.28
+   ]
+  },
+  {
+   "id": "research_c15_screen",
+   "group": "clean",
+   "title": "深入研究·规则·screen",
+   "digest": "6e2dd5e1aba3e986df18cf60781cbb2e7ea49aac264ef5ef7d8a7a0a741b53c4",
+   "counts": {
+    "program_runs": 1,
+    "task_runs": 0,
+    "model_calls": 0
+   },
+   "versions": {
+    "ops_version": "g3-ops-v8",
+    "task_versions": {
+     "company_lookup": "0.1.0",
+     "compare": "0.1",
+     "dupont": "0.1.0",
+     "peer_compare": "0.1.0",
+     "screen": "0.1"
+    },
+    "samples": {
+     "c15": "474ee28295956c2a2a2367aa224204baaf60bfc5e75bca157568473db71cfd73"
+    }
+   },
+   "seconds": [
+    0.23,
+    0.22
+   ]
+  },
+  {
+   "id": "research_c15_dupont",
+   "group": "clean",
+   "title": "深入研究·规则·dupont",
+   "digest": "822f9fc6ac86bb79f3d4f14fcf4977de5a45d31f21c4dd8be621b323806e0862",
+   "counts": {
+    "program_runs": 1,
+    "task_runs": 0,
+    "model_calls": 0
+   },
+   "versions": {
+    "ops_version": "g3-ops-v8",
+    "task_versions": {
+     "company_lookup": "0.1.0",
+     "compare": "0.1",
+     "dupont": "0.1.0",
+     "peer_compare": "0.1.0",
+     "screen": "0.1"
+    },
+    "samples": {
+     "c15": "474ee28295956c2a2a2367aa224204baaf60bfc5e75bca157568473db71cfd73"
+    }
+   },
+   "seconds": [
+    0.28,
+    0.26
+   ]
+  },
+  {
+   "id": "research_c15_compare",
+   "group": "clean",
+   "title": "深入研究·规则·compare",
+   "digest": "b62577cb670577c69356d7e68e35817b0daf6a192e7d3086e34712a3f3279230",
+   "counts": {
+    "program_runs": 1,
+    "task_runs": 0,
+    "model_calls": 0
+   },
+   "versions": {
+    "ops_version": "g3-ops-v8",
+    "task_versions": {
+     "company_lookup": "0.1.0",
+     "compare": "0.1",
+     "dupont": "0.1.0",
+     "peer_compare": "0.1.0",
+     "screen": "0.1"
+    },
+    "samples": {
+     "c15": "474ee28295956c2a2a2367aa224204baaf60bfc5e75bca157568473db71cfd73"
+    }
+   },
+   "seconds": [
+    0.2,
+    0.2
+   ]
+  },
+  {
+   "id": "research_g2_7",
+   "group": "clean",
+   "title": "深入研究·规则·G2-7 冻结问题",
+   "digest": "819bea321e95ca31339ceac6c8f5cdcc4eaa36dec1d5025fe14299fe6bac1b5b",
+   "counts": {
+    "program_runs": 1,
+    "task_runs": 0,
+    "model_calls": 0
+   },
+   "versions": {
+    "ops_version": "g3-ops-v8",
+    "task_versions": {
+     "company_lookup": "0.1.0",
+     "compare": "0.1",
+     "dupont": "0.1.0",
+     "peer_compare": "0.1.0",
+     "screen": "0.1"
+    },
+    "samples": {
+     "cn_1858ffc4": "fd411b2553a2f0efa71d6f71f6cd2ab4f88be4a8203cfd6a7511c96ec7a911af"
+    }
+   },
+   "seconds": [
+    2.0,
+    2.03
+   ]
+  },
+  {
+   "id": "research_compare_two",
+   "group": "clean",
+   "title": "深入研究·规则·两家比较",
+   "digest": "0a0df759b984a7069e172db1e780f8cd872ffa3ee6e23e30b95bb836cb367251",
+   "counts": {
+    "program_runs": 1,
+    "task_runs": 0,
+    "model_calls": 0
+   },
+   "versions": {
+    "ops_version": "g3-ops-v8",
+    "task_versions": {
+     "company_lookup": "0.1.0",
+     "compare": "0.1",
+     "dupont": "0.1.0",
+     "peer_compare": "0.1.0",
+     "screen": "0.1"
+    },
+    "samples": {
+     "cn_1858ffc4": "fd411b2553a2f0efa71d6f71f6cd2ab4f88be4a8203cfd6a7511c96ec7a911af"
+    }
+   },
+   "seconds": [
+    1.89,
+    1.94
+   ]
+  },
+  {
+   "id": "research_us_cash",
+   "group": "clean",
+   "title": "深入研究·规则·美股现金流",
+   "digest": "564a4b64ee2237f810910cd5d71bb90b61b250a3c589c6d42a0c8eb7527343fe",
+   "counts": {
+    "program_runs": 1,
+    "task_runs": 0,
+    "model_calls": 0
+   },
+   "versions": {
+    "ops_version": "g3-ops-v8",
+    "task_versions": {
+     "company_lookup": "0.1.0",
+     "compare": "0.1",
+     "dupont": "0.1.0",
+     "peer_compare": "0.1.0",
+     "screen": "0.1"
+    },
+    "samples": {
+     "us_sic3711": "feb4255079e78a79801cf354abaa7ee499742de7f44c3820121983f91da4d04c"
+    }
+   },
+   "seconds": [
+    2.24,
+    2.24
+   ]
+  },
+  {
+   "id": "vertical_quarter_chain",
+   "group": "clean",
+   "title": "纵向：第二季度 → 上半年累计 → 加上汽 → 截止日 → 切回年度 → 导出复算",
+   "digest": "f347952651284a460832974295e88cd4ce9f7f0778f2e9e3bc88a5e1a87b93d9",
+   "counts": {
+    "program_runs": 5,
+    "task_runs": 0,
+    "model_calls": 0
+   },
+   "versions": {
+    "ops_version": "g3-ops-v8",
+    "task_versions": {
+     "company_lookup": "0.1.0",
+     "compare": "0.1",
+     "dupont": "0.1.0",
+     "peer_compare": "0.1.0",
+     "screen": "0.1"
+    },
+    "samples": {
+     "cn_1858ffc4": "fd411b2553a2f0efa71d6f71f6cd2ab4f88be4a8203cfd6a7511c96ec7a911af"
+    }
+   },
+   "seconds": [
+    2.93,
+    2.93
+   ]
+  },
+  {
+   "id": "followups_us",
+   "group": "clean",
+   "title": "年度追问：再加上、以后、截至某日、哪家最高",
+   "digest": "e91bc4b38bc001b26cfaba0be284f354210d0bd73179ca20968867ce5ace281a",
+   "counts": {
+    "program_runs": 5,
+    "task_runs": 0,
+    "model_calls": 0
+   },
+   "versions": {
+    "ops_version": "g3-ops-v8",
+    "task_versions": {
+     "company_lookup": "0.1.0",
+     "compare": "0.1",
+     "dupont": "0.1.0",
+     "peer_compare": "0.1.0",
+     "screen": "0.1"
+    },
+    "samples": {
+     "us_sic3711": "feb4255079e78a79801cf354abaa7ee499742de7f44c3820121983f91da4d04c"
+    }
+   },
+   "seconds": [
+    3.3,
+    3.21
+   ]
+  },
+  {
+   "id": "quarter_parsing",
+   "group": "clean",
+   "title": "季度问法：列举多季、前三季度、下半年、配对子句",
+   "digest": "d3b2b611cf7ac93d3c33f6c0e7e1ae82fef9a210f25355466aa0ab005f60692b",
+   "counts": {
+    "program_runs": 3,
+    "task_runs": 0,
+    "model_calls": 0
+   },
+   "versions": {
+    "ops_version": "g3-ops-v8",
+    "task_versions": {
+     "company_lookup": "0.1.0",
+     "compare": "0.1",
+     "dupont": "0.1.0",
+     "peer_compare": "0.1.0",
+     "screen": "0.1"
+    },
+    "samples": {
+     "cn_1858ffc4": "fd411b2553a2f0efa71d6f71f6cd2ab4f88be4a8203cfd6a7511c96ec7a911af"
+    }
+   },
+   "seconds": [
+    6.97,
+    7.07
+   ]
+  },
+  {
+   "id": "xm_synthetic",
+   "group": "clean",
+   "title": "合成跨市场：跨币种拒绝、受限导出、单公司金额不补跨币种参照",
+   "digest": "9782e43ef0f859f8330b0f00782a5931226d930ad320267ce5afa4434c5f1fd9",
+   "counts": {
+    "program_runs": 4,
+    "task_runs": 0,
+    "model_calls": 0
+   },
+   "versions": {
+    "ops_version": "g3-ops-v8",
+    "task_versions": {
+     "company_lookup": "0.1.0",
+     "compare": "0.1",
+     "dupont": "0.1.0",
+     "peer_compare": "0.1.0",
+     "screen": "0.1"
+    },
+    "samples": {}
+   },
+   "seconds": [
+    1.41,
+    1.4
+   ]
+  },
+  {
+   "id": "model_plan_review",
+   "group": "clean",
+   "title": "模型路径（假模型）：规划、审视追加、兜底参照",
+   "digest": "1b3411dca8688c4b78f79cc2d6aad595a129f4b6bc3dea9edcfac1861c18c280",
+   "counts": {
+    "program_runs": 3,
+    "task_runs": 0,
+    "model_calls": 5
+   },
+   "versions": {
+    "ops_version": "g3-ops-v8",
+    "task_versions": {
+     "company_lookup": "0.1.0",
+     "compare": "0.1",
+     "dupont": "0.1.0",
+     "peer_compare": "0.1.0",
+     "screen": "0.1"
+    },
+    "samples": {
+     "c15": "474ee28295956c2a2a2367aa224204baaf60bfc5e75bca157568473db71cfd73"
+    }
+   },
+   "seconds": [
+    0.23,
+    0.23
    ]
   },
   {
@@ -570,7 +570,7 @@
     "model_calls": 2
    },
    "versions": {
-    "ops_version": "g3-ops-v7",
+    "ops_version": "g3-ops-v8",
     "task_versions": {
      "company_lookup": "0.1.0",
      "compare": "0.1",
@@ -598,7 +598,7 @@
     "model_calls": 0
    },
    "versions": {
-    "ops_version": "g3-ops-v7",
+    "ops_version": "g3-ops-v8",
     "task_versions": {
      "company_lookup": "0.1.0",
      "compare": "0.1",
@@ -610,7 +610,7 @@
    },
    "seconds": [
     0.46,
-    0.44
+    0.47
    ]
   },
   {
@@ -624,7 +624,7 @@
     "model_calls": 0
    },
    "versions": {
-    "ops_version": "g3-ops-v7",
+    "ops_version": "g3-ops-v8",
     "task_versions": {
      "company_lookup": "0.1.0",
      "compare": "0.1",
@@ -638,21 +638,21 @@
    },
    "seconds": [
     0.01,
-    0.01
+    0.07
    ]
   },
   {
    "id": "local_xm_six_rounds",
    "group": "local",
    "title": "真实跨市场六轮（规则路径）",
-   "digest": "23bd7d671fda01da4acdec71f0b1e40b3400ba3352103cccb68f4148566c80b4",
+   "digest": "034ac82cf238088dff8b13cd62d58c6a122e691627c4bde44be2c07a2e07bc50",
    "counts": {
     "program_runs": 5,
     "task_runs": 0,
     "model_calls": 0
    },
    "versions": {
-    "ops_version": "g3-ops-v7",
+    "ops_version": "g3-ops-v8",
     "task_versions": {
      "company_lookup": "0.1.0",
      "compare": "0.1",
@@ -665,22 +665,22 @@
     }
    },
    "seconds": [
-    7.85,
-    8.0
+    7.63,
+    7.65
    ]
   },
   {
    "id": "local_kr_quarter",
    "group": "local",
    "title": "韩国季度：SK 海力士 2025 年各季度营收",
-   "digest": "c6f860a5d400a946eb716c157261255a3f6089c10186952c94fc11c6c9a3f0ae",
+   "digest": "a61a5459aeb8b1cfb1495216ebf9c240b519fb13098eb4aef5d49144672e5506",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
     "model_calls": 0
    },
    "versions": {
-    "ops_version": "g3-ops-v7",
+    "ops_version": "g3-ops-v8",
     "task_versions": {
      "company_lookup": "0.1.0",
      "compare": "0.1",
@@ -693,22 +693,22 @@
     }
    },
    "seconds": [
-    9.72,
-    9.53
+    9.5,
+    9.44
    ]
   },
   {
    "id": "local_jp_quarter",
    "group": "local",
    "title": "日本季度：丰田汽车 2023 年各季度营收",
-   "digest": "4e65cf01eab88346a2e11aad74e7173f5fa4b1111433e729a80f6f57927d3e37",
+   "digest": "7029875022f687c116edc7ee96068b556e470e4668c57726d2393123f08ba947",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
     "model_calls": 0
    },
    "versions": {
-    "ops_version": "g3-ops-v7",
+    "ops_version": "g3-ops-v8",
     "task_versions": {
      "company_lookup": "0.1.0",
      "compare": "0.1",
@@ -721,8 +721,8 @@
     }
    },
    "seconds": [
-    19.44,
-    19.36
+    19.1,
+    18.87
    ]
   }
  ]

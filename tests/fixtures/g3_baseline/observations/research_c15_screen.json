@@ -27,8 +27,8 @@
   "pending": [],
   "program_run": {
    "dataset": "474ee28295956c2a2a2367aa224204baaf60bfc5e75bca157568473db71cfd73",
-   "ops_version": "g3-ops-v7",
-   "program_digest": "10e6d1498ae009f091f433f83ea0eb3ee4f14687cd13216decdb70f30ba1f2a9"
+   "ops_version": "g3-ops-v8",
+   "program_digest": "a77f511c0560341494420ae65b25fdab39eca3236b1e09a52771339b21523882"
   },
   "q": "2024年毛利率大于60%且资产负债率小于30%的公司有哪些",
   "results": [

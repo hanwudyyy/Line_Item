@@ -49,8 +49,8 @@
   "pending": [],
   "program_run": {
    "dataset": "474ee28295956c2a2a2367aa224204baaf60bfc5e75bca157568473db71cfd73",
-   "ops_version": "g3-ops-v7",
-   "program_digest": "9ad448e70459ee3dc0d8e6905dc366dc05213498ab9b8ee6a3c36bf8974c5769"
+   "ops_version": "g3-ops-v8",
+   "program_digest": "b8a9f4c410485a1c59cb69a15b7a1ff651da9558df3de1b5a74c8259bd78d7ea"
   },
   "q": "2024年贵州茅台的毛利率和净利率是多少",
   "results": [

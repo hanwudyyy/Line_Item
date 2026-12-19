@@ -29,8 +29,8 @@
   "pending": [],
   "program_run": {
    "dataset": "474ee28295956c2a2a2367aa224204baaf60bfc5e75bca157568473db71cfd73",
-   "ops_version": "g3-ops-v7",
-   "program_digest": "78967eba6c203b29cb2c8f9cf6607d743fdb86c337a885a1c0beb4e9cc90c73a"
+   "ops_version": "g3-ops-v8",
+   "program_digest": "83dcdef2cffd32e87b303bbc3fca1b2357a7411defc5a4091ef3df7ea3162a10"
   },
   "q": "2024年贵州茅台的资产负债率在同业中排第几",
   "results": [

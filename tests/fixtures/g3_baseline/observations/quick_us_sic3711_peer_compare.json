@@ -345,7 +345,7 @@
   "operation": "cross_section",
   "ops_reason": null,
   "ops_status": "replayable",
-  "ops_version": "g3-ops-v7",
+  "ops_version": "g3-ops-v8",
   "snapshot": "20c00588e43b13fe",
   "summary": [
    "R2 2025 年毛利率（R1 名单，有效 7 家）：中位数 17.45%，四分位 4.75%–19.05%",

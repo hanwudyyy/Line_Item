@@ -42,8 +42,8 @@
    "pending": [],
    "program_run": {
     "dataset": "fd411b2553a2f0efa71d6f71f6cd2ab4f88be4a8203cfd6a7511c96ec7a911af",
-    "ops_version": "g3-ops-v7",
-    "program_digest": "8bc4d2bd0f762b198ab9c868e4b26a52a75176ab0606a7bc8149bd5e6d0e4dd7"
+    "ops_version": "g3-ops-v8",
+    "program_digest": "8fa7bd36f5b0c2e0feb05c6b26e0667264651fb8f9fe84877afc67c8efb45e07"
    },
    "q": "比亚迪2024年上半年累计营收和第二季度净利润分别是多少",
    "results": [
@@ -372,8 +372,8 @@
    "pending": [],
    "program_run": {
     "dataset": "fd411b2553a2f0efa71d6f71f6cd2ab4f88be4a8203cfd6a7511c96ec7a911af",
-    "ops_version": "g3-ops-v7",
-    "program_digest": "e0831b5b8ce98f0e9965d9fb7ed10148feb1e89489acf465c529dcbec08f3f8e"
+    "ops_version": "g3-ops-v8",
+    "program_digest": "ce999d25d70028be2f13e20b7f9ffc7781d68736f8ca11f110e2bfc9e3479977"
    },
    "q": "比亚迪2024年前三季度营收",
    "results": [
@@ -552,8 +552,8 @@
    "pending": [],
    "program_run": {
     "dataset": "fd411b2553a2f0efa71d6f71f6cd2ab4f88be4a8203cfd6a7511c96ec7a911af",
-    "ops_version": "g3-ops-v7",
-    "program_digest": "5e66803598c3d1fdeedef4dd71635492068c3e32e35e2ee59f1ab73a0d70593e"
+    "ops_version": "g3-ops-v8",
+    "program_digest": "39f6c9b5ae87f3d6fc80bb14acf656b0606cd7aaee8f6be2a618372bbe32f963"
    },
    "q": "比亚迪2024年第二、三季度营收",
    "results": [

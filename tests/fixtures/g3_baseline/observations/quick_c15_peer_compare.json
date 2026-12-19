@@ -315,7 +315,7 @@
   "operation": "cross_section",
   "ops_reason": null,
   "ops_status": "replayable",
-  "ops_version": "g3-ops-v7",
+  "ops_version": "g3-ops-v8",
   "snapshot": "4b7984eb2d8bd4fa",
   "summary": [
    "R2 2024 年资产负债率（R1 名单，有效 36 家）：中位数 28.18%，四分位 22.22%–40.16%",
