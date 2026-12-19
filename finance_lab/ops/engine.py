@@ -224,7 +224,7 @@ OP_SPECS: dict[str, dict[str, Any]] = {
         'optional': {'period': 'period', 'transform': 'transform', },
         'produces': 'company_compare',
         'description': '2–5 家公司、1–6 个指标、1–10 个年份逐项对比：各家数值与名次、最高与最低之差；'
-                       '检查各公司同一财年的期末日期是否错位。只比较所列公司，不换成全行业排名。',
+                       '检查各公司同一财年的期末日期是否错位。数值与主排名只比较所列公司；行业分位带和行业排名另用每家公司的当期行业全体，并分别标明样本口径。',
     },
     'cash_quality': {
         'zh': '利润与现金流对照',
@@ -486,7 +486,10 @@ class _Validator:
                 for i, c in enumerate(v):
                     self.company(c, f'{key}[{i}]')
         elif typ == 'years':
-            if not isinstance(v, list) or not v or len(v) > 20 or v != sorted(set(v)):
+            if (not isinstance(v, list) or not v or len(v) > 20
+                    or any(type(y) is not int for y in v)):
+                self.err('bad_type', f'{key} 必须为升序不重复的年份整数数组')
+            elif v != sorted(set(v)):
                 self.err('bad_type', f'{key} 必须为升序不重复的年份数组')
             else:
                 for y in v:

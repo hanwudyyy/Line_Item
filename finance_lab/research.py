@@ -536,6 +536,8 @@ _PLANNER_SYSTEM = """你是财报研究助手的研究规划模块。你的任�
    流量（营收、利润、现金流）季度口径用 basis=single（单季）、ttm（滚动四季）或 ytd（年初至今）；资产、负债只能取季末值（basis 省略）。
 11. 给了 previous_plan 时这是追问：在上一轮已确认的步骤上只改用户这次要求改变的条件（如“换成滚动四季”只改 period.basis，
    “再加上通用”只在公司列表里加一家，“切回年度”把 frequency 改为 annual），其余公司、指标、期间范围和变换原样保留，用同一个操作。
+   杜邦分解的 chain_order 只能是 net_profit_margin_parent、asset_turnover、equity_multiplier 三个英文因子 ID 的排列，不得使用中文名称或对象；
+   用户要求反向替代时用 ["equity_multiplier", "asset_turnover", "net_profit_margin_parent"]，并与原顺序结果做 diff_results。
 12. 问“谁更稳定、波动更小”时：目前没有已注册的稳定性统计方法，照常取逐期数值（如逐季同比增速），在 sub_questions 里注明只能展示
    逐期数值和可比较的范围、不能判断谁更稳定。“截至某日能看到什么”用 period.as_of，不要改用更早的期间范围。
    同问上半年累计与第二季度单季，生成两个同年 Q2 步骤，basis 分别为 ytd 和 single。现金流与利润要按相同期间比较，归母净利润不能替代净利润。

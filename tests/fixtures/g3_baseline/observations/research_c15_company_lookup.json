@@ -59,6 +59,25 @@
     "op": "series",
     "output": {
      "company": "600519",
+     "comparability": {
+      "accounting_standards": [
+       "中国企业会计准则"
+      ],
+      "basis": {
+       "alignment": "fiscal",
+       "as_of": null,
+       "basis": "reported",
+       "frequency": "annual",
+       "transform": "level"
+      },
+      "contract": "fin-value-v1",
+      "currency": null,
+      "n_missing": 0,
+      "n_values": 2,
+      "units": [
+       "%"
+      ]
+     },
      "metrics": [
       {
        "available_n": 1,
@@ -94,6 +113,70 @@
       }
      ],
      "name": "贵州茅台",
+     "values": [
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "600519",
+       "currency": null,
+       "evidence": [
+        "row:600519:2024"
+       ],
+       "id": "V022310e9d96c",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "785548349541800/8544957613817",
+        "value": 91.931216636
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "600519",
+       "currency": null,
+       "evidence": [
+        "row:600519:2024"
+       ],
+       "id": "V083d3e54cf8b",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "446673640129500/8544957613817",
+        "value": 52.273359368
+       }
+      }
+     ],
      "years": [
       2024
      ]
@@ -121,6 +204,25 @@
     "op": "series",
     "output": {
      "company": "600519",
+     "comparability": {
+      "accounting_standards": [
+       "中国企业会计准则"
+      ],
+      "basis": {
+       "alignment": "fiscal",
+       "as_of": null,
+       "basis": "reported",
+       "frequency": "annual",
+       "transform": "level"
+      },
+      "contract": "fin-value-v1",
+      "currency": null,
+      "n_missing": 0,
+      "n_values": 8,
+      "units": [
+       "%"
+      ]
+     },
      "metrics": [
       {
        "available_n": 4,
@@ -240,6 +342,256 @@
       }
      ],
      "name": "贵州茅台",
+     "values": [
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "600519",
+       "currency": null,
+       "evidence": [
+        "row:600519:2021"
+       ],
+       "id": "V6d0fa20d9b6f",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2021,
+        "key": "2021",
+        "label": "2021 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "121508471292250/1327376935547",
+        "value": 91.54029126
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "600519",
+       "currency": null,
+       "evidence": [
+        "row:600519:2022"
+       ],
+       "id": "V584ff57caf97",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2022,
+        "key": "2022",
+        "label": "2022 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "1140063751553600/12409984377199",
+        "value": 91.866654856
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "600519",
+       "currency": null,
+       "evidence": [
+        "row:600519:2023"
+       ],
+       "id": "Vba2fb386bff3",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2023,
+        "key": "2023",
+        "label": "2023 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "679131655711800/7384680249707",
+        "value": 91.964937241
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "600519",
+       "currency": null,
+       "evidence": [
+        "row:600519:2024"
+       ],
+       "id": "V022310e9d96c",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "785548349541800/8544957613817",
+        "value": 91.931216636
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "600519",
+       "currency": null,
+       "evidence": [
+        "row:600519:2021"
+       ],
+       "id": "V9f305530343a",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2021,
+        "key": "2021",
+        "label": "2021 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "69650662445575/1327376935547",
+        "value": 52.47240673
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "600519",
+       "currency": null,
+       "evidence": [
+        "row:600519:2022"
+       ],
+       "id": "V462eb07f49ca",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2022,
+        "key": "2022",
+        "label": "2022 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "653760399578800/12409984377199",
+        "value": 52.680195213
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "600519",
+       "currency": null,
+       "evidence": [
+        "row:600519:2023"
+       ],
+       "id": "Vde4e147aab26",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2023,
+        "key": "2023",
+        "label": "2023 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "387607381389000/7384680249707",
+        "value": 52.488038518
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "600519",
+       "currency": null,
+       "evidence": [
+        "row:600519:2024"
+       ],
+       "id": "V083d3e54cf8b",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "446673640129500/8544957613817",
+        "value": 52.273359368
+       }
+      }
+     ],
      "years": [
       2021,
       2022,
@@ -259,6 +611,25 @@
     "op": "cross_section",
     "output": {
      "basis": "酒、饮料和精制茶制造业",
+     "comparability": {
+      "accounting_standards": [
+       "中国企业会计准则"
+      ],
+      "basis": {
+       "alignment": "fiscal",
+       "as_of": null,
+       "basis": "reported",
+       "frequency": "annual",
+       "transform": "level"
+      },
+      "contract": "fin-value-v1",
+      "currency": null,
+      "n_missing": 0,
+      "n_values": 36,
+      "units": [
+       "%"
+      ]
+     },
      "excluded": {},
      "members": [
       {
@@ -868,6 +1239,1124 @@
       }
      },
      "unit": "%",
+     "values": [
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "600519",
+       "currency": null,
+       "evidence": [
+        "row:600519:2024"
+       ],
+       "id": "V022310e9d96c",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "785548349541800/8544957613817",
+        "value": 91.931216636
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "000568",
+       "currency": null,
+       "evidence": [
+        "row:000568:2024"
+       ],
+       "id": "V34b4a2c6cc1a",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "273081320244000/3119624820833",
+        "value": 87.536590432
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "600779",
+       "currency": null,
+       "evidence": [
+        "row:600779:2024"
+       ],
+       "id": "V93e2da382245",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "10792972992575/130419092981",
+        "value": 82.756080769
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "000596",
+       "currency": null,
+       "evidence": [
+        "row:000596:2024"
+       ],
+       "id": "Vcf1c909866bc",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "20933192818500/261976978511",
+        "value": 79.904703602
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "000858",
+       "currency": null,
+       "evidence": [
+        "row:000858:2024"
+       ],
+       "id": "V31dd6736bd18",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "68713755238960/891751783227",
+        "value": 77.054799925
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "600809",
+       "currency": null,
+       "evidence": [
+        "row:600809:2024"
+       ],
+       "id": "V62129bfe4fa2",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "137206576894950/1800549616073",
+        "value": 76.202608176
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "603369",
+       "currency": null,
+       "evidence": [
+        "row:603369:2024"
+       ],
+       "id": "V9be8d53ebcdc",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "43143983799950/577219467929",
+        "value": 74.744505681
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "603589",
+       "currency": null,
+       "evidence": [
+        "row:603589:2024"
+       ],
+       "id": "V51d7b8465d6f",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "14954100390200/200490178757",
+        "value": 74.587695432
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "603198",
+       "currency": null,
+       "evidence": [
+        "row:603198:2024"
+       ],
+       "id": "V0f81bf929a77",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "27149745949550/367188452969",
+        "value": 73.939541753
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "002304",
+       "currency": null,
+       "evidence": [
+        "row:002304:2024"
+       ],
+       "id": "Vc813250ffad9",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "52812696592250/721907424839",
+        "value": 73.157159457
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "000799",
+       "currency": null,
+       "evidence": [
+        "row:000799:2024"
+       ],
+       "id": "V9c50bb198a3d",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "2539495387850/35583228311",
+        "value": 71.367762522
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "002568",
+       "currency": null,
+       "evidence": [
+        "row:002568:2024"
+       ],
+       "id": "V9236a9a89c12",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "10618319335050/152406499513",
+        "value": 69.671040074
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "000995",
+       "currency": null,
+       "evidence": [
+        "row:000995:2024"
+       ],
+       "id": "Va74084d8df1c",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "285086000675/4309854506",
+        "value": 66.147476737
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "600559",
+       "currency": null,
+       "evidence": [
+        "row:600559:2024"
+       ],
+       "id": "V799e22a9435b",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "35330141968200/535750386629",
+        "value": 65.945154404
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "600702",
+       "currency": null,
+       "evidence": [
+        "row:600702:2024"
+       ],
+       "id": "Vdfe7e74407d0",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "35097957414400/535706911011",
+        "value": 65.517089089
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "603919",
+       "currency": null,
+       "evidence": [
+        "row:603919:2024"
+       ],
+       "id": "V9fd72691dd98",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "18406640646000/302126452801",
+        "value": 60.923631398
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "002646",
+       "currency": null,
+       "evidence": [
+        "row:002646:2024"
+       ],
+       "id": "Vc4f2df2a4189",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "7509388951300/125484073421",
+        "value": 59.843362959
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "000869",
+       "currency": null,
+       "evidence": [
+        "row:000869:2024"
+       ],
+       "id": "Vb02283657247",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "188467594800/3277278347",
+        "value": 57.507350565
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "603779",
+       "currency": null,
+       "evidence": [
+        "row:603779:2024"
+       ],
+       "id": "V80ab399f9a66",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "2361502558200/44513002373",
+        "value": 53.05197206
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "600197",
+       "currency": null,
+       "evidence": [
+        "row:600197:2024"
+       ],
+       "id": "V00e9051c32e3",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "2303599131980/44058753897",
+        "value": 52.284709126
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "601579",
+       "currency": null,
+       "evidence": [
+        "row:601579:2024"
+       ],
+       "id": "Vefad83eb0485",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "8496227250200/163145362053",
+        "value": 52.077651141
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "600132",
+       "currency": null,
+       "evidence": [
+        "row:600132:2024"
+       ],
+       "id": "Vf2948973190c",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "35566105100900/732229892123",
+        "value": 48.572320638
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "603156",
+       "currency": null,
+       "evidence": [
+        "row:603156:2024"
+       ],
+       "id": "Vfa20e945bafb",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "14093653329000/302877244613",
+        "value": 46.532559245
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "002461",
+       "currency": null,
+       "evidence": [
+        "row:002461:2024"
+       ],
+       "id": "V4caa42747ee6",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "26536466370300/573107936633",
+        "value": 46.302737537
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "600616",
+       "currency": null,
+       "evidence": [
+        "row:600616:2024"
+       ],
+       "id": "V3009adbfcce6",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "12142969669/288884811",
+        "value": 42.033949888
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "000848",
+       "currency": null,
+       "evidence": [
+        "row:000848:2024"
+       ],
+       "id": "Va75d3af3451e",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "13458982067300/328729224227",
+        "value": 40.942456817
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "000729",
+       "currency": null,
+       "evidence": [
+        "row:000729:2024"
+       ],
+       "id": "V7c48acb61f07",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "1194433368500/29334033843",
+        "value": 40.718346985
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "600600",
+       "currency": null,
+       "evidence": [
+        "row:600600:2024"
+       ],
+       "id": "V622148a2ed2e",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "1292791428800/32137830111",
+        "value": 40.226469066
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "603711",
+       "currency": null,
+       "evidence": [
+        "row:603711:2024"
+       ],
+       "id": "V7b333fbfa625",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "12602339988200/328729826999",
+        "value": 38.336466463
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "600059",
+       "currency": null,
+       "evidence": [
+        "row:600059:2024"
+       ],
+       "id": "V9f6f324ae0ec",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "1798767027725/48406922103",
+        "value": 37.159293539
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "000860",
+       "currency": null,
+       "evidence": [
+        "row:000860:2024"
+       ],
+       "id": "Vc81a8c67853d",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "32881404622700/912583246181",
+        "value": 36.031128952
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "600199",
+       "currency": null,
+       "evidence": [
+        "row:600199:2024"
+       ],
+       "id": "Vc262006a7ea8",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "3233022657300/92518462987",
+        "value": 34.944621354
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "600189",
+       "currency": null,
+       "evidence": [
+        "row:600189:2024"
+       ],
+       "id": "V97a831c790b5",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "3822893527600/119790735839",
+        "value": 31.913098294
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "600573",
+       "currency": null,
+       "evidence": [
+        "row:600573:2024"
+       ],
+       "id": "Ve6fa2080c8eb",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "252205828750/8088295061",
+        "value": 31.181581143
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "600300",
+       "currency": null,
+       "evidence": [
+        "row:600300:2024"
+       ],
+       "id": "Ve9631d03f554",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "9875160528400/365639706341",
+        "value": 27.007899736
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "000929",
+       "currency": null,
+       "evidence": [
+        "row:000929:2024"
+       ],
+       "id": "V69d672b8a59e",
+       "metric_id": "gross_margin_pct",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "83359367650/10526498833",
+        "value": 7.919002222
+       }
+      }
+     ],
      "year": 2024,
      "zh_name": "毛利率"
     },
@@ -888,6 +2377,25 @@
     "op": "cross_section",
     "output": {
      "basis": "酒、饮料和精制茶制造业",
+     "comparability": {
+      "accounting_standards": [
+       "中国企业会计准则"
+      ],
+      "basis": {
+       "alignment": "fiscal",
+       "as_of": null,
+       "basis": "reported",
+       "frequency": "annual",
+       "transform": "level"
+      },
+      "contract": "fin-value-v1",
+      "currency": null,
+      "n_missing": 0,
+      "n_values": 36,
+      "units": [
+       "%"
+      ]
+     },
      "excluded": {},
      "members": [
       {
@@ -1497,6 +3005,1124 @@
       }
      },
      "unit": "%",
+     "values": [
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "600519",
+       "currency": null,
+       "evidence": [
+        "row:600519:2024"
+       ],
+       "id": "V083d3e54cf8b",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "446673640129500/8544957613817",
+        "value": 52.273359368
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "000568",
+       "currency": null,
+       "evidence": [
+        "row:000568:2024"
+       ],
+       "id": "V1b467f8ba55b",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "134977785708900/3119624820833",
+        "value": 43.267313687
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "000858",
+       "currency": null,
+       "evidence": [
+        "row:000858:2024"
+       ],
+       "id": "Vb93710dc3489",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "33193460484320/891751783227",
+        "value": 37.22275762
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "603198",
+       "currency": null,
+       "evidence": [
+        "row:603198:2024"
+       ],
+       "id": "Vfafbabf5523e",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "12972125391950/367188452969",
+        "value": 35.328249805
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "600809",
+       "currency": null,
+       "evidence": [
+        "row:600809:2024"
+       ],
+       "id": "V763e92ef8791",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "61265473128700/1800549616073",
+        "value": 34.025984389
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "603369",
+       "currency": null,
+       "evidence": [
+        "row:603369:2024"
+       ],
+       "id": "Vb788224602b0",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "17059626343050/577219467929",
+        "value": 29.554835363
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "603156",
+       "currency": null,
+       "evidence": [
+        "row:603156:2024"
+       ],
+       "id": "V189af2cf9d53",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "8609893851450/302877244613",
+        "value": 28.427007986
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "603589",
+       "currency": null,
+       "evidence": [
+        "row:603589:2024"
+       ],
+       "id": "V8f95fdf4e2b5",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "5517582516500/200490178757",
+        "value": 27.520462851
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "600779",
+       "currency": null,
+       "evidence": [
+        "row:600779:2024"
+       ],
+       "id": "V0f791bd283e2",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "3352572443500/130419092981",
+        "value": 25.706147519
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "000596",
+       "currency": null,
+       "evidence": [
+        "row:000596:2024"
+       ],
+       "id": "V941ab1e86429",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "57066115788100/2357792806599",
+        "value": 24.203193609
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "002568",
+       "currency": null,
+       "evidence": [
+        "row:002568:2024"
+       ],
+       "id": "V118dede7e33c",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "3581654173850/152406499513",
+        "value": 23.500665558
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "002304",
+       "currency": null,
+       "evidence": [
+        "row:002304:2024"
+       ],
+       "id": "V5cde79a75781",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "16666139549900/721907424839",
+        "value": 23.086255905
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "000848",
+       "currency": null,
+       "evidence": [
+        "row:000848:2024"
+       ],
+       "id": "Vbe783f63603a",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "6661650358500/328729224227",
+        "value": 20.264855898
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "000995",
+       "currency": null,
+       "evidence": [
+        "row:000995:2024"
+       ],
+       "id": "V8ddd81b59ee1",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "34326576075/2154927253",
+        "value": 15.929343335
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "600132",
+       "currency": null,
+       "evidence": [
+        "row:600132:2024"
+       ],
+       "id": "Vc24812026cdf",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "11246902461800/732229892123",
+        "value": 15.359796947
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "600559",
+       "currency": null,
+       "evidence": [
+        "row:600559:2024"
+       ],
+       "id": "Vdefa16ec5d5f",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "7870984927800/535750386629",
+        "value": 14.691515161
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "002461",
+       "currency": null,
+       "evidence": [
+        "row:002461:2024"
+       ],
+       "id": "V305ab881a62d",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "8307784411300/573107936633",
+        "value": 14.496020523
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "600600",
+       "currency": null,
+       "evidence": [
+        "row:600600:2024"
+       ],
+       "id": "V903b934cc3de",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "449177668600/32137830111",
+        "value": 13.976602249
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "600197",
+       "currency": null,
+       "evidence": [
+        "row:600197:2024"
+       ],
+       "id": "V702b74e09d2f",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "191686846300/14686251299",
+        "value": 13.052128988
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "603919",
+       "currency": null,
+       "evidence": [
+        "row:603919:2024"
+       ],
+       "id": "V8716393dcfe2",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "3804745849600/302126452801",
+        "value": 12.593223183
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "601579",
+       "currency": null,
+       "evidence": [
+        "row:601579:2024"
+       ],
+       "id": "V34aabf222063",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "658187378800/54381787351",
+        "value": 12.103084706
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "600300",
+       "currency": null,
+       "evidence": [
+        "row:600300:2024"
+       ],
+       "id": "Vd1333578de3d",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "4108955855500/365639706341",
+        "value": 11.237717852
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "600059",
+       "currency": null,
+       "evidence": [
+        "row:600059:2024"
+       ],
+       "id": "V9d98c46f6ab9",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "516599924075/48406922103",
+        "value": 10.672025852
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "600573",
+       "currency": null,
+       "evidence": [
+        "row:600573:2024"
+       ],
+       "id": "V818a3193b753",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "11621732800/1155470723",
+        "value": 10.058007156
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "000869",
+       "currency": null,
+       "evidence": [
+        "row:000869:2024"
+       ],
+       "id": "Ve892076ee7d7",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "31432728500/3277278347",
+        "value": 9.591107368
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "000729",
+       "currency": null,
+       "evidence": [
+        "row:000729:2024"
+       ],
+       "id": "V65158804c118",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "264795153340/29334033843",
+        "value": 9.026891929
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "603711",
+       "currency": null,
+       "evidence": [
+        "row:603711:2024"
+       ],
+       "id": "V19b9aa701fe1",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "2523980119400/328729826999",
+        "value": 7.677977208
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "600702",
+       "currency": null,
+       "evidence": [
+        "row:600702:2024"
+       ],
+       "id": "Va02a142bef82",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "1134714092600/178568970337",
+        "value": 6.354486395
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "002646",
+       "currency": null,
+       "evidence": [
+        "row:002646:2024"
+       ],
+       "id": "V1359dba78a14",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "421714406500/125484073421",
+        "value": 3.360700645
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "600189",
+       "currency": null,
+       "evidence": [
+        "row:600189:2024"
+       ],
+       "id": "V60e6984afd05",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "349375387700/119790735839",
+        "value": 2.916547638
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "000860",
+       "currency": null,
+       "evidence": [
+        "row:000860:2024"
+       ],
+       "id": "V695561560067",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "2524332594400/912583246181",
+        "value": 2.766139533
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "603779",
+       "currency": null,
+       "evidence": [
+        "row:603779:2024"
+       ],
+       "id": "V3263bf18f5a7",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "102615789300/44513002373",
+        "value": 2.305299212
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "000799",
+       "currency": null,
+       "evidence": [
+        "row:000799:2024"
+       ],
+       "id": "V83f00d5b9e5a",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "31233223525/35583228311",
+        "value": 0.877751261
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "600616",
+       "currency": null,
+       "evidence": [
+        "row:600616:2024"
+       ],
+       "id": "Ved4672587d75",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "456232211/577769622",
+        "value": 0.789643819
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "600199",
+       "currency": null,
+       "evidence": [
+        "row:600199:2024"
+       ],
+       "id": "Vcd6164c3d92c",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "-2570946720200/92518462987",
+        "value": -27.788472022
+       }
+      },
+      {
+       "accounting_standard": "中国企业会计准则",
+       "available_on": null,
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "company": "000929",
+       "currency": null,
+       "evidence": [
+        "row:000929:2024"
+       ],
+       "id": "V33f4fe032618",
+       "metric_id": "net_margin",
+       "missing_reason": null,
+       "period": {
+        "end": null,
+        "fiscal_year": 2024,
+        "key": "2024",
+        "label": "2024 财年",
+        "start": null
+       },
+       "unit": "%",
+       "value": {
+        "fraction": "-742808082450/10526498833",
+        "value": -70.565540759
+       }
+      }
+     ],
      "year": 2024,
      "zh_name": "销售净利率"
     },

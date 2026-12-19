@@ -279,6 +279,25 @@
      "op": "series",
      "output": {
       "company": "005380.KR",
+      "comparability": {
+       "accounting_standards": [
+        "K-IFRS"
+       ],
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "contract": "fin-value-v1",
+       "currency": "KRW",
+       "n_missing": 0,
+       "n_values": 1,
+       "units": [
+        "元"
+       ]
+      },
       "metrics": [
        {
         "available_n": 1,
@@ -298,6 +317,39 @@
        }
       ],
       "name": "现代汽车",
+      "values": [
+       {
+        "accounting_standard": "K-IFRS",
+        "available_on": null,
+        "basis": {
+         "alignment": "fiscal",
+         "as_of": null,
+         "basis": "reported",
+         "frequency": "annual",
+         "transform": "level"
+        },
+        "company": "005380.KR",
+        "currency": "KRW",
+        "evidence": [
+         "row:005380.KR:2024"
+        ],
+        "id": "V67d78255bccd",
+        "metric_id": "revenue",
+        "missing_reason": null,
+        "period": {
+         "end": null,
+         "fiscal_year": 2024,
+         "key": "2024",
+         "label": "2024 财年",
+         "start": null
+        },
+        "unit": "元",
+        "value": {
+         "fraction": "400000/1",
+         "value": 400000.0
+        }
+       }
+      ],
       "years": [
        2024
       ]
@@ -319,6 +371,25 @@
      "op": "series",
      "output": {
       "company": "005380.KR",
+      "comparability": {
+       "accounting_standards": [
+        "K-IFRS"
+       ],
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "contract": "fin-value-v1",
+       "currency": "KRW",
+       "n_missing": 0,
+       "n_values": 3,
+       "units": [
+        "元"
+       ]
+      },
       "metrics": [
        {
         "available_n": 3,
@@ -366,6 +437,101 @@
        }
       ],
       "name": "现代汽车",
+      "values": [
+       {
+        "accounting_standard": "K-IFRS",
+        "available_on": null,
+        "basis": {
+         "alignment": "fiscal",
+         "as_of": null,
+         "basis": "reported",
+         "frequency": "annual",
+         "transform": "level"
+        },
+        "company": "005380.KR",
+        "currency": "KRW",
+        "evidence": [
+         "row:005380.KR:2022"
+        ],
+        "id": "Vbbec9b82a064",
+        "metric_id": "revenue",
+        "missing_reason": null,
+        "period": {
+         "end": null,
+         "fiscal_year": 2022,
+         "key": "2022",
+         "label": "2022 财年",
+         "start": null
+        },
+        "unit": "元",
+        "value": {
+         "fraction": "200000/1",
+         "value": 200000.0
+        }
+       },
+       {
+        "accounting_standard": "K-IFRS",
+        "available_on": null,
+        "basis": {
+         "alignment": "fiscal",
+         "as_of": null,
+         "basis": "reported",
+         "frequency": "annual",
+         "transform": "level"
+        },
+        "company": "005380.KR",
+        "currency": "KRW",
+        "evidence": [
+         "row:005380.KR:2023"
+        ],
+        "id": "Vea96ddeb95f3",
+        "metric_id": "revenue",
+        "missing_reason": null,
+        "period": {
+         "end": null,
+         "fiscal_year": 2023,
+         "key": "2023",
+         "label": "2023 财年",
+         "start": null
+        },
+        "unit": "元",
+        "value": {
+         "fraction": "300000/1",
+         "value": 300000.0
+        }
+       },
+       {
+        "accounting_standard": "K-IFRS",
+        "available_on": null,
+        "basis": {
+         "alignment": "fiscal",
+         "as_of": null,
+         "basis": "reported",
+         "frequency": "annual",
+         "transform": "level"
+        },
+        "company": "005380.KR",
+        "currency": "KRW",
+        "evidence": [
+         "row:005380.KR:2024"
+        ],
+        "id": "V67d78255bccd",
+        "metric_id": "revenue",
+        "missing_reason": null,
+        "period": {
+         "end": null,
+         "fiscal_year": 2024,
+         "key": "2024",
+         "label": "2024 财年",
+         "start": null
+        },
+        "unit": "元",
+        "value": {
+         "fraction": "400000/1",
+         "value": 400000.0
+        }
+       }
+      ],
       "years": [
        2022,
        2023,
@@ -501,6 +667,25 @@
         "name": "通用汽车"
        }
       ],
+      "comparability": {
+       "accounting_standards": [
+        "US GAAP"
+       ],
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "contract": "fin-value-v1",
+       "currency": null,
+       "n_missing": 0,
+       "n_values": 2,
+       "units": [
+        "%"
+       ]
+      },
       "metrics": [
        {
         "by_year": [
@@ -522,23 +707,38 @@
             "value": 5.0
            }
           },
-          "median": {
-           "fraction": "5/1",
-           "value": 5.0
-          },
           "missing": [],
           "n": 2,
-          "q25": {
-           "fraction": "5/1",
-           "value": 5.0
-          },
-          "q75": {
-           "fraction": "5/1",
-           "value": 5.0
+          "reference": {
+           "candidate_n": 4,
+           "excluded_n": 0,
+           "industry": "汽车整车（跨市场）",
+           "label": "汽车整车（跨市场）行业全体（动态样本）",
+           "median": {
+            "fraction": "5/1",
+            "value": 5.0
+           },
+           "n": 4,
+           "q25": {
+            "fraction": "5/1",
+            "value": 5.0
+           },
+           "q75": {
+            "fraction": "5/1",
+            "value": 5.0
+           },
+           "sample_mode": "dynamic",
+           "scope": "industry",
+           "target_code": "7203.JP",
+           "target_in_sample": true
           },
           "rows": [
            {
             "code": "7203.JP",
+            "industry": "汽车整车（跨市场）",
+            "industry_n": 4,
+            "industry_rank": 1,
+            "industry_tie_count": 4,
             "name": "丰田汽车",
             "rank": 1,
             "tie_count": 2,
@@ -549,6 +749,10 @@
            },
            {
             "code": "GM",
+            "industry": "汽车整车（跨市场）",
+            "industry_n": 4,
+            "industry_rank": 1,
+            "industry_tie_count": 4,
             "name": "通用汽车",
             "rank": 1,
             "tie_count": 2,
@@ -558,6 +762,12 @@
             }
            }
           ],
+          "sample": {
+           "excluded_n": 0,
+           "label": "所选 2 家",
+           "n": 2,
+           "scope": "selected_companies"
+          },
           "spread": {
            "fraction": "0/1",
            "value": 0.0
@@ -566,13 +776,138 @@
          }
         ],
         "direction": "higher_better",
+        "indexed_series": [
+         {
+          "available": true,
+          "base_value": {
+           "fraction": "5/1",
+           "value": 5.0
+          },
+          "base_year": 2024,
+          "code": "7203.JP",
+          "points": [
+           {
+            "value": {
+             "fraction": "100/1",
+             "value": 100.0
+            },
+            "year": 2024
+           }
+          ],
+          "reason": null
+         },
+         {
+          "available": true,
+          "base_value": {
+           "fraction": "5/1",
+           "value": 5.0
+          },
+          "base_year": 2024,
+          "code": "GM",
+          "points": [
+           {
+            "value": {
+             "fraction": "100/1",
+             "value": 100.0
+            },
+            "year": 2024
+           }
+          ],
+          "reason": null
+         }
+        ],
+        "latest_comparison": {
+         "available": true,
+         "difference": {
+          "fraction": "0/1",
+          "value": 0.0
+         },
+         "difference_unit": "pp",
+         "from": {
+          "fraction": "5/1",
+          "value": 5.0
+         },
+         "from_code": "7203.JP",
+         "to": {
+          "fraction": "5/1",
+          "value": 5.0
+         },
+         "to_code": "GM",
+         "unit": "%",
+         "year": 2024
+        },
         "metric_id": "net_margin",
         "order": "desc",
+        "slope_changes": [],
         "unit": "%",
         "zh_name": "销售净利率"
        }
       ],
       "periods": {},
+      "values": [
+       {
+        "accounting_standard": null,
+        "available_on": null,
+        "basis": {
+         "alignment": "fiscal",
+         "as_of": null,
+         "basis": "reported",
+         "frequency": "annual",
+         "transform": "level"
+        },
+        "company": "7203.JP",
+        "currency": null,
+        "evidence": [
+         "row:7203.JP:2024"
+        ],
+        "id": "V2503432937c8",
+        "metric_id": "net_margin",
+        "missing_reason": null,
+        "period": {
+         "end": null,
+         "fiscal_year": 2024,
+         "key": "2024",
+         "label": "2024 财年",
+         "start": null
+        },
+        "unit": "%",
+        "value": {
+         "fraction": "5/1",
+         "value": 5.0
+        }
+       },
+       {
+        "accounting_standard": "US GAAP",
+        "available_on": null,
+        "basis": {
+         "alignment": "fiscal",
+         "as_of": null,
+         "basis": "reported",
+         "frequency": "annual",
+         "transform": "level"
+        },
+        "company": "GM",
+        "currency": null,
+        "evidence": [
+         "row:GM:2024"
+        ],
+        "id": "V5a4a25e93940",
+        "metric_id": "net_margin",
+        "missing_reason": null,
+        "period": {
+         "end": null,
+         "fiscal_year": 2024,
+         "key": "2024",
+         "label": "2024 财年",
+         "start": null
+        },
+        "unit": "%",
+        "value": {
+         "fraction": "5/1",
+         "value": 5.0
+        }
+       }
+      ],
       "years": [
        2024
       ]
@@ -597,6 +932,25 @@
         "name": "通用汽车"
        }
       ],
+      "comparability": {
+       "accounting_standards": [
+        "US GAAP"
+       ],
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "contract": "fin-value-v1",
+       "currency": null,
+       "n_missing": 0,
+       "n_values": 6,
+       "units": [
+        "%"
+       ]
+      },
       "metrics": [
        {
         "by_year": [
@@ -618,23 +972,38 @@
             "value": 5.0
            }
           },
-          "median": {
-           "fraction": "5/1",
-           "value": 5.0
-          },
           "missing": [],
           "n": 2,
-          "q25": {
-           "fraction": "5/1",
-           "value": 5.0
-          },
-          "q75": {
-           "fraction": "5/1",
-           "value": 5.0
+          "reference": {
+           "candidate_n": 4,
+           "excluded_n": 0,
+           "industry": "汽车整车（跨市场）",
+           "label": "汽车整车（跨市场）行业全体（动态样本）",
+           "median": {
+            "fraction": "5/1",
+            "value": 5.0
+           },
+           "n": 4,
+           "q25": {
+            "fraction": "5/1",
+            "value": 5.0
+           },
+           "q75": {
+            "fraction": "5/1",
+            "value": 5.0
+           },
+           "sample_mode": "dynamic",
+           "scope": "industry",
+           "target_code": "7203.JP",
+           "target_in_sample": true
           },
           "rows": [
            {
             "code": "7203.JP",
+            "industry": "汽车整车（跨市场）",
+            "industry_n": 4,
+            "industry_rank": 1,
+            "industry_tie_count": 4,
             "name": "丰田汽车",
             "rank": 1,
             "tie_count": 2,
@@ -645,6 +1014,10 @@
            },
            {
             "code": "GM",
+            "industry": "汽车整车（跨市场）",
+            "industry_n": 4,
+            "industry_rank": 1,
+            "industry_tie_count": 4,
             "name": "通用汽车",
             "rank": 1,
             "tie_count": 2,
@@ -654,6 +1027,12 @@
             }
            }
           ],
+          "sample": {
+           "excluded_n": 0,
+           "label": "所选 2 家",
+           "n": 2,
+           "scope": "selected_companies"
+          },
           "spread": {
            "fraction": "0/1",
            "value": 0.0
@@ -678,23 +1057,38 @@
             "value": 5.0
            }
           },
-          "median": {
-           "fraction": "5/1",
-           "value": 5.0
-          },
           "missing": [],
           "n": 2,
-          "q25": {
-           "fraction": "5/1",
-           "value": 5.0
-          },
-          "q75": {
-           "fraction": "5/1",
-           "value": 5.0
+          "reference": {
+           "candidate_n": 4,
+           "excluded_n": 0,
+           "industry": "汽车整车（跨市场）",
+           "label": "汽车整车（跨市场）行业全体（动态样本）",
+           "median": {
+            "fraction": "5/1",
+            "value": 5.0
+           },
+           "n": 4,
+           "q25": {
+            "fraction": "5/1",
+            "value": 5.0
+           },
+           "q75": {
+            "fraction": "5/1",
+            "value": 5.0
+           },
+           "sample_mode": "dynamic",
+           "scope": "industry",
+           "target_code": "7203.JP",
+           "target_in_sample": true
           },
           "rows": [
            {
             "code": "7203.JP",
+            "industry": "汽车整车（跨市场）",
+            "industry_n": 4,
+            "industry_rank": 1,
+            "industry_tie_count": 4,
             "name": "丰田汽车",
             "rank": 1,
             "tie_count": 2,
@@ -705,6 +1099,10 @@
            },
            {
             "code": "GM",
+            "industry": "汽车整车（跨市场）",
+            "industry_n": 4,
+            "industry_rank": 1,
+            "industry_tie_count": 4,
             "name": "通用汽车",
             "rank": 1,
             "tie_count": 2,
@@ -714,6 +1112,12 @@
             }
            }
           ],
+          "sample": {
+           "excluded_n": 0,
+           "label": "所选 2 家",
+           "n": 2,
+           "scope": "selected_companies"
+          },
           "spread": {
            "fraction": "0/1",
            "value": 0.0
@@ -738,23 +1142,38 @@
             "value": 5.0
            }
           },
-          "median": {
-           "fraction": "5/1",
-           "value": 5.0
-          },
           "missing": [],
           "n": 2,
-          "q25": {
-           "fraction": "5/1",
-           "value": 5.0
-          },
-          "q75": {
-           "fraction": "5/1",
-           "value": 5.0
+          "reference": {
+           "candidate_n": 4,
+           "excluded_n": 0,
+           "industry": "汽车整车（跨市场）",
+           "label": "汽车整车（跨市场）行业全体（动态样本）",
+           "median": {
+            "fraction": "5/1",
+            "value": 5.0
+           },
+           "n": 4,
+           "q25": {
+            "fraction": "5/1",
+            "value": 5.0
+           },
+           "q75": {
+            "fraction": "5/1",
+            "value": 5.0
+           },
+           "sample_mode": "dynamic",
+           "scope": "industry",
+           "target_code": "7203.JP",
+           "target_in_sample": true
           },
           "rows": [
            {
             "code": "7203.JP",
+            "industry": "汽车整车（跨市场）",
+            "industry_n": 4,
+            "industry_rank": 1,
+            "industry_tie_count": 4,
             "name": "丰田汽车",
             "rank": 1,
             "tie_count": 2,
@@ -765,6 +1184,10 @@
            },
            {
             "code": "GM",
+            "industry": "汽车整车（跨市场）",
+            "industry_n": 4,
+            "industry_rank": 1,
+            "industry_tie_count": 4,
             "name": "通用汽车",
             "rank": 1,
             "tie_count": 2,
@@ -774,6 +1197,12 @@
             }
            }
           ],
+          "sample": {
+           "excluded_n": 0,
+           "label": "所选 2 家",
+           "n": 2,
+           "scope": "selected_companies"
+          },
           "spread": {
            "fraction": "0/1",
            "value": 0.0
@@ -782,13 +1211,331 @@
          }
         ],
         "direction": "higher_better",
+        "indexed_series": [
+         {
+          "available": true,
+          "base_value": {
+           "fraction": "5/1",
+           "value": 5.0
+          },
+          "base_year": 2022,
+          "code": "7203.JP",
+          "points": [
+           {
+            "value": {
+             "fraction": "100/1",
+             "value": 100.0
+            },
+            "year": 2022
+           },
+           {
+            "value": {
+             "fraction": "100/1",
+             "value": 100.0
+            },
+            "year": 2023
+           },
+           {
+            "value": {
+             "fraction": "100/1",
+             "value": 100.0
+            },
+            "year": 2024
+           }
+          ],
+          "reason": null
+         },
+         {
+          "available": true,
+          "base_value": {
+           "fraction": "5/1",
+           "value": 5.0
+          },
+          "base_year": 2022,
+          "code": "GM",
+          "points": [
+           {
+            "value": {
+             "fraction": "100/1",
+             "value": 100.0
+            },
+            "year": 2022
+           },
+           {
+            "value": {
+             "fraction": "100/1",
+             "value": 100.0
+            },
+            "year": 2023
+           },
+           {
+            "value": {
+             "fraction": "100/1",
+             "value": 100.0
+            },
+            "year": 2024
+           }
+          ],
+          "reason": null
+         }
+        ],
+        "latest_comparison": {
+         "available": true,
+         "difference": {
+          "fraction": "0/1",
+          "value": 0.0
+         },
+         "difference_unit": "pp",
+         "from": {
+          "fraction": "5/1",
+          "value": 5.0
+         },
+         "from_code": "7203.JP",
+         "to": {
+          "fraction": "5/1",
+          "value": 5.0
+         },
+         "to_code": "GM",
+         "unit": "%",
+         "year": 2024
+        },
         "metric_id": "net_margin",
         "order": "desc",
+        "slope_changes": [
+         {
+          "available": true,
+          "change": {
+           "fraction": "0/1",
+           "value": 0.0
+          },
+          "change_unit": "pp",
+          "code": "7203.JP",
+          "from": {
+           "fraction": "5/1",
+           "value": 5.0
+          },
+          "from_year": 2022,
+          "to": {
+           "fraction": "5/1",
+           "value": 5.0
+          },
+          "to_year": 2024,
+          "unit": "%"
+         },
+         {
+          "available": true,
+          "change": {
+           "fraction": "0/1",
+           "value": 0.0
+          },
+          "change_unit": "pp",
+          "code": "GM",
+          "from": {
+           "fraction": "5/1",
+           "value": 5.0
+          },
+          "from_year": 2022,
+          "to": {
+           "fraction": "5/1",
+           "value": 5.0
+          },
+          "to_year": 2024,
+          "unit": "%"
+         }
+        ],
         "unit": "%",
         "zh_name": "销售净利率"
        }
       ],
       "periods": {},
+      "values": [
+       {
+        "accounting_standard": null,
+        "available_on": null,
+        "basis": {
+         "alignment": "fiscal",
+         "as_of": null,
+         "basis": "reported",
+         "frequency": "annual",
+         "transform": "level"
+        },
+        "company": "7203.JP",
+        "currency": null,
+        "evidence": [
+         "row:7203.JP:2022"
+        ],
+        "id": "V99eb4bd98dff",
+        "metric_id": "net_margin",
+        "missing_reason": null,
+        "period": {
+         "end": null,
+         "fiscal_year": 2022,
+         "key": "2022",
+         "label": "2022 财年",
+         "start": null
+        },
+        "unit": "%",
+        "value": {
+         "fraction": "5/1",
+         "value": 5.0
+        }
+       },
+       {
+        "accounting_standard": "US GAAP",
+        "available_on": null,
+        "basis": {
+         "alignment": "fiscal",
+         "as_of": null,
+         "basis": "reported",
+         "frequency": "annual",
+         "transform": "level"
+        },
+        "company": "GM",
+        "currency": null,
+        "evidence": [
+         "row:GM:2022"
+        ],
+        "id": "Ve64d75ac626d",
+        "metric_id": "net_margin",
+        "missing_reason": null,
+        "period": {
+         "end": null,
+         "fiscal_year": 2022,
+         "key": "2022",
+         "label": "2022 财年",
+         "start": null
+        },
+        "unit": "%",
+        "value": {
+         "fraction": "5/1",
+         "value": 5.0
+        }
+       },
+       {
+        "accounting_standard": null,
+        "available_on": null,
+        "basis": {
+         "alignment": "fiscal",
+         "as_of": null,
+         "basis": "reported",
+         "frequency": "annual",
+         "transform": "level"
+        },
+        "company": "7203.JP",
+        "currency": null,
+        "evidence": [
+         "row:7203.JP:2023"
+        ],
+        "id": "Vb43c5c96397f",
+        "metric_id": "net_margin",
+        "missing_reason": null,
+        "period": {
+         "end": null,
+         "fiscal_year": 2023,
+         "key": "2023",
+         "label": "2023 财年",
+         "start": null
+        },
+        "unit": "%",
+        "value": {
+         "fraction": "5/1",
+         "value": 5.0
+        }
+       },
+       {
+        "accounting_standard": "US GAAP",
+        "available_on": null,
+        "basis": {
+         "alignment": "fiscal",
+         "as_of": null,
+         "basis": "reported",
+         "frequency": "annual",
+         "transform": "level"
+        },
+        "company": "GM",
+        "currency": null,
+        "evidence": [
+         "row:GM:2023"
+        ],
+        "id": "V0ea437fa5b5c",
+        "metric_id": "net_margin",
+        "missing_reason": null,
+        "period": {
+         "end": null,
+         "fiscal_year": 2023,
+         "key": "2023",
+         "label": "2023 财年",
+         "start": null
+        },
+        "unit": "%",
+        "value": {
+         "fraction": "5/1",
+         "value": 5.0
+        }
+       },
+       {
+        "accounting_standard": null,
+        "available_on": null,
+        "basis": {
+         "alignment": "fiscal",
+         "as_of": null,
+         "basis": "reported",
+         "frequency": "annual",
+         "transform": "level"
+        },
+        "company": "7203.JP",
+        "currency": null,
+        "evidence": [
+         "row:7203.JP:2024"
+        ],
+        "id": "V2503432937c8",
+        "metric_id": "net_margin",
+        "missing_reason": null,
+        "period": {
+         "end": null,
+         "fiscal_year": 2024,
+         "key": "2024",
+         "label": "2024 财年",
+         "start": null
+        },
+        "unit": "%",
+        "value": {
+         "fraction": "5/1",
+         "value": 5.0
+        }
+       },
+       {
+        "accounting_standard": "US GAAP",
+        "available_on": null,
+        "basis": {
+         "alignment": "fiscal",
+         "as_of": null,
+         "basis": "reported",
+         "frequency": "annual",
+         "transform": "level"
+        },
+        "company": "GM",
+        "currency": null,
+        "evidence": [
+         "row:GM:2024"
+        ],
+        "id": "V5a4a25e93940",
+        "metric_id": "net_margin",
+        "missing_reason": null,
+        "period": {
+         "end": null,
+         "fiscal_year": 2024,
+         "key": "2024",
+         "label": "2024 财年",
+         "start": null
+        },
+        "unit": "%",
+        "value": {
+         "fraction": "5/1",
+         "value": 5.0
+        }
+       }
+      ],
       "years": [
        2022,
        2023,
@@ -885,6 +1632,10 @@
     {
      "addressed": null,
      "code": "small_sample"
+    },
+    {
+     "addressed": null,
+     "code": "mixed_standards"
     }
    ],
    "pending": [],
@@ -900,6 +1651,25 @@
      "op": "series",
      "output": {
       "company": "005380.KR",
+      "comparability": {
+       "accounting_standards": [
+        "K-IFRS"
+       ],
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "contract": "fin-value-v1",
+       "currency": null,
+       "n_missing": 0,
+       "n_values": 1,
+       "units": [
+        "%"
+       ]
+      },
       "metrics": [
        {
         "available_n": 1,
@@ -919,6 +1689,39 @@
        }
       ],
       "name": "现代汽车",
+      "values": [
+       {
+        "accounting_standard": "K-IFRS",
+        "available_on": null,
+        "basis": {
+         "alignment": "fiscal",
+         "as_of": null,
+         "basis": "reported",
+         "frequency": "annual",
+         "transform": "level"
+        },
+        "company": "005380.KR",
+        "currency": null,
+        "evidence": [
+         "row:005380.KR:2024"
+        ],
+        "id": "Va06b3be87c7e",
+        "metric_id": "net_margin",
+        "missing_reason": null,
+        "period": {
+         "end": null,
+         "fiscal_year": 2024,
+         "key": "2024",
+         "label": "2024 财年",
+         "start": null
+        },
+        "unit": "%",
+        "value": {
+         "fraction": "5/1",
+         "value": 5.0
+        }
+       }
+      ],
       "years": [
        2024
       ]
@@ -940,6 +1743,25 @@
      "op": "series",
      "output": {
       "company": "005380.KR",
+      "comparability": {
+       "accounting_standards": [
+        "K-IFRS"
+       ],
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "contract": "fin-value-v1",
+       "currency": null,
+       "n_missing": 0,
+       "n_values": 3,
+       "units": [
+        "%"
+       ]
+      },
       "metrics": [
        {
         "available_n": 3,
@@ -987,6 +1809,101 @@
        }
       ],
       "name": "现代汽车",
+      "values": [
+       {
+        "accounting_standard": "K-IFRS",
+        "available_on": null,
+        "basis": {
+         "alignment": "fiscal",
+         "as_of": null,
+         "basis": "reported",
+         "frequency": "annual",
+         "transform": "level"
+        },
+        "company": "005380.KR",
+        "currency": null,
+        "evidence": [
+         "row:005380.KR:2022"
+        ],
+        "id": "Ve43c9e3bedf7",
+        "metric_id": "net_margin",
+        "missing_reason": null,
+        "period": {
+         "end": null,
+         "fiscal_year": 2022,
+         "key": "2022",
+         "label": "2022 财年",
+         "start": null
+        },
+        "unit": "%",
+        "value": {
+         "fraction": "5/1",
+         "value": 5.0
+        }
+       },
+       {
+        "accounting_standard": "K-IFRS",
+        "available_on": null,
+        "basis": {
+         "alignment": "fiscal",
+         "as_of": null,
+         "basis": "reported",
+         "frequency": "annual",
+         "transform": "level"
+        },
+        "company": "005380.KR",
+        "currency": null,
+        "evidence": [
+         "row:005380.KR:2023"
+        ],
+        "id": "Vc3bc3caf7a86",
+        "metric_id": "net_margin",
+        "missing_reason": null,
+        "period": {
+         "end": null,
+         "fiscal_year": 2023,
+         "key": "2023",
+         "label": "2023 财年",
+         "start": null
+        },
+        "unit": "%",
+        "value": {
+         "fraction": "5/1",
+         "value": 5.0
+        }
+       },
+       {
+        "accounting_standard": "K-IFRS",
+        "available_on": null,
+        "basis": {
+         "alignment": "fiscal",
+         "as_of": null,
+         "basis": "reported",
+         "frequency": "annual",
+         "transform": "level"
+        },
+        "company": "005380.KR",
+        "currency": null,
+        "evidence": [
+         "row:005380.KR:2024"
+        ],
+        "id": "Va06b3be87c7e",
+        "metric_id": "net_margin",
+        "missing_reason": null,
+        "period": {
+         "end": null,
+         "fiscal_year": 2024,
+         "key": "2024",
+         "label": "2024 财年",
+         "start": null
+        },
+        "unit": "%",
+        "value": {
+         "fraction": "5/1",
+         "value": 5.0
+        }
+       }
+      ],
       "years": [
        2022,
        2023,
@@ -1004,6 +1921,26 @@
      "op": "cross_section",
      "output": {
       "basis": "汽车整车（跨市场）",
+      "comparability": {
+       "accounting_standards": [
+        "K-IFRS",
+        "US GAAP"
+       ],
+       "basis": {
+        "alignment": "fiscal",
+        "as_of": null,
+        "basis": "reported",
+        "frequency": "annual",
+        "transform": "level"
+       },
+       "contract": "fin-value-v1",
+       "currency": null,
+       "n_missing": 0,
+       "n_values": 4,
+       "units": [
+        "%"
+       ]
+      },
       "excluded": {},
       "members": [
        {
@@ -1120,6 +2057,132 @@
        }
       },
       "unit": "%",
+      "values": [
+       {
+        "accounting_standard": "K-IFRS",
+        "available_on": null,
+        "basis": {
+         "alignment": "fiscal",
+         "as_of": null,
+         "basis": "reported",
+         "frequency": "annual",
+         "transform": "level"
+        },
+        "company": "005380.KR",
+        "currency": null,
+        "evidence": [
+         "row:005380.KR:2024"
+        ],
+        "id": "Va06b3be87c7e",
+        "metric_id": "net_margin",
+        "missing_reason": null,
+        "period": {
+         "end": null,
+         "fiscal_year": 2024,
+         "key": "2024",
+         "label": "2024 财年",
+         "start": null
+        },
+        "unit": "%",
+        "value": {
+         "fraction": "5/1",
+         "value": 5.0
+        }
+       },
+       {
+        "accounting_standard": null,
+        "available_on": null,
+        "basis": {
+         "alignment": "fiscal",
+         "as_of": null,
+         "basis": "reported",
+         "frequency": "annual",
+         "transform": "level"
+        },
+        "company": "7203.JP",
+        "currency": null,
+        "evidence": [
+         "row:7203.JP:2024"
+        ],
+        "id": "V2503432937c8",
+        "metric_id": "net_margin",
+        "missing_reason": null,
+        "period": {
+         "end": null,
+         "fiscal_year": 2024,
+         "key": "2024",
+         "label": "2024 财年",
+         "start": null
+        },
+        "unit": "%",
+        "value": {
+         "fraction": "5/1",
+         "value": 5.0
+        }
+       },
+       {
+        "accounting_standard": "US GAAP",
+        "available_on": null,
+        "basis": {
+         "alignment": "fiscal",
+         "as_of": null,
+         "basis": "reported",
+         "frequency": "annual",
+         "transform": "level"
+        },
+        "company": "F",
+        "currency": null,
+        "evidence": [
+         "row:F:2024"
+        ],
+        "id": "V0ba02d41b9ff",
+        "metric_id": "net_margin",
+        "missing_reason": null,
+        "period": {
+         "end": null,
+         "fiscal_year": 2024,
+         "key": "2024",
+         "label": "2024 财年",
+         "start": null
+        },
+        "unit": "%",
+        "value": {
+         "fraction": "5/1",
+         "value": 5.0
+        }
+       },
+       {
+        "accounting_standard": "US GAAP",
+        "available_on": null,
+        "basis": {
+         "alignment": "fiscal",
+         "as_of": null,
+         "basis": "reported",
+         "frequency": "annual",
+         "transform": "level"
+        },
+        "company": "GM",
+        "currency": null,
+        "evidence": [
+         "row:GM:2024"
+        ],
+        "id": "V5a4a25e93940",
+        "metric_id": "net_margin",
+        "missing_reason": null,
+        "period": {
+         "end": null,
+         "fiscal_year": 2024,
+         "key": "2024",
+         "label": "2024 财年",
+         "start": null
+        },
+        "unit": "%",
+        "value": {
+         "fraction": "5/1",
+         "value": 5.0
+        }
+       }
+      ],
       "year": 2024,
       "zh_name": "销售净利率"
      },
@@ -1129,6 +2192,10 @@
        "code": "small_sample",
        "message": "有效样本只有 4 家",
        "n": 4
+      },
+      {
+       "code": "mixed_standards",
+       "message": "比较对象采用不同会计准则（K-IFRS、US GAAP），比率口径可能不完全一致"
       }
      ],
      "summary": [

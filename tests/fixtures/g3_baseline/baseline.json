@@ -33,7 +33,7 @@
    "id": "quick_c15_peer_compare",
    "group": "clean",
    "title": "快速回答·peer_compare",
-   "digest": "abce507cc8867964f500df22734d07aa529b89d1af2632f21a4235a58e1dc5d9",
+   "digest": "63fd4a54d219d68d4e04d109579c2ccbb0850147c1e3a28c8ff25c60440a6cbc",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
@@ -53,8 +53,8 @@
     }
    },
    "seconds": [
-    1.25,
-    1.23
+    7.44,
+    1.29
    ]
   },
   {
@@ -89,7 +89,7 @@
    "id": "quick_c15_dupont",
    "group": "clean",
    "title": "快速回答·dupont",
-   "digest": "70ce8a2f3bd7e9b30e609d376d00a951f0518f43fac3eb0ba35cb00bd19f8674",
+   "digest": "601149d936e677b6492ce7d3c82db6b4f0bfae56bb9624e58cb126b1aaa1386f",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
@@ -110,7 +110,7 @@
    },
    "seconds": [
     0.81,
-    0.8
+    0.84
    ]
   },
   {
@@ -145,7 +145,7 @@
    "id": "quick_us_sic3711_peer_compare",
    "group": "clean",
    "title": "快速回答·美股同业排名",
-   "digest": "76b074dd2e8d1040c168e75190a7998a6a01b0465967fa9e77e57c364bc103a3",
+   "digest": "a93e26ed4e91a9083103bdc6e71573a245a1162b61cc469ab1e4a0aac1099aa2",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
@@ -165,8 +165,8 @@
     }
    },
    "seconds": [
-    2.76,
-    2.76
+    2.97,
+    2.79
    ]
   },
   {
@@ -201,7 +201,7 @@
    "id": "research_c15_company_lookup",
    "group": "clean",
    "title": "深入研究·规则·company_lookup",
-   "digest": "c0903dc44b26f6336a879978b823f599272bb5be86f754c2d729039bf3d055f1",
+   "digest": "2eca99087fab903917dad81b880c71195afbead12f26596419f7f4091b1931c3",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
@@ -221,7 +221,7 @@
     }
    },
    "seconds": [
-    0.28,
+    0.29,
     0.28
    ]
   },
@@ -229,7 +229,7 @@
    "id": "research_c15_peer_compare",
    "group": "clean",
    "title": "深入研究·规则·peer_compare",
-   "digest": "679824afaa636c3d50ccae1e86dd347b83f5d36b4a2337a171c9fb5c595ef8e2",
+   "digest": "3c3fb1f0b3b6a6f4786fea688308998639e809f034f3f0028a82886e08473940",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
@@ -285,7 +285,7 @@
    "id": "research_c15_dupont",
    "group": "clean",
    "title": "深入研究·规则·dupont",
-   "digest": "f5671a6b52c5ec2c48b3c89bcde397c9c645f00341162decb48087bafe62d0bb",
+   "digest": "dd8f6a3be440f427d9b5234769e79766ddb04c7af61f29edb6ea7e617ef3fb4a",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
@@ -305,8 +305,8 @@
     }
    },
    "seconds": [
-    0.27,
-    0.27
+    0.28,
+    0.31
    ]
   },
   {
@@ -341,7 +341,7 @@
    "id": "research_g2_7",
    "group": "clean",
    "title": "深入研究·规则·G2-7 冻结问题",
-   "digest": "dd9ce7dbb98b35462a39f3b9fa6bcf16030ab2445aa3322c37703bdb0344a6ba",
+   "digest": "3956146f5f704f60e32ac741a686b521c41eb36e63b92b197317c7126296f66d",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
@@ -361,15 +361,15 @@
     }
    },
    "seconds": [
-    1.98,
-    1.97
+    2.06,
+    2.03
    ]
   },
   {
    "id": "research_compare_two",
    "group": "clean",
    "title": "深入研究·规则·两家比较",
-   "digest": "bcdc2aa431b39beb7752ddf7eff257a717ab551e9e5c2de6e8e940f95368bea3",
+   "digest": "d7b34da5f88dd1326ccd81b91d527b2b01f4a6de40354114c91a6705e4b11265",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
@@ -389,15 +389,15 @@
     }
    },
    "seconds": [
-    1.93,
-    1.86
+    1.96,
+    1.89
    ]
   },
   {
    "id": "research_us_cash",
    "group": "clean",
    "title": "深入研究·规则·美股现金流",
-   "digest": "5b261bf4dc23b9208fcd0117e0ed81aeb986f9a5e833f9dfc4f12e0c928aa3eb",
+   "digest": "2615548f19b06e22304e31db9667d3e8337c74af1864c9dd82364a2d9bacfa40",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
@@ -417,15 +417,15 @@
     }
    },
    "seconds": [
-    2.22,
-    2.17
+    2.26,
+    2.26
    ]
   },
   {
    "id": "vertical_quarter_chain",
    "group": "clean",
    "title": "纵向：第二季度 → 上半年累计 → 加上汽 → 截止日 → 切回年度 → 导出复算",
-   "digest": "a23f67491b51f89b83188ab55c915e89f003979e9099e2cbd216316afc934f40",
+   "digest": "92eb039736f5717efcfe0efa48ba528c28c10a10b239eb36308e43976bb7c1c6",
    "counts": {
     "program_runs": 5,
     "task_runs": 0,
@@ -445,15 +445,15 @@
     }
    },
    "seconds": [
-    2.9,
-    2.84
+    3.01,
+    2.99
    ]
   },
   {
    "id": "followups_us",
    "group": "clean",
    "title": "年度追问：再加上、以后、截至某日、哪家最高",
-   "digest": "bbf69d5303173ea721be0933fc036a45ee22c4d8c4e82c332894f5fd0161f19e",
+   "digest": "e119d200e5ef6a3dafd495cf472ac92921843b8f93e953ce148264b03cbd39fa",
    "counts": {
     "program_runs": 5,
     "task_runs": 0,
@@ -473,15 +473,15 @@
     }
    },
    "seconds": [
-    3.2,
-    3.1
+    3.33,
+    3.26
    ]
   },
   {
    "id": "quarter_parsing",
    "group": "clean",
    "title": "季度问法：列举多季、前三季度、下半年、配对子句",
-   "digest": "f5972d3424b75bc13e07ab38242e5b2e7b79c129c9a332609386178a1ed4bba3",
+   "digest": "ffff4bbf773825b0253c7877c925ddd6cf51c54416e5c8696935dbd6861331e6",
    "counts": {
     "program_runs": 3,
     "task_runs": 0,
@@ -501,15 +501,15 @@
     }
    },
    "seconds": [
-    6.91,
-    6.88
+    7.41,
+    7.19
    ]
   },
   {
    "id": "xm_synthetic",
    "group": "clean",
    "title": "合成跨市场：跨币种拒绝、受限导出、单公司金额不补跨币种参照",
-   "digest": "62051cc3cf32f1bfa8dd670c32800f8b9ef9323c59d844d78d020d9524e4615e",
+   "digest": "3dd2879325c09eff751272a3d0d8725af44fdae8f85d348a91ea38fb252c9faa",
    "counts": {
     "program_runs": 4,
     "task_runs": 0,
@@ -527,15 +527,15 @@
     "samples": {}
    },
    "seconds": [
-    1.39,
-    1.37
+    1.49,
+    1.48
    ]
   },
   {
    "id": "model_plan_review",
    "group": "clean",
    "title": "模型路径（假模型）：规划、审视追加、兜底参照",
-   "digest": "14545e2bd32406f06b3d3731f15517af4e8ed6739d5c3b7d16e5520d4237972b",
+   "digest": "f057b9ecf2dcf24c7df4f1d837e20dc2641702d7ee36806376f6e961ffa8d827",
    "counts": {
     "program_runs": 3,
     "task_runs": 0,
@@ -555,8 +555,8 @@
     }
    },
    "seconds": [
-    0.23,
-    0.22
+    0.24,
+    0.24
    ]
   },
   {
@@ -645,7 +645,7 @@
    "id": "local_xm_six_rounds",
    "group": "local",
    "title": "真实跨市场六轮（规则路径）",
-   "digest": "a93fa6a7cf9ca64e3b558bbdf6f4f1762729686a912350d5da7c23d0cab7574b",
+   "digest": "23bd7d671fda01da4acdec71f0b1e40b3400ba3352103cccb68f4148566c80b4",
    "counts": {
     "program_runs": 5,
     "task_runs": 0,
@@ -665,15 +665,15 @@
     }
    },
    "seconds": [
-    7.51,
-    7.49
+    7.85,
+    8.0
    ]
   },
   {
    "id": "local_kr_quarter",
    "group": "local",
    "title": "韩国季度：SK 海力士 2025 年各季度营收",
-   "digest": "cab716395827236343ca9f36723ded0af8d8ccbc5ad0952ba0fa649a23287db6",
+   "digest": "c6f860a5d400a946eb716c157261255a3f6089c10186952c94fc11c6c9a3f0ae",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
@@ -693,15 +693,15 @@
     }
    },
    "seconds": [
-    9.37,
-    9.32
+    9.72,
+    9.53
    ]
   },
   {
    "id": "local_jp_quarter",
    "group": "local",
    "title": "日本季度：丰田汽车 2023 年各季度营收",
-   "digest": "985d3803e4ab1b3489f2fd7f90bb34ff7acbfba7d58a767ddc90e78f4288d819",
+   "digest": "4e65cf01eab88346a2e11aad74e7173f5fa4b1111433e729a80f6f57927d3e37",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
@@ -721,8 +721,8 @@
     }
    },
    "seconds": [
-    18.73,
-    18.72
+    19.44,
+    19.36
    ]
   }
  ]

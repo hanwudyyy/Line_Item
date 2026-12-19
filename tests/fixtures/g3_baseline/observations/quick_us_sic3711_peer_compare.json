@@ -412,7 +412,7 @@
      "zh_name": "毛利率"
     }
    ],
-   "id": "0c9e8ae359331353",
+   "id": "0b61ed00570e247d",
    "params": {
     "company_code": "TSLA",
     "industry": "美股·汽车整车（SIC 3711）",
@@ -508,7 +508,13 @@
      "tie_count": 1
     }
    ],
-   "version": "0.1"
+   "version": "0.1",
+   "view_stats": {
+    "max": 28.947489108,
+    "max_fraction": "126240/4361",
+    "min": -92.805087938,
+    "min_fraction": "-12563860/135379"
+   }
   },
   "same_universe": null,
   "summary_zh": "在 2025 年美股·汽车整车（SIC 3711）同业中，按毛利率降序计算企业 `TSLA` 的行业排名、分位数与中位数对比。",

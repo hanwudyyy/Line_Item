@@ -139,3 +139,23 @@ def test_real_sample_coverage():
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding='utf-8')
     print('coverage written', dest)
+
+
+def test_all_33_new_metrics_share_ops_with_explicit_legal_missing():
+    from finance_lab.metrics_g5 import METRICS_G5
+    from finance_lab.ops import validate_program
+    blob, _, meta = load_sample('us_sic3711')
+    panel = Panel.from_blob(blob, meta)
+    code = panel.codes[0]
+    industry = panel.industry(code, 2025)
+    for mid in sorted(set(METRICS_G5) | {'ap_turnover_days', 'operating_cycle_days', 'ccc_days'}):
+        programs = [
+            {'steps': [{'id': 'R1', 'op': 'series', 'args': {'company': code, 'metrics': [mid], 'years': [2025]}}]},
+            {'steps': [{'id': 'R1', 'op': 'cross_section', 'args': {'year': 2025, 'metric': mid, 'peers': industry}}]},
+            {'steps': [{'id': 'R1', 'op': 'screen', 'args': {'year': 2025, 'peers': industry,
+                                                              'conditions': [{'metric': mid, 'op': 'gt', 'threshold': 0}]}}]},
+            {'steps': [{'id': 'R1', 'op': 'trend', 'args': {'company': code, 'metric': mid, 'start_year': 2024, 'end_year': 2025}}]},
+        ]
+        for program in programs:
+            errors = validate_program(program, panel)
+            assert all(e['code'] == 'missing_data' for e in errors), (mid, program, errors)
