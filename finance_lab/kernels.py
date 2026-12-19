@@ -238,3 +238,54 @@ def dupont_contributions(output: dict) -> list[tuple[str, Any]]:
     c = output['contributions_fraction']
     order = [k for k in output.get('chain_order') or [] if k in c]
     return [(k, c[k]) for k in order + sorted(k for k in c if k not in order)]
+
+
+# ---------------------------------------------------------------- G5-2B 现金转换周期变化分解
+
+CCC_METHOD_VERSION = 'g5-ccc-v1'
+CCC_PARTS = ('ar_turnover_days', 'inventory_turnover_days', 'ap_turnover_days')
+
+
+def ccc_contributions(ar0: Fraction, ar1: Fraction, inv0: Fraction, inv1: Fraction,
+                      ap0: Fraction, ap1: Fraction) -> dict[str, Any]:
+    """CCC 变化 = 应收天数变化 + 存货天数变化 − 应付天数变化（应付上升为负贡献）。
+
+    独立纯函数，全部精确 Fraction。起点、终点、差额、带符号贡献、恒等式、单位与方法版本。
+    手算锚点：40+60−30=70 → 45+74−35=84，贡献 +5、+14、−5（合计 +14 = 差额）。
+    """
+    start = ar0 + inv0 - ap0
+    end = ar1 + inv1 - ap1
+    contributions = {
+        'ar_turnover_days': ar1 - ar0,
+        'inventory_turnover_days': inv1 - inv0,
+        'ap_turnover_days': -(ap1 - ap0),
+    }
+    delta = end - start
+    total = sum(contributions.values())
+    return {
+        'ok': True, 'unit': '天', 'method_version': CCC_METHOD_VERSION,
+        'ccc_base_fraction': str(start), 'ccc_curr_fraction': str(end), 'delta_fraction': str(delta),
+        'contributions_fraction': {k: str(v) for k, v in contributions.items()},
+        'identity_exact': total == delta,
+        'dominant_part': max(contributions, key=lambda k: abs(contributions[k])),
+        'formula': 'CCC变化 = Δ应收天数 + Δ存货天数 − Δ应付天数（应付天数上升对应负贡献）',
+    }
+
+
+def ccc_change(year_map: dict[int, dict[str, Fraction | None]], base_year: int, year: int) -> dict[str, Any]:
+    """从两期原始字段计算 CCC 变化；任一项缺期或分母失效时返回缺失原因，不补零。"""
+    from .metrics_engine import evaluate_metric
+    values: dict[str, tuple[Fraction, Fraction]] = {}
+    for m in CCC_PARTS:
+        v0, e0 = evaluate_metric(m, year_map, base_year)
+        v1, e1 = evaluate_metric(m, year_map, year)
+        if v0 is None or v1 is None:
+            zh = get_metric(m)['zh_name']
+            return {'ok': False, 'reason': f'{zh}两期不全：{e0 or e1}', 'missing_part': m}
+        values[m] = (v0, v1)
+    out = ccc_contributions(values['ar_turnover_days'][0], values['ar_turnover_days'][1],
+                            values['inventory_turnover_days'][0], values['inventory_turnover_days'][1],
+                            values['ap_turnover_days'][0], values['ap_turnover_days'][1])
+    out['base_year'] = base_year
+    out['year'] = year
+    return out

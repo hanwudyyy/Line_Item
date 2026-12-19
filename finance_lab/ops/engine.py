@@ -140,10 +140,10 @@ OP_SPECS: dict[str, dict[str, Any]] = {
     },
     'decompose': {
         'zh': '拆解',
-        'required': {'company': 'company', 'kind': 'enum:dupont|profit|expense_structure', 'year': 'int'},
+        'required': {'company': 'company', 'kind': 'enum:dupont|profit|expense_structure|ccc', 'year': 'int'},
         'optional': {'base_year': 'int', 'chain_order': 'chain_order'},
         'produces': 'decompose',
-        'description': 'dupont：杜邦三因子连环替代（base_year→year）；profit：净利润变化 = 营收变化贡献 + 净利率变化贡献；expense_structure：各项成本费用占营收比例。',
+        'description': 'dupont：杜邦三因子连环替代（base_year→year）；profit：净利润变化 = 营收变化贡献 + 净利率变化贡献；expense_structure：各项成本费用占营收比例；ccc：现金转换周期变化 = Δ应收天数 + Δ存货天数 − Δ应付天数（G5-2B）。',
     },
     'screen': {
         'zh': '多条件筛选',
@@ -1203,6 +1203,26 @@ class _Runner:
         ymap = self.panel.year_map(code)
         out: dict[str, Any] = {'company': code, 'name': self.nm(code, year), 'kind': kind, 'year': year}
         sig = []
+        if kind == 'ccc':
+            # G5-2B：现金转换周期变化分解（应收 + 存货 − 应付，精确 Fraction，恒等式校验）
+            from ..kernels import ccc_change
+            by = a.get('base_year', year - 1)
+            dec = ccc_change(ymap, by, year)
+            out['base_year'] = by
+            out['available'] = bool(dec.get('ok'))
+            if not dec.get('ok'):
+                out['reason'] = dec.get('reason')
+                sig.append(_signal('target_missing', f'现金转换周期拆解无法计算：{dec.get("reason")}'))
+                return out, sig
+            for k in ('ccc_base_fraction', 'ccc_curr_fraction', 'delta_fraction',
+                      'contributions_fraction', 'identity_exact', 'dominant_part', 'formula', 'method_version'):
+                out[k] = deepcopy(dec[k])
+            out['ccc_base'] = num(Fraction(dec['ccc_base_fraction']))
+            out['ccc_curr'] = num(Fraction(dec['ccc_curr_fraction']))
+            out['delta'] = num(Fraction(dec['delta_fraction']))
+            out['contributions'] = {k: num(Fraction(v)) for k, v in dec['contributions_fraction'].items()}
+            out['unit'] = '天'
+            return out, sig
         if kind == 'dupont':
             by = a.get('base_year', year - 1)
             order = list(a.get('chain_order') or DEFAULT_DUPONT_CHAIN_ORDER)
