@@ -17,7 +17,7 @@ from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, StrictInt, model_validator
 
 from .core import decode_csv_bytes
 from . import diagnostics as diag
@@ -415,7 +415,7 @@ class _ResearchStartReq(_ResearchRequest):
     question: str = Field(min_length=1, max_length=500)
     mode: str = Field(default='confirm', pattern=r'^(confirm|auto)$')
     engine: str = Field(default='auto', pattern=r'^(auto|rule)$')
-    budget: dict[str, int] | None = None
+    budget: dict[str, Any] | None = None  # G5-1：保留原始值，normalize_budget 严格校验（拒绝布尔/小数）
 
 
 class _ResearchActReq(_ResearchRequest):
@@ -424,8 +424,8 @@ class _ResearchActReq(_ResearchRequest):
 
 
 class _ExtendBudgetReq(_ResearchRequest):
-    """G5-1 B4：追加模型调用额度。additional_calls 为正整数；token 为幂等请求号。"""
-    additional_calls: int
+    """G5-1 B4：追加模型调用额度。additional_calls 为正整数（StrictInt 拒绝布尔/小数）；token 为幂等请求号。"""
+    additional_calls: StrictInt
     expected_revision: int
 
 
