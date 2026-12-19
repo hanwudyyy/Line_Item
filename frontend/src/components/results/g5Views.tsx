@@ -29,12 +29,15 @@ export interface FactorNode {
   base?: number | null;
   curr?: number | null;
   contribution?: number | null;
+  valueUnit?: string;
+  contributionUnit?: string;
   children?: FactorNode[];
 }
 
 /** 因子树：多层公式；节点列基期/本期/贡献；乘法与加减关系明确标注；支持展开折叠。 */
 export function FactorTreeView({ root, unit = '', title }: { root: FactorNode; unit?: string; title: string }) {
   const [collapsed, setCollapsed] = React.useState<Record<string, boolean>>({});
+  const flatten = (node: FactorNode): FactorNode[] => [node, ...(node.children || []).flatMap(flatten)];
   const renderNode = (n: FactorNode, depth: number): React.ReactNode => {
     const kids = n.children || [];
     const isCollapsed = collapsed[n.id];
@@ -52,9 +55,9 @@ export function FactorTreeView({ root, unit = '', title }: { root: FactorNode; u
             {n.label}{n.op && <span className="muted small">（{n.op === 'mul' ? '×' : n.op === 'sub' ? '−' : '+'}）</span>}
           </span>
           <span className="ft-vals muted small">
-            {n.base != null && <>基期 {fmt(n.base)}{unit} </>}
-            {n.curr != null && <>本期 {fmt(n.curr)}{unit} </>}
-            {n.contribution != null && <b title="对总变化的贡献">贡献 {n.contribution >= 0 ? '+' : '−'}{fmt(Math.abs(n.contribution))}{unit}</b>}
+            {n.base != null && <>基期 {fmt(n.base)}{n.valueUnit ?? unit} </>}
+            {n.curr != null && <>本期 {fmt(n.curr)}{n.valueUnit ?? unit} </>}
+            {n.contribution != null && <b title="对总变化的贡献">贡献 {n.contribution >= 0 ? '+' : '−'}{fmt(Math.abs(n.contribution))}{n.contributionUnit ?? unit}</b>}
           </span>
         </div>
         {!isCollapsed && kids.length > 0 && <ul className="ft-children">{kids.map((k) => renderNode(k, depth + 1))}</ul>}
@@ -62,9 +65,13 @@ export function FactorTreeView({ root, unit = '', title }: { root: FactorNode; u
     );
   };
   return (
-    <Frame title={title} note="展开/折叠查看公式层级；乘法 ×、加法 +、减法 − 标明关系">
+    <Frame title={title} note="展开/折叠查看公式层级；原值与贡献单位分别标明" table={
+      <table><thead><tr><th>因子</th><th>关系</th><th>基期</th><th>本期</th><th>贡献</th></tr></thead>
+        <tbody>{flatten(root).map((n) => <tr key={n.id}><td>{n.label}</td><td>{n.op === 'mul' ? '乘法 ×' : n.op === 'sub' ? '减法 −' : '加法 +'}</td>
+          <td>{n.base != null ? `${fmt(n.base)}${n.valueUnit ?? unit}` : '—'}</td><td>{n.curr != null ? `${fmt(n.curr)}${n.valueUnit ?? unit}` : '—'}</td>
+          <td>{n.contribution != null ? `${n.contribution >= 0 ? '+' : '−'}${fmt(Math.abs(n.contribution))}${n.contributionUnit ?? unit}` : '—'}</td></tr>)}</tbody></table>
+    }>
       <ul className="factor-tree" role="tree">{renderNode(root, 0)}</ul>
-      <table className="sr-only"><tbody><tr><td>根节点</td><td>{root.label}</td></tr></tbody></table>
     </Frame>
   );
 }
@@ -74,6 +81,9 @@ export interface DumbbellRow {
   label: string;
   from: number;
   to: number;
+  difference: number;
+  unit?: string;
+  differenceUnit?: string;
   fromLabel?: string;
   toLabel?: string;
 }
@@ -89,21 +99,21 @@ export function DumbbellChart({ rows, unit = '', title, fromLabel = '基准', to
   return (
     <Frame title={title} note={`${fromLabel} → ${toLabel}；差额保留方向`} table={
       <table><thead><tr><th>项目</th><th>{fromLabel}</th><th>{toLabel}</th><th>差额</th></tr></thead>
-        <tbody>{rows.map((r) => <tr key={r.label}><td>{r.label}</td><td>{fmt(r.from)}</td><td>{fmt(r.to)}</td><td>{r.to - r.from >= 0 ? '+' : '−'}{fmt(Math.abs(r.to - r.from))}</td></tr>)}</tbody></table>
+        <tbody>{rows.map((r) => <tr key={r.label}><td>{r.label}</td><td>{fmt(r.from)}{r.unit ?? unit}</td><td>{fmt(r.to)}{r.unit ?? unit}</td><td>{r.difference >= 0 ? '+' : '−'}{fmt(Math.abs(r.difference))}{r.differenceUnit ?? r.unit ?? unit}</td></tr>)}</tbody></table>
     }>
       <svg viewBox={`0 0 ${W} ${rows.length * 44 + 30}`} role="img" aria-label={title}>
         {rows.map((r, i) => {
           const y = i * 44 + 30;
-          const diff = r.to - r.from;
+          const diff = r.difference;
           return (
             <g key={r.label}>
               <text x={64} y={y + 4} textAnchor="end" className="c-label">{r.label}</text>
               <line x1={x(r.from)} x2={x(r.to)} y1={y} y2={y} className="c-connector" />
               <circle cx={x(r.from)} cy={y} r={6} className="c-wf-total"><title>{`${r.label} ${fromLabel}：${fmt(r.from)}${unit}`}</title></circle>
               <circle cx={x(r.to)} cy={y} r={6} className={diff >= 0 ? 'c-wf-up' : 'c-wf-down'}>
-                <title>{`${r.label} ${toLabel}：${fmt(r.to)}${unit}（差额 ${diff >= 0 ? '+' : '−'}${fmt(Math.abs(diff))}${unit}）`}</title>
+                <title>{`${r.label} ${toLabel}：${fmt(r.to)}${r.unit ?? unit}（差额 ${diff >= 0 ? '+' : '−'}${fmt(Math.abs(diff))}${r.differenceUnit ?? r.unit ?? unit}）`}</title>
               </circle>
-              <text x={x(r.to) + 10} y={y + 4} className="c-val">{diff >= 0 ? '+' : '−'}{fmt(Math.abs(diff))}{unit}</text>
+              <text x={x(r.to) + 10} y={y + 4} className="c-val">{diff >= 0 ? '+' : '−'}{fmt(Math.abs(diff))}{r.differenceUnit ?? r.unit ?? unit}</text>
             </g>
           );
         })}
@@ -412,28 +422,32 @@ export function StackedBar({ rows, unit = '', title }: { rows: StackRow[]; unit?
   const names = [...new Set(rows.flatMap((r) => r.parts.map((p) => p.name)))];
   const colors = ['#46a', '#a64', '#4a6', '#a4a', '#68a', '#a86'];
   const slot = (W - 80) / rows.length;
+  const positive = Math.max(...rows.map((r) => r.parts.reduce((s, p) => s + Math.max(p.value ?? 0, 0), 0)), 1);
+  const negative = Math.max(...rows.map((r) => r.parts.reduce((s, p) => s + Math.abs(Math.min(p.value ?? 0, 0)), 0)), 0);
+  const scale = (H - 90) / (positive + negative || 1);
+  const zeroY = 30 + positive * scale;
   return (
-    <Frame title={title} note="堆叠为构成；缺失分项斜线标注（不按零）" table={
+    <Frame title={title} note="数值为后端计算的内部构成比例；负项从同一零线向下，缺失不按零" table={
       <table><thead><tr><th>组</th>{names.map((n) => <th key={n}>{n}</th>)}</tr></thead>
-        <tbody>{rows.map((r) => <tr key={r.label}><td>{r.label}</td>{names.map((n) => <td key={n}>{r.parts.find((p) => p.name === n)?.value != null ? fmt(r.parts.find((p) => p.name === n)!.value!) : '缺失'}</td>)}</tr>)}</tbody></table>
+        <tbody>{rows.map((r) => <tr key={r.label}><td>{r.label}</td>{names.map((n) => <td key={n}>{r.parts.find((p) => p.name === n)?.value != null ? `${fmt(r.parts.find((p) => p.name === n)!.value!)}${unit}` : '缺失'}</td>)}</tr>)}</tbody></table>
     }>
       <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={title}>
+        <line x1={50} x2={W - 20} y1={zeroY} y2={zeroY} stroke="var(--fg, #333)" />
         {rows.map((r, i) => {
-          const total = r.parts.reduce((s, p) => s + (p.value ?? 0), 0);
           const x = 60 + slot * i + slot * 0.2;
           const bw = slot * 0.6;
-          let acc = 0;
+          let above = 0, below = 0;
           return (
             <g key={r.label}>
               {r.parts.map((p) => {
-                const v = p.value ?? 0;
-                const h = total > 0 ? (v / total) * (H - 70) : 0;
-                const yy = H - 30 - acc - h;
-                acc += h;
+                if (p.value == null) return null;
+                const h = Math.abs(p.value) * scale;
+                const yy = p.value >= 0 ? zeroY - above - h : zeroY + below;
+                if (p.value >= 0) above += h; else below += h;
                 const ci = names.indexOf(p.name);
-                return p.value == null ? null : (
+                return (
                   <rect key={p.name} x={x} y={yy} width={bw} height={Math.max(h, 1)} fill={colors[ci % colors.length]} opacity={0.85}>
-                    <title>{`${r.label} ${p.name}：${fmt(p.value)}${unit}（占 ${total > 0 ? fmt((v / total) * 100, 1) : '—'}%）`}</title>
+                    <title>{`${r.label} ${p.name}：${fmt(p.value)}${unit}（已披露期间费用内部构成）`}</title>
                   </rect>
                 );
               })}
@@ -461,14 +475,10 @@ export interface IndexedSeries {
   points: { period: string; value: number | null }[];
 }
 
-/** 基期标准化走势：首期 = 100，比较不同量级公司的相对变化；基期缺失的公司首期为其首个有效期间。 */
+/** 基期标准化走势：后端按共同有效基期计算指数；基期缺失或非正的公司不进入图中。 */
 export function IndexedTrend({ series, title }: { series: IndexedSeries[]; title: string }) {
   const periods = [...new Set(series.flatMap((s) => s.points.map((p) => p.period)))].sort();
-  const normalized = series.map((s) => {
-    const first = s.points.find((p) => p.value != null && p.value !== 0);
-    return { label: s.label, base: first?.value ?? null,
-             points: s.points.map((p) => ({ ...p, iv: p.value != null && first && first.value ? (p.value / first.value) * 100 : null })) };
-  });
+  const normalized = series.map((s) => ({ label: s.label, points: s.points.map((p) => ({ ...p, iv: p.value })) }));
   const all = normalized.flatMap((s) => s.points.map((p) => p.iv)).filter((v): v is number => v != null);
   const lo = Math.min(...all, 100);
   const hi = Math.max(...all, 100);
@@ -476,7 +486,7 @@ export function IndexedTrend({ series, title }: { series: IndexedSeries[]; title
   const y = (v: number) => H - 30 - ((v - lo) / (hi - lo || 1)) * (H - 60);
   const colors = ['#46a', '#a64', '#4a6', '#a4a', '#68a'];
   return (
-    <Frame title={title} note="基期 = 100（各公司首个有效期间）；比较相对变化而非绝对规模" table={
+    <Frame title={title} note="共同基期 = 100（后端计算）；比较相对变化而非绝对规模" table={
       <table><thead><tr><th>公司</th>{periods.map((p) => <th key={p}>{p}</th>)}</tr></thead>
         <tbody>{normalized.map((s) => <tr key={s.label}><td>{s.label}</td>{periods.map((p) => <td key={p}>{s.points.find((q) => q.period === p)?.iv != null ? fmt(s.points.find((q) => q.period === p)!.iv!, 1) : '缺失'}</td>)}</tr>)}</tbody></table>
     }>
@@ -538,6 +548,8 @@ export interface SlopeRow {
   label: string;
   from: number;
   to: number;
+  change: number;
+  changeUnit?: string;
 }
 
 /** 斜率图：两期/两组间的排名或数值变化；交叉线条显示反转；标注起终值与方向。 */
@@ -551,15 +563,15 @@ export function SlopeChart({ rows, unit = '', title, fromLabel, toLabel }: {
   return (
     <Frame title={title} note={`${fromLabel} → ${toLabel}；交叉表示反转`} table={
       <table><thead><tr><th>项目</th><th>{fromLabel}</th><th>{toLabel}</th><th>变化</th></tr></thead>
-        <tbody>{rows.map((r) => <tr key={r.label}><td>{r.label}</td><td>{fmt(r.from)}</td><td>{fmt(r.to)}</td><td>{r.to - r.from >= 0 ? '+' : '−'}{fmt(Math.abs(r.to - r.from))}</td></tr>)}</tbody></table>
+        <tbody>{rows.map((r) => <tr key={r.label}><td>{r.label}</td><td>{fmt(r.from)}</td><td>{fmt(r.to)}</td><td>{r.change >= 0 ? '+' : '−'}{fmt(Math.abs(r.change))}{r.changeUnit ?? unit}</td></tr>)}</tbody></table>
     }>
       <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={title}>
         {rows.map((r) => {
-          const diff = r.to - r.from;
+          const diff = r.change;
           return (
             <g key={r.label}>
               <line x1={180} y1={y(r.from)} x2={W - 180} y2={y(r.to)} stroke={diff >= 0 ? '#46a' : '#a64'} strokeWidth={2}>
-                <title>{`${r.label}：${fmt(r.from)} → ${fmt(r.to)}${unit}（${diff >= 0 ? '+' : '−'}${fmt(Math.abs(diff))}${unit}）`}</title>
+                <title>{`${r.label}：${fmt(r.from)} → ${fmt(r.to)}${unit}（${diff >= 0 ? '+' : '−'}${fmt(Math.abs(diff))}${r.changeUnit ?? unit}）`}</title>
               </line>
               <text x={176} y={y(r.from) + 4} textAnchor="end" className="c-label">{r.label} {fmt(r.from)}</text>
               <text x={W - 172} y={y(r.to) + 4} className="c-label">{fmt(r.to)}</text>

@@ -98,6 +98,40 @@ def _histogram_bins(values: list[Fraction], max_bins: int = 10) -> list[dict[str
 def num(v: Fraction | None) -> dict[str, Any] | None:    return None if v is None else {'value': float(v), 'fraction': fstr(v)}
 
 
+def _company_compare_derived(codes: list[str], years: list[int], by_year: list[dict], unit: str) -> dict[str, Any]:
+    change_unit = 'pp' if unit == '%' else unit
+    entries = {int(e['year']): e for e in by_year}
+
+    def raw(code: str, year: int) -> Fraction | None:
+        row = next((r for r in entries.get(year, {}).get('rows') or [] if r['code'] == code), None)
+        return Fraction(row['value']['fraction']) if row and row.get('value') else None
+
+    indexed = []
+    for code in codes:
+        base = raw(code, years[0]) if years else None
+        valid = base is not None and base > 0
+        indexed.append({
+            'code': code, 'available': valid, 'base_year': years[0] if years else None,
+            'base_value': num(base), 'reason': None if valid else '共同基期缺失或基期非正，不能计算普通基期指数',
+            'points': [{'year': y, 'value': num(100 * raw(code, y) / base) if valid and raw(code, y) is not None else None}
+                       for y in years],
+        })
+    slopes = []
+    if len(years) >= 2:
+        for code in codes:
+            start, end = raw(code, years[0]), raw(code, years[-1])
+            slopes.append({'code': code, 'from_year': years[0], 'to_year': years[-1],
+                           'from': num(start), 'to': num(end), 'change': num(end - start) if start is not None and end is not None else None,
+                           'unit': unit, 'change_unit': change_unit, 'available': start is not None and end is not None})
+    latest = None
+    if len(codes) == 2 and years:
+        start, end = raw(codes[0], years[-1]), raw(codes[1], years[-1])
+        latest = {'year': years[-1], 'from_code': codes[0], 'to_code': codes[1], 'from': num(start), 'to': num(end),
+                  'difference': num(end - start) if start is not None and end is not None else None,
+                  'unit': unit, 'difference_unit': change_unit, 'available': start is not None and end is not None}
+    return {'indexed_series': indexed, 'slope_changes': slopes, 'latest_comparison': latest}
+
+
 def _canon(obj: Any) -> str:
     return json.dumps(obj, sort_keys=True, ensure_ascii=False, separators=(',', ':'))
 
@@ -1236,7 +1270,13 @@ class _Runner:
         # G5-2R0：分解方法注册表分派。未知 kind 明确报错，不再兜底成 expense_structure。
         from ..decompose_methods import get_method
         method = get_method(a.get('kind'))
-        return method.run(self, a)
+        out, sig = method.run(self, a)
+        if self.version == OPS_VERSION and out.get('available') and out.get('kind') != 'expense_structure':
+            from ..decompose_methods import factor_tree
+            tree = factor_tree(out)
+            if tree is not None:
+                out['factor_tree'] = tree
+        return out, sig
 
     def op_screen(self, a: dict) -> tuple[dict, list]:
         year = a['year']
@@ -1355,6 +1395,25 @@ class _Runner:
             spec = get_metric(mid)
             order = _sem.default_rank_order(mid)
             by_year, missing = [], []
+            industry_cache: dict[tuple[str, int], dict[str, Any]] = {}
+
+            def industry_ranked(code: str, year: int) -> dict[str, Any]:
+                industry = self.panel.industry(code, year)
+                key = (industry, year)
+                if key not in industry_cache:
+                    members = self.panel.members(year, industry)
+                    industry_items, industry_missing = [], []
+                    for member in members:
+                        value, error = self.panel.metric(member, mid, year)
+                        if value is None:
+                            industry_missing.append(member)
+                        else:
+                            industry_items.append({'code': member, 'name': self.nm(member, year), 'value_frac': value})
+                    ranked_industry = rank_metric_items(industry_items, order=order)
+                    industry_cache[key] = {'industry': industry, 'candidate_n': len(members), 'excluded_n': len(industry_missing),
+                                           'ranked': ranked_industry}
+                return industry_cache[key]
+
             for y in years:
                 items, miss = [], []
                 for c in codes:
@@ -1365,10 +1424,29 @@ class _Runner:
                     else:
                         items.append({'code': c, 'name': self.nm(c, y), 'value_frac': v})
                 ranked = rank_metric_items(items, order=order)
-                entry: dict[str, Any] = {
-                    'year': y, 'n': len(ranked), 'missing': miss,
-                    'rows': [{'code': r['code'], 'name': r['name'], 'value': num(r['value_frac']), 'rank': r['rank'],
-                              'tie_count': r['tie_count']} for r in ranked]}
+                rows = []
+                for r in ranked:
+                    row = {'code': r['code'], 'name': r['name'], 'value': num(r['value_frac']), 'rank': r['rank'],
+                           'tie_count': r['tie_count']}
+                    if self.version == OPS_VERSION:
+                        ref = industry_ranked(r['code'], y)
+                        ir = next((x for x in ref['ranked'] if x['code'] == r['code']), None)
+                        row.update(industry_rank=ir['rank'] if ir else None, industry_tie_count=ir['tie_count'] if ir else None,
+                                   industry_n=len(ref['ranked']), industry=ref['industry'])
+                    rows.append(row)
+                entry: dict[str, Any] = {'year': y, 'n': len(ranked), 'missing': miss, 'rows': rows}
+                if self.version == OPS_VERSION:
+                    entry['sample'] = {'scope': 'selected_companies', 'label': f'所选 {len(codes)} 家',
+                                       'n': len(ranked), 'excluded_n': len(miss)}
+                    ref = industry_ranked(codes[0], y)
+                    q = exact_quantiles([r['value_frac'] for r in ref['ranked']]) if ref['ranked'] else None
+                    entry['reference'] = {'scope': 'industry', 'label': f'{ref["industry"]}行业全体（动态样本）',
+                                          'industry': ref['industry'], 'target_code': codes[0],
+                                          'target_in_sample': any(r['code'] == codes[0] for r in ref['ranked']),
+                                          'sample_mode': 'dynamic', 'n': len(ref['ranked']),
+                                          'candidate_n': ref['candidate_n'], 'excluded_n': ref['excluded_n'],
+                                          'median': num(q['median']) if q else None,
+                                          'q25': num(q['q1']) if q else None, 'q75': num(q['q3']) if q else None}
                 if len(ranked) >= 2:
                     by_val = sorted(ranked, key=lambda r: (-r['value_frac'], codes.index(r['code'])))
                     hi, lo = by_val[0], by_val[-1]
@@ -1376,16 +1454,12 @@ class _Runner:
                     entry['lowest'] = {'code': lo['code'], 'name': lo['name'], 'value': num(lo['value_frac'])}
                     entry['spread'] = num(hi['value_frac'] - lo['value_frac'])
                     entry['all_equal'] = hi['value_frac'] == lo['value_frac']
-                # G5-2R3：逐年同业分位数由后端可信计算层提供（quantile_band 等视图使用）。
-                # 仅在当前 OPS_VERSION 附加：旧版本重放时输出保持与旧研究包一致。
-                if ranked and self.version == OPS_VERSION:
-                    _q = exact_quantiles([r['value_frac'] for r in ranked])
-                    entry['median'] = num(_q['median'])
-                    entry['q25'] = num(_q['q1'])
-                    entry['q75'] = num(_q['q3'])
                 by_year.append(entry)
-            metrics_out.append({'metric_id': mid, 'zh_name': spec['zh_name'], 'unit': spec['unit'], 'order': order,
-                                'direction': _sem.direction_of(mid), 'by_year': by_year})
+            metric_out = {'metric_id': mid, 'zh_name': spec['zh_name'], 'unit': spec['unit'], 'order': order,
+                          'direction': _sem.direction_of(mid), 'by_year': by_year}
+            if self.version == OPS_VERSION:
+                metric_out.update(_company_compare_derived(codes, years, by_year, spec['unit']))
+            metrics_out.append(metric_out)
             if missing:
                 sig.append(_signal('target_missing', f'{spec["zh_name"]}无法计算：{"、".join(missing[:6])}'
                                                      + ('等' if len(missing) > 6 else ''), metric=mid))

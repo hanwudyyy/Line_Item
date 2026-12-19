@@ -38,6 +38,7 @@ class AttributionResult:
     order_sensitive: bool | None = None
     unexplained: Fraction | None = None
     notes: list[str] = field(default_factory=list)
+    factor_values: dict[str, dict[str, Fraction]] = field(default_factory=dict)
 
     @property
     def total_change(self) -> Fraction:
@@ -64,7 +65,12 @@ class AttributionResult:
             'identity_exact': self.identity_exact, 'order_sensitive': self.order_sensitive,
             'unexplained': None if self.unexplained is None else str(self.unexplained),
             'dominant': self.dominant, 'offsetting': self.offsetting, 'notes': list(self.notes),
+            'factor_values': {k: {p: str(x) for p, x in v.items()} for k, v in self.factor_values.items()},
         }
+
+
+def _factor_values(factors: Iterable[Factor]) -> dict[str, dict[str, Fraction]]:
+    return {f.id: {'base': f.base, 'curr': f.curr, 'change': f.change} for f in factors}
 
 
 def additive(factors: Iterable[Factor], *, start: Fraction, end: Fraction, method_version: str) -> AttributionResult:
@@ -75,7 +81,8 @@ def additive(factors: Iterable[Factor], *, start: Fraction, end: Fraction, metho
     delta = end - start
     return AttributionResult(start=start, end=end, contributions=contributions, method='additive',
                              method_version=method_version, identity_exact=total == delta,
-                             unexplained=delta - total if total != delta else F0)
+                             unexplained=delta - total if total != delta else F0,
+                             factor_values=_factor_values(fs))
 
 
 def chain_substitution(factors: list[Factor], evaluate, *, method_version: str) -> AttributionResult:
@@ -97,7 +104,8 @@ def chain_substitution(factors: list[Factor], evaluate, *, method_version: str) 
         contributions[f.id] = now - prev
         prev = now
     return AttributionResult(start=start, end=end, contributions=contributions, method='chain_substitution',
-                             method_version=method_version, identity_exact=sum(contributions.values(), F0) == end - start)
+                             method_version=method_version, identity_exact=sum(contributions.values(), F0) == end - start,
+                             factor_values=_factor_values(factors))
 
 
 def shapley(factors: list[Factor], evaluate, *, method_version: str, max_factors: int = 4) -> AttributionResult:
@@ -120,7 +128,7 @@ def shapley(factors: list[Factor], evaluate, *, method_version: str, max_factors
     contributions = {i: v / len(perms) for i, v in contributions.items()}
     return AttributionResult(start=start, end=end, contributions=contributions, method='shapley',
                              method_version=method_version, identity_exact=sum(contributions.values(), F0) == end - start,
-                             order_sensitive=False)
+                             order_sensitive=False, factor_values=_factor_values(factors))
 
 
 def symmetric_two_factor(a: Factor, b: Factor, evaluate, *, method_version: str) -> AttributionResult:
@@ -133,7 +141,8 @@ def symmetric_two_factor(a: Factor, b: Factor, evaluate, *, method_version: str)
     cb = (b.curr - b.base) * (a.base + a.curr) / 2
     return AttributionResult(start=start, end=end, contributions={a.id: ca, b.id: cb},
                              method='symmetric_two_factor', method_version=method_version,
-                             identity_exact=ca + cb == end - start, order_sensitive=False)
+                             identity_exact=ca + cb == end - start, order_sensitive=False,
+                             factor_values=_factor_values([a, b]))
 
 
 def multiplicative(factors: list[Factor], evaluate, *, method_version: str) -> AttributionResult:

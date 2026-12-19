@@ -175,8 +175,10 @@ class PeerCompareTask(TaskPlugin):
         if peer_n > 0:
             q = cs['quantiles']
             q1_f, med_f, q3_f = q['q1'], q['median'], q['q3']
+            min_f = min(item['value_frac'] for item in ranked)
+            max_f = max(item['value_frac'] for item in ranked)
         else:
-            q1_f = med_f = q3_f = None
+            q1_f = med_f = q3_f = min_f = max_f = None
 
         diff_f = (target_row['value_frac'] - med_f) if (target_row is not None and med_f is not None) else None
         groups = [
@@ -218,6 +220,8 @@ class PeerCompareTask(TaskPlugin):
             'records': records,
             'excluded': excluded,
             'groups': groups,
+            'view_stats': {'min': float(min_f) if min_f is not None else None, 'min_fraction': fraction_str(min_f),
+                           'max': float(max_f) if max_f is not None else None, 'max_fraction': fraction_str(max_f)},
         }
         result['id'] = hashlib.sha256(json.dumps(result, sort_keys=True).encode()).hexdigest()[:16]
         return result
@@ -368,6 +372,12 @@ class PeerCompareTask(TaskPlugin):
             ev, av = eg.get(fk), ag.get(fk)
             if (ev is None) != (av is None) or (ev is not None and (type(av) not in (int, float) or not math.isfinite(float(av)) or abs(float(ev) - float(av)) > 1e-6)):
                 add_mismatch(fk, ev, av, f'groups[0].{fk} 数值与重算不一致')
+        actual_view = saved_res.get('view_stats')
+        if actual_view is not None:
+            expected_view = expected_res.get('view_stats') or {}
+            for key in ('min_fraction', 'max_fraction'):
+                if actual_view.get(key) != expected_view.get(key):
+                    add_mismatch(f'view_stats.{key}', expected_view.get(key), actual_view.get(key), '箱线图极值与重算不一致')
 
     def build_auto_claims(
         self,

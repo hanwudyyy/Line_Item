@@ -32,6 +32,10 @@ def _finish(runner, a, kind, build):
     out['base_year'] = by
     try:
         out.update(build(by, year))
+        from .ops.engine import OPS_VERSION
+        if runner.version != OPS_VERSION:
+            out.pop('factor_values_fraction', None)
+            out.pop('factor_units', None)
     except _Missing as exc:
         out.update(available=False, reason=str(exc))
         return out, []
@@ -45,7 +49,7 @@ def _result_fields(res, unit: str, formula: str, method_version: str, notes=None
     contribs = d['contributions']
     return {
         'start_fraction': d['start'], 'end_fraction': d['end'], 'delta_fraction': d['total_change'],
-        'contributions_fraction': contribs, 'identity_exact': d['identity_exact'],
+        'contributions_fraction': contribs, 'factor_values_fraction': d['factor_values'], 'identity_exact': d['identity_exact'],
         'dominant_part': d['dominant'], 'offsetting_parts': d['offsetting'],
         'order_sensitive': d['order_sensitive'], 'unexplained_fraction': d['unexplained'],
         'unexplained': _num(Fraction(d['unexplained'])) if d['unexplained'] is not None else None,
@@ -122,8 +126,11 @@ def _roa_two_factor(runner, a):
             res.contributions[k] *= 100
         res.start *= 100
         res.end *= 100
+        for k in res.factor_values['margin']:
+            res.factor_values['margin'][k] *= 100
         return _result_fields(res, 'percentage_point', 'ROA = 合并净利率 × 总资产周转率（对称分摊）', 'g5-roa-v1') | {
-            'labels': {'margin': '合并净利率', 'turnover': '总资产周转率'}}
+            'labels': {'margin': '合并净利率', 'turnover': '总资产周转率'},
+            'factor_units': {'margin': '%', 'turnover': '次'}}
     return _finish(runner, a, 'roa_two_factor', build)
 
 
@@ -343,12 +350,15 @@ def _operating_profit_bridge(runner, a):
                          '缺少年度或披露口径不可比，未按零处理；相关差额留在未解释部分，不作经营归因')
         if 'sga_expense' in comparable:
             notes.append('销售及管理费用采用两年可比 SG&A 合并披露，不重复计入单列费用')
-        return _result_fields(res, '元', 'Δ营业利润 = Δ毛利额 − Δ可比期间费用 + Δ其他经营项（剩余项明确，不作经营解释）',
-                              version, notes=notes) | {
-            'labels': {'gross_profit': '毛利额变化', 'period_expense': '可比期间费用变化（负向）' if missing else '期间费用变化（负向）'},
-            'analysis_status': 'partial' if missing else 'complete',
-            'comparable_expense_fields': comparable,
-            'missing_expense_fields': missing}
+        current = runner.version == OPS_VERSION
+        formula = ('Δ营业利润 = Δ毛利额 − Δ可比期间费用 + Δ其他经营项（剩余项明确，不作经营解释）' if current else
+                   'Δ营业利润 = Δ毛利额 − Δ期间费用 + Δ其他经营项（剩余项明确，不作经营解释）')
+        result = _result_fields(res, '元', formula, version, notes=notes) | {
+            'labels': {'gross_profit': '毛利额变化', 'period_expense': '可比期间费用变化（负向）' if missing else '期间费用变化（负向）'}}
+        if current:
+            result.update(analysis_status='partial' if missing else 'complete', comparable_expense_fields=comparable,
+                          missing_expense_fields=missing)
+        return result
     return _finish(runner, a, 'operating_profit_bridge', build)
 
 
@@ -370,12 +380,13 @@ def _ocf_profit_gap(runner, a):
         res = additive(factors, start=gap0, end=gap1, method_version=version)
         ratio0 = o0 / p0 if p0 else None
         ratio1 = o1 / p1 if p1 else None
-        return _result_fields(res, '元', 'Δ差额 = Δ合并净利润 − Δ经营现金流；差额 = 合并净利润 − 经营现金流（具体经营原因需年报附注）',
-                              version,
+        formula = ('Δ差额 = Δ合并净利润 − Δ经营现金流；差额 = 合并净利润 − 经营现金流（具体经营原因需年报附注）' if current else
+                   '差额 = 合并净利润 − 经营现金流（应计与营运资金变化的合计；具体原因需年报附注，不作经营解释）')
+        note = '两因素仅解释差额的算术来源，不将差额变化归因为已知经营原因' if current else '描述性结构分析：不将差额变化归因为已知经营原因'
+        labels = {'profit_change': '合并净利润变化', 'operating_cash_flow_change': '经营现金流变化（负向）'} if current else {'gap_change': '差额变化'}
+        return _result_fields(res, '元', formula, version,
                               notes=[f'净现比（经营现金流 ÷ 净利润）：{float(ratio0):.2f} → {float(ratio1):.2f}' if ratio0 is not None and ratio1 is not None else '净利润为零时净现比不适用',
-                                     '两因素仅解释差额的算术来源，不将差额变化归因为已知经营原因']) | {
-            'labels': {'profit_change': '合并净利润变化', 'operating_cash_flow_change': '经营现金流变化（负向）',
-                       'gap_change': '差额变化'}}
+                                     note]) | {'labels': labels}
     return _finish(runner, a, 'ocf_profit_gap', build)
 
 

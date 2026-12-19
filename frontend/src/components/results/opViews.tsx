@@ -322,8 +322,6 @@ function DecomposeWaterfall({ out }: OpProps) {
     );
   }
   if (out.kind === 'ccc') {
-    // G5-2C：通用贡献瀑布图复用——起点/终点 CCC 为 total，应收/存货/应付为 delta；
-    // 应付天数上升对应负贡献；单位为天，允许跨零，数值表在明细里同结果展开。
     const c: Dict = out.contributions || {};
     const vals = [out.ccc_base, c.ar_turnover_days, c.inventory_turnover_days, c.ap_turnover_days, out.ccc_curr].map(n);
     if (vals.some((v) => !isNum(v))) return null;
@@ -341,6 +339,23 @@ function DecomposeWaterfall({ out }: OpProps) {
             { label: `${out.year} CCC`, value: cur, kind: 'total' },
           ]}
         />
+      </Titled>
+    );
+  }
+  if (out.start != null && out.end != null && out.contributions) {
+    const labels: Dict = out.labels || {};
+    const contributions = Object.entries(out.contributions as Dict).map(([key, value]) => ({ key, value: n(value) }));
+    const unexplained = n(out.unexplained);
+    const vals = [n(out.start), ...contributions.map((c) => c.value), unexplained, n(out.end)].filter(isNum);
+    const sc = scaleFor(vals, out.unit);
+    return (
+      <Titled title={`${out.name} · ${out.kind}变化分解`} note={`${out.base_year}→${out.year} 年 · ${sc.label}${out.analysis_status === 'partial' ? ' · 部分可计算，缺项不作经营解释' : ''}`}>
+        <Waterfall label={`${out.kind}变化分解瀑布图`} unit={sc.suffix} steps={[
+          { label: `${out.base_year} 起点`, value: (n(out.start) as number) / sc.div, kind: 'total' },
+          ...contributions.map((c) => ({ label: labels[c.key] || c.key, value: (c.value as number) / sc.div, kind: 'delta' as const })),
+          ...(unexplained != null && unexplained !== 0 ? [{ label: '未解释剩余项', value: unexplained / sc.div, kind: 'delta' as const }] : []),
+          { label: `${out.year} 终点`, value: (n(out.end) as number) / sc.div, kind: 'total' },
+        ]} />
       </Titled>
     );
   }

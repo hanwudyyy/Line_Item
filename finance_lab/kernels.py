@@ -288,4 +288,8 @@ def ccc_change(year_map: dict[int, dict[str, Fraction | None]], base_year: int, 
                             values['ap_turnover_days'][0], values['ap_turnover_days'][1])
     out['base_year'] = base_year
     out['year'] = year
+    out['factor_values_fraction'] = {
+        m: {'base': str(values[m][0]), 'curr': str(values[m][1]), 'change': str(values[m][1] - values[m][0])}
+        for m in CCC_PARTS
+    }
     return out

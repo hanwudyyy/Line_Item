@@ -134,6 +134,18 @@ def _run_expense(runner: Runner, a: dict) -> tuple[dict, list]:
                       'share_of_revenue_pct': num(100 * v / rev) if v is not None else None,
                       'applicable': _sem.applicability(f, runner.template)['ok']})
     out.update(available=True, revenue=num(rev), items=items)
+    from .ops.engine import OPS_VERSION
+    if runner.version == OPS_VERSION:
+        expense_items = [i for i in items if i['field'] != 'cost_of_revenue' and i['applicable']]
+        total = sum((runner.panel.raw(code, i['field'], year) for i in expense_items
+                     if runner.panel.raw(code, i['field'], year) is not None), Fraction(0))
+        for i in items:
+            value = runner.panel.raw(code, i['field'], year) if i['field'] != 'cost_of_revenue' and i['applicable'] else None
+            i['share_of_disclosed_expenses_pct'] = num(100 * value / total) if value is not None and total > 0 else None
+        out['disclosed_expense_total'] = num(total)
+        out['composition_scope'] = '已披露期间费用内部构成（不含营业成本；SG&A 不与单列销售、管理费用重复计入）'
+        if total <= 0:
+            out['composition_note'] = '已披露期间费用合计非正，不计算内部构成比例'
     miss = [i['zh_name'] for i in items if i['amount'] is None and i['applicable']]
     if miss:
         return out, [_signal('high_missing', '未披露：' + '、'.join(miss))]
@@ -157,6 +169,9 @@ def _run_ccc(runner: Runner, a: dict) -> tuple[dict, list]:
     for k in ('ccc_base_fraction', 'ccc_curr_fraction', 'delta_fraction',
               'contributions_fraction', 'identity_exact', 'dominant_part', 'formula', 'method_version'):
         out[k] = deepcopy(dec[k])
+    from .ops.engine import OPS_VERSION
+    if runner.version == OPS_VERSION:
+        out['factor_values_fraction'] = deepcopy(dec['factor_values_fraction'])
     out['ccc_base'] = num(Fraction(dec['ccc_base_fraction']))
     out['ccc_curr'] = num(Fraction(dec['ccc_curr_fraction']))
     out['delta'] = num(Fraction(dec['delta_fraction']))
@@ -215,6 +230,63 @@ def _facts_ccc(o: dict, put: Any) -> None:
 
 def _noop_facts(o: dict, put: Any) -> None:
     return None
+
+
+def factor_tree(out: dict) -> dict | None:
+    """把已计算结果适配为递归公式树；原值、贡献和单位均来自后端结果。"""
+    from .ops.engine import num
+
+    def value(v):
+        return v if isinstance(v, dict) or v is None else num(Fraction(v))
+
+    def node(fid, label, op, base, curr, contribution, value_unit, contribution_unit, children=None):
+        return {'id': fid, 'label': label, 'op': op, 'base': value(base), 'curr': value(curr),
+                'contribution': value(contribution), 'value_unit': value_unit,
+                'contribution_unit': contribution_unit, 'children': children or []}
+
+    kind = out.get('kind')
+    if kind == 'dupont':
+        labels = {'net_profit_margin_parent': '归母净利率', 'asset_turnover': '总资产周转率', 'equity_multiplier': '权益乘数'}
+        bf, cf, contribs = out['base_factors_fraction'], out['curr_factors_fraction'], out['contributions_fraction']
+        children = [node(k, labels[k], 'mul', bf[k], cf[k], contribs[k], '%' if k == 'net_profit_margin_parent' else '次',
+                         'percentage_point') for k in out.get('chain_order') or labels]
+        return node('roe', 'ROE（归母）', 'mul', out.get('roe_base') or out['roe_base_fraction'],
+                    out.get('roe_curr') or out['roe_curr_fraction'], out.get('delta_roe') or out['delta_roe_fraction'],
+                    '%', 'percentage_point', children)
+    if kind == 'profit':
+        return node('profit', '合并净利润', 'mul', out['profit_base'], out['profit_curr'], out['profit_change'], '元', '元', [
+            node('revenue', '营业收入', 'mul', out['revenue_base'], out['revenue_curr'], out['revenue_effect'], '元', '元'),
+            node('net_margin', '合并净利率', 'mul', out['net_margin_base_pct'], out['net_margin_curr_pct'], out['margin_effect'], '%', '元'),
+        ])
+    values = out.get('factor_values_fraction') or {}
+    contribs = out.get('contributions_fraction') or {}
+    if not values or not contribs:
+        return None
+    labels = out.get('labels') or {}
+    if kind == 'ccc':
+        ar = values['ar_turnover_days']
+        inv = values['inventory_turnover_days']
+        ap = values['ap_turnover_days']
+        cycle = node('operating_cycle', '营业周期', 'add', Fraction(ar['base']) + Fraction(inv['base']),
+                     Fraction(ar['curr']) + Fraction(inv['curr']),
+                     Fraction(contribs['ar_turnover_days']) + Fraction(contribs['inventory_turnover_days']), '天', '天', [
+            node('ar_turnover_days', '应收账款周转天数', 'add', ar['base'], ar['curr'], contribs['ar_turnover_days'], '天', '天'),
+            node('inventory_turnover_days', '存货周转天数', 'add', inv['base'], inv['curr'], contribs['inventory_turnover_days'], '天', '天'),
+        ])
+        return node('ccc', '现金转换周期', 'add', out['ccc_base'], out['ccc_curr'], out['delta'], '天', '天', [
+            cycle,
+            node('ap_turnover_days', '应付账款周转天数', 'sub', ap['base'], ap['curr'], contribs['ap_turnover_days'], '天', '天'),
+        ])
+    if kind in ('inventory_days_change', 'ar_days_change'):
+        return None
+    negative = {'capex', 'current_liabilities', 'cash', 'operating_cash_flow_change', 'period_expense'}
+    multiplicative = kind in ('roa_two_factor', 'gross_profit_change', 'rd_change')
+    units = out.get('factor_units') or {}
+    children = [node(k, labels.get(k, k), 'sub' if k in negative else ('mul' if multiplicative else 'add'),
+                     values[k]['base'], values[k]['curr'], contribs.get(k), units.get(k, out.get('unit') or ''), out.get('unit') or '')
+                for k in contribs if k in values]
+    return node(kind, out.get('formula') or kind, 'mul' if multiplicative else 'add', out.get('start'), out.get('end'),
+                out.get('delta'), out.get('unit') or '', out.get('unit') or '', children)
 
 
 # ---------------------------------------------------------------- 注册
