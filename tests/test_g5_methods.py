@@ -179,3 +179,43 @@ def test_real_sample_executable():
     assert not validate_program(prog, p)
     out = run_program(prog, p)['results'][-1]['output']
     assert out['available'] and out['identity_exact']
+
+
+# ---------------------------------------------------------------- G5-2B 补全：桥接与差额分析
+
+def test_operating_profit_bridge_anchor():
+    # 毛利 400→500、期间费用 140→160、营业利润 260→340 → 贡献 +100、−20，剩余项 0
+    ym = {2023: {'revenue': 1000, 'cost_of_revenue': 600, 'operating_profit': 260,
+                 'sales_expense': 50, 'admin_expense': 40, 'rd_expense': 30, 'finance_expense': 20},
+          2024: {'revenue': 1100, 'cost_of_revenue': 600, 'operating_profit': 340,
+                 'sales_expense': 60, 'admin_expense': 45, 'rd_expense': 40, 'finance_expense': 15}}
+    out = _run('operating_profit_bridge', ym)
+    assert out['available'] and out['identity_exact']
+    assert _contrib(out, 'gross_profit') == 100 and _contrib(out, 'period_expense') == -20
+    assert float(F(out['start']['fraction'])) == 260 and float(F(out['end']['fraction'])) == 340
+    assert float(F(out['unexplained_fraction'])) == 0
+
+
+def test_operating_profit_bridge_with_unexplained():
+    # 营业利润含其他经营项变化：剩余项明确列出，不作经营解释
+    ym = {2023: {'revenue': 1000, 'cost_of_revenue': 600, 'operating_profit': 260,
+                 'sales_expense': 50, 'admin_expense': 40, 'rd_expense': 30, 'finance_expense': 20},
+          2024: {'revenue': 1100, 'cost_of_revenue': 600, 'operating_profit': 360,
+                 'sales_expense': 60, 'admin_expense': 45, 'rd_expense': 40, 'finance_expense': 15}}
+    out = _run('operating_profit_bridge', ym)
+    assert not out['identity_exact']
+    assert float(F(out['unexplained_fraction'])) == 20  # 其他经营项 +20，剩余项明确
+
+
+def test_ocf_profit_gap_descriptive():
+    # profit 100→120、ocf 80→110 → 差额 20→10（收窄）；净现比 0.8→0.917；不作经营归因
+    ym = {2023: {'profit': 100, 'operating_cash_flow': 80}, 2024: {'profit': 120, 'operating_cash_flow': 110}}
+    out = _run('ocf_profit_gap', ym)
+    assert out['available'] and out['identity_exact']
+    assert float(F(out['start']['fraction'])) == 20 and float(F(out['end']['fraction'])) == 10
+    assert _contrib(out, 'gap_change') == -10
+    assert any('净现比' in note for note in out['notes'])
+    assert '不作经营归因' in get_method('ocf_profit_gap').description or '不作经营' in out['formula']
+    # 缺数据明确提示
+    out2 = _run('ocf_profit_gap', {2023: {'profit': 100}, 2024: {'profit': 120}})
+    assert out2['available'] is False

@@ -286,3 +286,61 @@ for kind, zh, formula, unit, run in _NEW:
         kind=kind, zh_name=zh, formula=formula, unit=unit, uses_base_year=True, view='waterfall',
         description=f'{zh}：{formula}。需要 base_year 与 year。',
         run=run, summarize=_summary_generic, facts=_facts_generic))
+
+
+# ---------------------------------------------------------------- 追加：桥接与差额分析（G5-2B 补全）
+
+def _operating_profit_bridge(runner, a):
+    """营业利润桥接：Δ营业利润 = Δ毛利额 − Δ期间费用 + Δ其他经营项（剩余项明确）。
+    手算：毛利 400→500、费用 140→160、营业利润 260→340 → 贡献 +100、−20，剩余项 0。"""
+    def build(by, y):
+        code = a['company']
+        r0, r1 = runner.panel.raw(code, 'revenue', by), runner.panel.raw(code, 'revenue', y)
+        c0, c1 = runner.panel.raw(code, 'cost_of_revenue', by), runner.panel.raw(code, 'cost_of_revenue', y)
+        op0, op1 = runner.panel.raw(code, 'operating_profit', by), runner.panel.raw(code, 'operating_profit', y)
+        if None in (r0, r1, c0, c1, op0, op1) or r0 <= 0 or r1 <= 0:
+            raise _Missing('缺两年营收、营业成本或营业利润，或营收非正')
+        parts = [('sales_expense', '销售费用'), ('admin_expense', '管理费用'),
+                 ('rd_expense', '研发费用'), ('finance_expense', '财务费用')]
+        exp0 = sum((runner.panel.raw(code, f, by) or Fraction(0)) for f, _ in parts)
+        exp1 = sum((runner.panel.raw(code, f, y) or Fraction(0)) for f, _ in parts)
+        gross0, gross1 = r0 - c0, r1 - c1
+        factors = [Factor('gross_profit', '毛利额变化', gross0, gross1),
+                   Factor('period_expense', '期间费用变化（负向）', -exp0, -exp1)]
+        res = additive(factors, start=op0, end=op1, method_version='g5-opb-v1')
+        return _result_fields(res, '元', 'Δ营业利润 = Δ毛利额 − Δ期间费用 + Δ其他经营项（剩余项明确，不作经营解释）',
+                              'g5-opb-v1', notes=['其他经营项（其他收益、投资收益、减值等）为剩余项，不作已知原因']) | {
+            'labels': {'gross_profit': '毛利额变化', 'period_expense': '期间费用变化（负向）'}}
+    return _finish(runner, a, 'operating_profit_bridge', build)
+
+
+def _ocf_profit_gap(runner, a):
+    """经营现金流与净利润差额分析（描述性结构分析，不假装分解出经营原因）。
+    手算：profit 100→120、ocf 80→110 → 差额 20→10（收窄），净现比 0.8→0.917。"""
+    def build(by, y):
+        code = a['company']
+        p0, p1 = runner.panel.raw(code, 'profit', by), runner.panel.raw(code, 'profit', y)
+        o0, o1 = runner.panel.raw(code, 'operating_cash_flow', by), runner.panel.raw(code, 'operating_cash_flow', y)
+        if None in (p0, p1, o0, o1):
+            raise _Missing('缺两年合并净利润或经营现金流')
+        gap0, gap1 = p0 - o0, p1 - o1
+        res = additive([Factor('gap_change', '差额变化（净利润 − 经营现金流）', gap0, gap1)],
+                       start=gap0, end=gap1, method_version='g5-gap-v1')
+        ratio0 = o0 / p0 if p0 else None
+        ratio1 = o1 / p1 if p1 else None
+        return _result_fields(res, '元', '差额 = 合并净利润 − 经营现金流（应计与营运资金变化的合计；'
+                                        '具体原因需年报附注，不作经营解释）', 'g5-gap-v1',
+                              notes=[f'净现比（经营现金流 ÷ 净利润）：{float(ratio0):.2f} → {float(ratio1):.2f}' if ratio0 is not None and ratio1 is not None else '净利润为零时净现比不适用',
+                                     '描述性结构分析：不将差额变化归因为已知经营原因']) | {
+            'labels': {'gap_change': '差额变化'}}
+    return _finish(runner, a, 'ocf_profit_gap', build)
+
+
+for kind, zh, formula, unit, run in [
+    ('operating_profit_bridge', '营业利润变化桥接分析', 'Δ营业利润 = Δ毛利额 − Δ期间费用 + Δ其他经营项（剩余项明确）', '元', _operating_profit_bridge),
+    ('ocf_profit_gap', '经营现金流与净利润差额分析', '差额 = 合并净利润 − 经营现金流（描述性结构分析，不作经营归因）', '元', _ocf_profit_gap),
+]:
+    register(DecomposeMethod(
+        kind=kind, zh_name=zh, formula=formula, unit=unit, uses_base_year=True, view='waterfall',
+        description=f'{zh}：{formula}。需要 base_year 与 year。',
+        run=run, summarize=_summary_generic, facts=_facts_generic))
