@@ -207,15 +207,62 @@ def test_operating_profit_bridge_with_unexplained():
     assert float(F(out['unexplained_fraction'])) == 20  # 其他经营项 +20，剩余项明确
 
 
+def test_operating_profit_bridge_missing_expense_is_not_zero():
+    ym = {2023: {'revenue': 1000, 'cost_of_revenue': 600, 'operating_profit': 260,
+                 'sales_expense': 50, 'admin_expense': 40, 'rd_expense': 30, 'finance_expense': 20},
+          2024: {'revenue': 1000, 'cost_of_revenue': 600, 'operating_profit': 260,
+                 'sales_expense': 50, 'admin_expense': 40, 'finance_expense': 20}}
+    out = _run('operating_profit_bridge', ym)
+    assert out['available'] and out['analysis_status'] == 'partial'
+    assert out['identity_exact'] is False
+    assert out['missing_expense_fields'] == ['rd_expense']
+    assert _contrib(out, 'gross_profit') == 0
+    assert _contrib(out, 'period_expense') == 0
+    assert float(F(out['unexplained_fraction'])) == 0
+    assert '未按零处理' in ' '.join(out['notes'])
+
+
+def test_operating_profit_bridge_explicit_zero_is_comparable():
+    ym = {2023: {'revenue': 1000, 'cost_of_revenue': 600, 'operating_profit': 260,
+                 'sales_expense': 50, 'admin_expense': 40, 'rd_expense': 0, 'finance_expense': 20},
+          2024: {'revenue': 1000, 'cost_of_revenue': 600, 'operating_profit': 230,
+                 'sales_expense': 50, 'admin_expense': 40, 'rd_expense': 30, 'finance_expense': 20}}
+    out = _run('operating_profit_bridge', ym)
+    assert out['analysis_status'] == 'complete'
+    assert _contrib(out, 'period_expense') == -30
+
+
+def test_operating_profit_bridge_sga_not_double_counted():
+    ym = {2023: {'revenue': 1000, 'cost_of_revenue': 600, 'operating_profit': 260,
+                 'sales_expense': 50, 'admin_expense': 40, 'sga_expense': 90, 'rd_expense': 30, 'finance_expense': 20},
+          2024: {'revenue': 1000, 'cost_of_revenue': 600, 'operating_profit': 250,
+                 'sales_expense': 55, 'admin_expense': 45, 'sga_expense': 100, 'rd_expense': 30, 'finance_expense': 20}}
+    out = _run('operating_profit_bridge', ym)
+    assert 'sga_expense' not in out['comparable_expense_fields']
+    assert _contrib(out, 'period_expense') == -10
+
+
+def test_operating_profit_bridge_combined_sga_is_comparable():
+    ym = {2023: {'revenue': 1000, 'cost_of_revenue': 600, 'operating_profit': 260,
+                 'sga_expense': 90, 'rd_expense': 30, 'finance_expense': 20},
+          2024: {'revenue': 1000, 'cost_of_revenue': 600, 'operating_profit': 250,
+                 'sga_expense': 100, 'rd_expense': 30, 'finance_expense': 20}}
+    out = _run('operating_profit_bridge', ym)
+    assert out['comparable_expense_fields'] == ['sga_expense', 'rd_expense', 'finance_expense']
+    assert out['missing_expense_fields'] == []
+    assert _contrib(out, 'period_expense') == -10
+
+
 def test_ocf_profit_gap_descriptive():
-    # profit 100→120、ocf 80→110 → 差额 20→10（收窄）；净现比 0.8→0.917；不作经营归因
+    # Δ差额 = Δ净利润 − Δ经营现金流：+20 − (+30) = −10
     ym = {2023: {'profit': 100, 'operating_cash_flow': 80}, 2024: {'profit': 120, 'operating_cash_flow': 110}}
     out = _run('ocf_profit_gap', ym)
     assert out['available'] and out['identity_exact']
     assert float(F(out['start']['fraction'])) == 20 and float(F(out['end']['fraction'])) == 10
-    assert _contrib(out, 'gap_change') == -10
+    assert _contrib(out, 'profit_change') == 20
+    assert _contrib(out, 'operating_cash_flow_change') == -30
+    assert 'gap_change' not in out['contributions']
     assert any('净现比' in note for note in out['notes'])
     assert '不作经营归因' in get_method('ocf_profit_gap').description or '不作经营' in out['formula']
-    # 缺数据明确提示
     out2 = _run('ocf_profit_gap', {2023: {'profit': 100}, 2024: {'profit': 120}})
     assert out2['available'] is False

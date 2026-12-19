@@ -53,6 +53,17 @@ def test_diff_rejects_different_methods():
         run_program(prog, panel)
 
 
+def test_v6_replay_keeps_legacy_empty_diff():
+    panel = _panel()
+    prog = {'steps': [
+        {'id': 'R1', 'op': 'decompose', 'args': {'company': '600519', 'kind': 'ccc', 'year': 2024, 'base_year': 2023}},
+        {'id': 'R2', 'op': 'decompose', 'args': {'company': '000858', 'kind': 'ccc', 'year': 2024, 'base_year': 2023}},
+        {'id': 'R3', 'op': 'diff_results', 'args': {'base': {'ref': 'R1'}, 'target': {'ref': 'R2'}}},
+    ]}
+    out = run_program(prog, panel, version='g3-ops-v6', replay=True)['results'][-1]['output']
+    assert out['items'] == []
+
+
 def test_diff_rejects_different_units():
     # ccc 单位为天，profit 单位为元：不得相减
     panel = _panel()

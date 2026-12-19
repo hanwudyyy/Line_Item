@@ -39,10 +39,10 @@ OPS_VERSION = 'g3-ops-v7'
 SUPPORTED_OPS_VERSIONS = ('g1c-ops-v1', 'g1c-ops-v2', 'g1c-ops-v3', 'g1c-ops-v4', 'g1c-ops-v5', 'g3-ops-v6', 'g3-ops-v7')
 # v4（G2-7）：与快速回答共用指标可用性校验，所需字段在样本中没有数据的指标直接拒绝；计算与输出同 v3
 # v5（G2-12 阶段 3）：新增 dupont_gap、metric_pair、threshold_sweep、coverage；已有操作的计算与输出同 v4
-# v6（G3）：统一记录与执行。v7（G5-2）：company_compare 逐年分位数与 cross_section 直方分箱仅在 v7 附加；v6 重放时输出与旧包一致
+# v6（G3）：统一记录与执行。v7（G5-2）：新增可信图表统计与通用分解差值；v6 重放保持原输出
 DATA_CHECK_VERSIONS = frozenset({'g1c-ops-v4', 'g1c-ops-v5', 'g3-ops-v6', 'g3-ops-v7'})
 # G3-1：结果带逐值记录（指标、单位、币种、期间、口径、可得日、准则、证据）与口径摘要的版本
-VALUE_VERSIONS = frozenset({'g3-ops-v6'})
+VALUE_VERSIONS = frozenset({'g3-ops-v6', 'g3-ops-v7'})
 V3_OPS = frozenset({'company_compare', 'cash_quality', 'peer_persistence'})
 V5_OPS = frozenset({'dupont_gap', 'metric_pair', 'threshold_sweep', 'coverage'})
 MAX_SWEEP_THRESHOLDS = 15
@@ -1769,20 +1769,20 @@ class _Runner:
                 if i['field'] in ti:
                     add(f"{i['zh_name']}占营收", i.get('share_of_revenue_pct'), ti[i['field']].get('share_of_revenue_pct'))
         else:  # decompose
-            # G5-2R8：不同分解方法或单位的结果不得直接相减（diff_results 的口径约束）。
-            if (bo.get('kind') or '') != (to.get('kind') or ''):
-                raise ValueError(f'不同分解方法的结果不能直接相减（{bo.get("kind")} vs {to.get("kind")}）')
-            if (bo.get('unit') or '') != (to.get('unit') or ''):
-                raise ValueError(f'不同单位的结果不能相减（{bo.get("unit")} vs {to.get("unit")}）')
+            if self.version == OPS_VERSION:
+                if (bo.get('kind') or '') != (to.get('kind') or ''):
+                    raise ValueError(f'不同分解方法的结果不能直接相减（{bo.get("kind")} vs {to.get("kind")}）')
+                if (bo.get('unit') or '') != (to.get('unit') or ''):
+                    raise ValueError(f'不同单位的结果不能相减（{bo.get("unit")} vs {to.get("unit")}）')
             for k in ('roe_base', 'roe_curr', 'delta_roe', 'profit_change', 'revenue_effect', 'margin_effect'):
                 if k in bo or k in to:
                     add(k, bo.get(k), to.get(k))
-            # 统一归因字段的通用差值：ccc 与新增方法均含 start/end/delta/contributions。
-            for k in ('ccc_base', 'ccc_curr', 'delta', 'start', 'end'):
-                if k in bo or k in to:
-                    add(k, bo.get(k), to.get(k))
-            for k in set((bo.get('contributions') or {}).keys()) | set((to.get('contributions') or {}).keys()):
-                add(f'contributions.{k}', (bo.get('contributions') or {}).get(k), (to.get('contributions') or {}).get(k))
+            if self.version == OPS_VERSION:
+                for k in ('ccc_base', 'ccc_curr', 'delta', 'start', 'end'):
+                    if k in bo or k in to:
+                        add(k, bo.get(k), to.get(k))
+                for k in set((bo.get('contributions') or {}).keys()) | set((to.get('contributions') or {}).keys()):
+                    add(f'contributions.{k}', (bo.get('contributions') or {}).get(k), (to.get('contributions') or {}).get(k))
         out = {'base': a['base']['ref'], 'target': a['target']['ref'], 'op': b['op'], 'items': items}
         return out, []
 

@@ -32,7 +32,7 @@ def _q(periods, basis='single', **kw):
 def test_quarter_value_binds_metric_unit_currency_period_basis_date_standard_and_evidence():
     panel, _, _ = _cn()
     r = run_program(_prog(('series', {'company': '002594', 'metrics': ['revenue'], 'period': _q(['2024Q2'])})), panel)
-    assert r['ops_version'] == OPS_VERSION == 'g3-ops-v6'
+    assert r['ops_version'] == OPS_VERSION == 'g3-ops-v7'
     (v,) = r['results'][0]['output']['values']
     assert set(FIELDS) <= set(v)
     assert v['metric_id'] == 'revenue' and v['unit'] == '元' and v['currency'] == 'CNY' and v['company'] == '002594'
