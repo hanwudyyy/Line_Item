@@ -86,6 +86,23 @@ def _eval_node(
         if b == 0:
             return None, '分母为零，无法计算'
         return a / b, None
+    if op == 'cagr':
+        # G5-2R1：多年复合增速。开方无法精确表示，用浮点近似（指标声明 approx=True），
+        # 基期与本期须为正；不参与精确恒等式，避免破坏现有精确运算语义。
+        field_name = str(node[1][1])
+        n = int(node[2])
+        cur_row = year_map.get(target_year)
+        base_row = year_map.get(target_year - n)
+        if not cur_row or not base_row:
+            return None, missing_reason
+        cur_v, base_v = cur_row.get(field_name), base_row.get(field_name)
+        if cur_v is None or base_v is None:
+            return None, missing_reason
+        cur_f, base_f = _as_fraction(cur_v), _as_fraction(base_v)
+        if base_f <= 0 or cur_f <= 0:
+            return None, '基期或本期非正，复合增速无法开方'
+        approx = (float(cur_f) / float(base_f)) ** (1.0 / n) - 1.0
+        return Fraction(approx).limit_denominator(10 ** 6) * 100, None
     if op == 'sum':
         total = Fraction(0)
         for item in node[1:]:

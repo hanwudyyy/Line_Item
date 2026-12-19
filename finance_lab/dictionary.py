@@ -1143,6 +1143,11 @@ INDICATOR_DICTIONARY: dict[str, dict] = {
     ),
 }
 
+# G5-2R1：新增 30 个衍生指标（定义在 metrics_g5.py，含字段依赖、口径与异常规则）。
+from .metrics_g5 import METRICS_G5
+
+INDICATOR_DICTIONARY.update(METRICS_G5)
+
 
 def canonical_metric_id(metric_id: str) -> str:
     return _LEGACY_METRIC_ALIASES.get(metric_id, metric_id)
