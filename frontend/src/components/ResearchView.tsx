@@ -283,7 +283,7 @@ export function ThinkingLine({ thinking, active }: { thinking: string; active: b
   );
 }
 
-export function ResearchPending({startedAt,token}: {startedAt: number | null; token: string}) {
+export function ResearchPending({startedAt,token,budget}: {startedAt: number | null; token: string; budget?: number}) {
   const sec = useElapsed(startedAt);
   const [progress,setProgress] = useState<ResearchProgress>();
   const [error,setError] = useState('');
@@ -328,7 +328,9 @@ export function ResearchPending({startedAt,token}: {startedAt: number | null; to
     <ThinkingLine thinking={progress?.thinking || ''} active={!!progress?.model_active} />
     <div className="think-foot">
       <span className="muted small">
-        {progress && progress.total > 0 ? `已计算 ${progress.completed}/${progress.total} 步 · ` : ''}停止后会保留已完成的计算，已发出的模型请求仍可能计费。
+        {progress && progress.total > 0 ? `已计算 ${progress.completed}/${progress.total} 步 · ` : ''}
+        {budget ? `已用模型 ${progress?.model_calls ?? 0} / ${budget} 次 · ` : ''}
+        停止后会保留已完成的计算，已发出的模型请求仍可能计费。
       </span>
       <button type="button" className="btn btn-ghost btn-sm" disabled={!progress || stopping} onClick={stop}>停止</button>
     </div>
@@ -772,6 +774,8 @@ interface Props {
   onSwitchSample: (sample: string, question: string) => void;
   onAsk: (question: string) => void;
   onImport: () => void;
+  /** G5-1 B4：预算耗尽时"追加 5 次继续"。 */
+  onExtendBudget?: () => void;
   sampleTitle?: string;
 }
 
@@ -818,7 +822,7 @@ function ContinuationNote({ c, busy, onOpen }: { c: Continuation; busy: boolean;
   );
 }
 
-export function ResearchView({ record, busy, onFollow, onParent, onConfirm, onConfirmAll, onDecline, onAnswer, onClose, onOpenModelSettings, onOfflineRetry, onSwitchSample, onAsk, onImport, sampleTitle }: Props) {
+export function ResearchView({ record, busy, onFollow, onParent, onConfirm, onConfirmAll, onDecline, onAnswer, onClose, onOpenModelSettings, onOfflineRetry, onSwitchSample, onAsk, onImport, onExtendBudget, sampleTitle }: Props) {
   const [advice, setAdvice] = useState<ScopeAdviceData | null>(record.scope_advice || null);
   const failedish = ['rejected', 'missing_data', 'failed', 'needs_clarification', 'needs_model'].includes(record.status);
   useEffect(() => {
@@ -1056,6 +1060,12 @@ export function ResearchView({ record, busy, onFollow, onParent, onConfirm, onCo
 
       {(ended || (record.status === 'cancelled' && record.results.length > 0)) && (
         <div className="rs-actions rs-export">
+          {record.status === 'budget_exhausted' && onExtendBudget && (
+            <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={onExtendBudget}
+                    title="原总额追加 5 次，已用次数保留，已完成的步骤不重跑">
+              预算已用完 · 追加 5 次继续
+            </button>
+          )}
           {record.conclusion && (
             <a className="btn btn-secondary btn-sm" href={`/api/v1/research/${record.run_id}/report.md`}>
               下载报告

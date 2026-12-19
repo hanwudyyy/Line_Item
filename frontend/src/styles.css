@@ -2257,3 +2257,13 @@ html { scroll-padding-bottom: 180px; }
 .import-confirm { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .import-confirm p { margin: 0; flex: 1 1 260px; }
 .modal-body > .seg, .cn-form > .seg { align-self: flex-start; }
+
+/* G5-1 B2：模型调用预算控件 */
+.budget-control { position: relative; }
+.budget-pop { position: absolute; bottom: calc(100% + 6px); left: 0; z-index: 30; min-width: 240px;
+  background: var(--bg-card, #fff); border: 1px solid var(--line, #ddd); border-radius: 10px;
+  padding: 12px; box-shadow: 0 6px 24px rgba(0,0,0,.12); display: grid; gap: 8px; }
+.budget-row { display: flex; align-items: center; gap: 10px; }
+.budget-row input[type="range"] { flex: 1; }
+.budget-num { width: 64px; padding: 4px 6px; border: 1px solid var(--line, #ddd); border-radius: 6px; }
+.budget-actions { justify-content: space-between; }

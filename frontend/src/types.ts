@@ -532,7 +532,7 @@ export interface ResearchRecord {
     | 'failed'
     | 'new';
   revision: number;
-  budget: { model_calls: number; op_steps: number; review_rounds: number };
+  budget: { model_calls: number; op_steps: number; review_rounds: number | null };
   usage: { model_calls: number; successes?: number; failures?: number; latency_ms?: number; prompt_tokens?: number; completion_tokens?: number; tokens_known?: boolean };
   understanding: {
     source?: string;
