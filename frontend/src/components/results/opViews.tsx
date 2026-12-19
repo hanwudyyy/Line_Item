@@ -320,6 +320,29 @@ function DecomposeWaterfall({ out }: OpProps) {
       </Titled>
     );
   }
+  if (out.kind === 'ccc') {
+    // G5-2C：通用贡献瀑布图复用——起点/终点 CCC 为 total，应收/存货/应付为 delta；
+    // 应付天数上升对应负贡献；单位为天，允许跨零，数值表在明细里同结果展开。
+    const c: Dict = out.contributions || {};
+    const vals = [out.ccc_base, c.ar_turnover_days, c.inventory_turnover_days, c.ap_turnover_days, out.ccc_curr].map(n);
+    if (vals.some((v) => !isNum(v))) return null;
+    const [b, ar, inv, ap, cur] = vals as number[];
+    return (
+      <Titled title={`${out.name} · 现金转换周期变化分解`} note={`${out.base_year}→${out.year} 年 · 单位：天（应付天数上升为负贡献）`}>
+        <Waterfall
+          label="现金转换周期变化瀑布图"
+          unit=" 天"
+          steps={[
+            { label: `${out.base_year} CCC`, value: b, kind: 'total' },
+            { label: '应收天数变化', value: ar, kind: 'delta' },
+            { label: '存货天数变化', value: inv, kind: 'delta' },
+            { label: '应付天数变化', value: ap, kind: 'delta' },
+            { label: `${out.year} CCC`, value: cur, kind: 'total' },
+          ]}
+        />
+      </Titled>
+    );
+  }
   return null;
 }
 
