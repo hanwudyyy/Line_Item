@@ -423,6 +423,12 @@ class _ResearchActReq(_ResearchRequest):
     auto: bool = False  # 确认计划时一并授权：之后的追加分析不再逐步确认
 
 
+class _ExtendBudgetReq(_ResearchRequest):
+    """G5-1 B4：追加模型调用额度。additional_calls 为正整数；token 为幂等请求号。"""
+    additional_calls: int
+    expected_revision: int
+
+
 class _WorkspaceResetReq(BaseModel):
     sample: str = 'c15'
 
@@ -990,6 +996,37 @@ def create_app(
     @app.post('/api/v1/research/{run_id}/decline')
     def research_decline(run_id: str, req: _ResearchActReq, request: Request, response: Response) -> dict[str, Any]:
         return _research_act(run_id, req, request, response, 'decline')
+
+    @app.post('/api/v1/research/{run_id}/extend-budget')
+    def research_extend_budget(run_id: str, req: _ExtendBudgetReq, request: Request, response: Response) -> dict[str, Any]:
+        """G5-1 B4：预算耗尽后追加调用次数。原总额加 N，不重置用量；幂等请求号重复只生效一次。"""
+        session_id = _get_or_issue_session(request, response)
+        store = _research_store()
+        try:
+            if type(req.additional_calls) is not int or req.additional_calls < 1:
+                raise ResearchError('bad_budget', '追加次数须为正整数')
+            if not req.token:
+                raise ResearchError('bad_request', '需要幂等请求号（token）')
+            rec = store.load(session_id, run_id)
+            if rec.get('revision') != req.expected_revision:
+                raise ResearchConflict('研究记录已被更新，请刷新后再操作')
+            for a in rec.get('actions') or []:
+                if a.get('action') == 'extend_budget' and a.get('request_id') == req.token:
+                    return _research_public(rec)  # 幂等：同一请求号不重复追加
+            if rec['status'] != 'budget_exhausted':
+                raise ResearchConflict('仅预算耗尽的研究可以追加次数；当前状态可继续追问或确认')
+            before = rec['budget']['model_calls']
+            from .research import _now
+            rec['budget']['model_calls'] = before + req.additional_calls
+            rec['status'] = 'awaiting_confirmation'
+            rec['pending'] = {'kind': 'resume_review', 'steps': []}
+            rec['actions'].append({'actor': 'user', 'action': 'extend_budget', 'round': rec.get('round', 0),
+                                   'at': _now(), 'additional': req.additional_calls, 'request_id': req.token,
+                                   'reason': f'追加 {req.additional_calls} 次模型调用（{before} → {before + req.additional_calls}），用量不重置'})
+            store.save(session_id, rec, expected_revision=req.expected_revision)
+        except Exception as exc:
+            raise _research_error(exc) from exc
+        return _research_public(rec)
 
     @app.get('/api/v1/research/{run_id}/export.zip')
     def research_export(run_id: str, request: Request, response: Response,
