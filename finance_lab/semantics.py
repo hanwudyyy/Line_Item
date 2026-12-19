@@ -183,10 +183,10 @@ _SPEC: dict[str, tuple[str, str, str | None, str]] = {
     # 营运能力
     'ar_turnover_days': (LOWER, 'operations', 'no_ar', '天数越少回款越快'),
     'inventory_turnover_days': (LOWER, 'operations', 'no_inventory', '天数越少存货周转越快'),
-    # G5-2A 首批：现金转换周期线
-    'ap_turnover_days': (LOWER, 'operations', None, '天数越长占用供应商资金越久；为成本估算口径，不含应付票据'),
-    'operating_cycle_days': (LOWER, 'operations', None, '应收 + 存货天数；天数越少经营循环越快'),
-    'ccc_days': (LOWER, 'operations', None, '营业周期 − 应付天数；负值表示先收款后付款，属强势占用地位'),
+    # G5-2A 首批：现金转换周期线（经营性应收/存货/应付，金融模板不适用，同 no_ar 组）
+    'ap_turnover_days': (LOWER, 'operations', 'no_ar', '天数越长占用供应商资金越久；为成本估算口径，不含应付票据'),
+    'operating_cycle_days': (LOWER, 'operations', 'no_ar', '应收 + 存货天数；天数越少经营循环越快'),
+    'ccc_days': (LOWER, 'operations', 'no_ar', '营业周期 − 应付天数；负值表示先收款后付款，属强势占用地位'),
     'asset_turnover': (HIGHER, 'operations', None, ''),
     'ar_and_notes': (NEUTRAL, 'operations', 'no_ar', '金额规模指标'),
     # 现金流质量
