@@ -714,7 +714,11 @@ export function defaultOpViews(r: ResearchResult): ViewSpec[] {
     case 'quarter_series':
       return [v('line', { metric: out.metrics[0].metric_id }), v('period_heatmap')];
     case 'series': {
-      if (isPeriodOut(out)) return (out.metrics || []).map((m: Dict) => v('line', { metric: m.metric_id }));
+      if (isPeriodOut(out)) {
+        // G5-2R3：期间结果也可切季度热力图（逐季矩阵、缺失纹理），切换不重算。
+        const lines = (out.metrics || []).map((m: Dict) => v('line', { metric: m.metric_id }));
+        return [...lines, v('period_heatmap')];
+      }
       const ms: Dict[] = (out.metrics || []).filter((m: Dict) => Number(m.available_n) > 1);
       if (ms.length <= 1) return ms.map((m) => v('line', { metric: m.metric_id }));
       return [v('grid', { children: ms.map((m) => v('line', { metric: m.metric_id, size: 'half' })) })];
