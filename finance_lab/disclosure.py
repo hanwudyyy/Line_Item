@@ -19,7 +19,7 @@ def disclosure_entry(panel, code: str, year: int, as_of: str | None = None) -> d
     versions = set()
     slot_versions: dict[tuple, set] = {}
     sources = set()
-    amendments = 0
+    amendments = set()
     for value in (period.get('field_filed') or {}).values():
         if value:
             dates.append(str(value))
@@ -40,10 +40,24 @@ def disclosure_entry(panel, code: str, year: int, as_of: str | None = None) -> d
         slot_versions.setdefault(slot, set()).add(version)
         if item.get('source'):
             sources.add(str(item['source']))
-        amendments += item.get('basis') == 'amendment'
+        if item.get('basis') == 'amendment':
+            amendments.add(version)
+    events = [e for e in (getattr(panel, 'disclosure_events', None) or {}).get(code, []) if e.get('fiscal_year') == year]
+    for event in events:
+        if event.get('fiscal_year') != year:
+            continue
+        filed = event.get('filed_at')
+        if filed:
+            dates.append(str(filed))
+        version = (str(event.get('accession') or event.get('event_id') or ''), str(event.get('revision_id') or event.get('accession') or event.get('event_id') or ''))
+        versions.add(version)
+        slot_versions.setdefault((year, None, 'FY', event.get('period_end')), set()).add(version)
+        if event.get('basis') == 'amendment':
+            amendments.add(version)
+        sources.add('edgar')
     dates = sorted(set(dates))
     versions.discard(('', ''))
-    if not period and not raw:
+    if not period and not raw and not events:
         status = 'no_disclosure'
     elif as_of and not dates:
         status = 'unknown_date'
@@ -57,10 +71,10 @@ def disclosure_entry(panel, code: str, year: int, as_of: str | None = None) -> d
         'first_filed': dates[0] if dates else None, 'last_filed': dates[-1] if dates else None,
         'as_of': as_of, 'available_n': sum(d <= as_of for d in dates) if as_of else len(dates),
         'unknown_date': not dates, 'version_n': len(versions), 'period_n': len(slot_versions),
-        'version_ids': sorted(f'{a}/{r}' for a, r in versions), 'amendment_n': amendments,
+        'version_ids': sorted(f'{a}/{r}' for a, r in versions), 'amendment_n': len(amendments),
         'restated_period_n': sum(len(v) > 1 for v in slot_versions.values()),
         'multiple_versions': any(len(v) > 1 for v in slot_versions.values()),
-        'restated': amendments > 0,
+        'restated': len(amendments) > 0,
         'sources': sorted(sources), 'accounting_standard': period.get('accounting_standard') or panel.accounting_standard,
     }
 

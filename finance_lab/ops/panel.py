@@ -28,6 +28,7 @@ class Panel:
         self.quarter_entities: dict[str, dict] = {}
         self.quarter_blocked: dict[str, dict] = {}
         self.quarter_manifest: dict = {}
+        self.disclosure_events = {}
         # B7-6：跨市场样本各公司的原币（{code: 'USD'}）；单一币种样本为空
         self.currencies: dict[str, str] = {}
         self.currency: str | None = None
@@ -41,6 +42,7 @@ class Panel:
         periods = {str(c): {int(y): dict(v) for y, v in ys.items()}
                    for c, ys in ((meta or {}).get('periods') or {}).items()}
         panel = cls(data.dataset_sha256, rows, value_fields, periods)
+        panel.disclosure_events = (meta or {}).get('disclosure_events') or {}
         panel.currencies = {str(c): str(v) for c, v in ((meta or {}).get('company_currency') or {}).items()}
         if meta:  # G3-1：样本币种与会计准则（数值记录用；逐公司、逐年的登记优先）
             from ..currency import normalize
