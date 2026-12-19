@@ -100,10 +100,11 @@ export function IndustryImport({
     if (job?.state === 'running') bodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
   }, [job?.state]);
 
-  // 导入进行中时每秒刷新进度。
+  // 导入进行中时每秒刷新进度；后台标签暂停请求，回到前台自动恢复（G4-4）。
   useEffect(() => {
     if (!open || job?.state !== 'running') return;
     timer.current = window.setInterval(() => {
+      if (document.hidden) return;
       api
         .importJob()
         .then((r) => setJob(r.job))

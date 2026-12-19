@@ -1,6 +1,6 @@
 # 开发与复现
 
-[返回项目首页](../README.md) · [研究示例](walkthrough.md)
+[返回项目首页](../README.md) · [研究示例](walkthrough.md) · [G4 稳定性与性能优化执行计划](G4_稳定性与性能优化执行计划.md) · [G5 研究能力与可视化扩展计划](G5_研究能力与可视化扩展计划.md)
 
 ## 深入研究
 
@@ -98,13 +98,25 @@ flowchart TD
 ## 回归与数据
 
 ```bash
-make test
+make test          # 完整离线组：全库，含跨版本固定样例与篡改检测
+make test-daily    # 日常离线组：核心链路（确认/计算/季度/权限/恢复/导出/取消/复算），本机约 100 秒
+make web-build
+# 可选联网组（向配置的服务发送数据并可能产生费用，先核实数据使用范围）
+make test-online
 # 仅检查 G1 模块时可单独运行下一行
 .isolated/bin/python -m pytest -q tests/test_g1_*.py
-make web-build
 .isolated/bin/python scripts/eval_intent_model.py --suite all --mode rule --out reports/rule.json
 .isolated/bin/python -m finance_lab.replay docs/examples/peer-comparison.zip
 ```
+
+G4-5：`tests/g3_baseline.environment` 以预导入 C15 的模板库为起点（共享只读样本，样本哈希或规则版本变化自动重建），每个用例复制模板得到独立临时库，写入互不影响；重复执行同一测试成本从约 4 秒冷导入降到文件复制。慢例排查用 `make test -- --durations=30` 或 `pytest --durations=30`。
+
+### G4 诊断与性能基线
+
+- 诊断默认关闭。`FINANCE_LAB_DIAG=1 make api` 开启后，请求、样本加载、模型调用、导出等事件写入 `data/diagnostics/g4.jsonl`（8 MB × 4 轮转，`FINANCE_LAB_DIAG_DIR` 可改目录）。日志只含白名单字段，不记密钥、完整问题与模型原文，不参与结果编号与导出内容。
+- 性能基线：`PYTHONPATH=. .isolated/bin/python scripts/benchmark_g4.py --warmup 3 --runs 30`，原始结果写 `reports/g4/`。场景与首轮数据见 [G4-0 基线测量报告](G4-0_基线测量报告.md)。
+- 预热策略：`FINANCE_LAB_WARMUP=recent|current|all`（默认 recent：默认样本 + 最近使用至多 2 个）。对照实验：`PYTHONPATH=. .isolated/bin/python scripts/g4_warmup_experiment.py --runs 5`，结果见 [G4-2 预热策略对照实验](G4-2_预热策略对照实验.md)。
+- 历史清点（停写副本、只读）：`PYTHONPATH=. .isolated/bin/python scripts/audit_records_g4.py <数据库副本> --out reports/g4/records_audit.json`，判定每条记录的查看、复算、续研能力，见 [G4-1 记录](G4-1_历史清点与中断复现.md)。
 
 常规回归使用本地样本和模拟模型。线上评测需显式改为 `--mode model`，会向配置的服务发送数据并可能产生费用。请先核实数据使用范围。
 

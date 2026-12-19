@@ -4,7 +4,7 @@ from __future__ import annotations
 from fractions import Fraction
 from typing import Any
 
-from .dictionary import get_metric
+from .dictionary import get_metric_shared as get_metric  # G4-2：求值只读定义，共享引用代替逐次 deepcopy
 from .schema import is_registered_field
 
 

@@ -292,14 +292,23 @@ export function ResearchPending({startedAt,token}: {startedAt: number | null; to
     let active = true;
     let timer: number;
     const poll = async () => {
+      if (!active) return;
+      // G4-4：后台标签降频（3s），恢复可见时立即拉取当前状态；前台保持 600ms。
+      if (document.hidden) { timer = window.setTimeout(poll, 3000); return; }
       try {
         const p = await api.researchProgress(token);
         if (active) { setProgress(p); setError(''); }
       } catch { /* 首次载入快照时进度记录可能还未建立 */ }
       if (active) timer = window.setTimeout(poll, 600);
     };
+    const onVisible = () => { if (!document.hidden) void poll(); };
+    document.addEventListener('visibilitychange', onVisible);
     void poll();
-    return () => { active = false; window.clearTimeout(timer); };
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [token]);
   const stop = async () => {
     setStopping(true);

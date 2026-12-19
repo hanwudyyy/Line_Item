@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from .llm_client import LLMServiceError
+from . import diagnostics as diag
 
 
 class ModelBudgetExceeded(RuntimeError):
@@ -71,6 +72,8 @@ class ModelGateway:
             entry.update(error=f'{exc.code}: {exc}', latency_ms=round((time.perf_counter() - started) * 1000, 1))
             usage['latency_ms'] = round(usage['latency_ms'] + entry['latency_ms'], 1)
             self.record['model_calls'].append(entry)
+            diag.event('model_call', role=role, status='error', error_code=exc.code,
+                       duration_ms=entry['latency_ms'], model_calls=usage['model_calls'])
             raise
         meta = resp.get('meta') or {}
         entry.update(ok=True, model=meta.get('model'), latency_ms=meta.get('latency_ms') or round((time.perf_counter() - started) * 1000, 1),
@@ -85,5 +88,9 @@ class ModelGateway:
         usage['successes'] += 1
         usage['latency_ms'] = round(usage['latency_ms'] + float(entry['latency_ms'] or 0), 1)
         self.record['model_calls'].append(entry)
+        diag.event('model_call', role=role, status='ok', duration_ms=float(entry['latency_ms'] or 0),
+                   prompt_tokens=entry.get('usage', {}).get('prompt_tokens'),
+                   completion_tokens=entry.get('usage', {}).get('completion_tokens'),
+                   tokens_known=usage['tokens_known'], model_calls=usage['model_calls'])
         checkpoint()
         return resp if full else resp['parsed']

@@ -395,6 +395,7 @@ export default function App() {
 
   const confirm = async () => {
     if (!parsed?.candidate_digest || !parsed.operation_id) return;
+    if (confirming) return;  // G4-4：双击确认只生成一次结果（按钮 disabled + 入口防重）
     const epoch = switchId.current;
     setConfirming(true);
     setError(null);
@@ -445,16 +446,19 @@ export default function App() {
 
   const runChecks = async () => {
     if (!studyId || !selected) return;
+    const epoch = switchId.current;
     setRunningChecks(true);
     setError(null);
     try {
       const resp = await api.mandatory({ sample, study_id: studyId, target_result_id: selected.e1.result_id });
+      if (epoch !== switchId.current) return;  // G4-4：切样本后旧研究的响应不覆盖新视图
       setBatches(resp.mandatory_checks || []);
       setExportSig(resp.export_sig || []);
       const ws = await api.workspace(sample, studyId);
+      if (epoch !== switchId.current) return;
       setExecutions(ws.executions || []);
     } catch (e) {
-      setError(errMsg(e, '稳健性检查失败'));
+      if (epoch === switchId.current) setError(errMsg(e, '稳健性检查失败'));
     } finally {
       setRunningChecks(false);
     }
@@ -462,12 +466,16 @@ export default function App() {
 
   const runAgent = async ({ model, rounds }: { model: boolean; rounds: number }) => {
     if (!studyId || !selected) return;
+    const epoch = switchId.current;
     setRunningAgent(true);
     setAgentStatus('正在启动研究助手…');
     setError(null);
     pollRef.current = window.setInterval(async () => {
+      if (document.hidden) return;  // G4-4：后台标签降频，恢复可见时下一轮即拉取最新状态
+      if (epoch !== switchId.current) return;
       try {
         const st = await api.agentStatus(studyId);
+        if (epoch !== switchId.current) return;
         if (st.step_message) setAgentStatus(st.step_message);
       } catch {
         /* transient */
@@ -481,13 +489,15 @@ export default function App() {
         max_extra_rounds: rounds,
         target_result_id: selected.e1.result_id,
       });
+      if (epoch !== switchId.current) return;
       setAgentRun(resp.agent_run);
       setBatches(resp.mandatory_checks || []);
       setExportSig(resp.export_sig || []);
       const ws = await api.workspace(sample, studyId);
+      if (epoch !== switchId.current) return;
       setExecutions(ws.executions || []);
     } catch (e) {
-      setError(errMsg(e, '研究助手运行失败'));
+      if (epoch === switchId.current) setError(errMsg(e, '研究助手运行失败'));
     } finally {
       if (pollRef.current) window.clearInterval(pollRef.current);
       pollRef.current = null;
@@ -509,12 +519,14 @@ export default function App() {
     if (!studyId) return;
     setExporting(true);
     setError(null);
+    const epoch = switchId.current;
     try {
       const resp = await api.exportStudy({ sample, study_id: studyId });
+      if (epoch !== switchId.current) return;  // G4-4：过期导出不覆盖当前研究
       setExported(resp);
       setExportSig(resp.export_sig || []);
     } catch (e) {
-      setError(errMsg(e, '生成报告失败'));
+      if (epoch === switchId.current) setError(errMsg(e, '生成报告失败'));
     } finally {
       setExporting(false);
     }

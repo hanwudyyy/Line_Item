@@ -7,6 +7,7 @@ import io
 import json
 import threading
 import uuid
+from collections import OrderedDict
 from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import Path
@@ -1098,7 +1099,28 @@ class StudyService:
     def __init__(self, store: StudyStore) -> None:
         self.store = store
         self._export_lock = threading.RLock()
-        self._exports: dict[str, dict[str, Any]] = {}
+        # G4.1：导出缓存双限 LRU——条目与字节同时设限，防止不同研究各自累积占满内存。
+        self._exports: dict[str, dict[str, Any]] = OrderedDict()
+        self._exports_bytes = 0
+
+    _EXPORT_MAX_ITEMS = 16
+    _EXPORT_MAX_BYTES = 64 * 1024 * 1024
+
+    @staticmethod
+    def _bundle_size(bundle: dict[str, Any]) -> int:
+        return len(bundle.get('zip_bytes') or b'') + len(bundle.get('report_md') or '')
+
+    def _exports_put(self, study_id: str, entry: dict[str, Any]) -> None:
+        with self._export_lock:
+            old = self._exports.pop(study_id, None)
+            if old:
+                self._exports_bytes -= self._bundle_size(old['bundle'])
+            self._exports[study_id] = entry
+            self._exports_bytes += self._bundle_size(entry['bundle'])
+            while self._exports and (len(self._exports) > self._EXPORT_MAX_ITEMS
+                                     or self._exports_bytes > self._EXPORT_MAX_BYTES):
+                _, evicted = self._exports.popitem(last=False)
+                self._exports_bytes -= self._bundle_size(evicted['bundle'])
 
     @classmethod
     def _hydrate_executions(cls, executions: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1477,7 +1499,9 @@ class StudyService:
             )
             active_sid = committed['study_id']
             with self._export_lock:
-                self._exports.pop(active_sid, None)
+                old = self._exports.pop(active_sid, None)
+                if old:
+                    self._exports_bytes -= self._bundle_size(old['bundle'])
 
             executions_after = self._hydrate_executions(
                 self.store.list_study_executions(session_id, study_id=active_sid)
@@ -1535,6 +1559,21 @@ class StudyService:
         raw_metadata: dict[str, Any] | None = None,
         research_session: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        # G4-2：新鲜度判断移到构建之前。export_sig 含修订号、结果集合、必跑检查与最新探索，
+        # 叠加原始样本哈希与授权键；命中时跳过整个 build_export_bundle（报告生成与压缩）。
+        # 新鲜度只看签名与输入，不看产物文件哈希：后者含生成时间，跨秒构建会误判失效。
+        pre_key = None
+        if research_session is None:
+            pre_key = (
+                self.get_export_signature(session_id, study_id=study_id),
+                hashlib.sha256(raw_csv_blob).hexdigest() if raw_csv_blob is not None else None,
+                __import__('finance_lab.export_policy', fromlist=['cache_key']).cache_key(raw_metadata),
+            )
+            with self._export_lock:
+                cached = self._exports.get(study_id)
+                if cached and cached.get('pre_key') == pre_key:
+                    self._exports.move_to_end(study_id)
+                    return deepcopy(cached['bundle'])
         bundle = self.store.build_export_bundle(
             session_id,
             study_id=study_id,
@@ -1555,11 +1594,7 @@ class StudyService:
             # G3-2：授权判定与来源登记表也进缓存键，修改授权后旧缓存失效
             __import__('finance_lab.export_policy', fromlist=['cache_key']).cache_key(raw_metadata),
         )
-        with self._export_lock:
-            cached = self._exports.get(study_id)
-            if cached and cached.get('cache_key') == cache_key:
-                return deepcopy(cached['bundle'])
-            self._exports[study_id] = {'cache_key': cache_key, 'bundle': deepcopy(bundle)}
+        self._exports_put(study_id, {'cache_key': cache_key, 'pre_key': pre_key, 'bundle': deepcopy(bundle)})
         return bundle
 
     def trace_result(self, session_id: str, *, result_id: str) -> dict[str, Any]:
@@ -1637,7 +1672,9 @@ class StudyService:
                 payload=res,
             )
             with self._export_lock:
-                self._exports.pop(study_id, None)
+                old = self._exports.pop(study_id, None)
+                if old:
+                    self._exports_bytes -= self._bundle_size(old['bundle'])
             return saved
 
         return self.store.run_serialized(_exec_mandatory)
@@ -1710,7 +1747,9 @@ class StudyService:
                 saved = deepcopy(payload)
                 saved['run_id'] = _new_id('AR')
             with self._export_lock:
-                self._exports.pop(study_id, None)
+                old = self._exports.pop(study_id, None)
+                if old:
+                    self._exports_bytes -= self._bundle_size(old['bundle'])
             return saved
 
         if cancel_event is not None and cancel_event.is_set():

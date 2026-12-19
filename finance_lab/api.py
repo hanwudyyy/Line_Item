@@ -5,6 +5,7 @@ import hashlib
 import io
 import os
 import threading
+import time
 import uuid
 from contextlib import asynccontextmanager
 from copy import deepcopy
@@ -19,6 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, model_validator
 
 from .core import decode_csv_bytes
+from . import diagnostics as diag
 from .dictionary import list_metrics
 from . import ops
 from . import semantics as _sem
@@ -60,7 +62,7 @@ from .sources.base import SourceError
 from . import question_log
 from .sources.edgar import web as edgar_web
 from .schema import STANDARD_FIELDS
-from .storage import DEFAULT_DB, get_snapshot_coverage, import_snapshot
+from .storage import DEFAULT_DB, _connect, get_snapshot_coverage, import_snapshot
 from .study_service import DuckDBStudyStore, StaleCandidateError, StudyService
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -311,35 +313,38 @@ def _build_sample_context(
     if cached is not None:
         sid, dataset_key, base_ctx, blob, meta = cached
         ctx = {**deepcopy(base_ctx), 'session_id': session_id}
+        diag.event('sample_context', sample=sample, cache_hit=True)
         return sid, dataset_key, ctx, blob, meta
 
-    blob, _, meta = load_sample(sample)
-    raw_df = pd.read_csv(io.StringIO(decode_csv_bytes(blob)), dtype={'code': str, 'year': str})
-    dataset_key = f"{sample}|{hashlib.sha256(blob).hexdigest()}"
-    snap_info = import_snapshot(db_path, blob, meta, sample_key=sample, owner_session=None)
-    sid = snap_info['snapshot_id']
-    cov = get_snapshot_coverage(db_path, sid, session_id=session_id)
-    all_years = sorted({int(str(v).strip()) for v in raw_df['year']})
-    adj_years = [v for v in all_years if (v - 1) in all_years and (v + 1) in all_years]
-    inds_by_year = {
-        yr: sorted(set(raw_df.loc[raw_df['year'].astype(str).str.strip().eq(str(yr)), 'industry'].str.strip()) - {''})
-        for yr in all_years
-    }
-    base_ctx = {
-        'sample': cov.get('sample') or sample,
-        'years': all_years,
-        'adjacent_years': adj_years,
-        'industries_by_year': inds_by_year,
-        'available_fields': list(STANDARD_FIELDS),
-        **cov,
-        # G1-B：报表模板决定指标适用性（银行、保险不适用毛利率、流动比率等）
-        'statement_template': _sem.normalize_template((meta or {}).get('statement_template')),
-    }
-    with _SAMPLE_CACHE_LOCK:
-        _SAMPLE_CACHE[cache_key] = (sid, dataset_key, deepcopy(base_ctx), blob, meta)
-    ctx = {**deepcopy(base_ctx), 'session_id': session_id}
+    with diag.span('sample_context', sample=sample, cache_hit=False):
+        blob, _, meta = load_sample(sample)
+        with diag.span('sample_csv_parse', parent='sample_context', sample=sample, bytes=len(blob)):
+            raw_df = pd.read_csv(io.StringIO(decode_csv_bytes(blob)), dtype={'code': str, 'year': str})
+        dataset_key = f"{sample}|{hashlib.sha256(blob).hexdigest()}"
+        with diag.span('snapshot_import', parent='sample_context', sample=sample, rows=len(raw_df)):
+            snap_info = import_snapshot(db_path, blob, meta, sample_key=sample, owner_session=None)
+        sid = snap_info['snapshot_id']
+        cov = get_snapshot_coverage(db_path, sid, session_id=session_id)
+        all_years = sorted({int(str(v).strip()) for v in raw_df['year']})
+        adj_years = [v for v in all_years if (v - 1) in all_years and (v + 1) in all_years]
+        inds_by_year = {
+            yr: sorted(set(raw_df.loc[raw_df['year'].astype(str).str.strip().eq(str(yr)), 'industry'].str.strip()) - {''})
+            for yr in all_years
+        }
+        base_ctx = {
+            'sample': cov.get('sample') or sample,
+            'years': all_years,
+            'adjacent_years': adj_years,
+            'industries_by_year': inds_by_year,
+            'available_fields': list(STANDARD_FIELDS),
+            **cov,
+            # G1-B：报表模板决定指标适用性（银行、保险不适用毛利率、流动比率等）
+            'statement_template': _sem.normalize_template((meta or {}).get('statement_template')),
+        }
+        with _SAMPLE_CACHE_LOCK:
+            _SAMPLE_CACHE[cache_key] = (sid, dataset_key, deepcopy(base_ctx), blob, meta)
+        ctx = {**deepcopy(base_ctx), 'session_id': session_id}
     return sid, dataset_key, ctx, blob, meta
-
 
 def meta_for_selection(sample: str) -> dict:
     from .samples import BUILTIN_SAMPLES, sample_metadata
@@ -473,45 +478,101 @@ class _ModelConfigSaveReq(BaseModel):
     api_key: str = ''
 
 
+def _recent_samples(db: Path, exclude: str, limit: int = 2) -> list[str]:
+    """最近使用的样本（按提问记录），新用户无历史时为空。G4-2 recent 预热策略用。"""
+    try:
+        with _connect(db, read_only=True) as con:
+            rows = con.execute(
+                'SELECT sample, max(updated_at) FROM question_log WHERE sample IS NOT NULL '
+                'GROUP BY sample ORDER BY 2 DESC LIMIT ?', [limit + 1]).fetchall()
+        return [r[0] for r in rows if r[0] in SAMPLES and r[0] != exclude][:limit]
+    except Exception:  # noqa: BLE001 - 无历史/表不存在/库只读失败都按无最近样本
+        return []
+
+
 def create_app(
     db_path: Path | str | None = None,
     *,
     llm_client_factory: Callable[[], Any] | None = None,
     llm_transport_factory: Callable[[LLMConfig], Any] | None = None,
     preload_samples: bool = False,
+    warmup_strategy: str | None = None,
 ) -> FastAPI:
-    """Create a FastAPI application wrapping StudyService v1."""
+    """Create a FastAPI application wrapping StudyService v1.
+
+    warmup_strategy（G4-2）：all=默认样本同步预热+后台全量（G4 前行为）；current=仅默认样本；
+    recent=默认样本+最近使用的至多 2 个样本。也可用 FINANCE_LAB_WARMUP 指定，默认 recent。
+    对照实验（docs/G4-2_预热策略对照实验.md）：新库全量预热会与用户请求争抢导入与锁，
+    首屏与切换均明显变慢；recent 对新用户等同 current，老用户常用样本免导入。
+    """
 
     def _resolve_db_path() -> Path:
         if db_path is not None:
             return Path(db_path)
         return Path(os.getenv('FINANCE_LAB_DB') or DEFAULT_DB)
 
+    def _default_sample() -> str:
+        us = [k for k in SAMPLES if edgar_web.is_edgar_sample(k)]
+        return next((k for k in PREFERRED_DEFAULT_SAMPLES if k in us), us[0] if us else 'c15')
+
     @asynccontextmanager
     async def _lifespan(_app: FastAPI):
         if preload_samples:
             resolved = _resolve_db_path()
-            for sk in ('c15',):  # 退役样本按需加载
+            strategy = warmup_strategy or os.getenv('FINANCE_LAB_WARMUP') or 'recent'
+            primary = _default_sample()
+            with diag.span('warmup_primary', strategy=strategy, sample=primary):
                 try:
-                    _build_sample_context(resolved, sample=sk, session_id='__preload__')
+                    _build_sample_context(resolved, sample=primary, session_id='__preload__')
                 except Exception:  # noqa: BLE001 - best-effort warmup
-                    pass
+                    diag.event('warmup_primary_failed', sample=primary)
 
             def _warm_rest() -> None:
-                # 其余数据集放到后台预热：首次切换时不必再等导入（2–3 秒）
                 from .scope_advice import warm_all
 
-                for sk in list(SAMPLES):
-                    try:
-                        _build_sample_context(resolved, sample=sk, session_id='__preload__')
-                    except Exception:  # noqa: BLE001
-                        pass
-                warm_all()
+                diag.bind(request_id='warmup')
+                if strategy == 'current':
+                    rest: list[str] = []
+                elif strategy == 'recent':
+                    rest = _recent_samples(resolved, primary)
+                else:
+                    rest = list(SAMPLES)
+                done = failed = 0
+                with diag.span('warmup_rest', strategy=strategy, samples_total=len(rest)):
+                    for sk in rest:
+                        try:
+                            _build_sample_context(resolved, sample=sk, session_id='__preload__')
+                            done += 1
+                        except Exception:  # noqa: BLE001
+                            failed += 1
+                            diag.event('warmup_sample_failed', sample=sk, error_type='warmup')
+                    if strategy == 'all':
+                        warm_all()
+                diag.event('warmup_rest_done', strategy=strategy, samples_total=len(rest),
+                           samples_done=done, samples_failed=failed)
 
-            threading.Thread(target=_warm_rest, name='sample-warmup', daemon=True).start()
+            if strategy != 'current':
+                threading.Thread(target=_warm_rest, name='sample-warmup', daemon=True).start()
         yield
 
     app = FastAPI(title='财报研究助手 API', version='1.0.0', lifespan=_lifespan)
+
+    @app.middleware('http')
+    async def _g4_diagnostics(request: Request, call_next):
+        # G4-0：每个请求一个 request_id，经 contextvars 传给下游计时；诊断关闭时仅生成编号。
+        rid = request.headers.get('X-Request-Id') or diag.new_request_id()
+        diag.bind(request_id=rid)
+        started = time.perf_counter_ns()
+        try:
+            resp = await call_next(request)
+        except Exception as exc:
+            diag.span_duration('http_request', started, method=request.method, route=request.url.path,
+                               status='error', error_type=type(exc).__name__)
+            raise
+        diag.span_duration('http_request', started, method=request.method, route=request.url.path,
+                           status_code=resp.status_code, status='ok' if resp.status_code < 500 else 'error')
+        resp.headers['X-Request-Id'] = rid
+        return resp
     app.add_middleware(
         CORSMiddleware,
         allow_origins=['http://localhost:5173', 'http://127.0.0.1:5173'],
@@ -521,7 +582,18 @@ def create_app(
     )
 
     state_lock = threading.RLock()
-    build_manager = BuildManager()
+    from collections import OrderedDict
+    _research_export_cache: OrderedDict[tuple, bytes] = OrderedDict()  # G4-2 研究导出缓存（LRU 32）
+    build_manager = BuildManager(_resolve_db_path())
+    # G4-1：进程启动时把上次遗留的活动任务标为 interrupted（失败与意外中断分开）
+    from . import task_store
+    try:
+        interrupted = task_store.recover(_resolve_db_path())
+        for t in interrupted:
+            diag.event('task_interrupted', stage=t.get('kind'), reason=t.get('stage'))
+    except Exception:  # noqa: BLE001 - 旧库/只读库不阻断启动
+        pass
+    app.state.build_manager = build_manager  # 启动器据此判断关页后是否还有任务在跑
     for root in built_roots():
         recover_samples(root)
     agent_controls: dict[tuple[str, str], dict[str, Any]] = {}
@@ -571,8 +643,15 @@ def create_app(
             'presets': deepcopy(_MODEL_PRESETS),
         }
 
+    # G4-2：按库路径复用 StudyService。此前每请求新建实例，_exports 导出缓存从未跨请求生效。
+    _services: dict[str, StudyService] = {}
+
     def _service() -> StudyService:
-        return StudyService(DuckDBStudyStore(_resolve_db_path()))
+        key = str(_resolve_db_path())
+        with state_lock:
+            if key not in _services:
+                _services[key] = StudyService(DuckDBStudyStore(_resolve_db_path()))
+            return _services[key]
 
     def _get_or_issue_session(request: Request, response: Response) -> str:
         sid = str(request.cookies.get(SESSION_COOKIE_NAME) or '').strip()
@@ -736,6 +815,7 @@ def create_app(
         return _map_domain_error(exc)
 
     progress = ProgressRegistry()
+    app.state.progress = progress  # G4-1：启动器关页前查询是否有研究在运行
 
     @app.get('/api/v1/research/progress/{token}')
     def progress_get(token: str, request: Request):
@@ -775,6 +855,9 @@ def create_app(
                 eng.panel.prior_results = parent['results']
             chain = chain_of(lambda rid: store.load(session_id, rid), rec)  # 只读取同一会话的研究
         with progress.track(session_id, token):
+            db = _resolve_db_path()
+            task_store.begin(db, 'research', rec['run_id'], ref_id=rec['run_id'],
+                             input_version=str((rec.get('snapshot') or {}).get('id') or rec.get('dataset') or ''))
             try:
                 checkpoint('正在准备分析方案')
                 action()
@@ -789,8 +872,18 @@ def create_app(
                 rec['filing_evidence'] = {'version': VERSION, 'reports': collect(rec['results'], eng.panel)}
                 rec['actions'].append({'actor': 'user', 'action': 'cancel', 'round': rec['round'],
                                        'at': _now(), 'reason': '用户停止研究，保留已完成的计算'})
+            except Exception:
+                try:
+                    task_store.finish(db, rec['run_id'], 'failed')
+                except Exception:  # noqa: BLE001
+                    diag.event('task_checkpoint_failed', error_type='research_finish_failed', run_id=rec['run_id'])
+                raise
             rec['updated_at'] = _now()
             store.save(session_id, rec, expected_revision=revision)
+            try:
+                task_store.finish(db, rec['run_id'], 'cancelled' if rec['status'] == 'cancelled' else 'done')
+            except Exception:  # noqa: BLE001
+                diag.event('task_checkpoint_failed', error_type='research_finish', run_id=rec['run_id'])
         return _research_public(rec)
 
     @app.post('/api/v1/research/start')
@@ -820,6 +913,9 @@ def create_app(
                     snapshot['export_limited'] = True
             rec = eng.new_record(req.question.strip(), req.sample, req.mode, req.budget)
             rec.update(engine='model' if eng.client is not None else 'rule', snapshot=snapshot)
+            diag.bind(run_id=rec['run_id'])
+            # G4-1：创建即持久化，进程中断时至少留下可查看的记录
+            _research_store().save(session_id, rec)
             if parent:
                 rec.update(parent_run_id=parent['run_id'], followup=req.question.strip())
 
@@ -866,6 +962,7 @@ def create_app(
 
     def _research_act(run_id: str, req: _ResearchActReq, request: Request, response: Response, action: str) -> dict[str, Any]:
         session_id = _get_or_issue_session(request, response)
+        diag.bind(run_id=run_id)
         store = _research_store()
         try:
             rec = store.load(session_id, run_id)
@@ -901,7 +998,20 @@ def create_app(
         try:
             rec = _research_store().load(session_id, run_id)
             blob, meta = _record_data(rec)
-            data = build_research_bundle(rec, blob, meta, variant=variant)
+            with diag.span('research_export', run_id=run_id, operation=variant):
+                # G4-2：同修订号 + 同快照 + 同授权 + 同变体的重复导出直接复用，追加操作后修订号变化即失效
+                from .export_policy import cache_key as policy_cache_key
+                key = (run_id, rec.get('revision'), variant, (rec.get('snapshot') or {}).get('id'),
+                       policy_cache_key(meta))
+                data = _research_export_cache.get(key)
+                if data is None:
+                    data = build_research_bundle(rec, blob, meta, variant=variant)
+                    _research_export_cache[key] = data
+                    _research_export_cache.move_to_end(key)
+                    while len(_research_export_cache) > 32:  # 字节预算：至多 32 个最近包
+                        _research_export_cache.popitem(last=False)
+                else:
+                    diag.event('research_export_cached', run_id=run_id)
         except Exception as exc:
             raise _research_error(exc) from exc
         return Response(content=data, media_type='application/zip',
@@ -1057,6 +1167,12 @@ def create_app(
             status = {'build_busy': 409, 'unknown_industry': 404}.get(exc.code, 400)
             raise HTTPException(status_code=status, detail=exc.to_dict()) from exc
         return {'job': job}
+
+    @app.get('/api/v1/tasks')
+    def list_tasks(request: Request, response: Response) -> dict[str, Any]:
+        """G4-1：最近的导入与研究任务，含上次进程中断的遗留任务（interrupted）。"""
+        _get_or_issue_session(request, response)
+        return {'tasks': task_store.list_tasks(_resolve_db_path())}
 
     @app.get('/api/v1/industries/job')
     def industry_job(request: Request, response: Response) -> dict[str, Any]:
@@ -1282,18 +1398,20 @@ def create_app(
         try:
             return question_log.submit(_resolve_db_path(), session_id, **kw)
         except Exception:  # noqa: BLE001 —— 记录失败不影响提问本身
+            diag.event('question_log_failed', error_type='submit', sample=kw.get('sample'))
             return None
 
     def _qlog_update(qid: str | None, **kw: Any) -> None:
         try:
             question_log.update(_resolve_db_path(), qid, **kw)
         except Exception:  # noqa: BLE001
-            pass
+            diag.event('question_log_failed', error_type='update')
 
     def _qlog_find(session_id: str, **link: str) -> str | None:
         try:
             return question_log.find(_resolve_db_path(), session_id, **link)
         except Exception:  # noqa: BLE001
+            diag.event('question_log_failed', error_type='find')
             return None
 
     def _err_text(err: Exception) -> str:
@@ -1437,10 +1555,13 @@ def create_app(
     @app.post('/api/v1/confirm')
     def confirm_and_execute(req: _ConfirmReq, request: Request) -> dict[str, Any]:
         session_id = _require_session(request)
+        if req.study_id:
+            diag.bind(study_id=req.study_id)
         try:
             snap_id, dataset_key, ctx, blob, meta = _build_sample_context(_resolve_db_path(), sample=req.sample, session_id=session_id)
             svc = _service()
-            out = svc.confirm_and_execute(
+            with diag.span('quick_confirm', sample=req.sample, operation='confirm_and_execute'):
+                out = svc.confirm_and_execute(
                 session_id,
                 ops_source=(blob, meta),
                 snapshot_id=snap_id,
@@ -1452,6 +1573,7 @@ def create_app(
                 expected_revision=req.expected_revision,
             )
             active_sid = out['study_id']
+            diag.bind(study_id=active_sid)
             out['export_sig'] = list(svc.get_export_signature(session_id, study_id=active_sid))
         except Exception as exc:
             err = _map_domain_error(exc)
@@ -1629,9 +1751,11 @@ def create_app(
         session_id = _require_session(request)
         try:
             _, _, _, blob, meta = _build_sample_context(_resolve_db_path(), sample=sample, session_id=session_id)
-            bundle = _service().export_study(session_id, study_id=study_id, raw_csv_blob=blob, raw_metadata=meta)
+            with diag.span('quick_export', study_id=study_id, sample=sample):
+                bundle = _service().export_study(session_id, study_id=study_id, raw_csv_blob=blob, raw_metadata=meta)
         except Exception as exc:
             raise _map_domain_error(exc) from exc
+        diag.event('quick_export_done', study_id=study_id, sample=sample, zip_bytes=len(bundle['zip_bytes']))
         return Response(
             content=bundle['zip_bytes'],
             media_type='application/zip',

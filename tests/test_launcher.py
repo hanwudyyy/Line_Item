@@ -76,7 +76,7 @@ def test_splash_until_app_is_loaded():
     status, body = _call(sh, '/')
     assert status == 200 and '<title>Line Item' in body.decode()  # 再次双击靠这个标题认出已在运行
     assert _call(sh, '/api/v1/samples')[0] == 503
-    assert json.loads(_call(sh, L.PRESENCE, 'POST')[1]) == {'managed': True, 'ready': False, 'error': False}
+    assert json.loads(_call(sh, L.PRESENCE, 'POST')[1]) == {'managed': True, 'ready': False, 'error': False, 'busy': False}
     assert _call(sh, L.PRESENCE + '/stream', query='page=x')[0] == 200
     assert not p._open  # 连接断开后不留记录
 

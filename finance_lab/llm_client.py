@@ -245,6 +245,28 @@ def _strip_json_fence(text: str) -> str:
     return stripped
 
 
+def _backoff_s(attempt: int) -> float:
+    """G4-3：暂时性连接错误的限次退避，指数增长并加抖动，避免并发重发叠加。"""
+    import random
+    return min(0.2 * (2 ** attempt), 2.0) * (0.5 + random.random() * 0.5)
+
+
+def _retry_after_s(resp, attempt: int) -> float:
+    """G4-3：429 尊重 Retry-After（秒数或 HTTP 日期），缺失时退避；封顶 10 秒防长时间阻塞。"""
+    from email.utils import parsedate_to_datetime
+    raw = (resp.headers.get('Retry-After') or '').strip()
+    if raw:
+        try:
+            return min(float(int(raw)), 10.0)
+        except ValueError:
+            try:
+                delay = parsedate_to_datetime(raw).timestamp() - time.time()
+                return min(max(delay, 0.0), 10.0)
+            except (TypeError, ValueError):
+                pass
+    return min(_backoff_s(attempt), 10.0)
+
+
 class LLMClient:
     """OpenAI-compatible JSON completion client with pluggable transport for testing."""
 
@@ -278,11 +300,15 @@ class LLMClient:
                 # 非流式请求保持原有调用形式，不带 stream 参数
                 resp = requests.post(url, headers=headers, json=payload, timeout=timeout_s, allow_redirects=False,
                                      **({'stream': True} if stream else {}))
+                if resp.status_code == 429 and attempt < attempts - 1:
+                    # G4-3：限流按 Retry-After 等待后重发（计入同一请求的传输层重试，不新增模型调用）
+                    time.sleep(_retry_after_s(resp, attempt))
+                    continue
                 break
             except (requests.Timeout, requests.ConnectionError) as exc:
                 last_exc = exc
                 if attempt < attempts - 1:
-                    time.sleep(0.2)
+                    time.sleep(_backoff_s(attempt))
                     continue
                 if isinstance(exc, requests.Timeout):
                     raise LLMServiceError(

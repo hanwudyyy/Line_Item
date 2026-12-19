@@ -1337,6 +1337,50 @@ def apply_crosscheck_verification(
 
             con.execute('BEGIN TRANSACTION')
             try:
+                # G4-2：批量预读，消除逐项 SELECT（此前每项 4–6 次 SQL 往返，是冷导入最大热点）。
+                # 主查询按 items 涉及的 code/field 一次取出，建 (code, report_date, field) 内存索引。
+                codes = sorted({str(i.get('code', '')).strip() for i in items} - {''})
+                fields = sorted({_CROSSCHECK_FIELD_MAP.get(str(i.get('field', '')).strip()) for i in items} - {None})
+                main_rows: dict[tuple[str, date, str], tuple] = {}
+                years_seen: set[tuple[str, int]] = set()
+                if codes and fields:
+                    for chunk in (codes[i:i + 200] for i in range(0, len(codes), 200)):
+                        rows = con.execute(
+                            '''SELECT c.code, fp.report_date, fs.field,
+                                      fs.company_id, fs.year, fs.raw_value, fs.raw_unit,
+                                      CAST(fv.amount AS VARCHAR), fv.value_state
+                               FROM field_sources fs
+                               JOIN companies c ON c.company_id = fs.company_id
+                               JOIN financial_periods fp
+                                 ON fp.snapshot_id = fs.snapshot_id
+                                AND fp.company_id = fs.company_id
+                                AND fp.year = fs.year
+                               JOIN financial_values fv
+                                 ON fv.snapshot_id = fs.snapshot_id
+                                AND fv.company_id = fs.company_id
+                                AND fv.year = fs.year
+                                AND fv.field = fs.field
+                               WHERE fs.snapshot_id = ? AND c.code IN (SELECT * FROM UNNEST(?))
+                                 AND fs.field IN (SELECT * FROM UNNEST(?))''',
+                            [snapshot_id, chunk, fields]).fetchall()
+                        for code, rep_date, fld, cid, yr, raw_v, raw_u, amt, vstate in rows:
+                            main_rows[(code, rep_date, fld)] = (cid, yr, raw_v, raw_u, amt, vstate)
+                    yr_rows = con.execute(
+                        '''SELECT c.code, fp.year FROM financial_periods fp
+                           JOIN companies c ON c.company_id = fp.company_id
+                           WHERE fp.snapshot_id = ?''', [snapshot_id]).fetchall()
+                    years_seen = {(r[0], int(r[1])) for r in yr_rows}
+
+                # 既有核验行按 (company_id, year, field) 分组预读（顺序与原 ORDER BY 一致），
+                # 插入后在内存同步维护。聚合结果只取决于集合成员，与行顺序无关。
+                fv_groups: dict[tuple[str, int, str], list[tuple]] = {}
+                for vr in con.execute(
+                        '''SELECT verification_id, report_date, matched, dataset_sha256,
+                                  verified_raw_value, verified_unit, basis, company_id, year, field, verified_at
+                           FROM field_verifications WHERE snapshot_id = ?
+                           ORDER BY verified_at ASC, verification_id ASC''', [snapshot_id]).fetchall():
+                    fv_groups.setdefault((vr[7], int(vr[8]), vr[9]), []).append(vr[:7])
+
                 for item in items:
                     std_field = _CROSSCHECK_FIELD_MAP.get(str(item.get('field', '')).strip())
                     if not std_field:
@@ -1348,39 +1392,15 @@ def apply_crosscheck_verification(
                         continue
 
                     code = str(item.get('code', '')).strip()
-                    row = con.execute(
-                        '''SELECT fs.company_id, fs.year, fp.report_date, fs.raw_value, fs.raw_unit,
-                                  CAST(fv.amount AS VARCHAR), fv.value_state
-                           FROM field_sources fs
-                           JOIN companies c ON c.company_id = fs.company_id
-                           JOIN financial_periods fp
-                             ON fp.snapshot_id = fs.snapshot_id
-                            AND fp.company_id = fs.company_id
-                            AND fp.year = fs.year
-                           JOIN financial_values fv
-                             ON fv.snapshot_id = fs.snapshot_id
-                            AND fv.company_id = fs.company_id
-                            AND fv.year = fs.year
-                            AND fv.field = fs.field
-                           WHERE fs.snapshot_id = ?
-                             AND c.code = ?
-                             AND fp.report_date = ?
-                             AND fs.field = ?''',
-                        [snapshot_id, code, parsed_date, std_field],
-                    ).fetchone()
-                    if row is None:
+                    found = main_rows.get((code, parsed_date, std_field))
+                    if found is None:
                         # Period mismatch (e.g., 2022-06-30 vs 2022-12-31) must never verify or pollute existing rows.
-                        same_year = con.execute(
-                            '''SELECT 1 FROM financial_periods fp
-                               JOIN companies c ON c.company_id = fp.company_id
-                               WHERE fp.snapshot_id = ? AND c.code = ? AND fp.year = ?''',
-                            [snapshot_id, code, parsed_date.year],
-                        ).fetchone()
-                        if same_year is not None:
+                        if (code, parsed_date.year) in years_seen:
                             period_mismatched += 1
                         continue
 
-                    company_id, year, f_report_date, raw_value, raw_unit, amount_val, val_state = row
+                    company_id, year, raw_value, raw_unit, amount_val, val_state = found
+                    f_report_date = parsed_date
                     if raw_value is None or amount_val is None:
                         if (
                             item.get('value_state') in ('not_separately_reported', 'not_disclosed', 'api_missing')
@@ -1444,16 +1464,13 @@ def apply_crosscheck_verification(
                             now_ts,
                         ],
                     )
-                    fv_rows = con.execute(
-                        '''SELECT verification_id, report_date, matched, dataset_sha256,
-                                  verified_raw_value, verified_unit, basis
-                           FROM field_verifications
-                           WHERE snapshot_id = ? AND company_id = ? AND year = ? AND field = ?
-                           ORDER BY verified_at ASC, verification_id ASC''',
-                        [snapshot_id, company_id, year, std_field],
-                    ).fetchall()
+                    gkey = (company_id, year, std_field)
+                    group = [r for r in fv_groups.get(gkey, []) if r[0] != verification_id]
+                    group.append((verification_id, parsed_date, matched, dataset_sha256,
+                                  verified_raw_str, raw_unit, basis))
+                    fv_groups[gkey] = group
                     agg = _aggregate_field_verifications(
-                        fv_rows,
+                        group,
                         dataset_sha256=dataset_sha256,
                         report_date=f_report_date,
                         raw_value=raw_value,

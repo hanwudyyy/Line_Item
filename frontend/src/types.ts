@@ -285,6 +285,11 @@ export interface QuestionLogItem {
   result_id: string | null;
   run_id: string | null;
   operation_id: string | null;
+  /** G4-1/G4.1：原样本/快照状态。非 current/snapshot_kept 时可查看历史结果，按原输入复算需当时版本。 */
+  input_state?: 'current' | 'sample_changed' | 'metadata_changed' | 'quarter_changed' | 'entities_changed'
+    | 'snapshot_kept' | 'sample_deleted' | 'unreadable' | 'unknown' | null;
+  /** 研究记录保留的旧数据集版本标识（DV-...）。 */
+  dataset_version?: string | null;
 }
 
 export interface StatTest {

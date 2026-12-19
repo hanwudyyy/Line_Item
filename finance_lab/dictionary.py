@@ -1068,6 +1068,15 @@ def get_metric(metric_id: str) -> dict:
     return deepcopy(INDICATOR_DICTIONARY[canon])
 
 
+def get_metric_shared(metric_id: str) -> dict:
+    """返回共享的指标定义（G4-2 性能路径）。只读使用，调用方不得修改；
+    求值器（metrics_engine）只读定义与 AST，避免每次求值都 deepcopy。"""
+    canon = canonical_metric_id(metric_id)
+    if canon not in INDICATOR_DICTIONARY:
+        raise KeyError(f'未知指标: {metric_id}')
+    return INDICATOR_DICTIONARY[canon]
+
+
 def list_metrics(available_only: bool = False) -> list[dict]:
     """List metric definitions sorted by metric_id."""
     items = [

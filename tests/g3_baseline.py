@@ -126,9 +126,33 @@ class Env:
     notes: list[str] = field(default_factory=list)
 
 
+# G4-5：共享只读样本。c15 预导入一次为模板库（含抽核台账），每个用例复制模板得到
+# 独立临时库——写入互不影响，又省去每次约 4 秒的冷导入。模板键绑定样本哈希与规则版本。
+_TEMPLATE_CACHE: dict[str, Path] = {}
+
+
+def _c15_template() -> Path:
+    import hashlib
+    from finance_lab.samples import load_sample
+    from finance_lab.storage import RULE_VERSION, import_snapshot, _connect
+    blob, _, meta = load_sample('c15')
+    key = f'{hashlib.sha256(blob).hexdigest()}|{RULE_VERSION}'
+    if key not in _TEMPLATE_CACHE:
+        root = Path(tempfile.mkdtemp(prefix='g4_template_'))
+        db = root / 'template.duckdb'
+        import_snapshot(db, blob, meta, sample_key='c15')
+        with _connect(db) as con:
+            con.execute('CHECKPOINT')  # 复制前落盘，模板只读共享
+        _TEMPLATE_CACHE[key] = db
+    return _TEMPLATE_CACHE[key]
+
+
 @contextlib.contextmanager
 def environment(fake_model=None, extra_patches: list | None = None):
-    """全新临时数据库与研究快照目录；fake_model 为假模型服务（不联网）。"""
+    """全新临时数据库与研究快照目录；fake_model 为假模型服务（不联网）。
+
+    G4-5：以预导入 c15 的模板库为起点（复制即独立库），样本哈希或规则版本变化时自动重建模板。
+    """
     from fastapi.testclient import TestClient
     from finance_lab.api import create_app
     tmp = Path(tempfile.mkdtemp(prefix='g3_0_'))
@@ -136,6 +160,8 @@ def environment(fake_model=None, extra_patches: list | None = None):
         stack.enter_context(patch('finance_lab.research_store.SNAPSHOT_ROOT', tmp / 'snapshots'))
         for p in extra_patches or []:
             stack.enter_context(p)
+        import shutil
+        shutil.copyfile(_c15_template(), tmp / 'g3.duckdb')
         app = create_app(tmp / 'g3.duckdb', llm_transport_factory=(lambda cfg: fake_model) if fake_model else None)
         client = TestClient(app)
         if fake_model is not None:

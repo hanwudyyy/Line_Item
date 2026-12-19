@@ -133,6 +133,21 @@ export function QuestionLog({
                     <span className="qlog-time">{when(q.created_at)}</span>
                   </div>
                   <p className="qlog-q">{q.question}</p>
+                  {q.input_state && !['current', 'snapshot_kept'].includes(q.input_state) && (() => {
+                    const marks: Record<string, string> = {
+                      sample_changed: '原样本已更新 · 结果为当时样本',
+                      metadata_changed: '口径元数据已变 · 结果为当时口径',
+                      quarter_changed: '季度数据已变 · 结果为当时版本',
+                      entities_changed: '主体映射已变 · 结果为当时版本',
+                      sample_deleted: '原样本已删除 · 仅可查看历史结果',
+                      unreadable: '原样本暂时读不到 · 历史结果仍可查看',
+                      unknown: '原版本材料不全 · 历史结果仍可查看',
+                    };
+                    const text = marks[q.input_state];
+                    return text ? (
+                      <p className="qlog-detail muted small" title="历史结果仍可查看；按原输入离线复算需要当时版本的样本与快照。">{text}</p>
+                    ) : null;
+                  })()}
                   {q.detail && !['done', 'awaiting_confirmation'].includes(q.status) && <p className="qlog-detail">{friendly(q.detail)}</p>}
                   <div className="qlog-actions">
                     {canOpen && (

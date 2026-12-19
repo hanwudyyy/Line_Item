@@ -55,6 +55,11 @@ class Presence:
         self._hidden: dict[str, float] = {}
         self._last_tick = now
         self._exit_at = now + self.FIRST
+        self.force_exit = False  # G4-1：显式停止入口（/api/v1/presence/quit），即使有任务在跑也退出
+
+    def force(self) -> None:
+        with self._lock:
+            self.force_exit = True
 
     def connect(self, page: str) -> None:
         with self._lock:
@@ -105,6 +110,24 @@ class Shell:
         self.app = None
         self.error = False
 
+    def busy(self) -> bool:
+        """G4-1：是否有已确认且正在运行的导入或研究。等待用户确认的研究不算。"""
+        app = self.app
+        if app is None:
+            return False
+        try:
+            bm = getattr(app.state, 'build_manager', None)
+            job = bm.status() if bm is not None else None
+            if job and job.get('state') == 'running':
+                return True
+            pr = getattr(app.state, 'progress', None)
+            if pr is not None:
+                with pr.lock:
+                    return bool(pr.running)
+        except Exception:  # noqa: BLE001 - 查询失败按不忙碌，不阻断退出
+            pass
+        return False
+
     def load(self) -> None:
         try:
             from finance_lab.api import app
@@ -136,10 +159,14 @@ class Shell:
                     pass
             finally:
                 self.presence.disconnect(page, time.monotonic())
+        elif path == f'{PRESENCE}/quit' and scope['method'] == 'POST':
+            # 显式停止：即使还有任务在跑也退出（任务检查点已持久化，重启可识别）
+            self.presence.force()
+            await reply(send, b'{"quitting": true}', 'application/json')
         elif path == PRESENCE and scope['method'] == 'POST':
             if 'hidden' in q:
                 self.presence.visibility(page, q['hidden'][0] == '1', time.monotonic())
-            body = {'managed': True, 'ready': self.app is not None, 'error': self.error}
+            body = {'managed': True, 'ready': self.app is not None, 'error': self.error, 'busy': self.busy()}
             await reply(send, json.dumps(body).encode(), 'application/json')
         elif self.app is not None:
             await self.app(scope, receive, send)
@@ -223,7 +250,13 @@ def serve() -> None:
                                                timeout_graceful_shutdown=3))
 
         def watch() -> None:
-            while not presence.should_exit(time.monotonic()):
+            # G4-1：网页全部关闭后，已确认且正在运行的任务继续到完成或预算上限再退出；
+            # 等待用户确认的研究不算忙碌（状态已保存）。显式停止入口优先。
+            while True:
+                if presence.force_exit:
+                    break
+                if presence.should_exit(time.monotonic()) and not shell.busy():
+                    break
                 time.sleep(1)
             server.should_exit = True
 
@@ -235,7 +268,7 @@ def serve() -> None:
         STATE.unlink(missing_ok=True)
         sys.stdout.flush()
         sys.stderr.flush()
-    os._exit(0)  # 后台计算线程不等待；样本和研究记录都是整体写入，不会留下半份
+    os._exit(0)  # 后台计算线程已在 watch 里等到安全停止点；样本和研究记录都是整体写入，不会留下半份
 
 
 # ---------------------------------------------------------------- 检查与安装

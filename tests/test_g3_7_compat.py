@@ -66,7 +66,7 @@ def test_third_party_imports_are_declared_and_locked():
     files = [*PKG.rglob('*.py'), *(ROOT / 'tests').glob('*.py')]
     names = {m.split('.')[0] for p in files for level, m in _imports(p) if not level}
     # akshare 在独立的 .source 取数环境里；starlette、pydantic 由 fastapi 固定带入
-    third = names - set(sys.stdlib_module_names) - {'finance_lab', 'tests', 'scripts', 'evals', 'akshare', 'starlette', 'pydantic'}
+    third = names - set(sys.stdlib_module_names) - {'finance_lab', 'tests', 'scripts', 'evals', 'launch', 'akshare', 'starlette', 'pydantic'}
     req = {re.split(r'[=<>]', x)[0] for x in (ROOT / 'requirements.txt').read_text().split()}
     lock = {x.split('==')[0] for x in (ROOT / 'requirements.lock.txt').read_text().split()}
     assert third <= req and req <= lock
