@@ -14,6 +14,7 @@ import { DupontHeadline, DupontMissing, DupontNotes, DupontStats, DupontTable, D
 import { LookupCompareHeadline, LookupCompareTable, useLookupCompare } from './LookupCompare';
 import { LookupHeadline, LookupLine, LookupMissing, LookupStats, LookupTable } from './LookupResult';
 import { CompanyBars, CompanyMultiLine } from './opViews';
+import * as G5 from './g5Adapters';
 import { PeerHeadline, PeerMissing, PeerNotes, PeerRankStrip, PeerStats, PeerTable } from './PeerResult';
 import { ScreenFunnel, ScreenHeadline, ScreenNotes, ScreenTable } from './ScreenResult';
 
@@ -66,6 +67,10 @@ const COMPONENTS: Partial<Record<ViewId, (p: ViewProps) => ReactNode>> = {
 
   cmp_headline: ({ ex }) => <LookupCompareHeadline ex={ex} />,
   cmp_table: ({ ex }) => <LookupCompareTable ex={ex} />,
+  // G5-2R3：快答的新增视图（箱线/因子树/正负贡献），结果同源不重算
+  box_plot: ({ ex }) => <G5.BoxPlotQuickOp ex={ex} />,
+  factor_tree: ({ ex }) => <G5.FactorTreeQuickOp ex={ex} />,
+  diverging_bar: ({ ex }) => <G5.DivergingBarQuickOp ex={ex} />,
   multi_line: ({ ex, spec }) => <CmpChart ex={ex} spec={spec} kind="line" />,
   multi_bar: ({ ex, spec }) => <CmpChart ex={ex} spec={spec} kind="bar" />,
 };

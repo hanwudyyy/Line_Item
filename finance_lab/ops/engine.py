@@ -77,8 +77,24 @@ def fstr(v: Fraction | None) -> str | None:
     return None if v is None else f'{v.numerator}/{v.denominator}'
 
 
-def num(v: Fraction | None) -> dict[str, Any] | None:
-    return None if v is None else {'value': float(v), 'fraction': fstr(v)}
+def _histogram_bins(values: list[Fraction], max_bins: int = 10) -> list[dict[str, Any]]:
+    """G5-2R3：直方图分箱（后端计算，等宽最多 10 箱，返回边界与频数）。空输入返回空。"""
+    if not values:
+        return []
+    xs = sorted(float(v) for v in values)
+    lo, hi = xs[0], xs[-1]
+    if hi == lo:
+        return [{'lo': lo, 'hi': hi, 'count': len(xs)}]
+    n = min(max_bins, max(1, len(xs) // 2))
+    step = (hi - lo) / n
+    bins = [{'lo': lo + i * step, 'hi': lo + (i + 1) * step, 'count': 0} for i in range(n)]
+    for v in xs:
+        i = min(int((v - lo) / step), n - 1)
+        bins[i]['count'] += 1
+    return bins
+
+
+def num(v: Fraction | None) -> dict[str, Any] | None:    return None if v is None else {'value': float(v), 'fraction': fstr(v)}
 
 
 def _canon(obj: Any) -> str:
@@ -1148,6 +1164,8 @@ class _Runner:
         q = cs['quantiles']
         if ranked:
             out['stats'] = {k: num(v) for k, v in q.items()}
+            # G5-2R3：直方图分箱由后端计算（histogram 视图使用）
+            out['stats']['histogram'] = _histogram_bins([r['value_frac'] for r in ranked])
         if len(ranked) < SMALL_SAMPLE_N:
             sig.append(_signal('small_sample', f'有效样本只有 {len(ranked)} 家', n=len(ranked)))
         total = len(ranked) + len(excluded)
@@ -1356,6 +1374,12 @@ class _Runner:
                     entry['lowest'] = {'code': lo['code'], 'name': lo['name'], 'value': num(lo['value_frac'])}
                     entry['spread'] = num(hi['value_frac'] - lo['value_frac'])
                     entry['all_equal'] = hi['value_frac'] == lo['value_frac']
+                # G5-2R3：逐年同业分位数由后端可信计算层提供（quantile_band 等视图使用）
+                if ranked:
+                    _q = exact_quantiles([r['value_frac'] for r in ranked])
+                    entry['median'] = num(_q['median'])
+                    entry['q25'] = num(_q['q1'])
+                    entry['q75'] = num(_q['q3'])
                 by_year.append(entry)
             metrics_out.append({'metric_id': mid, 'zh_name': spec['zh_name'], 'unit': spec['unit'], 'order': order,
                                 'direction': _sem.direction_of(mid), 'by_year': by_year})

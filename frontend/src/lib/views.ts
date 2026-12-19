@@ -60,7 +60,20 @@ export type ViewId =
   | 'lookup_table'
   // 多家公司对比（company_lookup 带 company_codes；图表复用 multi_line / multi_bar）
   | 'cmp_headline'
-  | 'cmp_table';
+  | 'cmp_table'
+  // G5-2R3：新增通用可视化模块（第一批 6 + 第二批 6）
+  | 'factor_tree'
+  | 'dumbbell'
+  | 'period_heatmap'
+  | 'quantile_band'
+  | 'rank_path'
+  | 'small_multiples'
+  | 'box_plot'
+  | 'diverging_bar'
+  | 'stacked_bar'
+  | 'indexed_trend'
+  | 'histogram'
+  | 'slope_chart';
 
 export interface ViewSpec {
   component: ViewId;

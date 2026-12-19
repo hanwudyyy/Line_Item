@@ -6,6 +6,7 @@ import type { ViewId, ViewSpec } from '../../lib/views';
 import type { Dict, ResearchConclusion, ResearchResult } from '../../types';
 import { GroupBars, LineChart, MultiLine, PairedBars, RankStrip, Scatter, Waterfall } from '../charts';
 import { Disclosure } from '../ui';
+import * as G5 from './g5Adapters';
 import { moneyScale, unitLabel } from './LookupResult';
 
 /*
@@ -690,6 +691,19 @@ const OP_COMPONENTS: Partial<Record<ViewId, (p: OpProps) => ReactNode>> = {
   scatter: (p) => <PairScatter {...p} />,
   threshold_bars: (p) => <ThresholdBars {...p} />,
   coverage: (p) => <CoverageMatrix {...p} />,
+  // G5-2R3：新增通用可视化模块（纯展示，数据由后端可信计算层生成）
+  factor_tree: (p) => <G5.FactorTreeOp {...p} />,
+  dumbbell: (p) => <G5.DumbbellOp {...p} />,
+  period_heatmap: (p) => <G5.PeriodHeatmapOp {...p} />,
+  quantile_band: (p) => <G5.QuantileBandOp {...p} />,
+  rank_path: (p) => <G5.RankPathOp {...p} />,
+  small_multiples: (p) => <G5.SmallMultiplesOp {...p} />,
+  box_plot: (p) => <G5.BoxPlotOp {...p} />,
+  diverging_bar: (p) => <G5.DivergingBarOp {...p} />,
+  stacked_bar: (p) => <G5.StackedBarOp {...p} />,
+  indexed_trend: (p) => <G5.IndexedTrendOp {...p} />,
+  histogram: (p) => <G5.HistogramOp {...p} />,
+  slope_chart: (p) => <G5.SlopeChartOp {...p} />,
 };
 
 /** 每种操作结果的默认图（研究步骤用）。没有合适图的操作返回空列表。 */
@@ -698,7 +712,7 @@ export function defaultOpViews(r: ResearchResult): ViewSpec[] {
   const v = (component: ViewId, extra: Partial<ViewSpec> = {}): ViewSpec => ({ component, data: r.result_id, ...extra });
   switch (r.op) {
     case 'quarter_series':
-      return [v('line', { metric: out.metrics[0].metric_id })];
+      return [v('line', { metric: out.metrics[0].metric_id }), v('period_heatmap')];
     case 'series': {
       if (isPeriodOut(out)) return (out.metrics || []).map((m: Dict) => v('line', { metric: m.metric_id }));
       const ms: Dict[] = (out.metrics || []).filter((m: Dict) => Number(m.available_n) > 1);
@@ -708,16 +722,20 @@ export function defaultOpViews(r: ResearchResult): ViewSpec[] {
     case 'trend':
       return [v('line')];
     case 'cross_section':
-      return [v('rank_strip')];
+      // G5-2R3：同一结果可切排名带、箱线与直方分布；切换不重复计算。
+      return [v('rank_strip'), v('box_plot'), v('histogram')];
     case 'decompose':
-      return out.kind === 'expense_structure' ? [v('share_bars')] : [v('waterfall')];
+      if (out.kind === 'expense_structure') return [v('share_bars'), v('stacked_bar')];
+      return [v('waterfall'), v('factor_tree'), v('diverging_bar')];
     case 'screen':
       return [v('funnel')];
     case 'group_compare':
       return [v('group_bars')];
     case 'company_compare': {
       const multiYear = (out.years || out.keys || []).length > 1;
-      return (out.metrics || []).map((m: Dict) => v(multiYear ? 'multi_line' : 'multi_bar', { metric: m.metric_id }));
+      const base = (out.metrics || []).map((m: Dict) => v(multiYear ? 'multi_line' : 'multi_bar', { metric: m.metric_id }));
+      // G5-2R3：多公司结果可切排名轨迹、分位带、哑铃、分面、标准化与斜率图。
+      return [...base, v('rank_path'), v('quantile_band'), v('dumbbell'), v('small_multiples'), v('indexed_trend'), v('slope_chart')];
     }
     case 'cash_quality':
       return [v('cash_vs_profit')];

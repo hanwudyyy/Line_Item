@@ -20,13 +20,13 @@ const v = (component: ViewSpec['component'], extra: Partial<ViewSpec> = {}): Vie
 const DEFAULTS: Record<TaskId, (ex: Execution) => ViewSet> = {
   peer_compare: (ex) => ({
     summary: peerTargetAvailable(ex)
-      ? [v('peer_headline'), v('peer_stats'), v('rank_strip'), v('peer_notes')]
+      ? [v('peer_headline'), v('peer_stats'), v('rank_strip'), v('box_plot'), v('peer_notes')]
       : [v('peer_missing')],
     detail: [v('peer_table'), v('excluded')],
   }),
   dupont: (ex) => ({
     summary: dupontAvailable(ex)
-      ? [v('dupont_headline'), v('dupont_stats'), v('waterfall'), v('dupont_notes')]
+      ? [v('dupont_headline'), v('dupont_stats'), v('waterfall'), v('factor_tree'), v('diverging_bar'), v('dupont_notes')]
       : [v('dupont_missing')],
     detail: [v('dupont_table')],
   }),
