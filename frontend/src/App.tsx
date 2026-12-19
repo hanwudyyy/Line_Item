@@ -69,7 +69,7 @@ export default function App() {
   const [depth, setDepth] = useState<'quick' | 'research'>('quick');
   const [research, setResearch] = useState<ResearchRecord | null>(null);
   const {researching, jobToken, researchStarted, begin, end} = useResearchProgress();
-  // G5-1 B2：深入研究模型调用预算；默认 5 次，"设为以后默认"只在 localStorage 保存数字。
+  // G5-1 B2：深入研究模型调用预算；初始 5 次，选定后自动记住（localStorage 只存数字）。
   const [modelBudget, setModelBudget] = useState<number>(() => {
     const saved = Number(localStorage.getItem('fl_model_budget'));
     return Number.isInteger(saved) && saved >= 1 ? saved : 5;
@@ -722,8 +722,7 @@ export default function App() {
                       : null
                   }
                   modelBudget={modelBudget}
-                  onModelBudgetChange={setModelBudget}
-                  onSaveBudgetDefault={() => localStorage.setItem('fl_model_budget', String(modelBudget))}
+                  onModelBudgetChange={(n) => { setModelBudget(n); localStorage.setItem('fl_model_budget', String(n)); }}
                 />
   );
 

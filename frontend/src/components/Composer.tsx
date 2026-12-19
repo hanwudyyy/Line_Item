@@ -29,7 +29,6 @@ interface Props {
   /** G5-1 B2：深入研究的模型调用预算（仅模型模式下显示） */
   modelBudget?: number;
   onModelBudgetChange?: (n: number) => void;
-  onSaveBudgetDefault?: () => void;
 }
 
 const isNarrow = () => typeof window !== 'undefined' && window.matchMedia('(max-width: 640px)').matches;
@@ -48,7 +47,7 @@ export interface FollowTarget {
 }
 
 export const Composer = forwardRef<HTMLTextAreaElement, Props>(function Composer(
-  { value, onChange, onSubmit, depth, onDepthChange, mode, onModeChange, modelConfigured, modelName, onOpenModelSettings, parsing, follow, intent, onIntentChange, docked, hint, modelBudget, onModelBudgetChange, onSaveBudgetDefault },
+  { value, onChange, onSubmit, depth, onDepthChange, mode, onModeChange, modelConfigured, modelName, onOpenModelSettings, parsing, follow, intent, onIntentChange, docked, hint, modelBudget, onModelBudgetChange },
   ref,
 ) {
   const cat = useCatalog();
@@ -185,11 +184,10 @@ export const Composer = forwardRef<HTMLTextAreaElement, Props>(function Composer
               <span className={clsx('depth-opt', depth === 'research' && 'cur')}>深入</span>
             </button>
           )}
-          {depth === 'research' && mode === 'model' && modelBudget != null && onModelBudgetChange && onSaveBudgetDefault && (
+          {depth === 'research' && mode === 'model' && modelBudget != null && onModelBudgetChange && (
             <BudgetControl
               value={modelBudget}
               onChange={onModelBudgetChange}
-              onSaveDefault={onSaveBudgetDefault}
               disabled={parsing}
             />
           )}
