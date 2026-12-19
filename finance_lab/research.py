@@ -34,6 +34,7 @@ from .model_gateway import ModelBudgetExceeded, ModelGateway, empty_usage
 from .ops import OP_SPECS, OPS_VERSION, OpsValidationError, Panel, op_catalog, op_signatures, run_program, validate_program
 from .ops.compile import compile_task_plan
 from .kernels import dupont_contributions
+from .capabilities import compact_capability_catalog, lookup_catalog
 from .topics import detect_topic
 from .research_progress import Cancelled, checkpoint, current
 from .hypotheses import STATUS_ZH as HYP_STATUS_ZH, evaluate as evaluate_hypotheses, guide_catalog, required_steps, validate_hypotheses
@@ -539,7 +540,14 @@ _PLANNER_SYSTEM = """你是财报研究助手的研究规划模块。你的任�
    逐期数值和可比较的范围、不能判断谁更稳定。“截至某日能看到什么”用 period.as_of，不要改用更早的期间范围。
    同问上半年累计与第二季度单季，生成两个同年 Q2 步骤，basis 分别为 ytd 和 single。现金流与利润要按相同期间比较，归母净利润不能替代净利润。
    切回年报对照排名时分别用原季度与同年年度 cross_section，并说明有效样本差异。多种期间有歧义先澄清。
-   context.quarters.coverage 给出每家公司各字段可算的单季期数和滚动四季期数，据此判断可比较的范围。"""
+   context.quarters.coverage 给出每家公司各字段可算的单季期数和滚动四季期数，据此判断可比较的范围。
+13. 能力发现：capability_map 按主题列出可用指标、分解方法与图表。decompose 的 kind 必须与问题匹配——
+   现金转换周期/回款存货付款谁拖慢现金周转用 ccc；ROE 变化用 dupont；ROA 变化用 roa_two_factor；毛利额变化用 gross_profit_change；
+   自由现金流变化用 fcf_change；净营运资本变化用 nwc_change；费用变化贡献用 expense_change；资产增长结构用 asset_growth_structure；
+   借款净额变化用 net_borrowings_change；存货/应收周转天数变化用 inventory_days_change/ar_days_change；研发投入变化用 rd_change；
+   费用结构快照用 expense_structure（不需要 base_year）。禁止把分解问题写成 expense_structure 来凑数。
+14. 需要完整公式、字段依赖或操作参数时，先输出 {"status": "lookup", "lookup_catalog": {"metric_ids": [...], "ops": [...]}} 补查；
+   程序返回只读目录后你再给计划。补查不是研究步骤、不生成结果编号，每项研究最多补查一轮，列表最多 12 个 ID。"""
 
 _REVIEWER_SYSTEM = """你是财报研究助手的研究审视模块。你会看到用户问题、子问题、已执行步骤的结果摘要（由程序计算）和充分性信号。
 请判断现有结果是否足以回答各个子问题，并决定下一步。只输出一个 JSON 对象：
@@ -583,6 +591,8 @@ def _context_for_model(question: str, panel: Panel, template: str, currency: str
         'metrics': metrics,
         'op_catalog': op_catalog()['ops'],
         'period_contract': op_catalog()['period_contract'],
+        # G5-2R4：紧凑能力目录（主题 → 指标 + 方法 + 图表），不含公式（公式走按需补查）
+        'capability_map': compact_capability_catalog(),
         'quarters': _quarter_context(panel),
         **guide_catalog(),
         'budget': budget,
@@ -903,6 +913,20 @@ class ResearchEngine:
                                         if topic_plan else {'reason': topic.get('reason')})}
         try:
             parsed = self._call_model(record, _PLANNER_SYSTEM, payload, PLANNER_PROMPT_VERSION)
+            # G5-2R4 E4：按需补查（只读目录，不计研究步骤、不生成 R 编号；最多一轮；再次请求按实际发送扣额）
+            if isinstance(parsed, dict) and (parsed.get('status') == 'lookup' or parsed.get('lookup_catalog')) \
+                    and not record.get('catalog_lookup_done'):
+                req = parsed.get('lookup_catalog') or {}
+                record['catalog_lookup_done'] = True
+                try:
+                    found = lookup_catalog(metric_ids=req.get('metric_ids'), ops=req.get('ops'))
+                    record['actions'].append({'actor': 'model', 'action': 'lookup_catalog', 'round': 0, 'at': _now(),
+                                              'reason': '按需补查指标/操作定义（只读目录，不是研究步骤）',
+                                              'notes': [f"指标 {len(found.get('metrics') or {})} 项、操作 {len(found.get('ops') or {})} 项"]})
+                    payload['catalog_lookup_result'] = found
+                except ValueError as exc:
+                    payload['catalog_lookup_error'] = str(exc)
+                parsed = self._call_model(record, _PLANNER_SYSTEM, payload, PLANNER_PROMPT_VERSION)
             plan, status, notes = self._model_plan(parsed)
             if status == 'failed' and self.gateway(record).remaining() > self._reserve(record):
                 # 校验失败时带着逐条原因重试一次
