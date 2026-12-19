@@ -32,8 +32,8 @@ def _finish(runner, a, kind, build):
     out['base_year'] = by
     try:
         out.update(build(by, year))
-        from .ops.engine import OPS_VERSION
-        if runner.version != OPS_VERSION:
+        from .ops.engine import G5_FIELD_VERSIONS
+        if runner.version not in G5_FIELD_VERSIONS:
             out.pop('factor_values_fraction', None)
             out.pop('factor_units', None)
     except _Missing as exc:
@@ -308,8 +308,8 @@ def _operating_profit_bridge(runner, a):
             raise _Missing('缺两年营收、营业成本或营业利润，或营收非正')
         parts = [('sales_expense', '销售费用'), ('admin_expense', '管理费用'),
                  ('rd_expense', '研发费用'), ('finance_expense', '财务费用')]
-        from .ops.engine import OPS_VERSION
-        if runner.version != OPS_VERSION:
+        from .ops.engine import G5_FIELD_VERSIONS
+        if runner.version not in G5_FIELD_VERSIONS:
             exp0 = sum((runner.panel.raw(code, f, by) or Fraction(0)) for f, _ in parts)
             exp1 = sum((runner.panel.raw(code, f, y) or Fraction(0)) for f, _ in parts)
             missing = []
@@ -339,7 +339,7 @@ def _operating_profit_bridge(runner, a):
         gross0, gross1 = r0 - c0, r1 - c1
         factors = [Factor('gross_profit', '毛利额变化', gross0, gross1),
                    Factor('period_expense', '可比期间费用变化（负向）' if missing else '期间费用变化（负向）', -exp0, -exp1)]
-        version = 'g5-opb-v2' if runner.version == OPS_VERSION else 'g5-opb-v1'
+        version = 'g5-opb-v2' if runner.version in G5_FIELD_VERSIONS else 'g5-opb-v1'
         res = additive(factors, start=op0, end=op1, method_version=version)
         if missing:
             res.identity_exact = False
@@ -350,7 +350,7 @@ def _operating_profit_bridge(runner, a):
                          '缺少年度或披露口径不可比，未按零处理；相关差额留在未解释部分，不作经营归因')
         if 'sga_expense' in comparable:
             notes.append('销售及管理费用采用两年可比 SG&A 合并披露，不重复计入单列费用')
-        current = runner.version == OPS_VERSION
+        current = runner.version in G5_FIELD_VERSIONS
         formula = ('Δ营业利润 = Δ毛利额 − Δ可比期间费用 + Δ其他经营项（剩余项明确，不作经营解释）' if current else
                    'Δ营业利润 = Δ毛利额 − Δ期间费用 + Δ其他经营项（剩余项明确，不作经营解释）')
         result = _result_fields(res, '元', formula, version, notes=notes) | {
@@ -370,9 +370,9 @@ def _ocf_profit_gap(runner, a):
         o0, o1 = runner.panel.raw(code, 'operating_cash_flow', by), runner.panel.raw(code, 'operating_cash_flow', y)
         if None in (p0, p1, o0, o1):
             raise _Missing('缺两年合并净利润或经营现金流')
-        from .ops.engine import OPS_VERSION
+        from .ops.engine import G5_FIELD_VERSIONS
         gap0, gap1 = p0 - o0, p1 - o1
-        current = runner.version == OPS_VERSION
+        current = runner.version in G5_FIELD_VERSIONS
         factors = [Factor('profit_change', '合并净利润变化', p0, p1),
                    Factor('operating_cash_flow_change', '经营现金流变化（负向）', -o0, -o1)] if current else [
                       Factor('gap_change', '差额变化（净利润 − 经营现金流）', gap0, gap1)]

@@ -134,8 +134,8 @@ def _run_expense(runner: Runner, a: dict) -> tuple[dict, list]:
                       'share_of_revenue_pct': num(100 * v / rev) if v is not None else None,
                       'applicable': _sem.applicability(f, runner.template)['ok']})
     out.update(available=True, revenue=num(rev), items=items)
-    from .ops.engine import OPS_VERSION
-    if runner.version == OPS_VERSION:
+    from .ops.engine import G5_FIELD_VERSIONS
+    if runner.version in G5_FIELD_VERSIONS:
         expense_items = [i for i in items if i['field'] != 'cost_of_revenue' and i['applicable']]
         total = sum((runner.panel.raw(code, i['field'], year) for i in expense_items
                      if runner.panel.raw(code, i['field'], year) is not None), Fraction(0))
@@ -169,8 +169,8 @@ def _run_ccc(runner: Runner, a: dict) -> tuple[dict, list]:
     for k in ('ccc_base_fraction', 'ccc_curr_fraction', 'delta_fraction',
               'contributions_fraction', 'identity_exact', 'dominant_part', 'formula', 'method_version'):
         out[k] = deepcopy(dec[k])
-    from .ops.engine import OPS_VERSION
-    if runner.version == OPS_VERSION:
+    from .ops.engine import G5_FIELD_VERSIONS
+    if runner.version in G5_FIELD_VERSIONS:
         out['factor_values_fraction'] = deepcopy(dec['factor_values_fraction'])
     out['ccc_base'] = num(Fraction(dec['ccc_base_fraction']))
     out['ccc_curr'] = num(Fraction(dec['ccc_curr_fraction']))
