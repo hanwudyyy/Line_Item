@@ -634,10 +634,14 @@ function CoverageMatrix({ out }: OpProps) {
   const gaps = rows.filter((r) => r.available_n < years.length).sort((a, b) => a.available_n - b.available_n);
   const full = rows.length - gaps.length;
   const shown = gaps.slice(0, 30);
+  const disclosure = out.disclosure;
   return (
-    <Titled title={`${out.zh_name} · 数据覆盖`} note={out.cohort
-      ? `${out.basis} · 纳入 ${out.available_cells}/${out.total_cells} 个公司年份`
-      : `${out.available_cells}/${out.total_cells} 个公司年份可计算`}>
+    <Titled title={`${out.zh_name} · 数据覆盖`} note={[
+      out.cohort ? `${out.basis} · 纳入 ${out.available_cells}/${out.total_cells} 个公司年份`
+        : `${out.available_cells}/${out.total_cells} 个公司年份可计算`,
+      out.as_of ? `截至 ${out.as_of}` : '',
+      disclosure ? `多版本 ${disclosure.multi_version_n} 项 · 明确重述 ${disclosure.restated_n} 项` : '',
+    ].filter(Boolean).join(' · ')}>
       <div className="cov-wrap">
         <table className="cov">
           <thead>
@@ -663,7 +667,10 @@ function CoverageMatrix({ out }: OpProps) {
               <tr key={r.code}>
                 <th scope="row">{shortName(r.name)}</th>
                 {r.cells.map((c: Dict) => (
-                  <td key={c.year} title={c.available ? '可计算' : c.reason || '缺数据'}>
+                  <td key={c.year} title={[
+                    c.available ? '可计算' : c.reason || '缺数据',
+                    c.disclosure ? `${c.disclosure.status_zh}；版本 ${c.disclosure.version_n} 个；来源 ${(c.disclosure.sources || []).join('、') || '年度记录'}` : '',
+                  ].filter(Boolean).join(' · ')}>
                     <i className={`cov-cell ${c.available ? 'ok' : 'miss'}`} aria-label={c.available ? '可计算' : `缺失：${c.reason || ''}`} />
                   </td>
                 ))}

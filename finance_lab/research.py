@@ -313,6 +313,13 @@ def summarize_result(res: dict, currency: str = 'CNY') -> list[str]:
     elif op == 'coverage':
         per = '，'.join(f'{p["year"]} 年 {p["available_n"]}/{o["n_companies"]}' for p in o['per_year'])
         lines.append(f'{rid} {o["zh_name"]}数据覆盖：{o["available_cells"]}/{o["total_cells"]} 个公司年份可计算（{per}）')
+        if o.get('as_of'):
+            lines.append(f'{rid} 年度可用性按 {o["as_of"]} 截止日过滤；披露日未知或尚未披露不视为可用')
+        if o.get('disclosure'):
+            from .disclosure import STATUS_ZH
+            counts = o['disclosure']['by_status']
+            lines.append(f'{rid} 披露状态：' + '，'.join(f'{STATUS_ZH[k]} {v} 项' for k, v in counts.items()) +
+                         f'；多版本待核 {o["disclosure"]["multi_version_n"]} 项，明确重述 {o["disclosure"]["restated_n"]} 项')
     elif op == 'diff_results':
         parts = [f'{i["label"]} {float(Fraction(i["delta"]["fraction"])):+.4g}' for i in o['items'] if i.get('delta')]
         lines.append(f'{rid} {o["target"]} 相对 {o["base"]}：' + ('，'.join(parts[:8]) or '无可比项'))

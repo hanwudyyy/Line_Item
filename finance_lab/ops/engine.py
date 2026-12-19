@@ -273,11 +273,13 @@ OP_SPECS: dict[str, dict[str, Any]] = {
     'coverage': {
         'zh': '数据覆盖',
         'required': {'metric': 'metric', 'start_year': 'int', 'end_year': 'int'},
-        'optional': {'peers': 'peers', 'companies': 'companies', 'sample_mode': 'enum:dynamic|fixed|balanced'},
+        'optional': {'peers': 'peers', 'companies': 'companies', 'sample_mode': 'enum:dynamic|fixed|balanced',
+                     'as_of': 'date', 'include_disclosure': 'bool'},
         'produces': 'coverage',
         'description': f'公司 × 年份的指标可得性矩阵：每格是否能算、算不了的原因，以及每年可算的公司数。'
                        'sample_mode 可选 dynamic 逐年、fixed 固定名单、balanced 各年均有效。'
-                       f'companies 指定名单（最多 {MAX_COVERAGE_COMPANIES} 家），否则取 peers 或 end_year 的唯一行业；最多 {MAX_TOPIC_SPAN} 年。',
+                       f'companies 指定名单（最多 {MAX_COVERAGE_COMPANIES} 家），否则取 peers 或 end_year 的唯一行业；最多 {MAX_TOPIC_SPAN} 年。'
+                       'as_of 按当时披露日过滤年度可用性；include_disclosure=true 时逐公司逐年返回披露状态、版本、来源与会计准则。',
     },
     'diff_results': {
         'zh': '两个结果的精确差值',
@@ -562,6 +564,9 @@ class _Validator:
         elif typ == 'window':
             if type(v) is not int or not 1 <= v <= 400:
                 self.err('bad_value', f'{key} 必须为 1–400 的整数（天）')
+        elif typ == 'bool':
+            if type(v) is not bool:
+                self.err('bad_type', f'{key} 必须为 true 或 false')
         elif typ == 'date':
             import re as _re
             if not isinstance(v, str) or not _re.fullmatch(r'\d{4}-\d{2}-\d{2}', v):
@@ -1784,6 +1789,7 @@ class _Runner:
     def op_coverage(self, a: dict) -> tuple[dict, list]:
         mid, y0, y1 = canonical_metric_id(a['metric']), a['start_year'], a['end_year']
         years = list(range(y0, y1 + 1))
+        as_of = a.get('as_of')
         if a.get('companies'):
             codes, basis = list(dict.fromkeys(a['companies'])), '指定名单'
         else:
@@ -1804,15 +1810,28 @@ class _Runner:
                 v, e = self.metric_of(c, mid, y)
                 if cohort and c in exclusions[y]:
                     v, e = None, exclusions[y][c]
+                if as_of and v is not None:
+                    filed = self.panel.field_availability(c, y, [mid])
+                    if not filed or filed > as_of:
+                        v, e = None, f'截至 {as_of} 尚未披露或披露日期未知'
                 ok = v is not None
                 per_year[y] += ok
-                cells.append({'year': y, 'available': ok, **({} if ok else {'reason': e})})
+                cell = {'year': y, 'available': ok, **({} if ok else {'reason': e})}
+                if a.get('include_disclosure'):
+                    from ..disclosure import disclosure_entry
+                    cell['disclosure'] = disclosure_entry(self.panel, c, y, as_of)
+                cells.append(cell)
             rows.append({'code': c, 'name': self.nm(c, y1), 'available_n': sum(x['available'] for x in cells), 'cells': cells})
         total = len(codes) * len(years)
         avail = sum(per_year.values())
         out = {'metric_id': mid, 'zh_name': get_metric(mid)['zh_name'], 'years': years, 'basis': basis,
                'n_companies': len(codes), 'available_cells': avail, 'total_cells': total,
                'per_year': [{'year': y, 'available_n': per_year[y]} for y in years], 'rows': rows}
+        if as_of:
+            out['as_of'] = as_of
+        if a.get('include_disclosure'):
+            from ..disclosure import summarize as disclosure_summary
+            out['disclosure'] = disclosure_summary([cell['disclosure'] for row in rows for cell in row['cells']])
         sig = []
         if cohort:
             out['cohort'] = cohort
