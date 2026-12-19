@@ -1769,9 +1769,20 @@ class _Runner:
                 if i['field'] in ti:
                     add(f"{i['zh_name']}占营收", i.get('share_of_revenue_pct'), ti[i['field']].get('share_of_revenue_pct'))
         else:  # decompose
+            # G5-2R8：不同分解方法或单位的结果不得直接相减（diff_results 的口径约束）。
+            if (bo.get('kind') or '') != (to.get('kind') or ''):
+                raise ValueError(f'不同分解方法的结果不能直接相减（{bo.get("kind")} vs {to.get("kind")}）')
+            if (bo.get('unit') or '') != (to.get('unit') or ''):
+                raise ValueError(f'不同单位的结果不能相减（{bo.get("unit")} vs {to.get("unit")}）')
             for k in ('roe_base', 'roe_curr', 'delta_roe', 'profit_change', 'revenue_effect', 'margin_effect'):
                 if k in bo or k in to:
                     add(k, bo.get(k), to.get(k))
+            # 统一归因字段的通用差值：ccc 与新增方法均含 start/end/delta/contributions。
+            for k in ('ccc_base', 'ccc_curr', 'delta', 'start', 'end'):
+                if k in bo or k in to:
+                    add(k, bo.get(k), to.get(k))
+            for k in set((bo.get('contributions') or {}).keys()) | set((to.get('contributions') or {}).keys()):
+                add(f'contributions.{k}', (bo.get('contributions') or {}).get(k), (to.get('contributions') or {}).get(k))
         out = {'base': a['base']['ref'], 'target': a['target']['ref'], 'op': b['op'], 'items': items}
         return out, []
 
