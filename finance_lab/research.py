@@ -31,7 +31,7 @@ from .dictionary import INDICATOR_DICTIONARY, canonical_metric_id, get_metric
 from .intent import _detect_out_of_bounds, _normalize_text, interpret_question
 from .llm_client import LLMClient, LLMServiceError
 from .model_gateway import ModelBudgetExceeded, ModelGateway, empty_usage
-from .ops import OP_SPECS, OPS_VERSION, OpsValidationError, Panel, op_catalog, run_program, validate_program
+from .ops import OP_SPECS, OPS_VERSION, OpsValidationError, Panel, op_catalog, op_signatures, run_program, validate_program
 from .ops.compile import compile_task_plan
 from .kernels import dupont_contributions
 from .topics import detect_topic
@@ -853,6 +853,8 @@ class ResearchEngine:
             'template': self.template, 'currency': self.currency, 'mode': mode,
             'budget': normalize_budget(budget), 'usage': empty_usage(),
             'status': 'new', 'revision': 0, 'round': 0, 'understanding': None,
+            # G5-1：提示策略随研究固定（full / compact_review），旧记录恢复按已保存计划复算。
+            'prompt_strategy': os.getenv('FINANCE_LAB_PROMPT_STRATEGY', 'full'),
             'sub_questions': [], 'steps': [], 'results': [], 'guards': [], 'actions': [],
             'pending': None, 'limitations': [], 'unfinished': [], 'model_calls': [], 'hypotheses': [],
             'created_at': _now(), 'updated_at': _now(),
@@ -1069,7 +1071,7 @@ class ResearchEngine:
                 'next_result_id': f'R{len(record["steps"]) + 1}',
                 'remaining_budget': {'op_steps': record['budget']['op_steps'] - len(record['steps']),
                                      'model_calls': self.gateway(record).remaining() - self._reserve(record) - 1},
-                'op_catalog': op_catalog()['ops'],
+                'op_catalog': op_signatures() if record.get('prompt_strategy') == 'compact_review' else op_catalog()['ops'],
             }
             if record.get('hypotheses'):
                 record['hypotheses'] = evaluate_hypotheses(record['hypotheses'], record['results'], self.panel, self.currency)

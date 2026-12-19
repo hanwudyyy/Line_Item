@@ -136,7 +136,7 @@ def _sha(b: bytes) -> str:
 _SHARE_TOP = ('run_id', 'version', 'ops_version', 'question', 'sample', 'dataset', 'template', 'currency', 'mode', 'engine',
               'budget', 'usage', 'status', 'round', 'sub_questions', 'program_run', 'guards', 'limitations', 'unfinished',
               'snapshot', 'parent_run_id', 'followup', 'reused', 'hypotheses', 'filing_evidence', 'created_at', 'updated_at',
-              'continuation')
+              'continuation', 'prompt_strategy')
 _SHARE_UNDERSTANDING = ('source', 'rule_status', 'rule_confidence', 'intent', 'defaults_used', 'reason', 'clarification', 'topic')
 _SHARE_STEP = ('op', 'args', 'reason', 'actor', 'round', 'sub_question')
 _SHARE_RESULT = ('result_id', 'op', 'args', 'output', 'signals', 'digest', 'summary', 'reason')

@@ -266,6 +266,33 @@ def _period_contract_doc() -> dict[str, Any]:
     }
 
 
+_SIGNATURE_CACHE: dict[str, list[str]] = {}
+
+
+def op_signatures() -> list[str]:
+    """G5-1 E1：紧凑操作签名。操作名、用途、必填/可选参数与类型（含合法枚举与引用类型），
+    删长例子与重复描述。按 OPS_VERSION 缓存静态签名；动态权限仍由 validate_program 逐次判断。
+    仅用于 compact_review 提示策略；full 策略继续发送完整 op_catalog。
+    """
+    if OPS_VERSION not in _SIGNATURE_CACHE:
+        out = []
+        for name, spec in OP_SPECS.items():
+            if spec.get('legacy'):
+                continue
+            req = ','.join(f'{k}:{v}' for k, v in (spec.get('required') or {}).items())
+            opt = ','.join(f'{k}:{v}' for k, v in (spec.get('optional') or {}).items())
+            line = f"{name}（{spec['zh']}）"
+            if req:
+                line += f' 必填[{req}]'
+            if opt:
+                line += f' 可选[{opt}]'
+            if spec.get('produces'):
+                line += f" 产出 {spec['produces']}"
+            out.append(line)
+        _SIGNATURE_CACHE[OPS_VERSION] = out
+    return list(_SIGNATURE_CACHE[OPS_VERSION])
+
+
 def op_catalog() -> dict[str, Any]:
     """供模型与界面使用的操作说明（不含实现细节）。"""
     return {
