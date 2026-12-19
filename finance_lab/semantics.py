@@ -81,6 +81,14 @@ COLLOQUIAL_METRIC_PHRASES: dict[str, str] = {
     '回款': 'ar_turnover_days',
     '收款速度': 'ar_turnover_days',
     '收钱快不快': 'ar_turnover_days',
+    '现金转换周期': 'ccc_days',
+    '现金周期': 'ccc_days',
+    '现金循环周期': 'ccc_days',
+    '营业周期': 'operating_cycle_days',
+    '经营周期': 'operating_cycle_days',
+    '应付账期': 'ap_turnover_days',
+    '付款速度': 'ap_turnover_days',
+    '付款账期': 'ap_turnover_days',
     '卖货快不快': 'inventory_turnover_days',
     '存货积压': 'inventory_turnover_days',
     '库存积压': 'inventory_turnover_days',
@@ -175,6 +183,10 @@ _SPEC: dict[str, tuple[str, str, str | None, str]] = {
     # 营运能力
     'ar_turnover_days': (LOWER, 'operations', 'no_ar', '天数越少回款越快'),
     'inventory_turnover_days': (LOWER, 'operations', 'no_inventory', '天数越少存货周转越快'),
+    # G5-2A 首批：现金转换周期线
+    'ap_turnover_days': (LOWER, 'operations', None, '天数越长占用供应商资金越久；为成本估算口径，不含应付票据'),
+    'operating_cycle_days': (LOWER, 'operations', None, '应收 + 存货天数；天数越少经营循环越快'),
+    'ccc_days': (LOWER, 'operations', None, '营业周期 − 应付天数；负值表示先收款后付款，属强势占用地位'),
     'asset_turnover': (HIGHER, 'operations', None, ''),
     'ar_and_notes': (NEUTRAL, 'operations', 'no_ar', '金额规模指标'),
     # 现金流质量
