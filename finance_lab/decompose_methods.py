@@ -184,7 +184,7 @@ def _sum_profit(o: dict, fmt) -> str:
             f'营收变化贡献 {fmt(o["revenue_effect"], "元")}，净利率变化贡献 {fmt(o["margin_effect"], "元")}')
 
 
-def _sum_expense(o: dict) -> str:
+def _sum_expense(o: dict, fmt) -> str:
     items = '，'.join(f'{i["zh_name"]} {float(Fraction(i["share_of_revenue_pct"]["fraction"])):.2f}%'
                       for i in o['items'] if i.get('share_of_revenue_pct') is not None)
     return f'{o["name"]} {o["year"]} 年成本费用占营收：{items or "均未披露"}'
@@ -240,3 +240,7 @@ register(DecomposeMethod(
     description='现金转换周期（CCC）变化分解：回答现金周转变慢/变快来自回款（应收）、存货还是付款（应付）。需要 base_year 与 year。'
                 '当问题提到现金转换周期、现金周期、CCC、回款/存货/付款谁拖慢现金周转时使用 kind=ccc，不要用 expense_structure。',
     run=_run_ccc, summarize=_sum_ccc, facts=_facts_ccc))
+
+
+# G5-2R2：新增分解方法在 methods_g5.py 注册（导入即完成注册；engine 的 OP_SPECS 同源）。
+from . import methods_g5  # noqa: E402,F401

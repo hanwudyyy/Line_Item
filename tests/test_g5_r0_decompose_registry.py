@@ -16,7 +16,8 @@ from finance_lab.samples import load_sample
 
 def test_registry_and_catalog_are_same_source():
     kinds = {m.kind for m in all_methods()}
-    assert kinds == {'dupont', 'profit', 'expense_structure', 'ccc'}
+    assert {'dupont', 'profit', 'expense_structure', 'ccc'} <= kinds  # 原有 4 种
+    assert len(kinds) == 14  # + G5-2R2 新增 10 种
     spec = OP_SPECS['decompose']
     assert set(spec['required']['kind'].removeprefix('enum:').split('|')) == kinds
     # 模型误选修复：目录明确 ccc 的适用场景与 expense_structure 的参数约束

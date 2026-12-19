@@ -736,15 +736,23 @@ class _Validator:
             if 'peers' not in args and not self.panel.industry(args['company'], args['end_year']):
                 self.err('missing_arg', f'目标公司 {args["end_year"]} 年没有行业归属，peer_persistence 需要指定 peers（行业名称）')
         if op == 'decompose':
-            by = args.get('base_year')
-            if args['kind'] in ('dupont', 'profit'):
-                by = by if by is not None else args['year'] - 1
-                if by >= args['year']:
-                    self.err('bad_value', 'base_year 必须早于 year')
-                elif by not in self.years:
-                    self.err('year_out_of_range', f'base_year={by} 不在数据集年份内')
-            elif 'base_year' in args:
-                self.err('unknown_arg', 'expense_structure 不需要 base_year')
+            # G5-2R2：参数校验由注册表驱动（uses_base_year），新增方法不再需要改这里。
+            from ..decompose_methods import get_method
+            try:
+                method = get_method(args.get('kind'))
+            except ValueError as exc:
+                self.err('bad_value', str(exc))
+                method = None
+            if method is not None:
+                by = args.get('base_year')
+                if method.uses_base_year:
+                    by = by if by is not None else args['year'] - 1
+                    if by >= args['year']:
+                        self.err('bad_value', 'base_year 必须早于 year')
+                    elif by not in self.years:
+                        self.err('year_out_of_range', f'base_year={by} 不在数据集年份内')
+                elif 'base_year' in args:
+                    self.err('unknown_arg', f'{method.kind} 不需要 base_year')
             if 'chain_order' in args and args['kind'] != 'dupont':
                 self.err('unknown_arg', '只有 dupont 拆解接受 chain_order')
         if op == 'group_compare':
