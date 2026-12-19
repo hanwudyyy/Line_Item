@@ -35,14 +35,15 @@ from ..tasks.ranking import exact_quantiles, rank_metric_items
 from .panel import Panel
 
 OPS_VERSION = 'g3-ops-v7'
+V6_LATE = 'g3-ops-v6-g5-late'  # 仅重放：G5-2 曾用 v6 写入直方图与所选公司分位数
 # v1：无期末对齐信息；v2：加入期末对齐；v3：加入多公司对比与三个研究专题操作（旧研究包按原版本复算）
 SUPPORTED_OPS_VERSIONS = ('g1c-ops-v1', 'g1c-ops-v2', 'g1c-ops-v3', 'g1c-ops-v4', 'g1c-ops-v5', 'g3-ops-v6', 'g3-ops-v7')
 # v4（G2-7）：与快速回答共用指标可用性校验，所需字段在样本中没有数据的指标直接拒绝；计算与输出同 v3
 # v5（G2-12 阶段 3）：新增 dupont_gap、metric_pair、threshold_sweep、coverage；已有操作的计算与输出同 v4
 # v6（G3）：统一记录与执行。v7（G5-2）：新增可信图表统计与通用分解差值；v6 重放保持原输出
-DATA_CHECK_VERSIONS = frozenset({'g1c-ops-v4', 'g1c-ops-v5', 'g3-ops-v6', 'g3-ops-v7'})
+DATA_CHECK_VERSIONS = frozenset({'g1c-ops-v4', 'g1c-ops-v5', 'g3-ops-v6', 'g3-ops-v7', V6_LATE})
 # G3-1：结果带逐值记录（指标、单位、币种、期间、口径、可得日、准则、证据）与口径摘要的版本
-VALUE_VERSIONS = frozenset({'g3-ops-v6', 'g3-ops-v7'})
+VALUE_VERSIONS = frozenset({'g3-ops-v6', 'g3-ops-v7', V6_LATE})
 V3_OPS = frozenset({'company_compare', 'cash_quality', 'peer_persistence'})
 V5_OPS = frozenset({'dupont_gap', 'metric_pair', 'threshold_sweep', 'coverage'})
 MAX_SWEEP_THRESHOLDS = 15
@@ -1203,7 +1204,7 @@ class _Runner:
         if ranked:
             out['stats'] = {k: num(v) for k, v in q.items()}
             # G5-2R3：直方图分箱由后端计算；仅在当前版本附加，旧研究包重放时输出不变。
-            if self.version == OPS_VERSION:
+            if self.version in (OPS_VERSION, V6_LATE):
                 out['stats']['histogram'] = _histogram_bins([r['value_frac'] for r in ranked])
         if len(ranked) < SMALL_SAMPLE_N:
             sig.append(_signal('small_sample', f'有效样本只有 {len(ranked)} 家', n=len(ranked)))
@@ -1438,7 +1439,13 @@ class _Runner:
                                    industry_n=len(ref['ranked']), industry=ref['industry'])
                     rows.append(row)
                 entry: dict[str, Any] = {'year': y, 'n': len(ranked), 'missing': miss, 'rows': rows}
-                if self.version == OPS_VERSION:
+                if self.version == V6_LATE:
+                    q = exact_quantiles([r['value_frac'] for r in ranked]) if ranked else None
+                    if q:
+                        entry['median'] = num(q['median'])
+                        entry['q25'] = num(q['q1'])
+                        entry['q75'] = num(q['q3'])
+                elif self.version == OPS_VERSION:
                     entry['sample'] = {'scope': 'selected_companies', 'label': f'所选 {len(codes)} 家',
                                        'n': len(ranked), 'excluded_n': len(miss)}
                     ref = industry_ranked(codes[0], y)
@@ -1866,19 +1873,20 @@ class _Runner:
 
 def run_program(program: dict, panel: Panel, *, template: str = 'general', version: str = OPS_VERSION,
                 progress=None, prior: list[dict] | None = None, capture: dict | None = None,
-                replay: bool = False) -> dict[str, Any]:
-    """校验并执行操作程序；非法程序抛出 OpsValidationError（含逐条原因）。version 用于按旧版本复算，replay 只由 replay_program 传入。"""
-    if version not in SUPPORTED_OPS_VERSIONS:
+                replay: bool = False, record_version: str | None = None) -> dict[str, Any]:
+    """version 决定执行契约；内部后期 v6 重放仍用 record_version=g3-ops-v6 计算原摘要。"""
+    if version not in (*SUPPORTED_OPS_VERSIONS, V6_LATE):
         raise OpsValidationError([{'step': None, 'code': 'ops_version', 'message': f'不支持的操作集版本 {version}'}])
     errors = validate_program(program, panel, template=template, version=version, replay=replay)
     if version != OPS_VERSION and isinstance(program, dict):
         for i, st in enumerate(program.get('steps') or []):
             if isinstance(st, dict) and ((st.get('op') in V3_OPS and version in ('g1c-ops-v1', 'g1c-ops-v2'))
-                                         or (st.get('op') in V5_OPS and version not in ('g1c-ops-v5', 'g3-ops-v6'))):
+                                         or (st.get('op') in V5_OPS and version not in ('g1c-ops-v5', 'g3-ops-v6', V6_LATE))):
                 errors.append({'step': st.get('id') or f'第 {i + 1} 步', 'code': 'ops_version',
                                'message': f'操作 {st["op"]} 在 {version} 中不存在'})
     if errors:
         raise OpsValidationError(errors)
+    recorded_version = record_version or version
     runner = _Runner(panel, _sem.normalize_template(template), version)
     runner.capture = capture
     steps_out = []
@@ -1918,7 +1926,7 @@ def run_program(program: dict, panel: Panel, *, template: str = 'general', versi
             out, sig = attach(panel, step, out, sig, runner.results)
         body = {'op': step['op'], 'args': deepcopy(step['args']), 'output': out, 'signals': sig}
         res = {'result_id': step['id'], **body, 'reason': step.get('reason'),
-               'digest': _digest({**body, 'dataset': panel.dataset_sha256, 'ops_version': version})}
+               'digest': _digest({**body, 'dataset': panel.dataset_sha256, 'ops_version': recorded_version})}
         if panel.currencies:  # B7-6：跨市场样本，结果标注所涉公司的币种（多币种时为 MIXED，只会是比率类结果）
             if step['op'] == 'diff_results':
                 res['currency'] = runner.results[step['args']['target']['ref']].get('currency')
@@ -1932,16 +1940,29 @@ def run_program(program: dict, panel: Panel, *, template: str = 'general', versi
             progress.completed = len(steps_out)
     return {
         **({'reused': reused} if reused else {}),
-        'ops_version': version,
+        'ops_version': recorded_version,
         'dataset': panel.dataset_sha256,
         'template': _sem.normalize_template(template),
         'program': deepcopy(program),
-        'program_digest': _digest({'program': program, 'dataset': panel.dataset_sha256, 'ops_version': version}),
+        'program_digest': _digest({'program': program, 'dataset': panel.dataset_sha256, 'ops_version': recorded_version}),
         'results': steps_out,
         'signals': [{'result_id': r['result_id'], **s} for r in steps_out for s in r['signals']],
         # B7 审阅 08：币种不进数据集摘要（来自口径元数据），单独记录，复算时逐家核对
         **({'currencies': dict(sorted(panel.currencies.items()))} if panel.currencies else {}),
     }
+
+
+def _v6_replay_contract(recorded: dict) -> str:
+    """只从完整历史输出识别后期 v6；执行后仍逐项比对原摘要、输出、信号和证据。"""
+    for result in recorded.get('results') or []:
+        out = result.get('output') or {}
+        if result.get('op') == 'cross_section' and 'histogram' in (out.get('stats') or {}):
+            return V6_LATE
+        if result.get('op') == 'company_compare':
+            by_year = [y for m in out.get('metrics') or [] for y in m.get('by_year') or []]
+            if any(any(k in y for k in ('median', 'q25', 'q75')) for y in by_year):
+                return V6_LATE
+    return 'g3-ops-v6'
 
 
 def replay_program(recorded: dict, blob: bytes, meta: dict | None = None) -> dict[str, Any]:
@@ -1952,8 +1973,10 @@ def replay_program(recorded: dict, blob: bytes, meta: dict | None = None) -> dic
         return {'ok': False, 'mismatches': [{'field': 'dataset', 'message': '样本文件与记录的数据集摘要不一致'}]}
     if recorded.get('ops_version') not in SUPPORTED_OPS_VERSIONS:
         return {'ok': False, 'mismatches': [{'field': 'ops_version', 'message': f'操作集版本 {recorded.get("ops_version")} 无法复算'}]}
+    contract = _v6_replay_contract(recorded) if recorded.get('ops_version') == 'g3-ops-v6' else recorded['ops_version']
     fresh = run_program(recorded['program'], panel, template=recorded.get('template') or 'general',
-                        version=recorded['ops_version'], replay=True)
+                        version=contract, replay=True,
+                        record_version='g3-ops-v6' if contract == V6_LATE else recorded['ops_version'])
     if fresh['program_digest'] != recorded.get('program_digest'):
         mismatches.append({'field': 'program_digest', 'message': '程序摘要不一致'})
     # 文本证据依赖操作类型、结果编号和截止日期，均须来自实际执行过的步骤。
