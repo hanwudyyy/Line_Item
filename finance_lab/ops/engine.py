@@ -389,10 +389,12 @@ def op_catalog() -> dict[str, Any]:
 # ---------------------------------------------------------------- 校验
 
 class _Validator:
-    def __init__(self, panel: Panel, template: str, *, check_data: bool = True, allow_legacy: bool = False):
+    def __init__(self, panel: Panel, template: str, *, check_data: bool = True, allow_legacy: bool = False,
+                 version: str = OPS_VERSION):
         self.panel = panel
         self.check_data = check_data
         self.allow_legacy = allow_legacy
+        self.version = version
         self.template = _sem.normalize_template(template)
         self.years = set(panel.years)
         self.errors: list[dict[str, Any]] = []
@@ -717,16 +719,21 @@ class _Validator:
                 self.err('diff_mismatch', f'{rb} 与 {rt} 的同业范围不同，分位、中位数和排名不可相减；请用同一个同业名单')
                 return
         cur = self.panel.currencies
-        amounts = [m for m in mb if get_metric(m)['unit'] == '元'] if ob != 'decompose' else ['profit']
+        if ob == 'decompose' and self.version == OPS_VERSION:
+            from ..decompose_methods import get_method
+            method = get_method(ab.get('kind'))
+            amount_names = [method.zh_name] if method.unit == '元' else []
+        else:
+            amounts = [m for m in mb if get_metric(m)['unit'] == '元']
+            amount_names = [get_metric(canonical_metric_id(m))['zh_name'] for m in amounts]
         if (ab.get('transform') or {}).get('type') == 'growth_rate':
-            amounts = []  # 增速是比率，可跨币种比较
-        if cur and amounts:
+            amount_names = []  # 增速是比率，可跨币种比较
+        if cur and amount_names:
             kinds = sorted({cur.get(c, '?') for x in (ab, at) for c in (scope_codes(self.panel, ob, x, self.ref_codes) or cur)})
             if len(kinds) > 1:
                 from ..fin_values import money_conflict_message
                 self.err('mixed_currency', f'{rb} 与 {rt}：' + money_conflict_message(
-                    [get_metric(canonical_metric_id(m))['zh_name'] for m in amounts],
-                    kinds, what='相减'), currencies=kinds)
+                    amount_names, kinds, what='相减'), currencies=kinds)
 
     def cross_checks(self, op: str, args: dict) -> None:
         if op == 'diff_results':
@@ -986,7 +993,8 @@ def _basis_zh(sig: tuple) -> str:
 def validate_program(program: Any, panel: Panel, *, template: str = 'general', version: str = OPS_VERSION,
                      replay: bool = False) -> list[dict[str, Any]]:
     """replay 只在复算已保存的记录时为真：G3-1 至 G3-6 也用 g3-ops-v6 写过旧操作，单看版本号分不出新旧。"""
-    v = _Validator(panel, template, check_data=version in DATA_CHECK_VERSIONS, allow_legacy=replay or version != OPS_VERSION)
+    v = _Validator(panel, template, check_data=version in DATA_CHECK_VERSIONS, allow_legacy=replay or version != OPS_VERSION,
+                   version=version)
     if not isinstance(program, dict) or set(program) - {'steps', 'note'} or not isinstance(program.get('steps'), list):
         return [{'step': None, 'code': 'bad_program', 'message': '程序必须为 {"steps": [...]}'}]
     steps = program['steps']
@@ -1854,8 +1862,20 @@ class _Runner:
                     add(f"{i['zh_name']}占营收", i.get('share_of_revenue_pct'), ti[i['field']].get('share_of_revenue_pct'))
         else:  # decompose
             if self.version == OPS_VERSION:
+                if not bo.get('available') or not to.get('available'):
+                    reasons = '；'.join(x for x in (bo.get('reason'), to.get('reason')) if x)
+                    raise ValueError('分解结果不可比较：至少一项无法计算' + (f'（{reasons}）' if reasons else ''))
                 if (bo.get('kind') or '') != (to.get('kind') or ''):
                     raise ValueError(f'不同分解方法的结果不能直接相减（{bo.get("kind")} vs {to.get("kind")}）')
+                if bo.get('method_version') and to.get('method_version') and bo['method_version'] != to['method_version']:
+                    raise ValueError(f'分解方法版本不同，不能直接相减（{bo["method_version"]} vs {to["method_version"]}）')
+                from ..decompose_methods import get_method
+                if get_method(bo.get('kind')).uses_base_year:
+                    span_b = bo.get('year') - bo.get('base_year')
+                    span_t = to.get('year') - to.get('base_year')
+                    if span_b != span_t:
+                        raise ValueError(f'分解结果的变化时间跨度不同（{span_b} 年 vs {span_t} 年），不能直接相减；'
+                                         '请用相同的 base_year→year 跨度分别计算')
                 if (bo.get('unit') or '') != (to.get('unit') or ''):
                     raise ValueError(f'不同单位的结果不能相减（{bo.get("unit")} vs {to.get("unit")}）')
             for k in ('roe_base', 'roe_curr', 'delta_roe', 'profit_change', 'revenue_effect', 'margin_effect'):
