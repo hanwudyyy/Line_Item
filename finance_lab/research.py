@@ -17,6 +17,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import os
 
 from . import currency as _ccy
 import uuid
@@ -41,8 +42,11 @@ RESEARCH_VERSION = 'g2-research-v2'
 PLANNER_PROMPT_VERSION = 'g2-planner-v5'
 REVIEWER_PROMPT_VERSION = 'g2-reviewer-v2'
 # 默认 5 次模型调用：规划 1 + 审视 2 + 写结论 1 + 重写被拒条目 1（G2-13 盲读排查：默认 4 次时重写几乎没有额度）
-DEFAULT_BUDGET = {'model_calls': 5, 'op_steps': 20, 'review_rounds': 3}
-BUDGET_LIMITS = {'model_calls': (1, 10), 'op_steps': (4, 24), 'review_rounds': (0, 5)}
+
+DEFAULT_BUDGET = {'model_calls': 5, 'op_steps': 20, 'review_rounds': None}
+# G5-1 B1：模型调用与审视轮数不再写死 10 次 / 5 轮上限；op_steps 仍受 Ops 单程序 24 步限制。
+# 部署方可用 FINANCE_LAB_MAX_MODEL_CALLS 设置资源上限，越界明确报错，不静默截断。
+BUDGET_LIMITS = {'model_calls': (1, None), 'op_steps': (4, 24), 'review_rounds': (0, None)}
 
 
 def _now() -> str:
@@ -54,13 +58,19 @@ def _canon(obj: Any) -> str:
 
 
 def normalize_budget(budget: dict | None) -> dict[str, int]:
+    """G5-1：model_calls 显式值须为正整数（拒绝布尔、小数、负数）；
+    未指定 review_rounds 时不限轮数（None），由 _review_loop 按实时余额决定；
+    旧记录里显式保存的轮数限制保持有效。"""
     out = dict(DEFAULT_BUDGET)
     for k, (lo, hi) in BUDGET_LIMITS.items():
         if budget and k in budget:
             v = budget[k]
-            if type(v) is not int or not lo <= v <= hi:
-                raise ValueError(f'预算 {k} 必须为 {lo}–{hi} 的整数')
+            if type(v) is not int or v < lo or (hi is not None and v > hi):
+                raise ValueError(f'预算 {k} 必须为不小于 {lo} 的整数' + (f'且不超过 {hi}' if hi is not None else ''))
             out[k] = v
+    cap = os.getenv('FINANCE_LAB_MAX_MODEL_CALLS')
+    if cap and out['model_calls'] > int(cap):
+        raise ValueError(f'本次部署的模型调用资源上限为 {cap} 次，请调低后再试')
     return out
 
 
@@ -1014,6 +1024,12 @@ class ResearchEngine:
             raise ResearchError('not_pending', '当前没有待确认的计划')
         pend = record['pending']
         record['pending'] = None
+        if pend['kind'] == 'resume_review':
+            # G5-1 B4：追加预算后恢复审视——不执行新步骤，直接继续 _review_loop；
+            # 已用额度沿用记录，不重跑已成功步骤。
+            record['actions'].append({'actor': 'user', 'action': 'confirm', 'round': record['round'], 'at': _now(),
+                                      'reason': '追加预算后继续审视'})
+            return self._review_loop(record)
         if pend['kind'] == 'review':
             record['round'] += 1
         actor = pend['steps'][0].get('actor') or 'model'
@@ -1037,7 +1053,8 @@ class ResearchEngine:
             if self.client is None:
                 _finish(record, self.panel)
                 return record
-            if record['round'] >= record['budget']['review_rounds']:
+            rr = record['budget'].get('review_rounds')
+            if rr is not None and record['round'] >= rr:
                 _finish(record, self.panel)
                 return record
             if self.gateway(record).remaining() <= self._reserve(record):
