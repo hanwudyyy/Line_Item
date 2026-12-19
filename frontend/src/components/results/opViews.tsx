@@ -1,8 +1,8 @@
 import { AnnualSeries, RankingTable, DupontBridge, ComparisonBars, numeric as n } from './SharedFigures';
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useCatalog } from '../../lib/catalog';
 import { EVENT_ZH, OP_ZH, fmtNum, fmtPct, fmtSigned, isMoneyUnit, isNum, unitSuffix } from '../../lib/format';
-import type { ViewId, ViewSpec } from '../../lib/views';
+import { VIEW_LABEL, type ViewId, type ViewSpec } from '../../lib/views';
 import type { Dict, ResearchConclusion, ResearchResult } from '../../types';
 import { GroupBars, LineChart, MultiLine, PairedBars, RankStrip, Scatter, Waterfall } from '../charts';
 import { Disclosure } from '../ui';
@@ -727,12 +727,13 @@ export function defaultOpViews(r: ResearchResult): ViewSpec[] {
   const v = (component: ViewId, extra: Partial<ViewSpec> = {}): ViewSpec => ({ component, data: r.result_id, ...extra });
   switch (r.op) {
     case 'quarter_series':
-      return [v('line', { metric: out.metrics[0].metric_id }), v('period_heatmap')];
+      return [v('line', { metric: out.metrics[0].metric_id }), v('period_heatmap', { metric: out.metrics[0].metric_id })];
     case 'series': {
       if (isPeriodOut(out)) {
-        // G5-2R3：期间结果也可切季度热力图（逐季矩阵、缺失纹理），切换不重算。
         const lines = (out.metrics || []).map((m: Dict) => v('line', { metric: m.metric_id }));
-        return [...lines, v('period_heatmap')];
+        const heatmaps = (out.metrics || []).filter((m: Dict) => (m.points || []).some((p: Dict) => p.quarter != null || p.fiscal_quarter != null))
+          .map((m: Dict) => v('period_heatmap', { metric: m.metric_id }));
+        return [...lines, ...heatmaps];
       }
       const ms: Dict[] = (out.metrics || []).filter((m: Dict) => Number(m.available_n) > 1);
       if (ms.length <= 1) return ms.map((m) => v('line', { metric: m.metric_id }));
@@ -741,20 +742,41 @@ export function defaultOpViews(r: ResearchResult): ViewSpec[] {
     case 'trend':
       return [v('line')];
     case 'cross_section':
-      // G5-2R3：同一结果可切排名带、箱线与直方分布；切换不重复计算。
-      return [v('rank_strip'), v('box_plot'), v('histogram')];
-    case 'decompose':
-      if (out.kind === 'expense_structure') return [v('share_bars'), v('stacked_bar')];
-      return [v('waterfall'), v('factor_tree'), v('diverging_bar')];
+      return [
+        ...((out.members || []).length ? [v('rank_strip')] : []),
+        ...(out.stats?.q1 != null && out.stats?.q3 != null && out.stats?.min != null && out.stats?.max != null ? [v('box_plot')] : []),
+        ...((out.stats?.histogram || []).length ? [v('histogram')] : []),
+      ];
+    case 'decompose': {
+      if (out.kind === 'expense_structure') {
+        return [v('share_bars'), ...((out.items || []).some((i: Dict) => i.share_of_disclosed_expenses_pct != null) ? [v('stacked_bar')] : [])];
+      }
+      return [
+        ...((out.kind === 'dupont' || out.kind === 'profit' || out.kind === 'ccc' || (out.start != null && out.end != null)) ? [v('waterfall')] : []),
+        ...(out.factor_tree ? [v('factor_tree')] : []),
+        ...(out.contributions || out.contributions_fraction ? [v('diverging_bar')] : []),
+      ];
+    }
     case 'screen':
       return [v('funnel')];
     case 'group_compare':
       return [v('group_bars')];
     case 'company_compare': {
       const multiYear = (out.years || out.keys || []).length > 1;
-      const base = (out.metrics || []).map((m: Dict) => v(multiYear ? 'multi_line' : 'multi_bar', { metric: m.metric_id }));
-      // G5-2R3：多公司结果可切排名轨迹、分位带、哑铃、分面、标准化与斜率图。
-      return [...base, v('rank_path'), v('quantile_band'), v('dumbbell'), v('small_multiples'), v('indexed_trend'), v('slope_chart')];
+      const metrics: Dict[] = out.metrics || [];
+      const base = metrics.map((m: Dict) => v(multiYear ? 'multi_line' : 'multi_bar', { metric: m.metric_id }));
+      if (isPeriodOut(out)) return base;
+      const first = metrics[0] || {};
+      const by = first.by_year || [];
+      return [
+        ...base,
+        ...(multiYear && by.some((y: Dict) => (y.rows || []).some((r: Dict) => r.industry_rank != null)) ? [v('rank_path', { metric: first.metric_id })] : []),
+        ...(by.filter((y: Dict) => y.reference?.median != null).length >= 2 ? [v('quantile_band', { metric: first.metric_id })] : []),
+        ...(metrics.some((m: Dict) => m.latest_comparison?.available) ? [v('dumbbell')] : []),
+        ...((out.companies || []).length >= 2 ? [v('small_multiples', { metric: first.metric_id })] : []),
+        ...((first.indexed_series || []).filter((s: Dict) => s.available).length >= 2 ? [v('indexed_trend', { metric: first.metric_id })] : []),
+        ...((first.slope_changes || []).some((s: Dict) => s.available) ? [v('slope_chart', { metric: first.metric_id })] : []),
+      ];
     }
     case 'cash_quality':
       return [v('cash_vs_profit')];
@@ -884,7 +906,7 @@ export function FeaturedChart({ f, onSource }: { f: Featured; onSource?: () => v
       <OpCharts result={f.result} views={[f.view]} />
       <figcaption className="rs-figure-src">
         图：来自第 {f.result.result_id.replace(/^R/, '')} 步分析
-        {chartCount(f.result) > 1 ? `（该步还有 ${chartCount(f.result) - 1} 张图，在“研究过程与依据”中）` : ''}
+        {chartCount(f.result) > 1 ? `（可在上方切换另外 ${chartCount(f.result) - 1} 种兼容视图）` : ''}
         {onSource && (
           <button type="button" className="rs-ref" onClick={onSource}>
             依据
@@ -906,17 +928,33 @@ export function StepCharts({ result }: { result: ResearchResult }) {
   );
 }
 
-/** 渲染一个研究步骤的图。 */
+/** 默认只展示一张主图；切换只改变本地展示状态，不调用模型或重新执行操作。 */
 export function OpCharts({ result, views }: { result: ResearchResult; views?: ViewSpec[] }) {
-  const list = views ?? defaultOpViews(result);
-  if (!list.length) return null;
+  const options = flatViews(defaultOpViews(result));
+  const requested = views?.[0];
+  const requestedIndex = Math.max(0, options.findIndex((v) => v.component === requested?.component && (v.metric || '') === (requested?.metric || '')));
+  const [selected, setSelected] = useState(requestedIndex);
+  useEffect(() => setSelected(requestedIndex), [result.result_id, requestedIndex]);
+  if (!options.length) return null;
+  const spec = options[Math.min(selected, options.length - 1)];
+  const C = OP_COMPONENTS[spec.component];
   const out = (result.output || {}) as Dict;
+  if (!C) return null;
   return (
     <div className="rs-charts">
-      {list.map((spec, i) => {
-        const C = OP_COMPONENTS[spec.component];
-        return C ? <C key={`${spec.component}-${spec.metric || ''}-${i}`} out={out} spec={spec} /> : null;
-      })}
+      {options.length > 1 && (
+        <div className="rs-view-picker">
+          <label htmlFor={`view-${result.result_id}`}>切换图表</label>
+          <select id={`view-${result.result_id}`} aria-label={`切换 ${result.result_id} 图表`} value={Math.min(selected, options.length - 1)}
+                  onChange={(e) => setSelected(Number(e.target.value))}>
+            {options.map((option, i) => <option key={`${option.component}-${option.metric || ''}`} value={i}>
+              {VIEW_LABEL[option.component] || option.component}{option.metric ? ` · ${option.metric}` : ''}
+            </option>)}
+          </select>
+          <span className="muted small">同一计算结果，不重新运行研究</span>
+        </div>
+      )}
+      <C key={`${spec.component}-${spec.metric || ''}`} out={out} spec={spec} />
     </div>
   );
 }

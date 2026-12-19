@@ -56,10 +56,31 @@ def views_for_method(kind: str) -> list[str]:
     return [v for t in _TOPICS if kind in t['methods'] for v in t['views']]
 
 
+_VIEW_CONTRACTS: dict[str, dict[str, Any]] = {
+    'factor_tree': {'ops': ['decompose'], 'required_output': ['factor_tree'], 'period': '两期', 'min_companies': 1},
+    'diverging_bar': {'ops': ['decompose'], 'required_output': ['contributions'], 'period': '两期', 'min_companies': 1},
+    'period_heatmap': {'ops': ['series'], 'required_output': ['metrics.points'], 'period': '季度', 'min_companies': 1},
+    'quantile_band': {'ops': ['company_compare'], 'required_output': ['metrics.by_year.reference'], 'period': '至少两年', 'min_companies': 1},
+    'rank_path': {'ops': ['company_compare'], 'required_output': ['metrics.by_year.rows.industry_rank'], 'period': '至少两年', 'min_companies': 1},
+    'indexed_trend': {'ops': ['company_compare'], 'required_output': ['metrics.indexed_series'], 'period': '共同正基期', 'min_companies': 2},
+    'slope_chart': {'ops': ['company_compare'], 'required_output': ['metrics.slope_changes'], 'period': '至少两年', 'min_companies': 1},
+    'dumbbell': {'ops': ['company_compare'], 'required_output': ['metrics.latest_comparison'], 'period': '最新期', 'min_companies': 2},
+    'small_multiples': {'ops': ['company_compare'], 'required_output': ['metrics.by_year'], 'period': '至少一年', 'min_companies': 2},
+    'box_plot': {'ops': ['cross_section'], 'required_output': ['stats.q1', 'stats.q3', 'stats.min', 'stats.max'], 'period': '单期', 'min_companies': 1},
+    'histogram': {'ops': ['cross_section'], 'required_output': ['stats.histogram'], 'period': '单期', 'min_companies': 1},
+    'stacked_bar': {'ops': ['decompose'], 'required_output': ['items.share_of_disclosed_expenses_pct'], 'period': '单期', 'min_companies': 1},
+}
+
+
+def view_contracts() -> dict[str, dict[str, Any]]:
+    return {k: dict(v) for k, v in _VIEW_CONTRACTS.items()}
+
+
 _MAX_LOOKUP_IDS = 12
 
 
-def lookup_catalog(*, metric_ids: list[str] | None = None, ops: list[str] | None = None) -> dict[str, Any]:
+def lookup_catalog(*, metric_ids: list[str] | None = None, ops: list[str] | None = None,
+                   views: list[str] | None = None) -> dict[str, Any]:
     """E4 按需补查：只读目录。返回已登记指标定义（公式/依赖/单位/适用性）与操作详细参数。
     ID 列表设上限并拒绝未知键；不执行财务操作，不生成结果编号。
     """
@@ -89,6 +110,13 @@ def lookup_catalog(*, metric_ids: list[str] | None = None, ops: list[str] | None
         out['ops'] = {o: {'zh': OP_SPECS[o]['zh'], 'required': OP_SPECS[o].get('required'),
                           'optional': OP_SPECS[o].get('optional'), 'description': OP_SPECS[o].get('description')}
                       for o in ops}
+    if views is not None:
+        if not isinstance(views, list) or len(views) > _MAX_LOOKUP_IDS:
+            raise ValueError(f'视图 ID 列表最多 {_MAX_LOOKUP_IDS} 个')
+        unknown = [v for v in views if v not in _VIEW_CONTRACTS]
+        if unknown:
+            raise ValueError(f'未登记的视图：{unknown}')
+        out['views'] = {v: dict(_VIEW_CONTRACTS[v]) for v in views}
     return out
 
 

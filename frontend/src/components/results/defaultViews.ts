@@ -1,4 +1,4 @@
-import type { ViewSet, ViewSpec } from '../../lib/views';
+import { MAX_VIEW_DEPTH, MAX_VIEW_NODES, type ViewSet, type ViewSpec } from '../../lib/views';
 import type { Execution, TaskId } from '../../types';
 import { compareEmpty } from './CompareResult';
 import { dupontAvailable } from './DupontResult';
@@ -66,18 +66,47 @@ export function defaultViews(ex: Execution): ViewSet | null {
   return make ? make(ex) : null;
 }
 
-/**
- * 校验外部给出的展示方案：只保留已登记的组件，布局组件递归检查。
- * 阶段 0 只有默认方案；阶段 2 起在这里加入“组件与结果类型匹配、单位一致、数量上限”等规则。
- */
-export function validateViews(views: unknown): ViewSpec[] {
+function flatten(views: ViewSpec[]): ViewSpec[] {
+  return views.flatMap((spec) => [spec, ...flatten(spec.children || [])]);
+}
+
+/** 校验外部展示声明：结构、结果归属、指标、样本兼容性和嵌套上限均由程序检查。 */
+export function validateViews(views: unknown, ex?: Execution): ViewSpec[] {
   if (!Array.isArray(views)) return [];
-  const out: ViewSpec[] = [];
-  for (const raw of views) {
-    if (!raw || typeof raw !== 'object') continue;
-    const spec = raw as ViewSpec;
-    if (!isKnownView(String(spec.component))) continue;
-    out.push(spec.children ? { ...spec, children: validateViews(spec.children) } : spec);
-  }
-  return out;
+  const defaults = ex ? defaultViews(ex) : null;
+  const allowed = defaults ? flatten([...defaults.summary, ...defaults.detail]) : null;
+  const keys = new Set(['component', 'data', 'metric', 'size', 'children', 'mark']);
+  let count = 0;
+  const walk = (input: unknown, depth: number): ViewSpec[] => {
+    if (!Array.isArray(input) || depth > MAX_VIEW_DEPTH) return [];
+    const out: ViewSpec[] = [];
+    for (const raw of input) {
+      if (!raw || typeof raw !== 'object' || count >= MAX_VIEW_NODES) continue;
+      const spec = raw as ViewSpec;
+      if (Object.keys(raw).some((k) => !keys.has(k)) || !isKnownView(String(spec.component))) continue;
+      if (spec.data != null && typeof spec.data !== 'string') continue;
+      if (ex && spec.data !== 'result') continue;
+      if (spec.metric != null && typeof spec.metric !== 'string') continue;
+      if (spec.size != null && spec.size !== 'half' && spec.size !== 'full') continue;
+      if (spec.children && spec.component !== 'grid') continue;
+      if (allowed && !allowed.some((a) => a.component === spec.component && (a.metric || '') === (spec.metric || ''))) continue;
+      const clean: ViewSpec = { component: spec.component, data: spec.data };
+      if (spec.metric != null) clean.metric = spec.metric;
+      if (spec.size) clean.size = spec.size;
+      if (spec.mark) {
+        const years = spec.mark.years;
+        if (!Array.isArray(years) || years.some((y) => !Number.isInteger(y))) continue;
+        clean.mark = { years: [...years], ...(spec.mark.label ? { label: String(spec.mark.label) } : {}) };
+      }
+      if (spec.children) {
+        const children = walk(spec.children, depth + 1);
+        if (!children.length) continue;
+        clean.children = children;
+      }
+      out.push(clean);
+      count += 1;
+    }
+    return out;
+  };
+  return walk(views, 1);
 }

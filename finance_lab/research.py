@@ -546,7 +546,7 @@ _PLANNER_SYSTEM = """你是财报研究助手的研究规划模块。你的任�
    自由现金流变化用 fcf_change；净营运资本变化用 nwc_change；费用变化贡献用 expense_change；资产增长结构用 asset_growth_structure；
    借款净额变化用 net_borrowings_change；存货/应收周转天数变化用 inventory_days_change/ar_days_change；研发投入变化用 rd_change；
    费用结构快照用 expense_structure（不需要 base_year）。禁止把分解问题写成 expense_structure 来凑数。
-14. 需要完整公式、字段依赖或操作参数时，先输出 {"status": "lookup", "lookup_catalog": {"metric_ids": [...], "ops": [...]}} 补查；
+14. 需要完整公式、字段依赖、操作参数或图表输入约束时，先输出 {"status": "lookup", "lookup_catalog": {"metric_ids": [...], "ops": [...], "views": [...]}} 补查；
    程序返回只读目录后你再给计划。补查不是研究步骤、不生成结果编号，每项研究最多补查一轮，列表最多 12 个 ID。"""
 
 _REVIEWER_SYSTEM = """你是财报研究助手的研究审视模块。你会看到用户问题、子问题、已执行步骤的结果摘要（由程序计算）和充分性信号。
@@ -919,10 +919,10 @@ class ResearchEngine:
                 req = parsed.get('lookup_catalog') or {}
                 record['catalog_lookup_done'] = True
                 try:
-                    found = lookup_catalog(metric_ids=req.get('metric_ids'), ops=req.get('ops'))
+                    found = lookup_catalog(metric_ids=req.get('metric_ids'), ops=req.get('ops'), views=req.get('views'))
                     record['actions'].append({'actor': 'model', 'action': 'lookup_catalog', 'round': 0, 'at': _now(),
                                               'reason': '按需补查指标/操作定义（只读目录，不是研究步骤）',
-                                              'notes': [f"指标 {len(found.get('metrics') or {})} 项、操作 {len(found.get('ops') or {})} 项"]})
+                                              'notes': [f"指标 {len(found.get('metrics') or {})} 项、操作 {len(found.get('ops') or {})} 项、视图 {len(found.get('views') or {})} 项"]})
                     payload['catalog_lookup_result'] = found
                 except ValueError as exc:
                     payload['catalog_lookup_error'] = str(exc)

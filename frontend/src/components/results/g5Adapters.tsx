@@ -108,9 +108,9 @@ export function QuantileBandOp({ out, spec }: { out: Dict; spec?: Dict }) {
 }
 
 /* ---------- 5. Rank Path（company_compare 逐年排名） ---------- */
-export function RankPathOp({ out }: { out: Dict }) {
+export function RankPathOp({ out, spec }: { out: Dict; spec?: Dict }) {
   const metrics = out?.metrics || [];
-  const m = metrics[0];
+  const m = metrics.find((x: Dict) => x.metric_id === spec?.metric) || metrics[0];
   if (!m) return null;
   const series = (out.companies || []).map((c: Dict) => ({
     label: c.name,
@@ -125,9 +125,9 @@ export function RankPathOp({ out }: { out: Dict }) {
 }
 
 /* ---------- 6. Small Multiples（company_compare 多公司同指标走势） ---------- */
-export function SmallMultiplesOp({ out }: { out: Dict }) {
+export function SmallMultiplesOp({ out, spec }: { out: Dict; spec?: Dict }) {
   const metrics = out?.metrics || [];
-  const m = metrics[0];
+  const m = metrics.find((x: Dict) => x.metric_id === spec?.metric) || metrics[0];
   if (!m) return null;
   const series = (out.companies || []).map((c: Dict) => ({
     label: c.name,

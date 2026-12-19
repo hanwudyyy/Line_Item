@@ -38,6 +38,14 @@ def test_lookup_catalog_returns_definitions():
     assert 'results' not in out
 
 
+def test_lookup_view_contracts():
+    out = lookup_catalog(views=['factor_tree', 'quantile_band'])
+    assert out['views']['factor_tree']['required_output'] == ['factor_tree']
+    assert out['views']['quantile_band']['min_companies'] == 1
+    with pytest.raises(ValueError, match='未登记的视图'):
+        lookup_catalog(views=['arbitrary_javascript'])
+
+
 def test_lookup_rejects_unknown_and_over_limit():
     with pytest.raises(ValueError, match='未登记'):
         lookup_catalog(metric_ids=['not_a_metric'])
