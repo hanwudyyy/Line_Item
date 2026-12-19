@@ -1865,7 +1865,7 @@ class _Runner:
                 for k in ('ccc_base', 'ccc_curr', 'delta', 'start', 'end'):
                     if k in bo or k in to:
                         add(k, bo.get(k), to.get(k))
-                for k in set((bo.get('contributions') or {}).keys()) | set((to.get('contributions') or {}).keys()):
+                for k in sorted(set((bo.get('contributions') or {}).keys()) | set((to.get('contributions') or {}).keys())):
                     add(f'contributions.{k}', (bo.get('contributions') or {}).get(k), (to.get('contributions') or {}).get(k))
         out = {'base': a['base']['ref'], 'target': a['target']['ref'], 'op': b['op'], 'items': items}
         return out, []
