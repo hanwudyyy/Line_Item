@@ -27,8 +27,8 @@
   "pending": [],
   "program_run": {
    "dataset": "fd411b2553a2f0efa71d6f71f6cd2ab4f88be4a8203cfd6a7511c96ec7a911af",
-   "ops_version": "g3-ops-v6",
-   "program_digest": "fc1be3cf7cfe8bad63104ed0e0d64b025acb3cf62679770c0ab1edaab84ad1ae"
+   "ops_version": "g3-ops-v7",
+   "program_digest": "a62587f39c05a51d6a5e2c1caeef4a0f3b4c49ffa27b8572be298d0fad0530ca"
   },
   "q": "比亚迪2024年第二季度营收",
   "results": [
@@ -37,25 +37,6 @@
     "op": "series",
     "output": {
      "company": "002594",
-     "comparability": {
-      "accounting_standards": [
-       "中国企业会计准则"
-      ],
-      "basis": {
-       "alignment": "fiscal",
-       "as_of": null,
-       "basis": "single",
-       "frequency": "quarter",
-       "transform": "level"
-      },
-      "contract": "fin-value-v1",
-      "currency": "CNY",
-      "n_missing": 0,
-      "n_values": 1,
-      "units": [
-       "元"
-      ]
-     },
      "keys": [
       "2024Q2"
      ],
@@ -117,42 +98,7 @@
       "transform": {
        "type": "level"
       }
-     },
-     "values": [
-      {
-       "accounting_standard": "中国企业会计准则",
-       "available_on": "2024-08-29",
-       "basis": {
-        "alignment": "fiscal",
-        "as_of": null,
-        "basis": "single",
-        "frequency": "quarter",
-        "transform": "level"
-       },
-       "company": "002594",
-       "currency": "CNY",
-       "evidence": [
-        "SZ002594:2024-06-30",
-        "SZ002594:2024-03-31"
-       ],
-       "id": "V20423d8dbd1a",
-       "metric_id": "revenue",
-       "missing_reason": null,
-       "period": {
-        "end": "2024-06-30",
-        "fiscal_year": 2024,
-        "key": "2024Q2",
-        "label": "2024 财年第二季度",
-        "quarter": 2,
-        "start": "2024-04-01"
-       },
-       "unit": "元",
-       "value": {
-        "fraction": "176182316000/1",
-        "value": 176182316000.0
-       }
-      }
-     ]
+     }
     },
     "result_id": "R1",
     "signals": [],
@@ -224,8 +170,8 @@
   "pending": [],
   "program_run": {
    "dataset": "fd411b2553a2f0efa71d6f71f6cd2ab4f88be4a8203cfd6a7511c96ec7a911af",
-   "ops_version": "g3-ops-v6",
-   "program_digest": "4f857dca4cf152e33332d228048c826050fb58ffcfae390b1394178994e572a2"
+   "ops_version": "g3-ops-v7",
+   "program_digest": "641568718e3651703d493b7775e14814dd88feb50742dae9dbd80d3888996fe7"
   },
   "q": "改为上半年累计",
   "results": [
@@ -234,25 +180,6 @@
     "op": "series",
     "output": {
      "company": "002594",
-     "comparability": {
-      "accounting_standards": [
-       "中国企业会计准则"
-      ],
-      "basis": {
-       "alignment": "fiscal",
-       "as_of": null,
-       "basis": "ytd",
-       "frequency": "quarter",
-       "transform": "level"
-      },
-      "contract": "fin-value-v1",
-      "currency": "CNY",
-      "n_missing": 0,
-      "n_values": 1,
-      "units": [
-       "元"
-      ]
-     },
      "keys": [
       "2024Q2"
      ],
@@ -313,41 +240,7 @@
       "transform": {
        "type": "level"
       }
-     },
-     "values": [
-      {
-       "accounting_standard": "中国企业会计准则",
-       "available_on": "2024-08-29",
-       "basis": {
-        "alignment": "fiscal",
-        "as_of": null,
-        "basis": "ytd",
-        "frequency": "quarter",
-        "transform": "level"
-       },
-       "company": "002594",
-       "currency": "CNY",
-       "evidence": [
-        "SZ002594:2024-06-30"
-       ],
-       "id": "Vec2bb01c6afb",
-       "metric_id": "revenue",
-       "missing_reason": null,
-       "period": {
-        "end": "2024-06-30",
-        "fiscal_year": 2024,
-        "key": "2024Q2",
-        "label": "2024 财年第二季度",
-        "quarter": 2,
-        "start": "2024-01-01"
-       },
-       "unit": "元",
-       "value": {
-        "fraction": "301126713000/1",
-        "value": 301126713000.0
-       }
-      }
-     ]
+     }
     },
     "result_id": "R1",
     "signals": [],
@@ -420,8 +313,8 @@
   "pending": [],
   "program_run": {
    "dataset": "fd411b2553a2f0efa71d6f71f6cd2ab4f88be4a8203cfd6a7511c96ec7a911af",
-   "ops_version": "g3-ops-v6",
-   "program_digest": "0258de443ba32792fec38f52b3aa284f00699fd20b33d81ff734c688bba29666"
+   "ops_version": "g3-ops-v7",
+   "program_digest": "13bdbd46d0b436656169a5f33027f0d24a856c07a8d326a1a9ce585b8684cf7f"
   },
   "q": "再加上上汽集团",
   "results": [
@@ -439,25 +332,6 @@
        "name": "上汽集团"
       }
      ],
-     "comparability": {
-      "accounting_standards": [
-       "中国企业会计准则"
-      ],
-      "basis": {
-       "alignment": "fiscal",
-       "as_of": null,
-       "basis": "ytd",
-       "frequency": "quarter",
-       "transform": "level"
-      },
-      "contract": "fin-value-v1",
-      "currency": "CNY",
-      "n_missing": 0,
-      "n_values": 2,
-      "units": [
-       "元"
-      ]
-     },
      "keys": [
       "2024Q2"
      ],
@@ -577,73 +451,7 @@
       "transform": {
        "type": "level"
       }
-     },
-     "values": [
-      {
-       "accounting_standard": "中国企业会计准则",
-       "available_on": "2024-08-29",
-       "basis": {
-        "alignment": "fiscal",
-        "as_of": null,
-        "basis": "ytd",
-        "frequency": "quarter",
-        "transform": "level"
-       },
-       "company": "002594",
-       "currency": "CNY",
-       "evidence": [
-        "SZ002594:2024-06-30"
-       ],
-       "id": "Vec2bb01c6afb",
-       "metric_id": "revenue",
-       "missing_reason": null,
-       "period": {
-        "end": "2024-06-30",
-        "fiscal_year": 2024,
-        "key": "2024Q2",
-        "label": "2024 财年第二季度",
-        "quarter": 2,
-        "start": "2024-01-01"
-       },
-       "unit": "元",
-       "value": {
-        "fraction": "301126713000/1",
-        "value": 301126713000.0
-       }
-      },
-      {
-       "accounting_standard": "中国企业会计准则",
-       "available_on": "2024-08-30",
-       "basis": {
-        "alignment": "fiscal",
-        "as_of": null,
-        "basis": "ytd",
-        "frequency": "quarter",
-        "transform": "level"
-       },
-       "company": "600104",
-       "currency": "CNY",
-       "evidence": [
-        "SH600104:2024-06-30"
-       ],
-       "id": "V3c4c8fc79710",
-       "metric_id": "revenue",
-       "missing_reason": null,
-       "period": {
-        "end": "2024-06-30",
-        "fiscal_year": 2024,
-        "key": "2024Q2",
-        "label": "2024 财年第二季度",
-        "quarter": 2,
-        "start": "2024-01-01"
-       },
-       "unit": "元",
-       "value": {
-        "fraction": "27708553164219/100",
-        "value": 277085531642.19
-       }
-      }
-     ]
+     }
     },
     "result_id": "R1",
     "signals": [],
@@ -719,8 +527,8 @@
   "pending": [],
   "program_run": {
    "dataset": "fd411b2553a2f0efa71d6f71f6cd2ab4f88be4a8203cfd6a7511c96ec7a911af",
-   "ops_version": "g3-ops-v6",
-   "program_digest": "cbe041619bd25a800e69f356ca6c5755ad6bc11b98001590d12b021d5abc39d4"
+   "ops_version": "g3-ops-v7",
+   "program_digest": "dd1f25e1c10aa4b3af89add4e8cd05b6255bb64eb3a49aa6c2b4d5fd796b022f"
   },
   "q": "截至2024年10月31日",
   "results": [
@@ -738,25 +546,6 @@
        "name": "上汽集团"
       }
      ],
-     "comparability": {
-      "accounting_standards": [
-       "中国企业会计准则"
-      ],
-      "basis": {
-       "alignment": "fiscal",
-       "as_of": "2024-10-31",
-       "basis": "ytd",
-       "frequency": "quarter",
-       "transform": "level"
-      },
-      "contract": "fin-value-v1",
-      "currency": "CNY",
-      "n_missing": 0,
-      "n_values": 2,
-      "units": [
-       "元"
-      ]
-     },
      "keys": [
       "2024Q2"
      ],
@@ -880,72 +669,6 @@
        "type": "level"
       }
      },
-     "values": [
-      {
-       "accounting_standard": "中国企业会计准则",
-       "available_on": "2024-08-29",
-       "basis": {
-        "alignment": "fiscal",
-        "as_of": "2024-10-31",
-        "basis": "ytd",
-        "frequency": "quarter",
-        "transform": "level"
-       },
-       "company": "002594",
-       "currency": "CNY",
-       "evidence": [
-        "SZ002594:2024-06-30"
-       ],
-       "id": "Vac665417185d",
-       "metric_id": "revenue",
-       "missing_reason": null,
-       "period": {
-        "end": "2024-06-30",
-        "fiscal_year": 2024,
-        "key": "2024Q2",
-        "label": "2024 财年第二季度",
-        "quarter": 2,
-        "start": "2024-01-01"
-       },
-       "unit": "元",
-       "value": {
-        "fraction": "301126713000/1",
-        "value": 301126713000.0
-       }
-      },
-      {
-       "accounting_standard": "中国企业会计准则",
-       "available_on": "2024-08-30",
-       "basis": {
-        "alignment": "fiscal",
-        "as_of": "2024-10-31",
-        "basis": "ytd",
-        "frequency": "quarter",
-        "transform": "level"
-       },
-       "company": "600104",
-       "currency": "CNY",
-       "evidence": [
-        "SH600104:2024-06-30"
-       ],
-       "id": "V2bff172a6152",
-       "metric_id": "revenue",
-       "missing_reason": null,
-       "period": {
-        "end": "2024-06-30",
-        "fiscal_year": 2024,
-        "key": "2024Q2",
-        "label": "2024 财年第二季度",
-        "quarter": 2,
-        "start": "2024-01-01"
-       },
-       "unit": "元",
-       "value": {
-        "fraction": "27708553164219/100",
-        "value": 277085531642.19
-       }
-      }
-     ],
      "version_note": "有 2 个输入值在截止日之后被来源更新过（最晚 2025-08-30），这里取来源当前版本；截止日当时公布的原值未能核实。"
     },
     "result_id": "R1",
@@ -1024,8 +747,8 @@
   "pending": [],
   "program_run": {
    "dataset": "fd411b2553a2f0efa71d6f71f6cd2ab4f88be4a8203cfd6a7511c96ec7a911af",
-   "ops_version": "g3-ops-v6",
-   "program_digest": "883937fde941bca790412eb78730aa4e1a4cc888f1653f407b6bd883771ab19d"
+   "ops_version": "g3-ops-v7",
+   "program_digest": "6f33ac3451cd4e97a6446fbb3da7540c37786d33e99c41e2f73198c1c98787e2"
   },
   "q": "切回年度",
   "results": [
@@ -1043,25 +766,6 @@
        "name": "上汽集团"
       }
      ],
-     "comparability": {
-      "accounting_standards": [
-       "中国企业会计准则"
-      ],
-      "basis": {
-       "alignment": "fiscal",
-       "as_of": "2024-10-31",
-       "basis": "reported",
-       "frequency": "annual",
-       "transform": "level"
-      },
-      "contract": "fin-value-v1",
-      "currency": "CNY",
-      "n_missing": 0,
-      "n_values": 6,
-      "units": [
-       "元"
-      ]
-     },
      "keys": [
       "2021",
       "2022",
@@ -1261,195 +965,7 @@
       "transform": {
        "type": "level"
       }
-     },
-     "values": [
-      {
-       "accounting_standard": "中国企业会计准则",
-       "available_on": "2022-04-30",
-       "basis": {
-        "alignment": "fiscal",
-        "as_of": "2024-10-31",
-        "basis": "reported",
-        "frequency": "annual",
-        "transform": "level"
-       },
-       "company": "600104",
-       "currency": "CNY",
-       "evidence": [
-        "row:600104:2021"
-       ],
-       "id": "V0badc8a28caf",
-       "metric_id": "revenue",
-       "missing_reason": null,
-       "period": {
-        "end": "2021-12-31",
-        "fiscal_year": 2021,
-        "key": "2021",
-        "label": "2021 年",
-        "start": null
-       },
-       "unit": "元",
-       "value": {
-        "fraction": "18997865889002/25",
-        "value": 759914635560.08
-       }
-      },
-      {
-       "accounting_standard": "中国企业会计准则",
-       "available_on": "2022-03-30",
-       "basis": {
-        "alignment": "fiscal",
-        "as_of": "2024-10-31",
-        "basis": "reported",
-        "frequency": "annual",
-        "transform": "level"
-       },
-       "company": "002594",
-       "currency": "CNY",
-       "evidence": [
-        "row:002594:2021"
-       ],
-       "id": "Vbb2e047a1f99",
-       "metric_id": "revenue",
-       "missing_reason": null,
-       "period": {
-        "end": "2021-12-31",
-        "fiscal_year": 2021,
-        "key": "2021",
-        "label": "2021 年",
-        "start": null
-       },
-       "unit": "元",
-       "value": {
-        "fraction": "216142395000/1",
-        "value": 216142395000.0
-       }
-      },
-      {
-       "accounting_standard": "中国企业会计准则",
-       "available_on": "2023-04-29",
-       "basis": {
-        "alignment": "fiscal",
-        "as_of": "2024-10-31",
-        "basis": "reported",
-        "frequency": "annual",
-        "transform": "level"
-       },
-       "company": "600104",
-       "currency": "CNY",
-       "evidence": [
-        "row:600104:2022"
-       ],
-       "id": "V49c8704f31f8",
-       "metric_id": "revenue",
-       "missing_reason": null,
-       "period": {
-        "end": "2022-12-31",
-        "fiscal_year": 2022,
-        "key": "2022",
-        "label": "2022 年",
-        "start": null
-       },
-       "unit": "元",
-       "value": {
-        "fraction": "72098752830203/100",
-        "value": 720987528302.03
-       }
-      },
-      {
-       "accounting_standard": "中国企业会计准则",
-       "available_on": "2023-03-29",
-       "basis": {
-        "alignment": "fiscal",
-        "as_of": "2024-10-31",
-        "basis": "reported",
-        "frequency": "annual",
-        "transform": "level"
-       },
-       "company": "002594",
-       "currency": "CNY",
-       "evidence": [
-        "row:002594:2022"
-       ],
-       "id": "Vf30ecca5e05e",
-       "metric_id": "revenue",
-       "missing_reason": null,
-       "period": {
-        "end": "2022-12-31",
-        "fiscal_year": 2022,
-        "key": "2022",
-        "label": "2022 年",
-        "start": null
-       },
-       "unit": "元",
-       "value": {
-        "fraction": "424060635000/1",
-        "value": 424060635000.0
-       }
-      },
-      {
-       "accounting_standard": "中国企业会计准则",
-       "available_on": "2024-03-30",
-       "basis": {
-        "alignment": "fiscal",
-        "as_of": "2024-10-31",
-        "basis": "reported",
-        "frequency": "annual",
-        "transform": "level"
-       },
-       "company": "600104",
-       "currency": "CNY",
-       "evidence": [
-        "row:600104:2023"
-       ],
-       "id": "V07dbd4479dcb",
-       "metric_id": "revenue",
-       "missing_reason": null,
-       "period": {
-        "end": "2023-12-31",
-        "fiscal_year": 2023,
-        "key": "2023",
-        "label": "2023 年",
-        "start": null
-       },
-       "unit": "元",
-       "value": {
-        "fraction": "36309955518487/50",
-        "value": 726199110369.74
-       }
-      },
-      {
-       "accounting_standard": "中国企业会计准则",
-       "available_on": "2024-03-27",
-       "basis": {
-        "alignment": "fiscal",
-        "as_of": "2024-10-31",
-        "basis": "reported",
-        "frequency": "annual",
-        "transform": "level"
-       },
-       "company": "002594",
-       "currency": "CNY",
-       "evidence": [
-        "row:002594:2023"
-       ],
-       "id": "V9aac5dd1994f",
-       "metric_id": "revenue",
-       "missing_reason": null,
-       "period": {
-        "end": "2023-12-31",
-        "fiscal_year": 2023,
-        "key": "2023",
-        "label": "2023 年",
-        "start": null
-       },
-       "unit": "元",
-       "value": {
-        "fraction": "602315354000/1",
-        "value": 602315354000.0
-       }
-      }
-     ]
+     }
     },
     "result_id": "R1",
     "signals": [],

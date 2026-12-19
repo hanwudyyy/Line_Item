@@ -42,8 +42,8 @@
    "pending": [],
    "program_run": {
     "dataset": "fd411b2553a2f0efa71d6f71f6cd2ab4f88be4a8203cfd6a7511c96ec7a911af",
-    "ops_version": "g3-ops-v6",
-    "program_digest": "832db249c6e4485024594ce6864b8650434e8cd816af1b01608a271cea3acf41"
+    "ops_version": "g3-ops-v7",
+    "program_digest": "8bc4d2bd0f762b198ab9c868e4b26a52a75176ab0606a7bc8149bd5e6d0e4dd7"
    },
    "q": "比亚迪2024年上半年累计营收和第二季度净利润分别是多少",
    "results": [
@@ -52,25 +52,6 @@
      "op": "series",
      "output": {
       "company": "002594",
-      "comparability": {
-       "accounting_standards": [
-        "中国企业会计准则"
-       ],
-       "basis": {
-        "alignment": "fiscal",
-        "as_of": null,
-        "basis": "ytd",
-        "frequency": "quarter",
-        "transform": "level"
-       },
-       "contract": "fin-value-v1",
-       "currency": "CNY",
-       "n_missing": 0,
-       "n_values": 1,
-       "units": [
-        "元"
-       ]
-      },
       "keys": [
        "2024Q2"
       ],
@@ -131,41 +112,7 @@
        "transform": {
         "type": "level"
        }
-      },
-      "values": [
-       {
-        "accounting_standard": "中国企业会计准则",
-        "available_on": "2024-08-29",
-        "basis": {
-         "alignment": "fiscal",
-         "as_of": null,
-         "basis": "ytd",
-         "frequency": "quarter",
-         "transform": "level"
-        },
-        "company": "002594",
-        "currency": "CNY",
-        "evidence": [
-         "SZ002594:2024-06-30"
-        ],
-        "id": "Vec2bb01c6afb",
-        "metric_id": "revenue",
-        "missing_reason": null,
-        "period": {
-         "end": "2024-06-30",
-         "fiscal_year": 2024,
-         "key": "2024Q2",
-         "label": "2024 财年第二季度",
-         "quarter": 2,
-         "start": "2024-01-01"
-        },
-        "unit": "元",
-        "value": {
-         "fraction": "301126713000/1",
-         "value": 301126713000.0
-        }
-       }
-      ]
+      }
      },
      "result_id": "R1",
      "signals": [],
@@ -179,25 +126,6 @@
      "op": "series",
      "output": {
       "company": "002594",
-      "comparability": {
-       "accounting_standards": [
-        "中国企业会计准则"
-       ],
-       "basis": {
-        "alignment": "fiscal",
-        "as_of": null,
-        "basis": "single",
-        "frequency": "quarter",
-        "transform": "level"
-       },
-       "contract": "fin-value-v1",
-       "currency": "CNY",
-       "n_missing": 0,
-       "n_values": 1,
-       "units": [
-        "元"
-       ]
-      },
       "keys": [
        "2024Q2"
       ],
@@ -259,42 +187,7 @@
        "transform": {
         "type": "level"
        }
-      },
-      "values": [
-       {
-        "accounting_standard": "中国企业会计准则",
-        "available_on": "2024-08-29",
-        "basis": {
-         "alignment": "fiscal",
-         "as_of": null,
-         "basis": "single",
-         "frequency": "quarter",
-         "transform": "level"
-        },
-        "company": "002594",
-        "currency": "CNY",
-        "evidence": [
-         "SZ002594:2024-06-30",
-         "SZ002594:2024-03-31"
-        ],
-        "id": "V40c469a7355b",
-        "metric_id": "profit",
-        "missing_reason": null,
-        "period": {
-         "end": "2024-06-30",
-         "fiscal_year": 2024,
-         "key": "2024Q2",
-         "label": "2024 财年第二季度",
-         "quarter": 2,
-         "start": "2024-04-01"
-        },
-        "unit": "元",
-        "value": {
-         "fraction": "9342337000/1",
-         "value": 9342337000.0
-        }
-       }
-      ]
+      }
      },
      "result_id": "R2",
      "signals": [],
@@ -372,8 +265,8 @@
    "pending": [],
    "program_run": {
     "dataset": "fd411b2553a2f0efa71d6f71f6cd2ab4f88be4a8203cfd6a7511c96ec7a911af",
-    "ops_version": "g3-ops-v6",
-    "program_digest": "b6cfe30f3926feec3be7531a2c3c406bf8398cce25cde9c6226ffea90f304743"
+    "ops_version": "g3-ops-v7",
+    "program_digest": "e0831b5b8ce98f0e9965d9fb7ed10148feb1e89489acf465c529dcbec08f3f8e"
    },
    "q": "比亚迪2024年前三季度营收",
    "results": [
@@ -382,25 +275,6 @@
      "op": "series",
      "output": {
       "company": "002594",
-      "comparability": {
-       "accounting_standards": [
-        "中国企业会计准则"
-       ],
-       "basis": {
-        "alignment": "fiscal",
-        "as_of": null,
-        "basis": "ytd",
-        "frequency": "quarter",
-        "transform": "level"
-       },
-       "contract": "fin-value-v1",
-       "currency": "CNY",
-       "n_missing": 0,
-       "n_values": 1,
-       "units": [
-        "元"
-       ]
-      },
       "keys": [
        "2024Q3"
       ],
@@ -461,41 +335,7 @@
        "transform": {
         "type": "level"
        }
-      },
-      "values": [
-       {
-        "accounting_standard": "中国企业会计准则",
-        "available_on": "2024-10-31",
-        "basis": {
-         "alignment": "fiscal",
-         "as_of": null,
-         "basis": "ytd",
-         "frequency": "quarter",
-         "transform": "level"
-        },
-        "company": "002594",
-        "currency": "CNY",
-        "evidence": [
-         "SZ002594:2024-09-30"
-        ],
-        "id": "V931b65a0b8ea",
-        "metric_id": "revenue",
-        "missing_reason": null,
-        "period": {
-         "end": "2024-09-30",
-         "fiscal_year": 2024,
-         "key": "2024Q3",
-         "label": "2024 财年第三季度",
-         "quarter": 3,
-         "start": "2024-01-01"
-        },
-        "unit": "元",
-        "value": {
-         "fraction": "502251312000/1",
-         "value": 502251312000.0
-        }
-       }
-      ]
+      }
      },
      "result_id": "R1",
      "signals": [],
@@ -552,8 +392,8 @@
    "pending": [],
    "program_run": {
     "dataset": "fd411b2553a2f0efa71d6f71f6cd2ab4f88be4a8203cfd6a7511c96ec7a911af",
-    "ops_version": "g3-ops-v6",
-    "program_digest": "da4b99b29ce4736f18d8b2939402f549e940c362bd85f2783de727a060b6789c"
+    "ops_version": "g3-ops-v7",
+    "program_digest": "5e66803598c3d1fdeedef4dd71635492068c3e32e35e2ee59f1ab73a0d70593e"
    },
    "q": "比亚迪2024年第二、三季度营收",
    "results": [
@@ -562,25 +402,6 @@
      "op": "series",
      "output": {
       "company": "002594",
-      "comparability": {
-       "accounting_standards": [
-        "中国企业会计准则"
-       ],
-       "basis": {
-        "alignment": "fiscal",
-        "as_of": null,
-        "basis": "single",
-        "frequency": "quarter",
-        "transform": "level"
-       },
-       "contract": "fin-value-v1",
-       "currency": "CNY",
-       "n_missing": 0,
-       "n_values": 2,
-       "units": [
-        "元"
-       ]
-      },
       "keys": [
        "2024Q2",
        "2024Q3"
@@ -675,75 +496,7 @@
        "transform": {
         "type": "level"
        }
-      },
-      "values": [
-       {
-        "accounting_standard": "中国企业会计准则",
-        "available_on": "2024-08-29",
-        "basis": {
-         "alignment": "fiscal",
-         "as_of": null,
-         "basis": "single",
-         "frequency": "quarter",
-         "transform": "level"
-        },
-        "company": "002594",
-        "currency": "CNY",
-        "evidence": [
-         "SZ002594:2024-06-30",
-         "SZ002594:2024-03-31"
-        ],
-        "id": "V20423d8dbd1a",
-        "metric_id": "revenue",
-        "missing_reason": null,
-        "period": {
-         "end": "2024-06-30",
-         "fiscal_year": 2024,
-         "key": "2024Q2",
-         "label": "2024 财年第二季度",
-         "quarter": 2,
-         "start": "2024-04-01"
-        },
-        "unit": "元",
-        "value": {
-         "fraction": "176182316000/1",
-         "value": 176182316000.0
-        }
-       },
-       {
-        "accounting_standard": "中国企业会计准则",
-        "available_on": "2024-10-31",
-        "basis": {
-         "alignment": "fiscal",
-         "as_of": null,
-         "basis": "single",
-         "frequency": "quarter",
-         "transform": "level"
-        },
-        "company": "002594",
-        "currency": "CNY",
-        "evidence": [
-         "SZ002594:2024-09-30",
-         "SZ002594:2024-06-30"
-        ],
-        "id": "V3b23c0e49874",
-        "metric_id": "revenue",
-        "missing_reason": null,
-        "period": {
-         "end": "2024-09-30",
-         "fiscal_year": 2024,
-         "key": "2024Q3",
-         "label": "2024 财年第三季度",
-         "quarter": 3,
-         "start": "2024-07-01"
-        },
-        "unit": "元",
-        "value": {
-         "fraction": "201124599000/1",
-         "value": 201124599000.0
-        }
-       }
-      ]
+      }
      },
      "result_id": "R1",
      "signals": [],

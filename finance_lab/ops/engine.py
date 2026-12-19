@@ -34,12 +34,13 @@ from .. import kernels as K
 from ..tasks.ranking import exact_quantiles, rank_metric_items
 from .panel import Panel
 
-OPS_VERSION = 'g3-ops-v6'
+OPS_VERSION = 'g3-ops-v7'
 # v1：无期末对齐信息；v2：加入期末对齐；v3：加入多公司对比与三个研究专题操作（旧研究包按原版本复算）
-SUPPORTED_OPS_VERSIONS = ('g1c-ops-v1', 'g1c-ops-v2', 'g1c-ops-v3', 'g1c-ops-v4', 'g1c-ops-v5', 'g3-ops-v6')
+SUPPORTED_OPS_VERSIONS = ('g1c-ops-v1', 'g1c-ops-v2', 'g1c-ops-v3', 'g1c-ops-v4', 'g1c-ops-v5', 'g3-ops-v6', 'g3-ops-v7')
 # v4（G2-7）：与快速回答共用指标可用性校验，所需字段在样本中没有数据的指标直接拒绝；计算与输出同 v3
 # v5（G2-12 阶段 3）：新增 dupont_gap、metric_pair、threshold_sweep、coverage；已有操作的计算与输出同 v4
-DATA_CHECK_VERSIONS = frozenset({'g1c-ops-v4', 'g1c-ops-v5', 'g3-ops-v6'})
+# v6（G3）：统一记录与执行。v7（G5-2）：company_compare 逐年分位数与 cross_section 直方分箱仅在 v7 附加；v6 重放时输出与旧包一致
+DATA_CHECK_VERSIONS = frozenset({'g1c-ops-v4', 'g1c-ops-v5', 'g3-ops-v6', 'g3-ops-v7'})
 # G3-1：结果带逐值记录（指标、单位、币种、期间、口径、可得日、准则、证据）与口径摘要的版本
 VALUE_VERSIONS = frozenset({'g3-ops-v6'})
 V3_OPS = frozenset({'company_compare', 'cash_quality', 'peer_persistence'})
