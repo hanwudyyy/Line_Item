@@ -423,6 +423,10 @@ class _ResearchActReq(_ResearchRequest):
     auto: bool = False  # 确认计划时一并授权：之后的追加分析不再逐步确认
 
 
+class _ResearchUpdateReq(BaseModel):
+    expected_revision: int
+
+
 class _ExtendBudgetReq(_ResearchRequest):
     """G5-1 B4：追加模型调用额度。additional_calls 为正整数（StrictInt 拒绝布尔/小数）；token 为幂等请求号。"""
     additional_calls: StrictInt
@@ -807,6 +811,8 @@ def create_app(
 
     def _research_public(record: dict) -> dict[str, Any]:
         out = deepcopy(record)
+        from .research_update import update_capability
+        out['update_capability'] = update_capability(record)
         for call in out.get('model_calls') or []:
             call.pop('raw_text', None)
         return _sanitize_public_payload(out)
@@ -963,6 +969,21 @@ def create_app(
         session_id = _get_or_issue_session(request, response)
         try:
             return _research_public(_research_store().load(session_id, run_id))
+        except Exception as exc:
+            raise _research_error(exc) from exc
+
+    @app.post('/api/v1/research/{run_id}/update')
+    def research_update(run_id: str, req: _ResearchUpdateReq, request: Request, response: Response) -> dict[str, Any]:
+        session_id = _get_or_issue_session(request, response)
+        store = _research_store()
+        try:
+            original = store.load(session_id, run_id)
+            eng, _ = _research_engine(session_id, original['sample'], 'rule')
+            from .research_update import update_research
+            out = update_research(store, session_id, run_id, target_sample=original['sample'],
+                                  target_blob=eng.snapshot_blob, target_meta=eng.snapshot_meta,
+                                  expected_revision=req.expected_revision)
+            return _research_public(out)
         except Exception as exc:
             raise _research_error(exc) from exc
 

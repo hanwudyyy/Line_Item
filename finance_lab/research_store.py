@@ -103,6 +103,18 @@ class ResearchStore:
             raise PermissionError('无权访问该研究记录')
         return json.loads(row[1])
 
+    def find_update(self, session_id: str, link: dict[str, Any]) -> dict | None:
+        """同一原研究版本、目标快照与结构化方案的更新只返回既有记录。"""
+        with _connect(self.db_path, read_only=True) as con:
+            rows = con.execute("SELECT record_json FROM research_runs WHERE session_id = ? AND json_extract_string(record_json, '$.update_of.run_id') = ?",
+                               [session_id, link['run_id']]).fetchall()
+        for (raw,) in rows:
+            record = json.loads(raw)
+            update = record.get('update_of') or {}
+            if all(update.get(k) == link[k] for k in ('run_id', 'revision', 'snapshot_id', 'plan_digest')):
+                return record
+        return None
+
     def references(self) -> dict[str, Any]:
         """所有研究记录引用的样本：{'by_sample': {key: 条数}, 'snapshots': {sha, ...}}（不分会话，用于删除提示与回收）。"""
         with _connect(self.db_path, read_only=True) as con:
@@ -136,7 +148,7 @@ def _sha(b: bytes) -> str:
 _SHARE_TOP = ('run_id', 'version', 'ops_version', 'question', 'sample', 'dataset', 'template', 'currency', 'mode', 'engine',
               'budget', 'usage', 'status', 'round', 'sub_questions', 'program_run', 'guards', 'limitations', 'unfinished',
               'snapshot', 'parent_run_id', 'followup', 'reused', 'hypotheses', 'filing_evidence', 'created_at', 'updated_at',
-              'continuation', 'prompt_strategy')
+              'continuation', 'prompt_strategy', 'update_of', 'update_comparison')
 _SHARE_UNDERSTANDING = ('source', 'rule_status', 'rule_confidence', 'intent', 'defaults_used', 'reason', 'clarification', 'topic')
 _SHARE_STEP = ('op', 'args', 'reason', 'actor', 'round', 'sub_question')
 _SHARE_RESULT = ('result_id', 'op', 'args', 'output', 'signals', 'digest', 'summary', 'reason')
@@ -438,6 +450,12 @@ def verify_research_bundle(path_or_bytes: Path | str | bytes) -> dict[str, Any]:
                 ):
                     mismatches.append({'file': 'research.json', 'field': 'hypotheses',
                                        'message': '规则假设原文或检验条件与原始问题不一致'})
+        if rep['ok'] and record.get('update_comparison'):
+            from .research_update import verify_update_comparison
+            from .ops import Panel as UpdatePanel
+
+            for message in verify_update_comparison(record, UpdatePanel.from_blob(blob, bundle_meta)):
+                mismatches.append({'file': 'research.json', 'field': 'update_comparison', 'message': message})
         if rep['ok'] and record.get('hypotheses'):
             # G2-4：假设状态与证据须能按重算结果重新判定
             from .hypotheses import evaluate
@@ -474,7 +492,7 @@ def verify_research_bundle(path_or_bytes: Path | str | bytes) -> dict[str, Any]:
         replay = 'replayed' if not any(m.get('result_id') or m.get('field') in ('program_digest', 'ops_version', 'dataset')
                                        for m in mismatches[file_mismatches:]) else 'mismatch'
     concl = record.get('conclusion')
-    if any(m.get('field') in ('filing_evidence', 'snapshot', 'missing_inputs', 'facts') for m in mismatches):
+    if any(m.get('field') in ('filing_evidence', 'snapshot', 'missing_inputs', 'facts', 'update_comparison') for m in mismatches):
         semantic = 'failed'
     elif not concl:
         semantic = 'not_applicable'

@@ -1214,7 +1214,7 @@ def company_names(panel: Panel) -> list[str]:
 
 def record_digest(record: dict) -> str:
     keep = {k: record[k] for k in ('question', 'dataset', 'template', 'steps', 'guards',
-                                      'parent_run_id', 'followup', 'reused') if k in record}
+                                      'parent_run_id', 'followup', 'reused', 'update_of', 'update_comparison') if k in record}
     if 'filing_evidence' in record:
         keep['filing_evidence'] = record['filing_evidence']
         keep['hypothesis_specs'] = [{k: v for k, v in h.items() if k not in ('supporting', 'contradicting', 'missing')}
