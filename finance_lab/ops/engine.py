@@ -2076,23 +2076,11 @@ def _align_early_v7_diff_order(recorded: dict, fresh: dict, dataset: str) -> lis
     return errors
 
 
-def replay_program(recorded: dict, blob: bytes, meta: dict | None = None) -> dict[str, Any]:
-    """离线复算：用原始样本（及口径元数据）按记录的操作集版本重新执行程序，逐个结果比对摘要与输出。"""
-    panel = Panel.from_blob(blob, meta)
-    mismatches: list[dict[str, Any]] = []
-    if recorded.get('dataset') != panel.dataset_sha256:
-        return {'ok': False, 'mismatches': [{'field': 'dataset', 'message': '样本文件与记录的数据集摘要不一致'}]}
-    if recorded.get('ops_version') not in SUPPORTED_OPS_VERSIONS:
-        return {'ok': False, 'mismatches': [{'field': 'ops_version', 'message': f'操作集版本 {recorded.get("ops_version")} 无法复算'}]}
-    if recorded.get('ops_version') == 'g3-ops-v6':
-        contract = _v6_replay_contract(recorded)
-    elif recorded.get('ops_version') == 'g3-ops-v8':
-        contract = _v8_replay_contract(recorded)
-    else:
-        contract = recorded['ops_version']
+def _replay_with_contract(recorded: dict, panel: Panel, contract: str) -> dict[str, Any]:
     fresh = run_program(recorded['program'], panel, template=recorded.get('template') or 'general',
                         version=contract, replay=True,
                         record_version='g3-ops-v6' if contract == V6_LATE else recorded['ops_version'])
+    mismatches: list[dict[str, Any]] = []
     if recorded.get('ops_version') == 'g3-ops-v7':
         mismatches.extend(_align_early_v7_diff_order(recorded, fresh, panel.dataset_sha256))
     if fresh['program_digest'] != recorded.get('program_digest'):
@@ -2124,3 +2112,22 @@ def replay_program(recorded: dict, blob: bytes, meta: dict | None = None) -> dic
         if _canon(old.get('signals')) != _canon(r['signals']):
             mismatches.append({'result_id': r['result_id'], 'field': 'signals', 'message': '充分性信号与重算不一致'})
     return {'ok': not mismatches, 'mismatches': mismatches, 'results_checked': len(fresh['results'])}
+
+
+def replay_program(recorded: dict, blob: bytes, meta: dict | None = None) -> dict[str, Any]:
+    """离线复算：v8 可尝试另一完整契约，但只有严格匹配全部原始结果才接受。"""
+    panel = Panel.from_blob(blob, meta)
+    if recorded.get('dataset') != panel.dataset_sha256:
+        return {'ok': False, 'mismatches': [{'field': 'dataset', 'message': '样本文件与记录的数据集摘要不一致'}]}
+    if recorded.get('ops_version') not in SUPPORTED_OPS_VERSIONS:
+        return {'ok': False, 'mismatches': [{'field': 'ops_version', 'message': f'操作集版本 {recorded.get("ops_version")} 无法复算'}]}
+    if recorded.get('ops_version') == 'g3-ops-v8':
+        preferred = _v8_replay_contract(recorded)
+        first = _replay_with_contract(recorded, panel, preferred)
+        if first['ok']:
+            return first
+        alternate = V8_LATE if preferred == 'g3-ops-v8' else 'g3-ops-v8'
+        second = _replay_with_contract(recorded, panel, alternate)
+        return second if second['ok'] else first
+    contract = _v6_replay_contract(recorded) if recorded.get('ops_version') == 'g3-ops-v6' else recorded['ops_version']
+    return _replay_with_contract(recorded, panel, contract)

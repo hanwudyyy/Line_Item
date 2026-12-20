@@ -129,3 +129,27 @@ def test_early_and_late_v8_coverage_tampering_is_rejected(filename, name):
     verdict = replay_program(record, history['csv'].encode(), history['meta'])
     assert not verdict['ok']
     assert 'output' in {m['field'] for m in verdict['mismatches']}
+
+
+def _v8_extended():
+    return _v8_history('v8_extended_coverage.json')
+
+
+@pytest.mark.parametrize('kind', ('early', 'late'))
+@pytest.mark.parametrize('name', ('disclosure', 'balanced', 'fixed_as_of', 'dynamic_as_of', 'balanced_as_of', 'multi_step'))
+def test_all_v8_coverage_contracts_use_full_replay_fallback(kind, name):
+    history = _v8_extended()
+    record = history['sources'][kind]['records'][name]
+    verdict = replay_program(record, history['csv'].encode(), history['meta'])
+    assert verdict['ok'], verdict
+
+
+@pytest.mark.parametrize('kind', ('early', 'late'))
+@pytest.mark.parametrize('name', ('disclosure', 'balanced', 'fixed_as_of', 'dynamic_as_of', 'balanced_as_of', 'multi_step'))
+def test_v8_full_replay_fallback_still_rejects_tampering(kind, name):
+    history = _v8_extended()
+    record = deepcopy(history['sources'][kind]['records'][name])
+    record['results'][0]['output']['available_cells'] += 1
+    verdict = replay_program(record, history['csv'].encode(), history['meta'])
+    assert not verdict['ok']
+    assert 'output' in {m['field'] for m in verdict['mismatches']}
