@@ -853,10 +853,14 @@ def create_app(
             ensure_snapshot(blob, meta)
             return blob, meta
 
-    def _research_public(record: dict) -> dict[str, Any]:
+    def _research_public(record: dict, session_id: str | None = None) -> dict[str, Any]:
         out = deepcopy(record)
         from .research_update import update_capability
         out['update_capability'] = update_capability(record)
+        indexed = _directory().find_entry(session_id, run_id=record.get('run_id')) if session_id and record.get('run_id') else None
+        if indexed:
+            out['project_id'] = indexed['project_id']
+            out['entry_id'] = indexed['entry_id']
         for call in out.get('model_calls') or []:
             call.pop('raw_text', None)
         return _sanitize_public_payload(out)
@@ -989,6 +993,7 @@ def create_app(
                     eng.confirm(rec)
             out = _run_controlled(session_id, req.token, rec, eng, start)
             _index_research(session_id, out, project_id=req.project_id, parent_entry_id=req.parent_entry_id)
+            out = _research_public(out, session_id)
         except Exception as exc:
             err = _research_error(exc)
             _qlog_update(qid, status='failed', detail=_err_text(err))
@@ -1013,7 +1018,7 @@ def create_app(
     def research_get(run_id: str, request: Request, response: Response) -> dict[str, Any]:
         session_id = _get_or_issue_session(request, response)
         try:
-            return _research_public(_research_store().load(session_id, run_id))
+            return _research_public(_research_store().load(session_id, run_id), session_id)
         except Exception as exc:
             raise _research_error(exc) from exc
 
@@ -1030,7 +1035,7 @@ def create_app(
                                   expected_revision=req.expected_revision)
             if out.get('run_id') != run_id:
                 _index_research(session_id, out)
-            return _research_public(out)
+            return _research_public(out, session_id)
         except Exception as exc:
             raise _research_error(exc) from exc
 
@@ -1628,7 +1633,7 @@ def create_app(
                                run_id=rec['run_id'], study_id=item['study_id'], result_id=result_id)
             _qlog_update(qid, status='done')
             _index_research(session, rec)
-            return _research_public(rec)
+            return _research_public(rec, session)
         except Exception as exc:
             raise _research_error(exc) from exc
 
@@ -1753,10 +1758,12 @@ def create_app(
         if not project_id and question_id:
             existing = directory.find_entry(session_id, question_id=question_id)
             project_id = existing and existing['project_id']
-        directory.record(session_id, kind='quick', question=question, title=question[:40], sample=req.sample,
+        indexed = directory.record(session_id, kind='quick', question=question, title=question[:40], sample=req.sample,
                             status='done', project_id=project_id, parent_entry_id=req.parent_entry_id,
                             question_id=question_id, study_id=out.get('study_id'), result_id=e1.get('result_id'),
                             request_id='result:' + str(e1.get('result_id')), summary=e1.get('summary_zh') or '')
+        out['project_id'] = indexed['project']['project_id']
+        out['entry_id'] = indexed['entries'][0]['entry_id']
         return _sanitize_public_payload(_annotate_executions(out))
 
     @app.post('/api/v1/mandatory-checks')
