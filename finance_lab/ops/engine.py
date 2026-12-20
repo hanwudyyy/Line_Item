@@ -34,17 +34,17 @@ from .. import kernels as K
 from ..tasks.ranking import exact_quantiles, rank_metric_items
 from .panel import Panel
 
-OPS_VERSION = 'g3-ops-v8'
+OPS_VERSION = 'g3-ops-v9'
 V6_LATE = 'g3-ops-v6-g5-late'  # 仅重放：G5-2 曾用 v6 写入直方图与所选公司分位数
-G5_FIELD_VERSIONS = frozenset({'g3-ops-v7', 'g3-ops-v8'})
+G5_FIELD_VERSIONS = frozenset({'g3-ops-v7', 'g3-ops-v8', 'g3-ops-v9'})
 # v1：无期末对齐信息；v2：加入期末对齐；v3：加入多公司对比与三个研究专题操作（旧研究包按原版本复算）
-SUPPORTED_OPS_VERSIONS = ('g1c-ops-v1', 'g1c-ops-v2', 'g1c-ops-v3', 'g1c-ops-v4', 'g1c-ops-v5', 'g3-ops-v6', 'g3-ops-v7', 'g3-ops-v8')
+SUPPORTED_OPS_VERSIONS = ('g1c-ops-v1', 'g1c-ops-v2', 'g1c-ops-v3', 'g1c-ops-v4', 'g1c-ops-v5', 'g3-ops-v6', 'g3-ops-v7', 'g3-ops-v8', 'g3-ops-v9')
 # v4（G2-7）：与快速回答共用指标可用性校验，所需字段在样本中没有数据的指标直接拒绝；计算与输出同 v3
 # v5（G2-12 阶段 3）：新增 dupont_gap、metric_pair、threshold_sweep、coverage；已有操作的计算与输出同 v4
 # v6（G3）：统一记录与执行。v7（G5-2）：新增可信图表统计与通用分解差值；v6 重放保持原输出
-DATA_CHECK_VERSIONS = frozenset({'g1c-ops-v4', 'g1c-ops-v5', 'g3-ops-v6', 'g3-ops-v7', 'g3-ops-v8', V6_LATE})
+DATA_CHECK_VERSIONS = frozenset({'g1c-ops-v4', 'g1c-ops-v5', 'g3-ops-v6', 'g3-ops-v7', 'g3-ops-v8', 'g3-ops-v9', V6_LATE})
 # G3-1：结果带逐值记录（指标、单位、币种、期间、口径、可得日、准则、证据）与口径摘要的版本
-VALUE_VERSIONS = frozenset({'g3-ops-v6', 'g3-ops-v7', 'g3-ops-v8', V6_LATE})
+VALUE_VERSIONS = frozenset({'g3-ops-v6', 'g3-ops-v7', 'g3-ops-v8', 'g3-ops-v9', V6_LATE})
 V3_OPS = frozenset({'company_compare', 'cash_quality', 'peer_persistence'})
 V5_OPS = frozenset({'dupont_gap', 'metric_pair', 'threshold_sweep', 'coverage'})
 MAX_SWEEP_THRESHOLDS = 15
@@ -1799,7 +1799,9 @@ class _Runner:
         if mode:
             explicit = bool(a.get('companies')) or isinstance(a.get('peers'), dict)
             cohort = self.panel.cohort(years, mid, mode=mode, companies=codes if explicit else None,
-                                       industry=None if explicit else basis, as_of=as_of)
+                                       industry=None if explicit else basis,
+                                       as_of=as_of if self.version == OPS_VERSION else None,
+                                       legacy_balanced=self.version != OPS_VERSION)
             codes = cohort['candidates']
             basis += ' · ' + {'fixed': '固定名单', 'balanced': '平衡面板', 'dynamic': '逐年样本'}[mode]
             exclusions = {p['year']: p['excluded'] for p in cohort['periods']}
@@ -1818,8 +1820,12 @@ class _Runner:
                 per_year[y] += ok
                 cell = {'year': y, 'available': ok, **({} if ok else {'reason': e})}
                 if a.get('include_disclosure'):
-                    from ..disclosure import disclosure_entry
-                    cell['disclosure'] = disclosure_entry(self.panel, c, y, as_of, metric=mid)
+                    if self.version == 'g3-ops-v8':
+                        from ..disclosure import legacy_v8_disclosure_entry
+                        cell['disclosure'] = legacy_v8_disclosure_entry(self.panel, c, y, as_of)
+                    else:
+                        from ..disclosure import disclosure_entry
+                        cell['disclosure'] = disclosure_entry(self.panel, c, y, as_of, metric=mid)
                 cells.append(cell)
             rows.append({'code': c, 'name': self.nm(c, y1), 'available_n': sum(x['available'] for x in cells), 'cells': cells})
         total = len(codes) * len(years)
@@ -1921,7 +1927,7 @@ def run_program(program: dict, panel: Panel, *, template: str = 'general', versi
     if version != OPS_VERSION and isinstance(program, dict):
         for i, st in enumerate(program.get('steps') or []):
             if isinstance(st, dict) and ((st.get('op') in V3_OPS and version in ('g1c-ops-v1', 'g1c-ops-v2'))
-                                         or (st.get('op') in V5_OPS and version not in ('g1c-ops-v5', 'g3-ops-v6', 'g3-ops-v7', 'g3-ops-v8', V6_LATE))):
+                                         or (st.get('op') in V5_OPS and version not in ('g1c-ops-v5', 'g3-ops-v6', 'g3-ops-v7', 'g3-ops-v8', 'g3-ops-v9', V6_LATE))):
                 errors.append({'step': st.get('id') or f'第 {i + 1} 步', 'code': 'ops_version',
                                'message': f'操作 {st["op"]} 在 {version} 中不存在'})
     if errors:

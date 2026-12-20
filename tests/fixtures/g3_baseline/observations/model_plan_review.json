@@ -44,8 +44,8 @@
   "pending": [],
   "program_run": {
    "dataset": "474ee28295956c2a2a2367aa224204baaf60bfc5e75bca157568473db71cfd73",
-   "ops_version": "g3-ops-v8",
-   "program_digest": "5177e39fa3fb9746cc83cd4ea30454c30c7d2ce9c58397993e4b8d99a5fbffb1"
+   "ops_version": "g3-ops-v9",
+   "program_digest": "d771a76b64225859e0079b0d9b27a7ef6fd36ba0e0fa0ecb3e3f089e06ba9f69"
   },
   "q": "茅台的股东回报到底怎么样，值不值得关注",
   "results": [

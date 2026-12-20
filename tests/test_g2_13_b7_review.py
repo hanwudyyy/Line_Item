@@ -196,7 +196,8 @@ def test_07_too_few_periods_after_cutoff(day, keys):
     assert [s['code'] for s in out['signals']] == ['insufficient_periods']
     cs = run_program(_prog(('cross_section', {'metric': 'revenue', 'period': period(1)})), p)['results'][0]
     if keys:
-        assert cs['output']['key'] == keys[0] and cs['output']['n'] > 0
+        assert cs['output']['key'] == keys[0] and cs['output']['n'] == 0 and cs['output']['members'] == []
+        assert [s['code'] for s in cs['signals']] == ['small_sample', 'high_missing']
     else:
         assert cs['output']['n'] == 0 and cs['output']['members'] == [] and cs['signals'][0]['code'] == 'insufficient_periods'
     from finance_lab.research import summarize_result

@@ -31,8 +31,8 @@
   "pending": [],
   "program_run": {
    "dataset": "feb4255079e78a79801cf354abaa7ee499742de7f44c3820121983f91da4d04c",
-   "ops_version": "g3-ops-v8",
-   "program_digest": "4179b036aa068dc8e6c0c9f31249df821f89432369bae5f3620885a5d1c8de34"
+   "ops_version": "g3-ops-v9",
+   "program_digest": "727680ef933da8c9d06e4d69dca093d8d4e33f9d720c274b03180edf69dbe2d0"
   },
   "q": "福特和通用汽车 2020–2024 年的净利率",
   "results": [
@@ -1067,8 +1067,8 @@
   "pending": [],
   "program_run": {
    "dataset": "feb4255079e78a79801cf354abaa7ee499742de7f44c3820121983f91da4d04c",
-   "ops_version": "g3-ops-v8",
-   "program_digest": "e92ae75d6f119f296bdb9a6637418f35e8322be3954bbf3176717ea822632125"
+   "ops_version": "g3-ops-v9",
+   "program_digest": "0b16ce94f9adbbd67dd5b4345241040000a1617ecf1f0aff20c8f69fafeff66a"
   },
   "q": "再加上特斯拉",
   "results": [
@@ -2384,8 +2384,8 @@
   "pending": [],
   "program_run": {
    "dataset": "feb4255079e78a79801cf354abaa7ee499742de7f44c3820121983f91da4d04c",
-   "ops_version": "g3-ops-v8",
-   "program_digest": "caed916d90554d9e4821bfefbc70e2c07a8c5ecde21f7879e09eea1ee1545298"
+   "ops_version": "g3-ops-v9",
+   "program_digest": "e232959a16b0b757568191a49b918ca71fae386233bbb939bededf33471b407f"
   },
   "q": "只看 2022 年以后",
   "results": [
@@ -3269,8 +3269,8 @@
   "pending": [],
   "program_run": {
    "dataset": "feb4255079e78a79801cf354abaa7ee499742de7f44c3820121983f91da4d04c",
-   "ops_version": "g3-ops-v8",
-   "program_digest": "8a8558b7c2ea74ffec1ff15c8c7eecc81c15f72041ba4b178a9afaf96188ec6c"
+   "ops_version": "g3-ops-v9",
+   "program_digest": "4b55edab4a858be481a0401a3b7c5e3de4707e0e22181c5b354c228654b0013a"
   },
   "q": "截至 2023 年 6 月 30 日，当时能看到哪些数据？",
   "results": [
@@ -3608,8 +3608,8 @@
   "pending": [],
   "program_run": {
    "dataset": "feb4255079e78a79801cf354abaa7ee499742de7f44c3820121983f91da4d04c",
-   "ops_version": "g3-ops-v8",
-   "program_digest": "eec76881ba8e431e799573f611478d4437e53a3727706ed19c76bda32ae0474b"
+   "ops_version": "g3-ops-v9",
+   "program_digest": "2584673289dfc03ae39639347fa619c174a18b6bfcbd550345bca777cc8ab152"
   },
   "q": "哪家营收最高？",
   "results": [

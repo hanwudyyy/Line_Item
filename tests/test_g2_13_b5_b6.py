@@ -253,17 +253,18 @@ def test_dropping_one_cumulative_only_blanks_dependent_windows(tmp_path):
     assert _pts(r)['2023Q2'][0] is not None  # 其他报表的字段不受影响
 
 
-def test_as_of_uses_notice_dates_and_marks_values_updated_later(tmp_path):
+def test_as_of_does_not_use_em_values_whose_original_cannot_be_reconstructed(tmp_path):
     _, blob, meta, panel = _build(tmp_path)
     latest1 = {'type': 'latest', 'count': 1}
-    for cut, want in (('2024-10-27', '2024Q2'), ('2024-10-28', '2024Q3')):
+    for cut in ('2024-10-27', '2024-10-28'):
         _, r = _run(panel, 'series', company=CODE, metrics=['revenue'],
                     period={'frequency': 'quarter', 'basis': 'single', 'range': latest1, 'as_of': cut})
-        assert list(_pts(r)) == [want]
-        assert '来源当前版本' in r['output']['version_note']
+        assert list(_pts(r)) == ['2022Q4']
+        assert _pts(r)['2022Q4'][0] is not None
+        assert 'version_note' not in r['output']
     _, r = _run(panel, 'series', company=CODE, metrics=['revenue'],
                 period={'frequency': 'quarter', 'basis': 'single', 'range': latest1, 'as_of': '2026-01-01'})
-    assert 'version_note' not in r['output']
+    assert list(_pts(r)) == ['2024Q4'] and 'version_note' not in r['output']
 
 
 def test_four_period_ops_run_on_cn_and_replay(tmp_path):
@@ -473,17 +474,22 @@ def test_quarter_range_listing_is_checked_in_order(cn):
     assert not verify_fact({'text': t2, 'refs': refs}, cat, rec['results'], ['比亚迪', '长安汽车'])['ok']
 
 
-def test_version_note_reaches_writer_and_cannot_be_denied(cn):
+def test_unreconstructable_updates_are_missing_and_citable(cn):
     b, m, panel = cn
     rec, r = _run(panel, 'company_compare', companies=['002594', '000625'], metrics=['revenue'],
                   period={'frequency': 'quarter', 'basis': 'ttm', 'range': {'type': 'latest', 'count': 2},
                           'as_of': '2024-10-31'}, transform={'type': 'growth_rate', 'comparison': 'yoy'})
-    assert r['output']['version_note']
+    assert 'version_note' not in r['output']
     cat = build_catalog(rec['results'])
-    ref = 'R1:metrics[0].by_period[1].rows[0].value'
-    e = cat[ref]
-    t = f'{e["names"][0]} 2024 财年第三季度滚动四季营业收入同比增速为 {e["display"]}，结果未附带版本说明。'
-    assert any('版本说明' in x for x in verify_fact({'text': t, 'refs': [ref]}, cat, rec['results'], ['比亚迪', '长安汽车'])['errors'])
+    gaps = [k for k, v in cat.items() if v['kind'] == 'missing']
+    assert gaps
+    e = cat[gaps[0]]
+    assert '无法确认当时原值' in e['reason']
+    t = f'{e["names"][0]} {e["label"].split(" ", 1)[1]}无法计算，原因是无法确认当时原值。'
+    verified = verify_fact({'text': t, 'refs': [gaps[0]]}, cat, rec['results'], [e['names'][0]])
+    assert verified['ok'], (t, e, verified['errors'])
+    bad = f'{e["names"][0]} {e["label"].split(" ", 1)[1]}为 5%。'
+    assert not verify_fact({'text': bad, 'refs': [gaps[0]]}, cat, rec['results'], [e['names'][0]])['ok']
     from finance_lab.conclusion import wording_hits, DISALLOWED_INTERP
     assert wording_hits('结果里只有增速，没有营业收入绝对额', DISALLOWED_INTERP) == []
     assert wording_hits('比亚迪绝对领先', DISALLOWED_INTERP) == ['绝对']

@@ -54,8 +54,8 @@
   "pending": [],
   "program_run": {
    "dataset": "feb4255079e78a79801cf354abaa7ee499742de7f44c3820121983f91da4d04c",
-   "ops_version": "g3-ops-v8",
-   "program_digest": "626659c7be2ba45e18afec08837e5905083cb138b671705ebe5c76945146b853"
+   "ops_version": "g3-ops-v9",
+   "program_digest": "2b9e3acfc574ef91e527a798709b99135f6e4efff230bc036162550604b03a9b"
   },
   "q": "特斯拉利润增长，钱收回来了吗",
   "results": [

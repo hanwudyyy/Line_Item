@@ -34,8 +34,8 @@
   "pending": [],
   "program_run": {
    "dataset": "474ee28295956c2a2a2367aa224204baaf60bfc5e75bca157568473db71cfd73",
-   "ops_version": "g3-ops-v8",
-   "program_digest": "134e683cb07fc100afaf3b951ad0f10abdecc990535ab938c9f1cc27409effa9"
+   "ops_version": "g3-ops-v9",
+   "program_digest": "2f42e0cd503e3efd52af934e7f97b9b476e53c66586f71bc351affc5f77f0502"
   },
   "q": "贵州茅台2024年ROE变化做杜邦分解",
   "results": [

@@ -146,7 +146,8 @@ class Panel:
                     dates.append(filed)
         return max(dates, default=(self.period(code, year) or {}).get('filed'))
 
-    def cohort(self, years, metric, *, mode, companies=None, industry=None, as_of: str | None = None):
+    def cohort(self, years, metric, *, mode, companies=None, industry=None, as_of: str | None = None,
+               legacy_balanced: bool = False):
         """Return eligible names and denominators. Missing observations never become zero."""
         if mode not in {'dynamic', 'fixed', 'balanced'} or not years:
             raise ValueError('请选择有效样本范围与年份')
@@ -173,7 +174,8 @@ class Panel:
                     eligible[y].append(c)
         common = set(codes).intersection(*map(set, eligible.values()))
         return {
-            'mode': mode, 'candidates': sorted(common) if mode == 'balanced' else codes,
+            'mode': mode, 'candidates': codes if mode == 'balanced' and legacy_balanced else
+                                   (sorted(common) if mode == 'balanced' else codes),
             'periods': [{'year': y, 'roster': codes if mode == 'fixed' else
                          (sorted(common) if mode == 'balanced' else eligible[y]),
                          'effective': sorted(common) if mode == 'balanced' else eligible[y],

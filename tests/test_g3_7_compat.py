@@ -177,7 +177,7 @@ def test_v6_quarter_series_saved_by_g3_6_still_replays():
     """固定样本由 G3-6（6799499）的代码实际生成：当前已升级 v7，旧 v6 复算放行，新请求仍拒绝。"""
     fx = json.loads((ROOT / 'tests/fixtures/quarter_series_v6_g3_6.json').read_text(encoding='utf-8'))
     blob, meta, rec = fx['csv'].encode('utf-8'), fx['meta'], fx['recorded']
-    assert rec['ops_version'] == 'g3-ops-v6' and OPS_VERSION == 'g3-ops-v8'
+    assert rec['ops_version'] == 'g3-ops-v6' and OPS_VERSION == 'g3-ops-v9'
     rp = replay_program(rec, blob, meta)
     assert rp['ok'] and rp['results_checked'] == 4, rp
     with pytest.raises(OpsValidationError, match='旧版操作'):

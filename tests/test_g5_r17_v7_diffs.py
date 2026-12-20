@@ -58,5 +58,5 @@ def test_order_only_tampering_cannot_reuse_original_digest():
     assert not verdict['ok']
 
 
-def test_current_contract_is_v8():
-    assert OPS_VERSION == 'g3-ops-v8'
+def test_current_contract_is_v9():
+    assert OPS_VERSION == 'g3-ops-v9'

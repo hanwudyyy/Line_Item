@@ -32,8 +32,8 @@
   "pending": [],
   "program_run": {
    "dataset": "474ee28295956c2a2a2367aa224204baaf60bfc5e75bca157568473db71cfd73",
-   "ops_version": "g3-ops-v8",
-   "program_digest": "0fbd22f4405598722687f777093cb8c3c0424d2fa5102ca811ca5b39543c9e67"
+   "ops_version": "g3-ops-v9",
+   "program_digest": "ad35762e4c481ff8f0de7e1fc24ca7d81a9d890b3d77d853fc3aad794b802340"
   },
   "q": "2023年净利率大于20%的公司，次年净利率更容易上升吗",
   "results": [

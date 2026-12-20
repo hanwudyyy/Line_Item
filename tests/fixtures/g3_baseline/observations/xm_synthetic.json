@@ -88,7 +88,7 @@
    "operation": "series",
    "ops_reason": null,
    "ops_status": "replayable",
-   "ops_version": "g3-ops-v8",
+   "ops_version": "g3-ops-v9",
    "snapshot": "6a06ec42caf57d01",
    "summary": [
     "R1 现代汽车 营业收入：2024 年 40.00 万韩元"
@@ -269,8 +269,8 @@
    "pending": [],
    "program_run": {
     "dataset": "0c208bc40e2938bf0e72f4fd69b2d7116dde56bd0c4e2a0180ee78d5ef65a9d5",
-    "ops_version": "g3-ops-v8",
-    "program_digest": "06cd332ccbec94a5e56eeeed57203e3eca375db860ff1802518cc77ca83d2b51"
+    "ops_version": "g3-ops-v9",
+    "program_digest": "4073db3c7ac083bbb983bc912b050c91579a971ab6d591077f90bf558fe3c344"
    },
    "q": "现代汽车2024年营收是多少",
    "results": [
@@ -648,8 +648,8 @@
    "pending": [],
    "program_run": {
     "dataset": "0c208bc40e2938bf0e72f4fd69b2d7116dde56bd0c4e2a0180ee78d5ef65a9d5",
-    "ops_version": "g3-ops-v8",
-    "program_digest": "9b107daae8ba29bd64595b93d7c3af38dfa37e5c826aa7675d7be1a1656d3bda"
+    "ops_version": "g3-ops-v9",
+    "program_digest": "764fb2f797f6a9dc69d2dc81ccf95112518af8643f04e4118290e1f9ad5dfbab"
    },
    "q": "丰田汽车和通用汽车 2024 年的净利率对比",
    "results": [
@@ -1641,8 +1641,8 @@
    "pending": [],
    "program_run": {
     "dataset": "0c208bc40e2938bf0e72f4fd69b2d7116dde56bd0c4e2a0180ee78d5ef65a9d5",
-    "ops_version": "g3-ops-v8",
-    "program_digest": "c0866d643e0a665a8493575e88a32366e382e1f2019e47ea441fa043cdd319fc"
+    "ops_version": "g3-ops-v9",
+    "program_digest": "808d9d5a654cdac4ebd3948eb103b449d517b8cd19a7c992d154e8c691316951"
    },
    "q": "现代汽车2024年净利率是多少",
    "results": [
