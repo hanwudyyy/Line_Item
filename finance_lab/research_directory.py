@@ -261,9 +261,11 @@ class ResearchDirectory:
             con.execute('BEGIN')
             con.execute('UPDATE research_entries SET status=? WHERE entry_id=?', [status, entry['entry_id']])
             project = self._project(con, session_id, entry['project_id'])
-            head = entry['entry_id'] if status == 'done' else project['head_entry_id']
+            is_current = not project['head_entry_id'] or project['head_entry_id'] == entry['entry_id']
+            head = entry['entry_id'] if status == 'done' and not project['head_entry_id'] else project['head_entry_id']
             con.execute('UPDATE research_projects SET status=?, head_entry_id=?, activity_at=? WHERE project_id=?',
-                        [status, head, entry['created_at'] if status == 'done' else project['activity_at'], project['project_id']])
+                        [status if is_current else project['status'], head,
+                         _now() if is_current and status == 'done' else project['activity_at'], project['project_id']])
             con.execute('COMMIT')
         return self.get(session_id, entry['project_id'])
 
