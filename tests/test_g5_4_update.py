@@ -83,6 +83,7 @@ def test_update_rolls_latest_years_separates_revision_and_is_idempotent(tmp_path
     store, original, root = _setup(tmp_path)
     current = _update(store, original, root)
     assert current['run_id'] != original['run_id']
+    assert current['update_comparison']['version'] == 'g5-4-comparison-v2'
     assert current['update_of']['run_id'] == original['run_id']
     assert current['usage']['model_calls'] == 0 and current['model_calls'] == []
     points = current['results'][0]['output']['metrics'][0]['points']
@@ -263,12 +264,14 @@ def test_concurrent_updates_are_atomic_and_return_the_same_record(tmp_path):
     assert len(store.list('session')) == 2
 
 
-@pytest.mark.parametrize('years,missing', [([2022, 2023], [2024]), ([2023, 2024], [2022])])
-def test_disappearing_years_are_not_misreported_as_normal_rollover(tmp_path, years, missing):
+@pytest.mark.parametrize('years,missing,new_year', [([2022, 2023], [2024], False),
+                                                   ([2023, 2024], [2022], False),
+                                                   ([2024, 2025], [2022, 2023], True)])
+def test_disappearing_years_are_not_misreported_as_normal_rollover(tmp_path, years, missing, new_year):
     store, original, root = _setup(tmp_path)
-    lines = _csv().decode().splitlines()
+    lines = _csv(new_year=new_year).decode().splitlines()
     blob = ('\n'.join([lines[0]] + [line for line in lines[1:] if int(line.split(',')[3]) in years]) + '\n').encode()
-    meta = _meta()
+    meta = _meta(new_year=new_year)
     meta['periods']['X'] = {str(y): v for y, v in meta['periods']['X'].items() if int(y) in years}
     current = update_research(store, 'session', original['run_id'], target_sample='sample', target_blob=blob,
                               target_meta=meta, expected_revision=0, snapshot_root=root)
@@ -276,6 +279,21 @@ def test_disappearing_years_are_not_misreported_as_normal_rollover(tmp_path, yea
     assert current['run_id'] != original['run_id'] and comparison['withdrawn_years'] == missing
     assert '撤回或覆盖收缩' in comparison['summary'][-1]
     assert store.load('session', original['run_id'])['dataset'] == original['dataset']
+
+
+def test_v1_update_record_from_e921466_still_exports_and_replays():
+    from finance_lab.research_store import build_research_bundle, verify_research_bundle
+
+    path = Path(__file__).resolve().parent / 'fixtures' / 'g5_history' / 'g5_4_v1_update.json'
+    fixture = json.loads(path.read_text())
+    current = fixture['current']
+    assert current['update_comparison']['version'] == 'g5-4-comparison-v1'
+    assert 'withdrawn_years' not in current['update_comparison']
+    previous = (fixture['original'], fixture['previous']['csv'].encode(), fixture['previous']['meta'])
+    bundle = build_research_bundle(current, fixture['current_data']['csv'].encode(), fixture['current_data']['meta'],
+                                   previous=previous)
+    verdict = verify_research_bundle(bundle)
+    assert verdict['ok'], verdict['mismatches']
 
 
 def test_updated_export_api_includes_verifiable_previous_snapshot(tmp_path, monkeypatch):

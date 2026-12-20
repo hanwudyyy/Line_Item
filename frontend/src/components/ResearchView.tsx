@@ -773,6 +773,7 @@ function UpdateComparisonPanel({ record, busy, onParent }: { record: ResearchRec
   const comparison = record.update_comparison;
   const [proofYear, setProofYear] = useState<number | null>(null);
   if (!comparison) return null;
+  const withdrawnYears = comparison.withdrawn_years || [];
   const refFor = (year: number) => {
     const output = record.results[0]?.output as any;
     const points = output?.metrics?.[0]?.points || [];
@@ -798,10 +799,10 @@ function UpdateComparisonPanel({ record, busy, onParent }: { record: ResearchRec
       </div>
       <Disclosure summary="查看逐项数值与依据">
         {comparison.added_years.length > 0 && <p className="muted small">新增年度：{comparison.added_years.join('、')}</p>}
-        {comparison.withdrawn_years.length > 0 &&
-          <p className="muted small">数据消失：{comparison.withdrawn_years.join('、')}（请核对数据撤回或覆盖收缩）</p>}
-        {comparison.rolling && comparison.removed_years.length > comparison.withdrawn_years.length &&
-          <p className="muted small">窗口移出：{comparison.removed_years.filter(y => !comparison.withdrawn_years.includes(y)).join('、')}（不作为数据丢失）</p>}
+        {withdrawnYears.length > 0 &&
+          <p className="muted small">数据消失：{withdrawnYears.join('、')}（请核对数据撤回或覆盖收缩）</p>}
+        {comparison.rolling && comparison.removed_years.length > withdrawnYears.length &&
+          <p className="muted small">窗口移出：{comparison.removed_years.filter(y => !withdrawnYears.includes(y)).join('、')}（不作为数据丢失）</p>}
         {rows.length > 0 && (
           <div className="table-wrap">
             <table className="data-table update-table">

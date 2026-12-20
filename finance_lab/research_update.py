@@ -15,7 +15,8 @@ from .research import ResearchEngine, ResearchError, _now, build_limitations, su
 from .research_store import ResearchConflict, ResearchStore, ensure_snapshot, load_snapshot
 
 UPDATE_VERSION = 'g5-4-manual-update-v1'
-COMPARISON_VERSION = 'g5-4-comparison-v1'
+COMPARISON_VERSION = 'g5-4-comparison-v2'
+LEGACY_COMPARISON_VERSION = 'g5-4-comparison-v1'
 
 
 def _canon(value: Any) -> str:
@@ -165,7 +166,10 @@ def _comparison_summary(comparison: dict) -> list[str]:
     return summary[:2]
 
 
-def compare_updates(previous: dict, current: dict, previous_panel: Panel, current_panel: Panel) -> dict[str, Any]:
+def compare_updates(previous: dict, current: dict, previous_panel: Panel, current_panel: Panel,
+                    *, version: str = COMPARISON_VERSION) -> dict[str, Any]:
+    if version not in (LEGACY_COMPARISON_VERSION, COMPARISON_VERSION):
+        raise ValueError('未知的更新对照契约版本')
     old = {v['period']['fiscal_year']: v for v in _rows(previous, previous_panel)}
     new = {v['period']['fiscal_year']: v for v in _rows(current, current_panel)}
     company = current['steps'][0]['args']['company']
@@ -176,7 +180,10 @@ def compare_updates(previous: dict, current: dict, previous_panel: Panel, curren
     rolling = ((current['steps'][0]['args'].get('period') or {}).get('range') or {}).get('type') == 'latest'
     added = sorted(set(new) - set(old))
     removed = sorted(set(old) - set(new))
-    normal_removed = {y for y in removed if rolling and added and new and max(new) > max(old) and y < min(new)}
+    window_size = int((((current['steps'][0]['args'].get('period') or {}).get('range') or {}).get('count')) or len(old))
+    complete_window = len(new) >= window_size
+    normal_removed = {y for y in removed if rolling and added and new and max(new) > max(old) and y < min(new)
+                      and (complete_window or version == LEGACY_COMPARISON_VERSION)}
     withdrawn = [y for y in removed if y not in normal_removed]
     adjustments, incomparable = [], []
     for year in sorted(set(old) & set(new)):
@@ -205,11 +212,14 @@ def compare_updates(previous: dict, current: dict, previous_panel: Panel, curren
         delta = _difference(before, after) if not reason else None
         latest = {'year': year, 'previous_year': year - 1, 'previous': before, 'current': after,
                   'delta': delta, 'incomparable': reason}
-    changed = bool(added or adjustments or incomparable or withdrawn)
-    comparison = {'version': COMPARISON_VERSION, 'previous_run_id': previous['run_id'], 'current_run_id': current['run_id'],
+    changed = bool(added or adjustments or incomparable or
+                   (withdrawn if version == COMPARISON_VERSION else removed and not rolling))
+    comparison = {'version': version, 'previous_run_id': previous['run_id'], 'current_run_id': current['run_id'],
                   'company': company, 'metric_id': mid, 'metric_name': metric_zh, 'unit': unit, 'currency': currency,
-                  'rolling': rolling, 'added_years': added, 'removed_years': removed, 'withdrawn_years': withdrawn, 'latest': latest,
+                  'rolling': rolling, 'added_years': added, 'removed_years': removed, 'latest': latest,
                   'adjustments': adjustments, 'incomparable': incomparable, 'changed': changed}
+    if version == COMPARISON_VERSION:
+        comparison['withdrawn_years'] = withdrawn
     comparison['summary'] = _comparison_summary(comparison)
     return comparison
 
@@ -219,8 +229,10 @@ def verify_update_comparison(record: dict, panel: Panel, previous: dict | None =
     comparison = record.get('update_comparison')
     if not comparison:
         return []
+    if comparison.get('version') not in (LEGACY_COMPARISON_VERSION, COMPARISON_VERSION):
+        return ['未知的更新对照契约版本']
     if previous is not None and previous_panel is not None:
-        expected = compare_updates(previous, record, previous_panel, panel)
+        expected = compare_updates(previous, record, previous_panel, panel, version=comparison['version'])
         return [] if _canon(comparison) == _canon(expected) else ['更新对照与两份原始研究的独立重算不一致']
     errors = []
     if comparison.get('current_run_id') != record.get('run_id') \
@@ -242,7 +254,8 @@ def verify_update_comparison(record: dict, panel: Panel, previous: dict | None =
         if entry.get('delta') != expected:
             errors.append(f'{year} 年对照差额与精确值不一致')
     changed = bool(comparison.get('added_years') or comparison.get('adjustments') or comparison.get('incomparable')
-                   or comparison.get('withdrawn_years'))
+                   or (comparison.get('withdrawn_years') if comparison['version'] == COMPARISON_VERSION
+                       else comparison.get('removed_years') and not comparison.get('rolling')))
     if comparison.get('changed') is not changed:
         errors.append('更新对照的变化状态不一致')
     return errors
