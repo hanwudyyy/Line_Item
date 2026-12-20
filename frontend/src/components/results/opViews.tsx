@@ -640,7 +640,7 @@ function CoverageMatrix({ out }: OpProps) {
       out.cohort ? `${out.basis} · 纳入 ${out.available_cells}/${out.total_cells} 个公司年份`
         : `${out.available_cells}/${out.total_cells} 个公司年份可计算`,
       out.as_of ? `截至 ${out.as_of}` : '',
-      disclosure ? `多版本 ${disclosure.multi_version_n} 项 · 明确重述 ${disclosure.restated_n} 项` : '',
+      disclosure ? `多版本 ${disclosure.multi_version_n} 项 · 修订待核 ${disclosure.restatement_pending_n} 项 · 数值重述 ${disclosure.restated_n} 项` : '',
     ].filter(Boolean).join(' · ')}>
       <div className="cov-wrap">
         <table className="cov">

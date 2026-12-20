@@ -146,7 +146,7 @@ class Panel:
                     dates.append(filed)
         return max(dates, default=(self.period(code, year) or {}).get('filed'))
 
-    def cohort(self, years, metric, *, mode, companies=None, industry=None):
+    def cohort(self, years, metric, *, mode, companies=None, industry=None, as_of: str | None = None):
         """Return eligible names and denominators. Missing observations never become zero."""
         if mode not in {'dynamic', 'fixed', 'balanced'} or not years:
             raise ValueError('请选择有效样本范围与年份')
@@ -163,13 +163,17 @@ class Panel:
                     reasons[y][c] = '当年不属于指定行业'
                     continue
                 value, why = self.metric(c, metric, y)
+                if value is not None and as_of:
+                    filed = self.field_availability(c, y, [metric])
+                    if not filed or filed > as_of:
+                        value, why = None, f'截至 {as_of} 尚未披露或披露日期未知'
                 if value is None:
                     reasons[y][c] = why
                 else:
                     eligible[y].append(c)
         common = set(codes).intersection(*map(set, eligible.values()))
         return {
-            'mode': mode, 'candidates': codes,
+            'mode': mode, 'candidates': sorted(common) if mode == 'balanced' else codes,
             'periods': [{'year': y, 'roster': codes if mode == 'fixed' else
                          (sorted(common) if mode == 'balanced' else eligible[y]),
                          'effective': sorted(common) if mode == 'balanced' else eligible[y],

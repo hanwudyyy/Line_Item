@@ -1,87 +1,151 @@
-"""G5-3：报告期、披露日、版本与截止日状态的统一只读视图。"""
+"""G5-3：报告期、披露日、版本与截止日状态的统一只读视图。
+
+as_of 视图只含当时可见版本；revision_audit 是明确标记的事后完整审计。
+"""
 from __future__ import annotations
 
 from collections import Counter
 from typing import Any
 
 STATUS_ZH = {
-    'available': '截止日可用',
-    'not_yet_disclosed': '截止日尚未披露',
-    'unknown_date': '披露日期未知',
-    'no_disclosure': '没有披露记录',
+    'available': '截止日可用', 'not_yet_disclosed': '截止日尚未披露', 'unknown_date': '披露日期未知',
+    'no_disclosure': '没有披露记录', 'partial': '部分报告或指标可用',
 }
 
 
-def disclosure_entry(panel, code: str, year: int, as_of: str | None = None) -> dict[str, Any]:
-    period = panel.period(code, year) or {}
-    raw = (panel.quarter_data or {}).get(code, {}).get(str(year), [])
-    dates = []
-    versions = set()
-    slot_versions: dict[tuple, set] = {}
-    sources = set()
-    amendments = set()
-    for value in (period.get('field_filed') or {}).values():
-        if value:
-            dates.append(str(value))
-    if period.get('filed'):
-        dates.append(str(period['filed']))
-    if period.get('accn'):
-        version = (str(period['accn']), str(period.get('revision_id') or period['accn']))
-        versions.add(version)
-        slot_versions.setdefault((year, None, 'FY', period.get('period_end')), set()).add(version)
-    for item in raw:
-        filed = item.get('filed_at')
-        if filed:
-            dates.append(str(filed))
-        version = (str(item.get('accession') or ''), str(item.get('revision_id') or ''))
-        versions.add(version)
-        p = item.get('period') or {}
-        slot = (p.get('fiscal_year'), p.get('fiscal_quarter'), p.get('period_type'), p.get('period_end'))
-        slot_versions.setdefault(slot, set()).add(version)
-        if item.get('source'):
-            sources.add(str(item['source']))
-        if item.get('basis') == 'amendment':
-            amendments.add(version)
-    events = [e for e in (getattr(panel, 'disclosure_events', None) or {}).get(code, []) if e.get('fiscal_year') == year]
-    for event in events:
-        if event.get('fiscal_year') != year:
-            continue
-        filed = event.get('filed_at')
-        if filed:
-            dates.append(str(filed))
-        version = (str(event.get('accession') or event.get('event_id') or ''), str(event.get('revision_id') or event.get('accession') or event.get('event_id') or ''))
-        versions.add(version)
-        slot_versions.setdefault((year, None, 'FY', event.get('period_end')), set()).add(version)
-        if event.get('basis') == 'amendment':
-            amendments.add(version)
-        sources.add('edgar')
-    dates = sorted(set(dates))
-    versions.discard(('', ''))
-    if not period and not raw and not events:
+def _group() -> dict[str, Any]:
+    return {'dates': [], 'versions': set(), 'slot_versions': {}, 'sources': set(), 'amendments': set(),
+            'numeric_restatements': set(), 'version_dates': {}, 'version_sources': {}, 'has_records': False}
+
+
+def _add(group: dict, version: tuple[str, str], *, filed: Any, slot: tuple, source: str | None,
+         amendment: bool, numeric_restatement: bool = False) -> None:
+    group['has_records'] = True
+    if not any(version):
+        return
+    group['versions'].add(version)
+    group['slot_versions'].setdefault(slot, set()).add(version)
+    if filed:
+        group['dates'].append(str(filed))
+        group['version_dates'][version] = str(filed)
+    if source:
+        group['sources'].add(source)
+        group['version_sources'][version] = source
+    if amendment:
+        group['amendments'].add(version)
+    if numeric_restatement:
+        group['numeric_restatements'].add(version)
+
+
+def _public_group(group: dict, as_of: str | None) -> dict[str, Any]:
+    versions = {v for v in group['versions'] if not as_of or group['version_dates'].get(v) and group['version_dates'][v] <= as_of}
+    slots = {slot: {v for v in values if v in versions} for slot, values in group['slot_versions'].items()}
+    slots = {slot: values for slot, values in slots.items() if values}
+    dates = sorted({d for d in group['dates'] if not as_of or d <= as_of})
+    amendments = group['amendments'] & versions
+    numeric = group['numeric_restatements'] & versions
+    if not group['has_records']:
         status = 'no_disclosure'
     elif as_of and not dates:
-        status = 'unknown_date'
-    elif as_of and not any(d <= as_of for d in dates):
-        status = 'not_yet_disclosed'
+        status = 'unknown_date' if not group['dates'] else 'not_yet_disclosed'
     else:
         status = 'available'
+    return {'status': status, 'status_zh': STATUS_ZH[status], 'dates': dates, 'versions': versions, 'slots': slots,
+            'amendments': amendments, 'numeric_restatements': numeric,
+            'sources': sorted({group['version_sources'][v] for v in versions if v in group['version_sources']}),
+            'has_records': group['has_records']}
+
+
+def disclosure_entry(panel, code: str, year: int, as_of: str | None = None, metric: str | None = None) -> dict[str, Any]:
+    period = panel.period(code, year) or {}
+    annual = _group()
+    if period:
+        annual['has_records'] = True
+        for value in (period.get('field_filed') or {}).values():
+            if value:
+                annual['dates'].append(str(value))
+        accn = period.get('accn')
+        version = (str(accn or ''), str(period.get('revision_id') or accn or ''))
+        _add(annual, version, filed=period.get('filed'), slot=(year, None, 'FY', period.get('period_end')),
+             source=period.get('source'), amendment=period.get('basis') == 'amendment',
+             numeric_restatement=period.get('numeric_restatement') is True)
+
+    quarterly = _group()
+    raw = (panel.quarter_data or {}).get(code, {}).get(str(year), [])
+    for item in raw:
+        p = item.get('period') or {}
+        version = (str(item.get('accession') or ''), str(item.get('revision_id') or item.get('accession') or ''))
+        _add(quarterly, version, filed=item.get('filed_at'),
+             slot=(p.get('fiscal_year'), p.get('fiscal_quarter'), p.get('period_type'), p.get('period_end')),
+             source=item.get('source'), amendment=item.get('basis') == 'amendment',
+             numeric_restatement=item.get('numeric_restatement') is True)
+
+    events = [e for e in (getattr(panel, 'disclosure_events', None) or {}).get(code, []) if e.get('fiscal_year') == year]
+    for event in events:
+        accn = event.get('accession') or event.get('event_id')
+        version = (str(accn or ''), str(event.get('revision_id') or accn or ''))
+        _add(annual, version, filed=event.get('filed_at'), slot=(year, None, 'FY', event.get('period_end')),
+             source='edgar', amendment=event.get('basis') == 'amendment',
+             numeric_restatement=event.get('numeric_restatement') is True or event.get('review_status') == 'numeric_restatement')
+
+    groups = {name: _public_group(group, as_of) for name, group in (('annual', annual), ('quarterly', quarterly))}
+    dates = sorted({d for group in groups.values() for d in group['dates']})
+    versions = set().union(*(g['versions'] for g in groups.values()))
+    slots = [slot for g in groups.values() for slot in g['slots'].values()]
+    amendments = set().union(*(g['amendments'] for g in groups.values()))
+    numeric = set().union(*(g['numeric_restatements'] for g in groups.values()))
+    statuses = {g['status'] for g in groups.values() if g['has_records']}
+
+    metric_info = None
+    if metric:
+        value, reason = panel.metric(code, metric, year)
+        filed = panel.field_availability(code, year, [metric]) if value is not None else None
+        metric_status = ('no_disclosure' if value is None else 'unknown_date' if as_of and not filed
+                         else 'not_yet_disclosed' if as_of and filed > as_of else 'available')
+        metric_info = {'metric_id': metric, 'status': metric_status, 'status_zh': STATUS_ZH[metric_status],
+                       'filed': filed, 'reason': reason}
+        statuses.add(metric_status)
+    if not statuses:
+        statuses.add('no_disclosure')
+    status = statuses.pop() if len(statuses) == 1 else 'partial'
+
+    by_report = {}
+    for name, group in groups.items():
+        by_report[name] = {'status': group['status'], 'status_zh': group['status_zh'],
+                           'first_filed': group['dates'][0] if group['dates'] else None,
+                           'last_filed': group['dates'][-1] if group['dates'] else None,
+                           'version_n': len(group['versions']), 'period_n': len(group['slots']),
+                           'version_ids': sorted(f'{a}/{r}' for a, r in group['versions']),
+                           'amendment_n': len(group['amendments']),
+                           'multiple_versions': any(len(v) > 1 for v in group['slots'].values()),
+                           'sources': group['sources']}
     return {
         'company': code, 'year': year, 'status': status, 'status_zh': STATUS_ZH[status],
         'period_end': period.get('period_end') or next((r.get('period', {}).get('period_end') for r in raw if r.get('period')), None),
         'first_filed': dates[0] if dates else None, 'last_filed': dates[-1] if dates else None,
-        'as_of': as_of, 'available_n': sum(d <= as_of for d in dates) if as_of else len(dates),
-        'unknown_date': not dates, 'version_n': len(versions), 'period_n': len(slot_versions),
-        'version_ids': sorted(f'{a}/{r}' for a, r in versions), 'amendment_n': len(amendments),
-        'restated_period_n': sum(len(v) > 1 for v in slot_versions.values()),
-        'multiple_versions': any(len(v) > 1 for v in slot_versions.values()),
-        'restated': len(amendments) > 0,
-        'sources': sorted(sources), 'accounting_standard': period.get('accounting_standard') or panel.accounting_standard,
+        'as_of': as_of, 'available_n': len(dates), 'unknown_date': not dates,
+        'version_n': len(versions), 'period_n': len(slots),
+        'version_ids': sorted(f'{a}/{r}' for a, r in versions),
+        'amendment_n': len(amendments), 'restatement_pending_n': len(amendments - numeric),
+        'restated_period_n': sum(len(v) > 1 for v in slots), 'multiple_versions': any(len(v) > 1 for v in slots),
+        'restated': bool(numeric),
+        'sources': sorted(set().union(*(g['sources'] for g in groups.values()))),
+        'accounting_standard': period.get('accounting_standard') or panel.accounting_standard,
+        'by_report': by_report, 'metric': metric_info,
     }
+
+
+def revision_audit(panel, code: str, year: int) -> dict[str, Any]:
+    out = disclosure_entry(panel, code, year)
+    out['post_hoc'] = True
+    out['audit_note'] = '事后完整修订审计，含历史截止日之后才公开的版本；不得用于当时研究结论'
+    return out
 
 
 def summarize(entries: list[dict[str, Any]]) -> dict[str, Any]:
     counts = Counter(e['status'] for e in entries)
     return {'n': len(entries), 'by_status': dict(sorted(counts.items())),
             'restated_n': sum(e['restated'] for e in entries),
+            'restatement_pending_n': sum(e['restatement_pending_n'] for e in entries),
             'multi_version_n': sum(e['multiple_versions'] for e in entries),
             'unknown_date_n': sum(e['unknown_date'] for e in entries)}

@@ -94,12 +94,12 @@ def _cal_key(start: str | None, end: str) -> tuple[int, int]:
     return mid.year, (mid.month - 1) // 3 + 1
 
 
-def _latest_disclosure(facts: list) -> Disclosure | None:
+def _latest_disclosure(facts: list, *, check_values: bool = True) -> Disclosure | None:
     if not facts:
         return None
     latest = max(f.filed_at for f in facts)
     same_day = [f for f in facts if f.filed_at == latest]
-    if len({f.value for f in same_day}) != 1:
+    if check_values and len({f.value for f in same_day}) != 1:
         raise ValueError('同日披露数值冲突，请核对申报版本')
     from .periods import encode
     return min(same_day, key=encode)
@@ -115,7 +115,7 @@ class QuarterBook:
         self.cik, self.currency = ent.get('company_id'), ent.get('currency')
         self.blocked = (panel.quarter_blocked or {}).get(code, {})
         self.revised: dict[str, str] = {}  # 截止日之后被来源更新过的输入：申报编号 → 更新日
-        self.restatements: dict[str, dict] = {}
+        self.restatements: dict[tuple, dict] = {}
         self._obs: dict[tuple[str, int], dict] = {}
         self._cache: dict[tuple, Any] = {}
 
@@ -145,15 +145,16 @@ class QuarterBook:
             got, late = {}, {}
             for slot, facts in versions.items():
                 unique = {encode(f): f for f in facts}
-                if len(unique) > 1:
-                    history = [{'accession': f.accession, 'revision_id': f.revision_id, 'filed_at': f.filed_at,
-                                'value': str(Fraction(f.value))} for f in sorted(unique.values(), key=encode)]
-                    for version in unique.values():
-                        self.restatements[version.accession] = {'selection': 'latest_available', 'versions': history}
                 available = [f for f in unique.values() if not self.as_of or f.filed_at <= self.as_of]
                 future = [f for f in unique.values() if self.as_of and f.filed_at > self.as_of]
+                if len(unique) > 1:
+                    history = [{'accession': f.accession, 'revision_id': f.revision_id, 'filed_at': f.filed_at,
+                                'value': str(Fraction(f.value))} for f in sorted(available, key=lambda f: (f.filed_at, encode(f)))]
+                    for version in available:
+                        key = (self.code, fld, fy, slot, version.accession, version.revision_id)
+                        self.restatements[key] = {'selection': 'latest_available', 'versions': history}
                 chosen = _latest_disclosure(available)
-                later = _latest_disclosure(future)
+                later = _latest_disclosure(future, check_values=False)
                 if chosen is not None:
                     got[slot] = chosen
                 if later is not None:
@@ -248,7 +249,9 @@ class QuarterBook:
                 if ds:
                     e['updated_after_as_of'] = max(ds)
         for e in v.evidence:
-            history = [self.restatements[a] for a in e.get('filings') or [] if a in self.restatements]
+            history = [h for (company, field, year, slot, accession, _revision), h in self.restatements.items()
+                       if company == self.code and field == e.get('field') and year == e.get('year')
+                       and slot[0] == (e.get('quarter') or 4) and accession in (e.get('filings') or [])]
             if history:
                 e['revision_history'] = history[0]
         return v

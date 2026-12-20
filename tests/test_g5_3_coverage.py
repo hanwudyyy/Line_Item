@@ -63,6 +63,27 @@ def test_restatement_is_counted_per_period_slot_not_per_quarter():
     assert out['multiple_versions'] and not out['restated'] and out['restated_period_n'] == 1
 
 
+def test_annual_quarter_and_metric_statuses_are_not_collapsed():
+    from tests.test_g5_3_restatements import _raw
+    meta = dict(META)
+    meta['quarter_v2'] = {'manifest': {'currency': 'CNY'}, 'entities': {'X': {'company_id': 'X'}},
+                          'companies': {'X': {'2023': [_raw(100, '2024-06-30', 'Q1')]}}}
+    out = disclosure_entry(Panel.from_blob(CSV.encode(), meta), 'X', 2023, '2024-05-01', metric='revenue')
+    assert out['status'] == 'partial'
+    assert out['by_report']['annual']['status'] == 'available'
+    assert out['by_report']['quarterly']['status'] == 'not_yet_disclosed'
+    assert out['metric']['status'] == 'available'
+
+
+def test_numeric_restatement_requires_explicit_review():
+    meta = dict(META)
+    meta['disclosure_events'] = {'X': [{'event_id': 'AM', 'accession': 'AM', 'revision_id': 'AM', 'fiscal_year': 2023,
+                                       'period_end': '2023-12-31', 'filed_at': '2024-05-01', 'basis': 'amendment',
+                                       'numeric_restatement': True, 'review_status': 'numeric_restatement'}]}
+    out = disclosure_entry(Panel.from_blob(CSV.encode(), meta), 'X', 2023)
+    assert out['restated'] and out['amendment_n'] == 1 and out['restatement_pending_n'] == 0
+
+
 def test_include_disclosure_is_strict_boolean():
     program = _program('2024-12-31')
     program['steps'][0]['args']['include_disclosure'] = 1

@@ -21,11 +21,15 @@ def test_edgar_amendments_are_separate_events_and_do_not_change_annual_selection
     assert [f['accn'] for f in annual_filings(SUBMISSIONS)] == ['A0']
 
 
-def test_amendment_event_enters_disclosure_coverage_as_explicit_restatement():
+def test_amendment_event_enters_disclosure_coverage_as_pending_review():
     blob = b'code,name,industry,year,revenue\nF.US,Ford,Auto,2024,100\n'
     meta = {'disclosure_events': {'F': [dict(filing_events(SUBMISSIONS)[1], revision_id='A1')]}}
     panel = Panel.from_blob(blob, meta)
     out = disclosure_entry(panel, 'F', 2024, '2025-03-01')
     assert out['status'] == 'not_yet_disclosed'
-    assert out['restated'] and out['amendment_n'] == 1
-    assert out['version_ids'] == ['A1/A1']
+    assert out['amendment_n'] == 0
+    later = disclosure_entry(panel, 'F', 2024, '2025-03-15')
+    assert later['status'] == 'available'
+    assert not later['restated'] and later['amendment_n'] == 1 and later['restatement_pending_n'] == 1
+    assert out['version_ids'] == []  # 截止日前看不到未来修订编号
+    assert later['version_ids'] == ['A1/A1']

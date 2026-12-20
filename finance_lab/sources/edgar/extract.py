@@ -64,7 +64,8 @@ def filing_events(submissions: dict) -> list[dict[str, Any]]:
             continue
         event = {'event_id': accn, 'accession': accn, 'form': form, 'filed_at': filed,
                  'period_end': period_end, 'fiscal_year': fiscal_year_label(period_end),
-                 'basis': 'amendment' if form == '10-K/A' else 'reported'}
+                 'basis': 'amendment' if form == '10-K/A' else 'reported',
+                 'amendment_filing': form == '10-K/A', 'review_status': 'pending', 'numeric_restatement': False}
         out.append(event)
         if form == '10-K':
             previous = originals.get(period_end)

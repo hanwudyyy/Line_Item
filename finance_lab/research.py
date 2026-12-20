@@ -319,7 +319,8 @@ def summarize_result(res: dict, currency: str = 'CNY') -> list[str]:
             from .disclosure import STATUS_ZH
             counts = o['disclosure']['by_status']
             lines.append(f'{rid} 披露状态：' + '，'.join(f'{STATUS_ZH[k]} {v} 项' for k, v in counts.items()) +
-                         f'；多版本待核 {o["disclosure"]["multi_version_n"]} 项，明确重述 {o["disclosure"]["restated_n"]} 项')
+                         f'；多版本待核 {o["disclosure"]["multi_version_n"]} 项，修订申报待核 {o["disclosure"]["restatement_pending_n"]} 项，'
+                         f'数值重述 {o["disclosure"]["restated_n"]} 项')
     elif op == 'diff_results':
         parts = [f'{i["label"]} {float(Fraction(i["delta"]["fraction"])):+.4g}' for i in o['items'] if i.get('delta')]
         lines.append(f'{rid} {o["target"]} 相对 {o["base"]}：' + ('，'.join(parts[:8]) or '无可比项'))

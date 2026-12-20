@@ -1799,7 +1799,7 @@ class _Runner:
         if mode:
             explicit = bool(a.get('companies')) or isinstance(a.get('peers'), dict)
             cohort = self.panel.cohort(years, mid, mode=mode, companies=codes if explicit else None,
-                                       industry=None if explicit else basis)
+                                       industry=None if explicit else basis, as_of=as_of)
             codes = cohort['candidates']
             basis += ' · ' + {'fixed': '固定名单', 'balanced': '平衡面板', 'dynamic': '逐年样本'}[mode]
             exclusions = {p['year']: p['excluded'] for p in cohort['periods']}
@@ -1819,7 +1819,7 @@ class _Runner:
                 cell = {'year': y, 'available': ok, **({} if ok else {'reason': e})}
                 if a.get('include_disclosure'):
                     from ..disclosure import disclosure_entry
-                    cell['disclosure'] = disclosure_entry(self.panel, c, y, as_of)
+                    cell['disclosure'] = disclosure_entry(self.panel, c, y, as_of, metric=mid)
                 cells.append(cell)
             rows.append({'code': c, 'name': self.nm(c, y1), 'available_n': sum(x['available'] for x in cells), 'cells': cells})
         total = len(codes) * len(years)
