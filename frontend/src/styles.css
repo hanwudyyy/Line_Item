@@ -2234,6 +2234,15 @@ html { scroll-padding-bottom: 180px; }
 .continuation .cont-changed { display: inline-block; margin-right: 6px; padding: 0 5px; border-radius: 3px; font-size: 11px;
   color: var(--accent); border: 1px solid var(--accent-line); background: var(--accent-soft); }
 
+/* G5-4：已有研究的手动更新与前后对照 */
+.rs-update { padding: 4px 0; }
+.update-comparison { margin: 8px 0 12px; padding: 10px 12px; border-left: 3px solid var(--accent-line);
+  background: var(--surface); border-radius: var(--radius-sm); }
+.update-comparison .rs-summary { margin: 4px 0; }
+.update-comparison .disclosure { margin-top: 6px; }
+.update-table { min-width: 560px; }
+.update-table td, .update-table th { white-space: nowrap; }
+
 /* 模型运行时的思考链 / 状态词（一行，右侧箭头展开；文字右侧渐隐） */
 .thinking-line { margin: 10px 0 2px; }
 .thinking-head { display: flex; align-items: center; gap: 8px; width: 100%; padding: 2px 0; border: 0; background: none;

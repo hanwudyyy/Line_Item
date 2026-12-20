@@ -171,6 +171,9 @@ export const api = {
 
   researchGet: (runId: string) => request<ResearchRecord>(`/api/v1/research/${encodeURIComponent(runId)}`),
 
+  researchUpdate: (runId: string, expectedRevision: number) =>
+    post<ResearchRecord>(`/api/v1/research/${encodeURIComponent(runId)}/update`, { expected_revision: expectedRevision }),
+
   researchConfirm: (runId: string, revision: number, token: string, auto = false) =>
     post<ResearchRecord>(`/api/v1/research/${encodeURIComponent(runId)}/confirm`, { expected_revision: revision, token, auto }),
 

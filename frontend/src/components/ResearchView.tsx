@@ -6,8 +6,8 @@ import { ResearchEvidence } from './ResearchEvidence';
 import { FilingEvidence } from './FilingEvidence';
 import { useEffect, useState, useRef } from 'react';
 import { useCatalog, useReadableSummary } from '../lib/catalog';
-import { clsx, optionText, splitOptions } from '../lib/format';
-import type { ContentBlock, FindingFormula, HypothesisEvidence, ResearchAction, ResearchConclusion, ResearchHypothesis, ResearchRecord, ResearchResult, ResearchStep } from '../types';
+import { clsx, fmtDelta, fmtValue, optionText, splitOptions } from '../lib/format';
+import type { ContentBlock, FindingFormula, HypothesisEvidence, ResearchAction, ResearchConclusion, ResearchHypothesis, ResearchRecord, ResearchResult, ResearchStep, UpdateValue } from '../types';
 import { Badge, Callout, ClarifyInput, Disclosure, Spinner } from './ui';
 import { ScopeAdvice } from './ScopeAdvice';
 import type { ScopeAdvice as ScopeAdviceData } from '../types';
@@ -124,6 +124,7 @@ const ACTION_ZH: Record<string, string> = {
   conclude: '生成结论',
   add_checks: '补充假设检验',
   add_hypotheses: '提出新假设',
+  update: '更新这份研究',
 };
 
 const STATUS: Record<string, { text: string; tone: string }> = {
@@ -147,6 +148,7 @@ const SOURCE_ZH: Record<string, string> = {
   model: '由模型拆解问题并提出计划，程序已校验',
   guard: '越界请求，已拦截',
   rule: '按内置规则理解',
+  manual_update: '使用已导入的最新数据更新（未调用模型）',
 };
 
 const SIGNAL_ZH: Record<string, string> = {
@@ -767,11 +769,68 @@ function QuestionQuote({ text }: { text: string }) {
   );
 }
 
+function UpdateComparisonPanel({ record, busy, onParent }: { record: ResearchRecord; busy: boolean; onParent: (id: string) => void }) {
+  const comparison = record.update_comparison;
+  const [proofYear, setProofYear] = useState<number | null>(null);
+  if (!comparison) return null;
+  const refFor = (year: number) => {
+    const output = record.results[0]?.output as any;
+    const points = output?.metrics?.[0]?.points || [];
+    const index = points.findIndex((p: any) => (p.fiscal_year ?? p.year) === year);
+    return index >= 0 ? `${record.results[0].result_id}:metrics[0].points[${index}].value` : null;
+  };
+  const showValue = (row: UpdateValue | null) => row?.value ? fmtValue(row.value.value, comparison.unit, 2, comparison.currency) : '—';
+  const evidenceButton = (year: number) => {
+    const ref = refFor(year);
+    return ref ? <button type="button" className="link-btn small" onClick={() => setProofYear(year)}>本次依据</button> : null;
+  };
+  const rows = [...comparison.adjustments, ...comparison.incomparable].sort((a, b) => a.year - b.year);
+  return (
+    <section className="update-comparison" aria-label="与上次研究的对照">
+      <div className="rs-label">与上次研究相比</div>
+      <ul className="rs-summary">
+        {comparison.summary.map((line, i) => <li key={i}>{line}</li>)}
+      </ul>
+      <div className="rs-actions">
+        {comparison.latest && evidenceButton(comparison.latest.year)}
+        <button type="button" className="link-btn small" disabled={busy}
+          onClick={() => onParent(comparison.previous_run_id)}>查看上次研究</button>
+      </div>
+      <Disclosure summary="查看逐项数值与依据">
+        {comparison.added_years.length > 0 && <p className="muted small">新增年度：{comparison.added_years.join('、')}</p>}
+        {comparison.rolling && comparison.removed_years.length > 0 &&
+          <p className="muted small">窗口移出：{comparison.removed_years.join('、')}（不作为数据丢失）</p>}
+        {rows.length > 0 && (
+          <div className="table-wrap">
+            <table className="data-table update-table">
+              <thead><tr><th>财年</th><th>上次研究</th><th>本次研究</th><th>变化</th><th>依据</th></tr></thead>
+              <tbody>
+                {rows.map((row) => (
+                  <tr key={row.year}>
+                    <td>{row.year}</td>
+                    <td title={row.previous?.missing_reason || undefined}>{showValue(row.previous)}</td>
+                    <td title={row.current.missing_reason || undefined}>{showValue(row.current)}</td>
+                    <td>{row.reason ? row.reason + '，不可比' : fmtDelta(row.delta?.value, comparison.unit, 2, comparison.currency)}</td>
+                    <td>{evidenceButton(row.year)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Disclosure>
+      {proofYear !== null && refFor(proofYear) &&
+        <ResearchEvidence run={record.run_id} refs={[refFor(proofYear)!]} close={() => setProofYear(null)} />}
+    </section>
+  );
+}
+
 interface Props {
   record: ResearchRecord;
   busy: boolean;
   onFollow: (q:string) => void;
   onParent: (id:string) => void;
+  onUpdate?: () => void;
   onConfirm: () => void;
   onConfirmAll?: () => void;
   onDecline: () => void;
@@ -831,7 +890,7 @@ function ContinuationNote({ c, busy, onOpen }: { c: Continuation; busy: boolean;
   );
 }
 
-export function ResearchView({ record, busy, onFollow, onParent, onConfirm, onConfirmAll, onDecline, onAnswer, onClose, onOpenModelSettings, onOfflineRetry, onSwitchSample, onAsk, onImport, onExtendBudget, sampleTitle }: Props) {
+export function ResearchView({ record, busy, onFollow, onParent, onUpdate, onConfirm, onConfirmAll, onDecline, onAnswer, onClose, onOpenModelSettings, onOfflineRetry, onSwitchSample, onAsk, onImport, onExtendBudget, sampleTitle }: Props) {
   const [advice, setAdvice] = useState<ScopeAdviceData | null>(record.scope_advice || null);
   const failedish = ['rejected', 'missing_data', 'failed', 'needs_clarification', 'needs_model'].includes(record.status);
   useEffect(() => {
@@ -881,6 +940,19 @@ export function ResearchView({ record, busy, onFollow, onParent, onConfirm, onCo
 
       {record.parent_run_id && <button type="button" disabled={busy} className="link-btn small"
         onClick={() => onParent(record.parent_run_id!)}>← 回到上一步研究</button>}
+      {record.update_notice && <Callout tone="ok">{record.update_notice.text}</Callout>}
+      {ended && record.update_capability?.supported && onUpdate && (
+        <div className="rs-actions rs-update" aria-label="更新研究">
+          <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={onUpdate}>
+            {busy ? <Spinner label="正在更新…" /> : '更新这份研究'}
+          </button>
+          <span className="muted small">{record.update_capability.note}</span>
+          {record.update_capability.fixed_period &&
+            <button type="button" className="link-btn small" disabled={busy}
+              onClick={() => onFollow(record.question)}>沿用原问题再问</button>}
+        </div>
+      )}
+      <UpdateComparisonPanel record={record} busy={busy} onParent={onParent} />
       {record.continuation && <ContinuationNote c={record.continuation} busy={busy} onOpen={onParent} />}
       {record.status === 'cancelled' && <p>已停止研究，保留 {record.results.length} 项计算结果，未生成完整结论。</p>}
       {!!record.reused?.length && <p className="muted small">沿用上一步计算：{record.reused.map(x => x.parent_result_id + ' → ' + x.result_id).join('、')}</p>}

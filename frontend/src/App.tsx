@@ -69,6 +69,7 @@ export default function App() {
   const [depth, setDepth] = useState<'quick' | 'research'>('quick');
   const [research, setResearch] = useState<ResearchRecord | null>(null);
   const {researching, jobToken, researchStarted, begin, end} = useResearchProgress();
+  const [updating, setUpdating] = useState(false);
   // G5-1 B2：深入研究模型调用预算；初始 5 次，选定后自动记住（localStorage 只存数字）。
   const [modelBudget, setModelBudget] = useState<number>(() => {
     const saved = Number(localStorage.getItem('fl_model_budget'));
@@ -117,7 +118,7 @@ export default function App() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [sideOpen]);
-  const busy = parsing || confirming || runningChecks || runningAgent || exporting || researching;
+  const busy = parsing || confirming || runningChecks || runningAgent || exporting || researching || updating;
   const fresh = Boolean(exported) && JSON.stringify(exported?.export_sig) === JSON.stringify(exportSig);
 
   const applyWorkspace = useCallback((ws: Workspace) => {
@@ -386,6 +387,26 @@ export default function App() {
       if (epoch === switchId.current) setError(e instanceof Error ? e.message : String(e));
     } finally {
       end();
+      void loadQuestions();
+    }
+  };
+
+  const updateResearch = async () => {
+    if (!research || researching || updating) return;
+    const epoch = switchId.current;
+    const ticket = ++opening.current;
+    setUpdating(true);
+    setError(null);
+    try {
+      const rec = await api.researchUpdate(research.run_id, research.revision);
+      if (epoch !== switchId.current || ticket !== opening.current) return;
+      setResearch(rec);
+      setIntent('followup');
+      scrollToId('research');
+    } catch (e) {
+      if (epoch === switchId.current && ticket === opening.current) setError(errMsg(e, '更新研究失败，原结果仍可查看'));
+    } finally {
+      setUpdating(false);
       void loadQuestions();
     }
   };
@@ -932,9 +953,10 @@ export default function App() {
                   <div id="research">
                     <ResearchView
                       record={research}
-                      busy={researching}
+                      busy={researching || updating}
                       key={research.run_id}
                       onParent={openResearch}
+                      onUpdate={() => void updateResearch()}
                       onFollow={(q) => void startResearch(q, undefined, research.run_id)}
                       onConfirm={() => void actResearch('confirm')}
                       onConfirmAll={() => void actResearch('confirm', true)}
