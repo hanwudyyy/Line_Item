@@ -26,6 +26,7 @@ from . import ops
 from . import semantics as _sem
 from .ops.compile import compile_task_plan
 from .research import ResearchEngine, ResearchError
+from .research_directory import ResearchDirectory
 from .research_progress import ProgressRegistry, Cancelled, checkpoint
 from .research_branch import plan_branch, inspect_evidence
 from .research_store import (
@@ -411,6 +412,8 @@ class _ResearchRequest(BaseModel):
 
 class _ResearchStartReq(_ResearchRequest):
     parent_run_id: str | None = None
+    project_id: str | None = None
+    parent_entry_id: str | None = None
     sample: str = 'c15'
     question: str = Field(min_length=1, max_length=500)
     mode: str = Field(default='confirm', pattern=r'^(confirm|auto)$')
@@ -425,6 +428,16 @@ class _ResearchActReq(_ResearchRequest):
 
 class _ResearchUpdateReq(BaseModel):
     expected_revision: int
+
+
+class _ProjectUpdateReq(BaseModel):
+    expected_revision: int
+    title: str | None = None
+    archived: bool | None = None
+
+
+class _SaveAsReq(BaseModel):
+    entry_id: str
 
 
 class _ExtendBudgetReq(_ResearchRequest):
@@ -442,11 +455,15 @@ class _ParseReq(BaseModel):
     question: str = Field(min_length=1)
     mode: str = 'rule'
     study_id: str | None = None
+    project_id: str | None = None
+    parent_entry_id: str | None = None
 
 
 class _ConfirmReq(BaseModel):
     sample: str = 'c15'
     study_id: str | None = None
+    project_id: str | None = None
+    parent_entry_id: str | None = None
     candidate_digest: str
     operation_id: str
     expected_revision: int
@@ -778,6 +795,33 @@ def create_app(
     def _research_store() -> ResearchStore:
         return ResearchStore(_resolve_db_path())
 
+    def _directory() -> ResearchDirectory:
+        return ResearchDirectory(_resolve_db_path())
+
+    def _index_research(session_id: str, rec: dict, *, project_id: str | None = None,
+                        parent_entry_id: str | None = None) -> dict:
+        from .research_directory import research_index_metadata
+        directory = _directory()
+        parent_run = rec.get('parent_run_id') or (rec.get('update_of') or {}).get('run_id')
+        if parent_run and not parent_entry_id:
+            parent = directory.find_entry(session_id, run_id=parent_run)
+            parent_entry_id = parent and parent['entry_id']
+            if parent and project_id and parent['project_id'] != project_id:
+                raise PermissionError('父成果不属于所选研究')
+            project_id = project_id or (parent and parent['project_id'])
+        source_study = (rec.get('source_quick') or {}).get('study_id')
+        if source_study and not parent_entry_id:
+            parent = directory.find_entry(session_id, study_id=source_study)
+            parent_entry_id = parent and parent['entry_id']
+            project_id = project_id or (parent and parent['project_id'])
+        metadata = research_index_metadata(rec)
+        status, _ = question_log.research_status(rec)
+        return directory.record(session_id, kind='update' if rec.get('update_of') else 'research', question=rec.get('question') or '',
+                                title=metadata['title'], subtitle=metadata['subtitle'], sample=rec.get('sample'), status=status,
+                                project_id=project_id, parent_entry_id=parent_entry_id, run_id=rec['run_id'],
+                                request_id='run:' + rec['run_id'], summary=rec.get('followup') or
+                                ('更新数据版本' if rec.get('update_of') else '深入研究'))
+
     def _research_engine(session_id: str, sample: str, engine_kind: str) -> tuple[ResearchEngine, dict]:
         _, _, ctx, blob, meta = _build_sample_context(_resolve_db_path(), sample=sample, session_id=session_id)
         from .period_store import attach
@@ -944,6 +988,7 @@ def create_app(
                                            'reason': f'用户授权自动研究，预算：{rec["budget"]}'})
                     eng.confirm(rec)
             out = _run_controlled(session_id, req.token, rec, eng, start)
+            _index_research(session_id, out, project_id=req.project_id, parent_entry_id=req.parent_entry_id)
         except Exception as exc:
             err = _research_error(exc)
             _qlog_update(qid, status='failed', detail=_err_text(err))
@@ -983,6 +1028,8 @@ def create_app(
             out = update_research(store, session_id, run_id, target_sample=original['sample'],
                                   target_blob=eng.snapshot_blob, target_meta=eng.snapshot_meta,
                                   expected_revision=req.expected_revision)
+            if out.get('run_id') != run_id:
+                _index_research(session_id, out)
             return _research_public(out)
         except Exception as exc:
             raise _research_error(exc) from exc
@@ -1007,6 +1054,7 @@ def create_app(
         except Exception as exc:
             raise _research_error(exc) from exc
         st, detail = question_log.research_status(out)
+        _directory().update_run_status(session_id, run_id, st)
         _qlog_update(_qlog_find(session_id, run_id=run_id), status=st, detail=detail)
         return out
 
@@ -1492,6 +1540,45 @@ def create_app(
         except Exception:  # noqa: BLE001 —— 建议只是辅助，出错时不影响主流程
             return None
 
+    @app.get('/api/v1/research-projects')
+    def research_projects(request: Request, response: Response, q: str = '', archived: bool = False,
+                          limit: int = Query(default=30, ge=1, le=100), offset: int = Query(default=0, ge=0)) -> dict:
+        session_id = _get_or_issue_session(request, response)
+        return _directory().list(session_id, query=q, archived=archived, limit=limit, offset=offset)
+
+    @app.get('/api/v1/research-projects/{project_id}')
+    def research_project_detail(project_id: str, request: Request, entry_id: str | None = None,
+                                history_limit: int = Query(default=50, ge=1, le=100),
+                                history_offset: int = Query(default=0, ge=0)) -> dict:
+        try:
+            return _directory().get(_require_session(request), project_id, entry_id=entry_id,
+                                    history_limit=history_limit, history_offset=history_offset)
+        except Exception as exc:
+            raise _map_domain_error(exc) from exc
+
+    @app.patch('/api/v1/research-projects/{project_id}')
+    def research_project_update(project_id: str, req: _ProjectUpdateReq, request: Request) -> dict:
+        try:
+            directory = _directory()
+            session_id = _require_session(request)
+            if req.title is not None:
+                return directory.rename(session_id, project_id, req.title, expected_revision=req.expected_revision)
+            if req.archived is not None:
+                return directory.archive(session_id, project_id, req.archived, expected_revision=req.expected_revision)
+            raise ValueError('需要研究名称或归档状态')
+        except Exception as exc:
+            raise _map_domain_error(exc) from exc
+
+    @app.post('/api/v1/research-projects/{project_id}/save-as')
+    def research_project_save_as(project_id: str, req: _SaveAsReq, request: Request) -> dict:
+        try:
+            directory = _directory()
+            session_id = _require_session(request)
+            directory.get(session_id, project_id, entry_id=req.entry_id)
+            return directory.save_as(session_id, req.entry_id)
+        except Exception as exc:
+            raise _map_domain_error(exc) from exc
+
     @app.get('/api/v1/records/{key}')
     def resolve_record(key: str, request: Request) -> dict:
         from .record_index import records
@@ -1540,6 +1627,7 @@ def create_app(
             qid = _qlog_submit(session, mode='research', question=item['question'], sample=sample, engine='rule',
                                run_id=rec['run_id'], study_id=item['study_id'], result_id=result_id)
             _qlog_update(qid, status='done')
+            _index_research(session, rec)
             return _research_public(rec)
         except Exception as exc:
             raise _research_error(exc) from exc
@@ -1609,6 +1697,10 @@ def create_app(
         except Exception as exc:
             err = _map_domain_error(exc)
             _qlog_update(qid, status='failed', detail=_err_text(err))
+            _directory().record(session_id, kind='quick', question=req.question, title=req.question[:40], sample=req.sample,
+                                status='failed', project_id=req.project_id, parent_entry_id=req.parent_entry_id,
+                                question_id=qid, study_id=req.study_id, request_id='question:' + str(qid),
+                                summary='未完成，可编辑后重试')
             raise err from exc
         st, detail = question_log.quick_parse_status(parsed)
         advice = _advice_for(req.question, req.sample) if st != 'awaiting_confirmation' else None
@@ -1616,7 +1708,12 @@ def create_app(
             st = 'out_of_scope' if st in ('needs_clarification', 'failed') else st
             detail = ' '.join(i['message'] for i in advice['issues'])
         _qlog_update(qid, status=st, detail=detail, operation_id=parsed.get('operation_id'))
-        return {**_sanitize_public_payload(parsed), 'question_id': qid, 'scope_advice': advice}
+        indexed = _directory().record(session_id, kind='quick', question=req.question, title=req.question[:40], sample=req.sample,
+                            status=st, project_id=req.project_id, parent_entry_id=req.parent_entry_id,
+                            question_id=qid, study_id=req.study_id or parsed.get('study_id'),
+                            request_id='question:' + str(qid), summary=detail or '')
+        return {**_sanitize_public_payload(parsed), 'question_id': qid, 'project_id': indexed['project']['project_id'],
+                'entry_id': indexed['entries'][0]['entry_id'], 'scope_advice': advice}
 
     @app.post('/api/v1/confirm')
     def confirm_and_execute(req: _ConfirmReq, request: Request) -> dict[str, Any]:
@@ -1646,8 +1743,20 @@ def create_app(
             _qlog_update(_qlog_find(session_id, operation_id=req.operation_id), status='failed', detail=_err_text(err))
             raise err from exc
         e1 = (out.get('execution') or {}).get('e1') or {}
-        _qlog_update(_qlog_find(session_id, operation_id=req.operation_id), status='done', detail=None,
+        question_id = _qlog_find(session_id, operation_id=req.operation_id)
+        _qlog_update(question_id, status='done', detail=None,
                      study_id=out.get('study_id'), result_id=e1.get('result_id'))
+        logged = question_log.list_questions(_resolve_db_path(), session_id, key=question_id, limit=1)
+        question = (logged[0].get('question') if logged else '') or ''
+        directory = _directory()
+        project_id = req.project_id
+        if not project_id and question_id:
+            existing = directory.find_entry(session_id, question_id=question_id)
+            project_id = existing and existing['project_id']
+        directory.record(session_id, kind='quick', question=question, title=question[:40], sample=req.sample,
+                            status='done', project_id=project_id, parent_entry_id=req.parent_entry_id,
+                            question_id=question_id, study_id=out.get('study_id'), result_id=e1.get('result_id'),
+                            request_id='result:' + str(e1.get('result_id')), summary=e1.get('summary_zh') or '')
         return _sanitize_public_payload(_annotate_executions(out))
 
     @app.post('/api/v1/mandatory-checks')
