@@ -1,7 +1,7 @@
 import { forwardRef, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useCatalog, useReadableSummary } from '../lib/catalog';
 import { shortTitle } from '../lib/plan';
-import type { Execution } from '../types';
+import type { Execution, SampleInfo } from '../types';
 import { clsx } from '../lib/format';
 
 import { Spinner } from './ui';
@@ -29,6 +29,9 @@ interface Props {
   /** G5-1 B2：深入研究的模型调用预算（仅模型模式下显示） */
   modelBudget?: number;
   onModelBudgetChange?: (n: number) => void;
+  scopeValue?: string;
+  scopeOptions?: SampleInfo[];
+  onScopeChange?: (sample: string) => void;
 }
 
 const isNarrow = () => typeof window !== 'undefined' && window.matchMedia('(max-width: 640px)').matches;
@@ -47,7 +50,7 @@ export interface FollowTarget {
 }
 
 export const Composer = forwardRef<HTMLTextAreaElement, Props>(function Composer(
-  { value, onChange, onSubmit, depth, onDepthChange, mode, onModeChange, modelConfigured, modelName, onOpenModelSettings, parsing, follow, intent, onIntentChange, docked, hint, modelBudget, onModelBudgetChange },
+  { value, onChange, onSubmit, depth, onDepthChange, mode, onModeChange, modelConfigured, modelName, onOpenModelSettings, parsing, follow, intent, onIntentChange, docked, hint, modelBudget, onModelBudgetChange, scopeValue, scopeOptions, onScopeChange },
   ref,
 ) {
   const cat = useCatalog();
@@ -80,6 +83,13 @@ export const Composer = forwardRef<HTMLTextAreaElement, Props>(function Composer
       onBlur={onBlurWithin}
     >
       <div className="composer-top">
+        {scopeValue && scopeOptions && onScopeChange && (
+          <select className="scope-select" aria-label="当前数据范围" value={scopeValue}
+            onChange={e => onScopeChange(e.target.value)} disabled={parsing}>
+            {scopeOptions.filter(x => !x.hidden && !x.retired).map(x =>
+              <option key={x.key} value={x.key}>{x.title.replace(/（.*$/, '')}</option>)}
+          </select>
+        )}
         {follow && (
           <div className="seg" role="radiogroup" aria-label="提问方式">
             <button
@@ -114,7 +124,7 @@ export const Composer = forwardRef<HTMLTextAreaElement, Props>(function Composer
                 )}
               </>
             ) : (
-              '新问题会重新开始，当前内容保存在左侧提问记录里'
+              '新问题会重新开始，当前内容保存在左侧研究目录里'
             )}
           </span>
         )}

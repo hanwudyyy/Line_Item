@@ -18,7 +18,7 @@ import type { QuickAnswer,
   IndustryOption,
   ParseResponse,
   ResearchRecord,
-  ResearchRunItem, ResearchProgress, EvidenceDetail,
+  ResearchRunItem, ResearchProgress, EvidenceDetail, ResearchProjectItem, ResearchProjectDetail,
   SampleInfo, SecContactStatus,
   Workspace,
 } from './types';
@@ -74,7 +74,7 @@ export const api = {
 
   reset: (sample: string) => post<Workspace>('/api/v1/workspace/reset', { sample }),
 
-  parse: (p: { sample: string; question: string; mode: string; study_id?: string | null }) =>
+  parse: (p: { sample: string; question: string; mode: string; study_id?: string | null; project_id?: string | null; parent_entry_id?: string | null }) =>
     post<ParseResponse>('/api/v1/parse', p),
 
   confirm: (p: {
@@ -83,6 +83,8 @@ export const api = {
     candidate_digest: string;
     operation_id: string;
     expected_revision: number;
+    project_id?: string | null;
+    parent_entry_id?: string | null;
   }) => post<ConfirmResponse>('/api/v1/confirm', p),
 
   mandatory: (p: { sample: string; study_id: string; target_result_id?: string | null }) =>
@@ -153,7 +155,7 @@ export const api = {
   researchEvidence: (run: string, rid: string) => request<EvidenceDetail>(`/api/v1/research/${encodeURIComponent(run)}/evidence/${encodeURIComponent(rid)}`),
   record: (id: string) => request<QuestionLogItem>(`/api/v1/records/${encodeURIComponent(id)}`),
   fromQuick: (id: string) => post<ResearchRecord>(`/api/v1/records/${encodeURIComponent(id)}/research`, {}),
-  researchStart: (body: { token: string; parent_run_id?: string; sample: string; question: string; mode: 'confirm' | 'auto'; engine: 'auto' | 'rule'; budget?: { model_calls: number } }) =>
+  researchStart: (body: { token: string; parent_run_id?: string; project_id?: string | null; parent_entry_id?: string | null; sample: string; question: string; mode: 'confirm' | 'auto'; engine: 'auto' | 'rule'; budget?: { model_calls: number } }) =>
     post<ResearchRecord>('/api/v1/research/start', body),
 
   questions: (p: { status?: string; sample?: string } = {}) => {
@@ -184,6 +186,26 @@ export const api = {
   extendBudget: (p: { run_id: string; additional_calls: number; expected_revision: number; token: string }) =>
     post<ResearchRecord>(`/api/v1/research/${encodeURIComponent(p.run_id)}/extend-budget`, {
       additional_calls: p.additional_calls, expected_revision: p.expected_revision, token: p.token }),
+
+  researchProjects: (p: { query?: string; archived?: boolean; limit?: number; offset?: number } = {}) => {
+    const qs = new URLSearchParams();
+    if (p.query) qs.set('q', p.query);
+    if (p.archived) qs.set('archived', 'true');
+    qs.set('limit', String(p.limit ?? 30));
+    qs.set('offset', String(p.offset ?? 0));
+    return request<{ items: ResearchProjectItem[]; total: number; limit: number; offset: number }>(`/api/v1/research-projects?${qs}`);
+  },
+  researchProject: (projectId: string, entryId?: string | null, historyOffset = 0) =>
+    request<ResearchProjectDetail>(`/api/v1/research-projects/${encodeURIComponent(projectId)}?${new URLSearchParams({
+      ...(entryId ? { entry_id: entryId } : {}), history_offset: String(historyOffset) })}`),
+  renameResearchProject: (projectId: string, title: string, expectedRevision: number) =>
+    request<ResearchProjectDetail>(`/api/v1/research-projects/${encodeURIComponent(projectId)}`, {
+      method: 'PATCH', body: JSON.stringify({ title, expected_revision: expectedRevision }) }),
+  archiveResearchProject: (projectId: string, archived: boolean, expectedRevision: number) =>
+    request<ResearchProjectDetail>(`/api/v1/research-projects/${encodeURIComponent(projectId)}`, {
+      method: 'PATCH', body: JSON.stringify({ archived, expected_revision: expectedRevision }) }),
+  saveResearchAs: (projectId: string, entryId: string) =>
+    post<ResearchProjectDetail>(`/api/v1/research-projects/${encodeURIComponent(projectId)}/save-as`, { entry_id: entryId }),
 
   researchExportUrl: (runId: string) => `/api/v1/research/${encodeURIComponent(runId)}/export.zip`,
 };

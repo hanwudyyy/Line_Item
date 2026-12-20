@@ -244,6 +244,8 @@ export interface ParseResponse {
   pending_clarification: ClarificationInfo | null;
   parent_result_id?: string | null;
   question_id?: string | null;
+  project_id?: string | null;
+  entry_id?: string | null;
   scope_advice?: ScopeAdvice | null;
 }
 
@@ -391,6 +393,8 @@ export interface ConfirmResponse {
   execution: Execution;
   executions: Execution[];
   export_sig: unknown[];
+  project_id?: string;
+  entry_id?: string;
 }
 
 export interface ExportResponse {
@@ -544,6 +548,8 @@ export interface ResearchUpdateComparison {
 }
 
 export interface ResearchRecord {
+  project_id?: string;
+  entry_id?: string;
   update_capability?: { supported: boolean; fixed_period?: boolean; note?: string; reason?: string };
   update_notice?: { status: 'latest' | 'unchanged'; text: string };
   update_of?: { run_id: string; revision: number; snapshot_id: string; plan_digest: string; version: string };
@@ -662,6 +668,47 @@ export interface ResearchRunItem {
   question: string;
   status: string;
   updated_at: string;
+}
+
+export interface ResearchProjectItem {
+  project_id: string;
+  title: string;
+  title_source: 'auto' | 'user';
+  head_entry_id: string | null;
+  sample: string | null;
+  subtitle: string | null;
+  status: string;
+  archived: boolean;
+  created_at: string;
+  activity_at: string;
+  revision: number;
+  head?: { kind: string; result_id: string | null; run_id: string | null; study_id: string | null } | null;
+}
+
+export interface ResearchEntry {
+  entry_id: string;
+  project_id: string;
+  parent_entry_id: string | null;
+  source_entry_id: string | null;
+  kind: string;
+  question_id: string | null;
+  study_id: string | null;
+  result_id: string | null;
+  run_id: string | null;
+  request_id: string | null;
+  question: string | null;
+  summary: string | null;
+  status: string;
+  created_at: string;
+}
+
+export interface ResearchProjectDetail {
+  project: ResearchProjectItem;
+  entries: ResearchEntry[];
+  history_total: number;
+  history_limit: number;
+  history_offset: number;
+  selected_entry_id: string | null;
 }
 
 export interface HypothesisEvidence {

@@ -157,8 +157,8 @@ class ResearchDirectory:
             return self._project(con, session_id, project_id)
 
     def find_by_reference(self, session_id: str, *, study_id: str | None = None, run_id: str | None = None,
-                          result_id: str | None = None) -> dict | None:
-        refs = [('study_id', study_id), ('run_id', run_id), ('result_id', result_id)]
+                          result_id: str | None = None, question_id: str | None = None) -> dict | None:
+        refs = [('study_id', study_id), ('run_id', run_id), ('result_id', result_id), ('question_id', question_id)]
         with _connect(self.db_path, read_only=True) as con:
             for field, value in refs:
                 if not value:

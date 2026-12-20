@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../api';
-import type { QuestionLogItem, Workspace, Catalog, ModelConfigStatus } from '../types';
+import type { QuestionLogItem, Workspace, Catalog, ModelConfigStatus, ResearchProjectItem } from '../types';
 
 export function useRecordHistory(booting: boolean) {
   const [questions, setQuestions] = useState<QuestionLogItem[]>([]);
@@ -64,4 +64,40 @@ export function useSampleSwitch(onReady: Ready) {
     }
   }, [onReady]);
   return { switching, switchId, loadSample };
+}
+
+
+export function useProjectHistory(booting: boolean) {
+  const [projects, setProjects] = useState<ResearchProjectItem[]>([]);
+  const [total, setTotal] = useState(0);
+  const [loaded, setLoaded] = useState(false);
+  const [query, setQuery] = useState('');
+  const [archived, setArchived] = useState(false);
+  const request = useRef(0);
+  const loadProjects = useCallback(async () => {
+    const id = ++request.current;
+    try {
+      const list = await api.researchProjects({ query, archived, limit: 100 });
+      if (id === request.current) {
+        setProjects(list.items);
+        setTotal(list.total);
+      }
+    } finally {
+      if (id === request.current) setLoaded(true);
+    }
+  }, [query, archived]);
+  useEffect(() => {
+    if (booting) return;
+    const timer = window.setTimeout(() => { void loadProjects().catch(() => undefined); }, query ? 200 : 0);
+    return () => window.clearTimeout(timer);
+  }, [booting, query, archived, loadProjects]);
+  const loadMore = useCallback(async () => {
+    const list = await api.researchProjects({ query, archived, limit: 100, offset: projects.length });
+    setProjects(current => {
+      const known = new Set(current.map(x => x.project_id));
+      return [...current, ...list.items.filter(x => !known.has(x.project_id))];
+    });
+    setTotal(list.total);
+  }, [query, archived, projects.length]);
+  return { projects, total, loaded, query, setQuery, archived, setArchived, loadProjects, loadMore };
 }

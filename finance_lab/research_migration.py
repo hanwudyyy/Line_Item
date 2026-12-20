@@ -175,7 +175,7 @@ def migrate_directory(db_path: Path | str) -> dict:
         existing = None
         for entry in group['entries']:
             existing = directory.find_by_reference(session, study_id=entry.get('study_id'), run_id=entry.get('run_id'),
-                                                   result_id=entry.get('result_id'))
+                                                   result_id=entry.get('result_id'), question_id=entry.get('question_id'))
             if existing:
                 break
         if existing:

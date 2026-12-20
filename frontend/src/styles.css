@@ -2339,3 +2339,65 @@ html { scroll-padding-bottom: 180px; }
   .composer-bar:has(.budget-control) { flex-wrap: wrap; }
 }
 @media (prefers-reduced-motion: reduce) { .budget-pop { animation: none; } }
+
+
+/* G6：研究目录、当前数据范围与轻量历程 */
+.project-sidebar { gap: 10px; }
+.new-project { width: 100%; justify-content: center; }
+.project-search { display: block; }
+.project-search input { width: 100%; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 8px 10px;
+  color: var(--ink); background: var(--surface); font: inherit; font-size: 12px; }
+.project-list { min-height: 0; overflow-y: auto; }
+.project-list ul { list-style: none; margin: 0; padding: 0; }
+.project-item { display: flex; flex-direction: column; gap: 3px; width: 100%; padding: 9px 10px; border: 0; border-radius: var(--radius-sm);
+  text-align: left; color: var(--ink); background: transparent; cursor: pointer; }
+.project-item:hover, .project-item.active { background: var(--accent-soft); }
+.project-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; font-weight: 600; }
+.project-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11px; }
+.unfinished-projects { margin-top: 8px; border-top: 1px solid var(--line); padding-top: 8px; }
+.unfinished-projects summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+.archived-toggle { align-self: flex-start; margin-top: auto; }
+.scope-select { max-width: 280px; padding: 4px 7px; border: 1px solid var(--line); border-radius: var(--radius-sm);
+  color: var(--muted); background: var(--surface); font: inherit; font-size: 11.5px; }
+.project-title-button { max-width: min(100%, 560px); padding: 0; border: 0; color: var(--ink); background: none;
+  font: inherit; font-size: 18px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: text; }
+.project-title-input { width: min(100%, 520px); color: var(--ink); background: var(--surface); border: 1px solid var(--accent-line);
+  border-radius: var(--radius-sm); padding: 4px 7px; font: inherit; font-size: 18px; }
+.result-menu { position: relative; }
+.result-menu summary { list-style: none; cursor: pointer; }
+.result-menu summary::-webkit-details-marker { display: none; }
+.result-menu-pop { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; display: flex; flex-direction: column;
+  min-width: 144px; padding: 8px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); box-shadow: var(--shadow); }
+.research-history { margin: 8px 0 12px; padding: 10px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.history-list { margin: 8px 0 0; padding-left: 20px; }
+.history-list li { margin: 6px 0; padding: 4px 6px; }
+.history-list li.active { background: var(--accent-soft); border-radius: var(--radius-sm); }
+.history-list .link-btn { display: block; max-width: 100%; text-align: left; overflow-wrap: anywhere; }
+.history-list .muted { display: block; margin-top: 2px; }
+@media (max-width: 640px) {
+  .scope-select { max-width: 100%; width: 100%; }
+  .rs-top { align-items: flex-start; }
+  .rs-top-right { flex-wrap: wrap; justify-content: flex-end; }
+  .project-title-button { max-width: 100%; white-space: normal; }
+}
+@media print {
+  .new-project, .project-search, .archived-toggle, .result-menu { display: none; }
+}
+
+
+/* G6 窄屏：主列和结论可收缩，图表维持局部滚动 */
+.layout, .main-col, .main, .card.research, .rs-conclusion, .rs-blocks, .rs-answer, .rs-top-left { min-width: 0; }
+.main { box-sizing: border-box; }
+@media (max-width: 640px) {
+  .main { width: 100%; }
+  .rs-top { flex-wrap: wrap; }
+  .rs-top-left, .rs-top-right { max-width: 100%; }
+}
+
+
+@media (max-width: 960px) {
+  .main { width: 100%; }
+  .card.research, .rs-conclusion, .rs-blocks, .rs-answer, .rs-top-left, .rs-top-right { max-width: 100%; }
+  .card.research * { min-width: 0; }
+  .rs-top { flex-wrap: wrap; }
+}

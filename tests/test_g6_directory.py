@@ -88,14 +88,16 @@ def test_migration_groups_full_workflow_without_hidden_or_cross_session_leaks(tm
     _quick(db, 's', 'ST_same2', 'RS_same2', '独立同题', '2026-05-02T00:00:00')
     _quick(db, 's', 'ST_hidden', 'RS_hidden', '隐藏问题', '2026-05-03T00:00:00', hide=True)
     _quick(db, 'other', 'ST_other', 'RS_other', '其他会话', '2026-05-04T00:00:00')
+    attempt = log.submit(db, 's', mode='quick', question='没有成果的失败尝试', sample='c15')
+    log.update(db, attempt, status='failed')
 
     preview = migration_preview(db)
-    assert preview['projects'] == 4 and preview['entries'] == 15 and preview['hidden_skipped'] == 1
+    assert preview['projects'] == 5 and preview['entries'] == 16 and preview['hidden_skipped'] == 1
     first = migrate_directory(db)
-    assert first['added_projects'] == 4 and first['added_entries'] == 15
+    assert first['added_projects'] == 5 and first['added_entries'] == 16
     directory = ResearchDirectory(db)
     projects = directory.list('s', limit=10)['items']
-    assert len(projects) == 3
+    assert len(projects) == 4
     chain = directory.find_by_reference('s', study_id='ST_chain')
     detail = directory.get('s', chain['project_id'])
     assert detail['history_total'] == 12

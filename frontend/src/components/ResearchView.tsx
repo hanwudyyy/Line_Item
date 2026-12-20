@@ -7,7 +7,7 @@ import { FilingEvidence } from './FilingEvidence';
 import { useEffect, useState, useRef } from 'react';
 import { useCatalog, useReadableSummary } from '../lib/catalog';
 import { clsx, fmtDelta, fmtValue, optionText, splitOptions } from '../lib/format';
-import type { ContentBlock, FindingFormula, HypothesisEvidence, ResearchAction, ResearchConclusion, ResearchHypothesis, ResearchRecord, ResearchResult, ResearchStep, UpdateValue } from '../types';
+import type { ContentBlock, FindingFormula, HypothesisEvidence, ResearchAction, ResearchConclusion, ResearchHypothesis, ResearchRecord, ResearchResult, ResearchStep, ResearchProjectDetail, ResearchProjectItem, UpdateValue } from '../types';
 import { Badge, Callout, ClarifyInput, Disclosure, Spinner } from './ui';
 import { ScopeAdvice } from './ScopeAdvice';
 import type { ScopeAdvice as ScopeAdviceData } from '../types';
@@ -828,12 +828,61 @@ function UpdateComparisonPanel({ record, busy, onParent }: { record: ResearchRec
   );
 }
 
+function ResearchHistory({ project, currentEntryId, busy, onOpen, onClose }: {
+  project: ResearchProjectItem; currentEntryId?: string; busy: boolean;
+  onOpen: (entryId: string) => void; onClose: () => void;
+}) {
+  const [detail, setDetail] = useState<ResearchProjectDetail | null>(null);
+  const [error, setError] = useState('');
+  const load = async (offset = 0) => {
+    try {
+      const next = await api.researchProject(project.project_id, null, offset);
+      setDetail(old => offset && old ? { ...next, entries: [...old.entries, ...next.entries] } : next);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '读取研究历程失败');
+    }
+  };
+  useEffect(() => { void load(); }, [project.project_id]);
+  return (
+    <section className="research-history" aria-label="研究历程">
+      <div className="rs-plan-head"><span className="rs-label">研究历程</span>
+        <button type="button" className="link-btn small" onClick={onClose}>收起</button></div>
+      {error && <p className="error-text">{error}</p>}
+      {!detail && !error && <Spinner label="正在读取历程…" />}
+      {detail && <>
+        {currentEntryId !== detail.project.head_entry_id && detail.project.head_entry_id &&
+          <button type="button" className="link-btn small" disabled={busy}
+            onClick={() => onOpen(detail.project.head_entry_id!)}>回到最新结果</button>}
+        <ol className="history-list">
+          {detail.entries.map(entry => (
+            <li key={entry.entry_id} className={clsx(entry.entry_id === currentEntryId && 'active')}>
+              <button type="button" className="link-btn" disabled={busy} onClick={() => onOpen(entry.entry_id)}>
+                {entry.summary || entry.question || '研究成果'}
+              </button>
+              <span className="muted small">{new Date(entry.created_at).toLocaleDateString('zh-CN')}
+                {entry.entry_id === detail.project.head_entry_id ? ' · 最新' : ''}
+                {entry.parent_entry_id ? ' · 基于前一成果' : ''}</span>
+            </li>
+          ))}
+        </ol>
+        {detail.entries.length < detail.history_total &&
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => void load(detail.entries.length)}>加载更多历程</button>}
+      </>}
+    </section>
+  );
+}
+
 interface Props {
   record: ResearchRecord;
   busy: boolean;
   onFollow: (q:string) => void;
   onParent: (id:string) => void;
   onUpdate?: () => void;
+  project?: ResearchProjectItem | null;
+  onOpenEntry?: (entryId: string) => void;
+  onSaveAs?: () => void;
+  onArchive?: () => void;
+  onRename?: (title: string) => Promise<void>;
   onConfirm: () => void;
   onConfirmAll?: () => void;
   onDecline: () => void;
@@ -893,8 +942,12 @@ function ContinuationNote({ c, busy, onOpen }: { c: Continuation; busy: boolean;
   );
 }
 
-export function ResearchView({ record, busy, onFollow, onParent, onUpdate, onConfirm, onConfirmAll, onDecline, onAnswer, onClose, onOpenModelSettings, onOfflineRetry, onSwitchSample, onAsk, onImport, onExtendBudget, sampleTitle }: Props) {
+export function ResearchView({ record, busy, onFollow, onParent, onUpdate, project, onOpenEntry, onSaveAs, onArchive, onRename, onConfirm, onConfirmAll, onDecline, onAnswer, onClose, onOpenModelSettings, onOfflineRetry, onSwitchSample, onAsk, onImport, onExtendBudget, sampleTitle }: Props) {
   const [advice, setAdvice] = useState<ScopeAdviceData | null>(record.scope_advice || null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [projectTitle, setProjectTitle] = useState(project?.title || '');
+  useEffect(() => { setProjectTitle(project?.title || ''); }, [project?.title]);
   const failedish = ['rejected', 'missing_data', 'failed', 'needs_clarification', 'needs_model'].includes(record.status);
   useEffect(() => {
     // 打开旧记录时没有附带建议，按需向后端要一次
@@ -929,17 +982,37 @@ export function ResearchView({ record, busy, onFollow, onParent, onUpdate, onCon
       <div className="rs-top">
         <div className="rs-top-left">
           <Brand variant="symbol" className="agent-mark" decorative />
-          <h2 className="rs-kicker">深入研究</h2>
-          <Badge tone={hasAdvice ? 'red' : st.tone}>{hasAdvice ? '超出数据范围' : st.text}</Badge>
-          <span className="rs-engine" title={record.engine === 'model' ? '由模型拆解问题、规划步骤，计算仍由程序完成' : '由内置规则拆解问题、规划步骤'}>
-            {record.engine === 'model' ? 'AI 模型规划' : '内置规则规划'}
-            {sampleTitle ? ` · ${sampleTitle.replace(/（.*$/, '')}` : ''}
-          </span>
+          {project && onRename ? (
+            editingTitle ? <input className="project-title-input" aria-label="研究名称" value={projectTitle} autoFocus
+              onChange={e => setProjectTitle(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+              onBlur={async () => {
+                setEditingTitle(false);
+                if (projectTitle.trim() && projectTitle.trim() !== project.title) await onRename(projectTitle.trim());
+              }} />
+              : <button type="button" className="project-title-button" onClick={() => setEditingTitle(true)} title="点击重命名">
+                  {project.title}
+                </button>
+          ) : <h2 className="rs-kicker">深入研究</h2>}
+          {record.status !== 'done' && <Badge tone={hasAdvice ? 'red' : st.tone}>{hasAdvice ? '超出数据范围' : st.text}</Badge>}
+          <span className="rs-engine">{[sampleTitle?.replace(/（.*$/, ''), project?.subtitle].filter(Boolean).join(' · ')}</span>
         </div>
-        <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭研究" title="关闭（研究会保存在提问记录里）">
-          ×
-        </button>
+        <div className="rs-top-right">
+          {project && onOpenEntry && <button type="button" className="btn btn-ghost btn-sm" onClick={() => setHistoryOpen(!historyOpen)}>
+            {historyOpen ? '收起历程' : '研究历程'}
+          </button>}
+          {project && (onSaveAs || onArchive) && <details className="result-menu">
+            <summary className="btn btn-ghost btn-sm">成果</summary>
+            <div className="result-menu-pop">
+              {onSaveAs && <button type="button" className="link-btn" disabled={busy} onClick={onSaveAs}>另存为新研究</button>}
+              {onArchive && <button type="button" className="link-btn" disabled={busy} onClick={onArchive}>
+                {project.archived ? '恢复研究' : '归档研究'}</button>}
+            </div>
+          </details>}
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭研究" title="关闭（研究会保存在研究目录里）">×</button>
+        </div>
       </div>
+      {project && historyOpen && onOpenEntry && <ResearchHistory project={project} currentEntryId={record.entry_id}
+        busy={busy} onOpen={onOpenEntry} onClose={() => setHistoryOpen(false)} />}
 
       {record.parent_run_id && <button type="button" disabled={busy} className="link-btn small"
         onClick={() => onParent(record.parent_run_id!)}>← 回到上一步研究</button>}

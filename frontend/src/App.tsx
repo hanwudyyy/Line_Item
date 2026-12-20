@@ -1,4 +1,4 @@
-import { useSampleSwitch, useRecordHistory, useRecordUrl } from './lib/useRecords';
+import { useSampleSwitch, useProjectHistory, useRecordUrl } from './lib/useRecords';
 import { useResearchProgress } from './lib/useResearchProgress';
 import { Brand } from './components/Brand';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -8,7 +8,7 @@ import { QuickResult } from './components/QuickResult';
 import { HelpDrawer } from './components/HelpDrawer';
 import { ModelSettingsModal } from './components/ModelSettingsModal';
 import { PlanReview } from './components/PlanReview';
-import { QuestionLog, Q_STATUS } from './components/QuestionLog';
+import { Q_STATUS } from './components/QuestionLog';
 import { ScopeAdvice } from './components/ScopeAdvice';
 import { ResearchPending, ResearchView } from './components/ResearchView';
 import { followUps } from './components/results/ResultView';
@@ -97,10 +97,11 @@ export default function App() {
   const [helpOpen, setHelpOpen] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
-  const [logOpen, setLogOpen] = useState(false);
   const [companyHint, setCompanyHint] = useState<{ name: string; sample: string; title: string } | null>(null);
-  const {questions, questionsLoaded, loadQuestions} = useRecordHistory(booting);
-  const [pendingQ, setPendingQ] = useState<QuestionLogItem | null>(null);
+  const { projects, total: projectsTotal, loaded: projectsLoaded, query: projectQuery, setQuery: setProjectQuery,
+    archived: showArchived, setArchived: setShowArchived, loadProjects, loadMore } = useProjectHistory(booting);
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
+  const [activeEntryId, setActiveEntryId] = useState<string | null>(null);
   const [revisit, setRevisit] = useState<{ item: QuestionLogItem; advice: ScopeAdviceData | null } | null>(null);
   const [modelConfig, setModelConfig] = useState<ModelConfigStatus | null>(null);
 
@@ -195,18 +196,12 @@ export default function App() {
     if (pollRef.current) window.clearInterval(pollRef.current);
   }, []);
 
-  /** 提交时先在侧栏放一条“处理中”，服务端返回后用真实记录替换。 */
-  const markSubmitted = (q: string, mode: 'quick' | 'research' | 'followup') => {
+  /** 提交后由目录服务保留草稿和状态，前端不再伪造一条提问消息。 */
+  const markSubmitted = (_q: string, _mode: 'quick' | 'research' | 'followup') => {
     setRevisit(null);
-    setPendingQ({
-      question_id: `pending-${Date.now()}`, created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
-      mode, engine: null, sample, sample_title: null, question: q, status: 'submitted', detail: null,
-      study_id: null, result_id: null, run_id: null, operation_id: null,
-    });
   };
   const settleSubmitted = async () => {
-    await loadQuestions();
-    setPendingQ(null);
+    await loadProjects();
   };
 
 
@@ -227,11 +222,43 @@ export default function App() {
       if (run.source_quick) setSelectedId(run.source_quick.result_id);
       setParsed(null);
       setResearch(run);
+      setActiveProjectId(run.project_id || null);
+      setActiveEntryId(run.entry_id || null);
       setDepth('research');
       setIntent('followup');
       scrollToId('research');
     } catch (e) {
       setError(errMsg(e, '打开研究记录失败'));
+    }
+  };
+
+  const openProject = async (projectId: string, entryId?: string | null) => {
+    setError(null);
+    try {
+      const detail = await api.researchProject(projectId, entryId);
+      const selectedEntry = detail.entries.find(x => x.entry_id === detail.selected_entry_id) || detail.entries[0];
+      if (!selectedEntry) {
+        setNotice('这项研究还没有可展示的成果，请在下方继续提问。');
+        setActiveProjectId(projectId);
+        setActiveEntryId(null);
+        setResearch(null);
+        setParsed(null);
+        setIntent('new');
+        return;
+      }
+      const q: QuestionLogItem = {
+        question_id: selectedEntry.question_id || selectedEntry.entry_id,
+        created_at: selectedEntry.created_at, updated_at: selectedEntry.created_at,
+        mode: selectedEntry.run_id ? 'research' : 'quick', engine: null, sample: detail.project.sample,
+        sample_title: null, question: selectedEntry.question || detail.project.title,
+        status: selectedEntry.status as QuestionLogItem['status'], detail: selectedEntry.summary,
+        study_id: selectedEntry.study_id, result_id: selectedEntry.result_id, run_id: selectedEntry.run_id, operation_id: null,
+      };
+      await openQuestion(q);
+      setActiveProjectId(projectId);
+      setActiveEntryId(selectedEntry.entry_id);
+    } catch (e) {
+      setError(errMsg(e, '打开研究失败'));
     }
   };
 
@@ -243,6 +270,8 @@ export default function App() {
       const record = await api.fromQuick(id);
       if (epoch !== switchId.current) return;
       setResearch(record);
+      setActiveProjectId(record.project_id || null);
+      setActiveEntryId(record.entry_id || null);
       setIntent('followup');
       setDepth('research');
       scrollToId('research');
@@ -250,7 +279,7 @@ export default function App() {
       if (epoch === switchId.current) setError(errMsg(e, '无法继续研究'));
     } finally {
       end();
-      void loadQuestions();
+      void loadProjects();
     }
   };
 
@@ -265,6 +294,8 @@ export default function App() {
     setRevisit(null);
     try {
       if (!(await loadSample(next, null))) return;
+      setActiveProjectId(null);
+      setActiveEntryId(null);
       if (!keepQuestion) setQuestion('');
       if (company) {
         const t = samples.find((x) => x.key === next)?.title.replace(/（.*$/, '') || next;
@@ -303,6 +334,8 @@ export default function App() {
     setCompanyHint(null);
     try {
       setResearch(null);
+      setActiveProjectId(null);
+      setActiveEntryId(null);
       applyWorkspace(await api.reset(sample));
       setQuestion('');
       composerRef.current?.focus();
@@ -324,7 +357,9 @@ export default function App() {
     setResearch(null);
     markSubmitted(q, parent ? 'followup' : 'research');
     try {
-      const rec = await api.researchStart({ token, parent_run_id: parent, sample, question: q, mode: 'confirm', engine: engineOverride || (effectiveMode === 'model' ? 'auto' : 'rule'),
+      const rec = await api.researchStart({ token, parent_run_id: parent,
+        project_id: parent ? activeProjectId : null, parent_entry_id: parent ? activeEntryId : null,
+        sample, question: q, mode: 'confirm', engine: engineOverride || (effectiveMode === 'model' ? 'auto' : 'rule'),
         budget: { model_calls: modelBudget } });
       if (epoch !== switchId.current) return;
       setResearch(rec);
@@ -364,7 +399,7 @@ export default function App() {
       }
     } finally {
       end();
-      void loadQuestions();
+      void loadProjects();
     }
   };
 
@@ -387,7 +422,7 @@ export default function App() {
       if (epoch === switchId.current) setError(e instanceof Error ? e.message : String(e));
     } finally {
       end();
-      void loadQuestions();
+      void loadProjects();
     }
   };
 
@@ -401,13 +436,15 @@ export default function App() {
       const rec = await api.researchUpdate(research.run_id, research.revision);
       if (epoch !== switchId.current || ticket !== opening.current) return;
       setResearch(rec);
+      setActiveProjectId(rec.project_id || activeProjectId);
+      setActiveEntryId(rec.entry_id || null);
       setIntent('followup');
       scrollToId('research');
     } catch (e) {
       if (epoch === switchId.current && ticket === opening.current) setError(errMsg(e, '更新研究失败，原结果仍可查看'));
     } finally {
       setUpdating(false);
-      void loadQuestions();
+      void loadProjects();
     }
   };
 
@@ -427,8 +464,12 @@ export default function App() {
       // A new question starts a fresh study; the current one stays reachable via history.
       if (asNew && !continueNew) await api.reset(sample);
       if (epoch !== switchId.current) return;
-      const resp = await api.parse({ sample, question: q, mode: effectiveMode, study_id: asNew ? null : studyId });
+      const resp = await api.parse({ sample, question: q, mode: effectiveMode, study_id: asNew ? null : studyId,
+        project_id: !asNew && intent === 'followup' ? activeProjectId : null,
+        parent_entry_id: !asNew && intent === 'followup' ? activeEntryId : null });
       if (epoch !== switchId.current) return;
+      if (resp.project_id) setActiveProjectId(resp.project_id);
+      if (resp.entry_id) setActiveEntryId(resp.entry_id);
       setParsed(resp);
       setParsedAsNew(asNew);
       setParsedQuestion(q);
@@ -456,6 +497,8 @@ export default function App() {
         candidate_digest: parsed.candidate_digest,
         operation_id: parsed.operation_id,
         expected_revision: parsed.expected_revision,
+        project_id: activeProjectId,
+        parent_entry_id: activeEntryId,
       });
       if (epoch !== switchId.current) return;
       if (parsedAsNew || resp.study_id !== studyId) {
@@ -467,6 +510,8 @@ export default function App() {
       setExecutions(resp.executions || []);
       setExportSig(resp.export_sig || []);
       setSelectedId(resp.execution?.e1?.result_id || null);
+      if (resp.project_id) setActiveProjectId(resp.project_id);
+      if (resp.entry_id) setActiveEntryId(resp.entry_id);
       setParsed(null);
       setParsedAsNew(false);
       setIntent('followup');
@@ -490,7 +535,7 @@ export default function App() {
       }
     } finally {
       setConfirming(false);
-      void loadQuestions();
+      void loadProjects();
     }
   };
 
@@ -619,7 +664,6 @@ export default function App() {
 
   /** 打开一条提问：有研究就打开研究，有结果就打开结果，没算出来就把问题和原因、建议摆出来。 */
   const openQuestion = async (q: QuestionLogItem) => {
-    setLogOpen(false);
     setError(null);
     setNotice(null);
     try {
@@ -652,19 +696,6 @@ export default function App() {
     } catch (e) {
       setError(errMsg(e, '打开记录失败'));
     }
-  };
-
-  const reaskLogItem = async (q: QuestionLogItem) => {
-    setLogOpen(false);
-    if (q.sample && q.sample !== sample && samples.some((x) => x.key === q.sample)) await changeSample(q.sample);
-    setParsed(null);
-    setDepth(q.mode === 'quick' ? 'quick' : 'research');
-    setIntent('new');
-    setQuestion(q.question);
-    window.requestAnimationFrame(() => {
-      composerRef.current?.focus();
-      composerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    });
   };
 
   const fu = selected && catalog
@@ -717,6 +748,9 @@ export default function App() {
                     if (parsed) setParsed(null);
                   }}
                   onSubmit={submitQuestion}
+                  scopeValue={sample}
+                  scopeOptions={samples}
+                  onScopeChange={(next) => void changeSample(next, undefined, true)}
                   depth={depth}
                   onDepthChange={setDepth}
                   mode={effectiveMode}
@@ -778,49 +812,69 @@ export default function App() {
                 />
   );
 
+  const currentProject = projects.find(p => p.project_id === activeProjectId) || null;
+  const renameCurrentProject = async (title: string) => {
+    if (!currentProject) return;
+    try {
+      await api.renameResearchProject(currentProject.project_id, title, currentProject.revision);
+      await loadProjects();
+    } catch (e) {
+      setError(errMsg(e, '重命名失败'));
+    }
+  };
+  const archiveCurrentProject = async () => {
+    if (!currentProject) return;
+    try {
+      const restore = currentProject.archived;
+      await api.archiveResearchProject(currentProject.project_id, !restore, currentProject.revision);
+      if (!restore) {
+        setResearch(null);
+        setActiveProjectId(null);
+        setActiveEntryId(null);
+      }
+      setShowArchived(!restore);
+      setNotice(restore ? '研究已恢复到正常目录。' : '研究已归档，可在“已归档”中恢复；原始计算记录未删除。');
+      await loadProjects();
+    } catch (e) {
+      setError(errMsg(e, '归档状态更新失败'));
+    }
+  };
+  const saveCurrentAs = async () => {
+    if (!currentProject) return;
+    const entryId = activeEntryId || research?.entry_id || currentProject.head_entry_id;
+    if (!entryId) return;
+    try {
+      const copied = await api.saveResearchAs(currentProject.project_id, entryId);
+      await loadProjects();
+      await openProject(copied.project.project_id, copied.selected_entry_id);
+    } catch (e) {
+      setError(errMsg(e, '另存失败'));
+    }
+  };
+
   return (
     <CatalogProvider catalog={catalog}>
       <div className="app" id="top">
         <div className={`layout${sideOpen ? ' side-open' : ''}`}>
           {sideOpen && <div className="side-scrim" aria-hidden onClick={() => setSideOpen(false)} />}
           <Sidebar
-            questionsLoaded={questionsLoaded}
+            projects={projects}
+            total={projectsTotal}
+            projectsLoaded={projectsLoaded}
             samples={samples}
-            sample={sample}
-            catalog={catalog}
-            steps={steps}
-            selectedId={selected?.e1?.result_id || null}
-            checkedIds={checkedIds}
-            onSelect={(rid) => {
+            activeProjectId={activeProjectId}
+            query={projectQuery}
+            onQuery={setProjectQuery}
+            archived={showArchived}
+            onArchived={setShowArchived}
+            onOpenProject={(id) => {
               setSideOpen(false);
-              setResearch(null);
-              setDepth('quick');
-              setSelectedId(rid);
-              scrollToId('result');
+              void openProject(id);
             }}
-            onSampleChange={(k, company) => {
-              setSideOpen(false);
-              void changeSample(k, company);
-            }}
-            switching={switching}
-            onImportIndustry={() => {
-              setSideOpen(false);
-              setImportOpen(true);
-            }}
+            onMore={() => void loadMore()}
             onNewStudy={() => {
               setSideOpen(false);
               void newStudy();
-            }}
-            questions={pendingQ ? [pendingQ, ...questions] : questions}
-            activeRunId={research?.run_id || null}
-            activeStudyId={research ? null : studyId}
-            onOpenQuestion={(q) => {
-              setSideOpen(false);
-              void openQuestion(q);
-            }}
-            onOpenLog={() => {
-              setSideOpen(false);
-              setLogOpen(true);
             }}
             busy={busy}
           />
@@ -831,7 +885,7 @@ export default function App() {
               <button
                 type="button"
                 className="side-toggle icon-btn"
-                aria-label={sideOpen ? '收起侧栏' : '打开数据与提问记录'}
+                aria-label={sideOpen ? '收起侧栏' : '打开研究目录'}
                 aria-expanded={sideOpen}
                 onClick={() => setSideOpen((v) => !v)}
               >
@@ -842,22 +896,8 @@ export default function App() {
               <span className="topbar-brand" aria-hidden>
                 <Brand variant="symbol" />
               </span>
-              {studyId && steps.length > 0 && (
-                <span className="study-chip" title="研究编号，刷新页面后仍可在此浏览器中恢复">
-                  研究 {studyId.replace('ST_', '')}
-                </span>
-              )}
             </div>
             <div className="topbar-right">
-              {(modelConfig || catalog) && <button
-                type="button"
-                className={`model-chip${effectiveMode === 'model' ? ' on' : ''}`}
-                onClick={() => setModelOpen(true)}
-                title={activeModelConfigured ? `已连接模型：${activeModelName || ''}` : '还没配置模型，点击配置'}
-              >
-                <span className="model-dot" aria-hidden />
-                {activeModelConfigured ? (effectiveMode === 'model' ? activeModelName || 'AI 模型' : '内置规则') : '未配置模型'}
-              </button>}
               <button type="button" className="btn btn-ghost btn-sm" onClick={() => setImportOpen(true)}>
                 数据
               </button>
@@ -957,6 +997,11 @@ export default function App() {
                       key={research.run_id}
                       onParent={openResearch}
                       onUpdate={() => void updateResearch()}
+                      project={currentProject}
+                      onOpenEntry={currentProject ? (entryId) => void openProject(currentProject.project_id, entryId) : undefined}
+                      onSaveAs={currentProject ? () => void saveCurrentAs() : undefined}
+                      onArchive={currentProject ? () => void archiveCurrentProject() : undefined}
+                      onRename={currentProject ? renameCurrentProject : undefined}
                       onFollow={(q) => void startResearch(q, undefined, research.run_id)}
                       onConfirm={() => void actResearch('confirm')}
                       onConfirmAll={() => void actResearch('confirm', true)}
@@ -983,7 +1028,7 @@ export default function App() {
                   <>
                     <Welcome
                       composer={composerEl(false)}
-                      showExamples={!parsed && !stale && !revisit && questionsLoaded && questions.length === 0 && !pendingQ}
+                      showExamples={!parsed && !stale && !revisit && projectsLoaded && projectsTotal === 0}
                       onPick={pickExample}
                       modelConfigured={activeModelConfigured}
                       mode={effectiveMode}
@@ -1022,12 +1067,6 @@ export default function App() {
           </main>
           </div>
         </div>
-        <QuestionLog
-          open={logOpen}
-          onClose={() => setLogOpen(false)}
-          onOpen={(q) => void openQuestion(q)}
-          onReask={(q) => void reaskLogItem(q)}
-        />
         <HelpDrawer open={helpOpen} onClose={() => setHelpOpen(false)} modelConfig={modelConfig} />
         <IndustryImport
           open={importOpen}
