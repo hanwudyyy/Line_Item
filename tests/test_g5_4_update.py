@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from copy import deepcopy
 from pathlib import Path
 
@@ -89,6 +90,7 @@ def test_update_rolls_latest_years_separates_revision_and_is_idempotent(tmp_path
     comparison = current['update_comparison']
     assert comparison['latest']['delta']['fraction'] == '-3/1'
     assert comparison['added_years'] == [2025] and comparison['removed_years'] == [2022]
+    assert comparison['withdrawn_years'] == []
     assert len(comparison['adjustments']) == 1
     adjustment = comparison['adjustments'][0]
     assert adjustment['year'] == 2024 and adjustment['delta']['fraction'] == '-2/1'
@@ -172,7 +174,11 @@ def test_updated_and_original_bundles_replay_independently(tmp_path):
     current = _update(store, original, root)
     for record in (original, current):
         blob, meta = load_snapshot(record['snapshot']['id'], root=root)
-        bundle = build_research_bundle(record, blob, meta)
+        previous = None
+        if record is current:
+            previous_blob, previous_meta = load_snapshot(original['snapshot']['id'], root=root)
+            previous = (original, previous_blob, previous_meta)
+        bundle = build_research_bundle(record, blob, meta, previous=previous)
         verdict = verify_research_bundle(bundle)
         assert verdict['ok'], verdict['mismatches']
     changed = deepcopy(current)
@@ -180,6 +186,134 @@ def test_updated_and_original_bundles_replay_independently(tmp_path):
     blob, meta = load_snapshot(current['snapshot']['id'], root=root)
     bundle = build_research_bundle(changed, blob, meta)
     assert not verify_research_bundle(bundle)['ok']
+
+
+def test_joint_baseline_delta_and_summary_tampering_is_rejected(tmp_path):
+    from finance_lab.research_store import build_research_bundle, verify_research_bundle
+    from finance_lab.research_update import _comparison_summary
+
+    store, original, root = _setup(tmp_path)
+    current = _update(store, original, root)
+    previous_blob, previous_meta = load_snapshot(original['snapshot']['id'], root=root)
+    blob, meta = load_snapshot(current['snapshot']['id'], root=root)
+    previous = (original, previous_blob, previous_meta)
+
+    changed = deepcopy(current)
+    latest = changed['update_comparison']['latest']
+    latest['previous']['value'] = {'value': 30, 'fraction': '30/1'}
+    latest['delta'] = {'value': 5, 'fraction': '5/1'}
+    changed['update_comparison']['summary'] = _comparison_summary(changed['update_comparison'])
+    assert '上升 5.00 个百分点' in changed['update_comparison']['summary'][0]
+    bundle = build_research_bundle(changed, blob, meta, previous=previous)
+    verdict = verify_research_bundle(bundle)
+    assert not verdict['ok'] and any(m['field'] == 'update_comparison' for m in verdict['mismatches'])
+
+    changed = deepcopy(current)
+    adjustment = changed['update_comparison']['adjustments'][0]
+    adjustment['previous']['value'] = {'value': 30, 'fraction': '30/1'}
+    adjustment['delta'] = {'value': 8, 'fraction': '8/1'}
+    changed['update_comparison']['summary'] = _comparison_summary(changed['update_comparison'])
+    assert '上调 8.00 个百分点' in changed['update_comparison']['summary'][1]
+    bundle = build_research_bundle(changed, blob, meta, previous=previous)
+    assert not verify_research_bundle(bundle)['ok']
+
+
+def test_update_comparison_without_previous_inputs_is_explicitly_unverifiable(tmp_path):
+    import io
+    import zipfile
+    from finance_lab.research_store import build_research_bundle, verify_research_bundle
+
+    store, original, root = _setup(tmp_path)
+    current = _update(store, original, root)
+    blob, meta = load_snapshot(current['snapshot']['id'], root=root)
+    bundle = build_research_bundle(current, blob, meta)
+    with zipfile.ZipFile(io.BytesIO(bundle)) as zf:
+        manifest = json.loads(zf.read('manifest.json'))
+    assert manifest['comparison_replay_status'] == 'missing_previous_inputs'
+    verdict = verify_research_bundle(bundle)
+    assert not verdict['ok'] and any('对照不可独立复算' in m['message'] for m in verdict['mismatches'])
+
+
+def test_concurrent_updates_are_atomic_and_return_the_same_record(tmp_path):
+    store, original, root = _setup(tmp_path)
+    barrier = threading.Barrier(2)
+    find_update = store.find_update
+
+    def synchronized_find(*args):
+        found = find_update(*args)
+        barrier.wait(timeout=10)
+        return found
+
+    store.find_update = synchronized_find
+    results, errors = [], []
+
+    def run():
+        try:
+            results.append(_update(store, original, root))
+        except Exception as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=run) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+    assert not errors
+    assert len(results) == 2 and results[0]['run_id'] == results[1]['run_id']
+    assert len(store.list('session')) == 2
+
+
+@pytest.mark.parametrize('years,missing', [([2022, 2023], [2024]), ([2023, 2024], [2022])])
+def test_disappearing_years_are_not_misreported_as_normal_rollover(tmp_path, years, missing):
+    store, original, root = _setup(tmp_path)
+    lines = _csv().decode().splitlines()
+    blob = ('\n'.join([lines[0]] + [line for line in lines[1:] if int(line.split(',')[3]) in years]) + '\n').encode()
+    meta = _meta()
+    meta['periods']['X'] = {str(y): v for y, v in meta['periods']['X'].items() if int(y) in years}
+    current = update_research(store, 'session', original['run_id'], target_sample='sample', target_blob=blob,
+                              target_meta=meta, expected_revision=0, snapshot_root=root)
+    comparison = current['update_comparison']
+    assert current['run_id'] != original['run_id'] and comparison['withdrawn_years'] == missing
+    assert '撤回或覆盖收缩' in comparison['summary'][-1]
+    assert store.load('session', original['run_id'])['dataset'] == original['dataset']
+
+
+def test_updated_export_api_includes_verifiable_previous_snapshot(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from finance_lab import api as api_module
+    from finance_lab import research_store
+    from finance_lab.api import create_app
+    from finance_lab.research_store import verify_research_bundle
+    from finance_lab.samples import BUILTIN_SAMPLES
+
+    root = tmp_path / 'snapshots'
+    monkeypatch.setattr(research_store, 'SNAPSHOT_ROOT', root)
+    csv_path, meta_path = tmp_path / 'panel.csv', tmp_path / 'panel.json'
+    base_meta = {**_meta(), 'schema_version': '2.0', 'source': '本地更新验收', 'unit': '元', 'scope': '合并',
+                 'kind': 'akshare_em', 'industry_version': 'test-v1', 'as_of': '2026-12-20',
+                 'columns': {'revenue': 'OPERATE_INCOME', 'cost_of_revenue': 'OPERATE_COST', 'assets': 'TOTAL_ASSETS'}}
+    csv_path.write_bytes(_csv())
+    meta_path.write_text(json.dumps(base_meta))
+    monkeypatch.setitem(BUILTIN_SAMPLES, 'g54_api', ('更新 API 测试', csv_path, '测试行业'))
+    monkeypatch.setattr(api_module, '_SAMPLE_CATALOG', [
+        {'key': 'g54_api', 'title': '更新 API 测试', 'description': '本地合成'}])
+    store = ResearchStore(tmp_path / 'api.duckdb')
+    original = _record(_csv(), base_meta)
+    original['sample'] = 'g54_api'
+    original['snapshot'] = ensure_snapshot(_csv(), base_meta)
+    store.save('session', original)
+    client = TestClient(create_app(tmp_path / 'api.duckdb'))
+    client.cookies.set('fl_session_id', 'session')
+
+    meta_path.write_text(json.dumps({**base_meta, 'periods': _meta(revised=True, new_year=True)['periods']}))
+    csv_path.write_bytes(_csv(revised=True, new_year=True))
+    updated = client.post(f"/api/v1/research/{original['run_id']}/update", json={'expected_revision': 0})
+    assert updated.status_code == 200, updated.text
+    assert updated.json()['run_id'] != original['run_id']
+    exported = client.get(f"/api/v1/research/{updated.json()['run_id']}/export.zip")
+    assert exported.status_code == 200
+    verdict = verify_research_bundle(exported.content)
+    assert verdict['ok'], verdict['mismatches']
 
 
 def test_research_update_api_uses_current_published_sample_without_model():

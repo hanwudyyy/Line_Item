@@ -31,6 +31,17 @@ CREATE TABLE IF NOT EXISTS research_runs (
     updated_at VARCHAR NOT NULL
 )
 """
+_UPDATE_DDL = """
+CREATE TABLE IF NOT EXISTS research_update_links (
+    update_key VARCHAR PRIMARY KEY,
+    run_id VARCHAR NOT NULL
+)
+"""
+
+
+def _update_key(session_id: str, update: dict[str, Any]) -> str:
+    raw = {k: update.get(k) for k in ('run_id', 'revision', 'snapshot_id', 'plan_digest')}
+    return hashlib.sha256(json.dumps({'session_id': session_id, 'update': raw}, sort_keys=True).encode()).hexdigest()
 
 
 class ResearchConflict(ValueError):
@@ -74,24 +85,41 @@ class ResearchStore:
         self.db_path = Path(db_path)
         with _connect(self.db_path) as con:
             con.execute(_DDL)
+            con.execute(_UPDATE_DDL)
 
     def save(self, session_id: str, record: dict, *, expected_revision: int | None = None) -> dict:
         with _connect(self.db_path) as con:
-            row = con.execute('SELECT session_id, revision FROM research_runs WHERE run_id = ?', [record['run_id']]).fetchone()
-            if row is not None:
-                if row[0] != session_id:
-                    raise PermissionError('无权修改该研究记录')
-                if expected_revision is not None and int(row[1]) != expected_revision:
-                    raise ResearchConflict('研究记录已被更新，请刷新后再操作')
-            record['revision'] = (int(row[1]) + 1) if row is not None else 0
-            payload = json.dumps(record, ensure_ascii=False)
-            if row is None:
-                con.execute('INSERT INTO research_runs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                            [record['run_id'], session_id, record['sample'], record['question'], record['status'],
-                             record['revision'], payload, record['created_at'], record['updated_at']])
-            else:
-                con.execute('UPDATE research_runs SET status = ?, revision = ?, record_json = ?, updated_at = ? WHERE run_id = ?',
-                            [record['status'], record['revision'], payload, record['updated_at'], record['run_id']])
+            con.execute('BEGIN TRANSACTION')
+            try:
+                update = record.get('update_of')
+                key = _update_key(session_id, update) if update else None
+                if key:
+                    existing = con.execute('SELECT r.record_json FROM research_update_links l JOIN research_runs r ON r.run_id = l.run_id WHERE l.update_key = ?',
+                                           [key]).fetchone()
+                    if existing and json.loads(existing[0]).get('run_id') != record['run_id']:
+                        con.execute('ROLLBACK')
+                        return json.loads(existing[0])
+                row = con.execute('SELECT session_id, revision FROM research_runs WHERE run_id = ?', [record['run_id']]).fetchone()
+                if row is not None:
+                    if row[0] != session_id:
+                        raise PermissionError('无权修改该研究记录')
+                    if expected_revision is not None and int(row[1]) != expected_revision:
+                        raise ResearchConflict('研究记录已被更新，请刷新后再操作')
+                record['revision'] = (int(row[1]) + 1) if row is not None else 0
+                payload = json.dumps(record, ensure_ascii=False)
+                if row is None:
+                    con.execute('INSERT INTO research_runs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                                [record['run_id'], session_id, record['sample'], record['question'], record['status'],
+                                 record['revision'], payload, record['created_at'], record['updated_at']])
+                else:
+                    con.execute('UPDATE research_runs SET status = ?, revision = ?, record_json = ?, updated_at = ? WHERE run_id = ?',
+                                [record['status'], record['revision'], payload, record['updated_at'], record['run_id']])
+                if key and not existing:
+                    con.execute('INSERT INTO research_update_links VALUES (?, ?)', [key, record['run_id']])
+                con.execute('COMMIT')
+            except Exception:
+                con.execute('ROLLBACK')
+                raise
         return record
 
     def load(self, session_id: str, run_id: str) -> dict:
@@ -244,7 +272,8 @@ def _period_export(metadata):
     return {**annual, 'quarter_v2':clean}, []
 
 
-def build_research_bundle(record: dict, blob: bytes, metadata: dict | None, *, variant: str = 'share') -> bytes:
+def build_research_bundle(record: dict, blob: bytes, metadata: dict | None, *, variant: str = 'share',
+                          previous: tuple[dict, bytes, dict] | None = None) -> bytes:
     """导出研究包。``share``（默认）按白名单导出；``audit`` 为开发审计版，含模型原始输出与失败草稿。"""
     if record.get('dataset') != _sha(blob):
         raise ValueError('样本文件与研究记录的数据集摘要不一致，无法导出')
@@ -261,6 +290,23 @@ def build_research_bundle(record: dict, blob: bytes, metadata: dict | None, *, v
         'data/panel.csv': blob,
         'data/panel.json': json.dumps(export_meta or {}, ensure_ascii=False, indent=1, sort_keys=True).encode('utf-8'),
     }
+    comparison_ready = False
+    if record.get('update_comparison') and previous is not None:
+        previous_record, previous_blob, previous_metadata = previous
+        if previous_record.get('run_id') != (record.get('update_of') or {}).get('run_id') \
+                or previous_record.get('revision') != (record.get('update_of') or {}).get('revision') \
+                or previous_record.get('dataset') != _sha(previous_blob):
+            raise ValueError('上一份研究、版本或其样本与更新引用不一致')
+        previous_meta, previous_denied = _period_export(previous_metadata)
+        denied = sorted(set(denied) | set(previous_denied))
+        previous_body = share_record(previous_record) if variant == 'share' else _public_record(previous_record)
+        previous_body['revision'] = previous_record.get('revision')
+        files.update({
+            'previous_research.json': json.dumps(previous_body, ensure_ascii=False, indent=1, sort_keys=True).encode('utf-8'),
+            'data/previous_panel.csv': previous_blob,
+            'data/previous_panel.json': json.dumps(previous_meta or {}, ensure_ascii=False, indent=1, sort_keys=True).encode('utf-8'),
+        })
+        comparison_ready = True
     from .fact_ledger import build_ledger
 
     ledger = build_ledger(body)
@@ -280,6 +326,8 @@ def build_research_bundle(record: dict, blob: bytes, metadata: dict | None, *, v
         'record_digest': record_digest(record),
         'variant': variant,
         'report_version': REPORT_VERSION,
+        **({'comparison_replay_status': 'ready' if comparison_ready and not denied else 'missing_previous_inputs'}
+           if record.get('update_comparison') else {}),
         'content_versions': content_versions(record),
         'contains': {'sample_data': True, 'question': True, 'model_raw_outputs': variant == 'audit',
                      'failed_drafts': variant == 'audit'},
@@ -454,8 +502,35 @@ def verify_research_bundle(path_or_bytes: Path | str | bytes) -> dict[str, Any]:
             from .research_update import verify_update_comparison
             from .ops import Panel as UpdatePanel
 
-            for message in verify_update_comparison(record, UpdatePanel.from_blob(blob, bundle_meta)):
-                mismatches.append({'file': 'research.json', 'field': 'update_comparison', 'message': message})
+            update_panel = UpdatePanel.from_blob(blob, bundle_meta)
+            required_previous = {'previous_research.json', 'data/previous_panel.csv', 'data/previous_panel.json'}
+            if not required_previous <= set(files):
+                mismatches.append({'file': 'research.json', 'field': 'update_comparison',
+                                   'message': '缺少上一份研究或其冻结样本，对照不可独立复算'})
+            else:
+                previous_record = json.loads(files['previous_research.json'])
+                previous_blob = files['data/previous_panel.csv']
+                previous_meta = json.loads(files['data/previous_panel.json'])
+                update_of = record.get('update_of') or {}
+                if previous_record.get('run_id') != update_of.get('run_id') \
+                        or previous_record.get('revision') != update_of.get('revision'):
+                    mismatches.append({'file': 'previous_research.json', 'field': 'update_comparison',
+                                       'message': '随附基期研究与更新引用不一致'})
+                if _sha(previous_blob) != previous_record.get('dataset'):
+                    mismatches.append({'file': 'data/previous_panel.csv', 'field': 'dataset',
+                                       'message': '基期样本与上一份研究摘要不一致'})
+                for mismatch in _snapshot_mismatches(previous_record, previous_blob, previous_meta):
+                    mismatches.append({'file': 'previous_research.json', **mismatch})
+                previous_results = previous_record.get('results') or []
+                previous_recorded = {**previous_record.get('program_run', {}), 'results': previous_results}
+                previous_replay = replay_program(previous_recorded, previous_blob, previous_meta)
+                if not previous_replay['ok']:
+                    mismatches.append({'file': 'previous_research.json', 'field': 'update_comparison',
+                                       'message': '上一份研究未能通过独立复算，不能验证对照基期'})
+                else:
+                    for message in verify_update_comparison(record, update_panel, previous_record,
+                                                            UpdatePanel.from_blob(previous_blob, previous_meta)):
+                        mismatches.append({'file': 'research.json', 'field': 'update_comparison', 'message': message})
         if rep['ok'] and record.get('hypotheses'):
             # G2-4：假设状态与证据须能按重算结果重新判定
             from .hypotheses import evaluate

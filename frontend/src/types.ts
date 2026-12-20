@@ -535,6 +535,7 @@ export interface ResearchUpdateComparison {
   rolling: boolean;
   added_years: number[];
   removed_years: number[];
+  withdrawn_years: number[];
   latest: (UpdateComparisonEntry & { previous_year: number }) | null;
   adjustments: UpdateComparisonEntry[];
   incomparable: UpdateComparisonEntry[];

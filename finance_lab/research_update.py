@@ -141,7 +141,10 @@ def _comparison_summary(comparison: dict) -> list[str]:
                 amount = _display(abs(delta), _delta_unit(unit), currency)
                 summary.append(f'{year} 年{metric_zh}为 {shown}，比上年{direction} {amount}。')
     incomparable, adjustments = comparison.get('incomparable') or [], comparison.get('adjustments') or []
-    if incomparable and len(summary) < 2:
+    withdrawn = comparison.get('withdrawn_years') or []
+    if withdrawn and len(summary) < 2:
+        summary.append(f'{"、".join(map(str, withdrawn))} 年原本存在的数据在新版中消失，请核对是否发生数据撤回或覆盖收缩。')
+    elif incomparable and len(summary) < 2:
         summary.append(f'{incomparable[-1]["year"]} 年{incomparable[-1]["reason"]}，无法直接比较。')
     elif adjustments and len(summary) < 2:
         item = adjustments[-1]
@@ -173,6 +176,8 @@ def compare_updates(previous: dict, current: dict, previous_panel: Panel, curren
     rolling = ((current['steps'][0]['args'].get('period') or {}).get('range') or {}).get('type') == 'latest'
     added = sorted(set(new) - set(old))
     removed = sorted(set(old) - set(new))
+    normal_removed = {y for y in removed if rolling and added and new and max(new) > max(old) and y < min(new)}
+    withdrawn = [y for y in removed if y not in normal_removed]
     adjustments, incomparable = [], []
     for year in sorted(set(old) & set(new)):
         before, after = old[year], new[year]
@@ -200,19 +205,23 @@ def compare_updates(previous: dict, current: dict, previous_panel: Panel, curren
         delta = _difference(before, after) if not reason else None
         latest = {'year': year, 'previous_year': year - 1, 'previous': before, 'current': after,
                   'delta': delta, 'incomparable': reason}
-    changed = bool(added or adjustments or incomparable or (removed and not rolling))
+    changed = bool(added or adjustments or incomparable or withdrawn)
     comparison = {'version': COMPARISON_VERSION, 'previous_run_id': previous['run_id'], 'current_run_id': current['run_id'],
                   'company': company, 'metric_id': mid, 'metric_name': metric_zh, 'unit': unit, 'currency': currency,
-                  'rolling': rolling, 'added_years': added, 'removed_years': removed, 'latest': latest,
+                  'rolling': rolling, 'added_years': added, 'removed_years': removed, 'withdrawn_years': withdrawn, 'latest': latest,
                   'adjustments': adjustments, 'incomparable': incomparable, 'changed': changed}
     comparison['summary'] = _comparison_summary(comparison)
     return comparison
 
 
-def verify_update_comparison(record: dict, panel: Panel) -> list[str]:
+def verify_update_comparison(record: dict, panel: Panel, previous: dict | None = None,
+                             previous_panel: Panel | None = None) -> list[str]:
     comparison = record.get('update_comparison')
     if not comparison:
         return []
+    if previous is not None and previous_panel is not None:
+        expected = compare_updates(previous, record, previous_panel, panel)
+        return [] if _canon(comparison) == _canon(expected) else ['更新对照与两份原始研究的独立重算不一致']
     errors = []
     if comparison.get('current_run_id') != record.get('run_id') \
             or comparison.get('previous_run_id') != (record.get('update_of') or {}).get('run_id'):
@@ -232,9 +241,8 @@ def verify_update_comparison(record: dict, panel: Panel) -> list[str]:
             expected = None
         if entry.get('delta') != expected:
             errors.append(f'{year} 年对照差额与精确值不一致')
-    rolling = comparison.get('rolling')
     changed = bool(comparison.get('added_years') or comparison.get('adjustments') or comparison.get('incomparable')
-                   or (comparison.get('removed_years') and not rolling))
+                   or comparison.get('withdrawn_years'))
     if comparison.get('changed') is not changed:
         errors.append('更新对照的变化状态不一致')
     return errors

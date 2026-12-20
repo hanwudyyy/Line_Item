@@ -1056,14 +1056,22 @@ def create_app(
         try:
             rec = _research_store().load(session_id, run_id)
             blob, meta = _record_data(rec)
+            previous = None
+            if rec.get('update_of'):
+                try:
+                    previous_record = _research_store().load(session_id, rec['update_of']['run_id'])
+                    previous_blob, previous_meta = _record_data(previous_record)
+                    previous = (previous_record, previous_blob, previous_meta)
+                except (KeyError, ResearchError):
+                    previous = None
             with diag.span('research_export', run_id=run_id, operation=variant):
                 # G4-2：同修订号 + 同快照 + 同授权 + 同变体的重复导出直接复用，追加操作后修订号变化即失效
                 from .export_policy import cache_key as policy_cache_key
                 key = (run_id, rec.get('revision'), variant, (rec.get('snapshot') or {}).get('id'),
-                       policy_cache_key(meta))
+                       ((previous[0].get('snapshot') or {}).get('id') if previous else None), policy_cache_key(meta))
                 data = _research_export_cache.get(key)
                 if data is None:
-                    data = build_research_bundle(rec, blob, meta, variant=variant)
+                    data = build_research_bundle(rec, blob, meta, variant=variant, previous=previous)
                     _research_export_cache[key] = data
                     _research_export_cache.move_to_end(key)
                     while len(_research_export_cache) > 32:  # 字节预算：至多 32 个最近包
