@@ -36,15 +36,16 @@ from .panel import Panel
 
 OPS_VERSION = 'g3-ops-v9'
 V6_LATE = 'g3-ops-v6-g5-late'  # 仅重放：G5-2 曾用 v6 写入直方图与所选公司分位数
-G5_FIELD_VERSIONS = frozenset({'g3-ops-v7', 'g3-ops-v8', 'g3-ops-v9'})
+V8_LATE = 'g3-ops-v8-g5-3-late'  # 仅重放：3e0b5c5 的披露视图与截止日平衡面板
+G5_FIELD_VERSIONS = frozenset({'g3-ops-v7', 'g3-ops-v8', 'g3-ops-v9', V8_LATE})
 # v1：无期末对齐信息；v2：加入期末对齐；v3：加入多公司对比与三个研究专题操作（旧研究包按原版本复算）
 SUPPORTED_OPS_VERSIONS = ('g1c-ops-v1', 'g1c-ops-v2', 'g1c-ops-v3', 'g1c-ops-v4', 'g1c-ops-v5', 'g3-ops-v6', 'g3-ops-v7', 'g3-ops-v8', 'g3-ops-v9')
 # v4（G2-7）：与快速回答共用指标可用性校验，所需字段在样本中没有数据的指标直接拒绝；计算与输出同 v3
 # v5（G2-12 阶段 3）：新增 dupont_gap、metric_pair、threshold_sweep、coverage；已有操作的计算与输出同 v4
 # v6（G3）：统一记录与执行。v7（G5-2）：新增可信图表统计与通用分解差值；v6 重放保持原输出
-DATA_CHECK_VERSIONS = frozenset({'g1c-ops-v4', 'g1c-ops-v5', 'g3-ops-v6', 'g3-ops-v7', 'g3-ops-v8', 'g3-ops-v9', V6_LATE})
+DATA_CHECK_VERSIONS = frozenset({'g1c-ops-v4', 'g1c-ops-v5', 'g3-ops-v6', 'g3-ops-v7', 'g3-ops-v8', 'g3-ops-v9', V6_LATE, V8_LATE})
 # G3-1：结果带逐值记录（指标、单位、币种、期间、口径、可得日、准则、证据）与口径摘要的版本
-VALUE_VERSIONS = frozenset({'g3-ops-v6', 'g3-ops-v7', 'g3-ops-v8', 'g3-ops-v9', V6_LATE})
+VALUE_VERSIONS = frozenset({'g3-ops-v6', 'g3-ops-v7', 'g3-ops-v8', 'g3-ops-v9', V6_LATE, V8_LATE})
 V3_OPS = frozenset({'company_compare', 'cash_quality', 'peer_persistence'})
 V5_OPS = frozenset({'dupont_gap', 'metric_pair', 'threshold_sweep', 'coverage'})
 MAX_SWEEP_THRESHOLDS = 15
@@ -1055,9 +1056,11 @@ class _Runner:
             if a.get('sort_by'):
                 required.append(a['sort_by']['metric'])
             for c in list(kept):
-                filed = (self.panel.period(c, year) or {}).get('filed')
-                if 'field_filed' in (self.panel.period(c, year) or {}):
-                    available = self.panel.field_availability(c, year, required)
+                period = self.panel.period(c, year) or {}
+                current = self.version == OPS_VERSION
+                filed = (self.panel.field_availability(c, year, required) if current else period.get('filed'))
+                if 'field_filed' in period:
+                    available = self.panel.field_availability(c, year, required, use_available_at=current)
                     if not available or str(available)[:10] > cutoff:
                         dropped[c] = (f'截至 {cutoff} 尚未披露 {year} 财年所需字段（最晚披露日 {str(available)[:10]}）'
                                       if available else f'截至 {cutoff} 无法确认：{year} 财年所需字段的披露日未知')
@@ -1800,8 +1803,9 @@ class _Runner:
             explicit = bool(a.get('companies')) or isinstance(a.get('peers'), dict)
             cohort = self.panel.cohort(years, mid, mode=mode, companies=codes if explicit else None,
                                        industry=None if explicit else basis,
-                                       as_of=as_of if self.version == OPS_VERSION else None,
-                                       legacy_balanced=self.version != OPS_VERSION)
+                                       as_of=as_of if self.version in (OPS_VERSION, V8_LATE) else None,
+                                       legacy_balanced=self.version not in (OPS_VERSION, V8_LATE),
+                                       use_available_at=self.version == OPS_VERSION)
             codes = cohort['candidates']
             basis += ' · ' + {'fixed': '固定名单', 'balanced': '平衡面板', 'dynamic': '逐年样本'}[mode]
             exclusions = {p['year']: p['excluded'] for p in cohort['periods']}
@@ -1813,7 +1817,7 @@ class _Runner:
                 if cohort and c in exclusions[y]:
                     v, e = None, exclusions[y][c]
                 if as_of and v is not None:
-                    filed = self.panel.field_availability(c, y, [mid])
+                    filed = self.panel.field_availability(c, y, [mid], use_available_at=self.version == OPS_VERSION)
                     if not filed or filed > as_of:
                         v, e = None, f'截至 {as_of} 尚未披露或披露日期未知'
                 ok = v is not None
@@ -1823,6 +1827,9 @@ class _Runner:
                     if self.version == 'g3-ops-v8':
                         from ..disclosure import legacy_v8_disclosure_entry
                         cell['disclosure'] = legacy_v8_disclosure_entry(self.panel, c, y, as_of)
+                    elif self.version == V8_LATE:
+                        from ..disclosure import legacy_v8_late_disclosure_entry
+                        cell['disclosure'] = legacy_v8_late_disclosure_entry(self.panel, c, y, as_of, metric=mid)
                     else:
                         from ..disclosure import disclosure_entry
                         cell['disclosure'] = disclosure_entry(self.panel, c, y, as_of, metric=mid)
@@ -1837,7 +1844,9 @@ class _Runner:
             out['as_of'] = as_of
         if a.get('include_disclosure'):
             from ..disclosure import summarize as disclosure_summary
-            out['disclosure'] = disclosure_summary([cell['disclosure'] for row in rows for cell in row['cells']])
+            out['disclosure'] = disclosure_summary([cell['disclosure'] for row in rows for cell in row['cells']],
+                                                   legacy_unknown=self.version in ('g3-ops-v8', V8_LATE),
+                                                   require_pending=self.version == V8_LATE)
         sig = []
         if cohort:
             out['cohort'] = cohort
@@ -1921,13 +1930,13 @@ def run_program(program: dict, panel: Panel, *, template: str = 'general', versi
                 progress=None, prior: list[dict] | None = None, capture: dict | None = None,
                 replay: bool = False, record_version: str | None = None) -> dict[str, Any]:
     """version 决定执行契约；内部后期 v6 重放仍用 record_version=g3-ops-v6 计算原摘要。"""
-    if version not in (*SUPPORTED_OPS_VERSIONS, V6_LATE):
+    if version not in (*SUPPORTED_OPS_VERSIONS, V6_LATE, V8_LATE):
         raise OpsValidationError([{'step': None, 'code': 'ops_version', 'message': f'不支持的操作集版本 {version}'}])
     errors = validate_program(program, panel, template=template, version=version, replay=replay)
     if version != OPS_VERSION and isinstance(program, dict):
         for i, st in enumerate(program.get('steps') or []):
             if isinstance(st, dict) and ((st.get('op') in V3_OPS and version in ('g1c-ops-v1', 'g1c-ops-v2'))
-                                         or (st.get('op') in V5_OPS and version not in ('g1c-ops-v5', 'g3-ops-v6', 'g3-ops-v7', 'g3-ops-v8', 'g3-ops-v9', V6_LATE))):
+                                         or (st.get('op') in V5_OPS and version not in ('g1c-ops-v5', 'g3-ops-v6', 'g3-ops-v7', 'g3-ops-v8', 'g3-ops-v9', V6_LATE, V8_LATE))):
                 errors.append({'step': st.get('id') or f'第 {i + 1} 步', 'code': 'ops_version',
                                'message': f'操作 {st["op"]} 在 {version} 中不存在'})
     if errors:
@@ -2011,6 +2020,26 @@ def _v6_replay_contract(recorded: dict) -> str:
     return 'g3-ops-v6'
 
 
+def _v8_replay_contract(recorded: dict) -> str:
+    """按完整历史输出区分 6bbe8c0 与 3e0b5c5 的 v8；无差异输入走任一契约结果相同。"""
+    has_disclosure = False
+    for result in recorded.get('results') or []:
+        out = result.get('output') or {}
+        if result.get('op') != 'coverage':
+            continue
+        if 'disclosure' in out:
+            has_disclosure = True
+            if 'restatement_pending_n' in (out.get('disclosure') or {}):
+                return V8_LATE
+        cohort = out.get('cohort') or {}
+        if not has_disclosure and cohort.get('mode') == 'balanced':
+            effective = [set(p.get('effective') or []) for p in cohort.get('periods') or []]
+            common = sorted(set.intersection(*effective)) if effective else []
+            if (cohort.get('candidates') or []) == common:
+                return V8_LATE
+    return 'g3-ops-v8'
+
+
 def _align_early_v7_diff_order(recorded: dict, fresh: dict, dataset: str) -> list[dict[str, Any]]:
     """早期 v7 的贡献数组顺序不稳定；只允许按历史标签重排完全相同的项目并重算原版本摘要。"""
     errors: list[dict[str, Any]] = []
@@ -2055,7 +2084,12 @@ def replay_program(recorded: dict, blob: bytes, meta: dict | None = None) -> dic
         return {'ok': False, 'mismatches': [{'field': 'dataset', 'message': '样本文件与记录的数据集摘要不一致'}]}
     if recorded.get('ops_version') not in SUPPORTED_OPS_VERSIONS:
         return {'ok': False, 'mismatches': [{'field': 'ops_version', 'message': f'操作集版本 {recorded.get("ops_version")} 无法复算'}]}
-    contract = _v6_replay_contract(recorded) if recorded.get('ops_version') == 'g3-ops-v6' else recorded['ops_version']
+    if recorded.get('ops_version') == 'g3-ops-v6':
+        contract = _v6_replay_contract(recorded)
+    elif recorded.get('ops_version') == 'g3-ops-v8':
+        contract = _v8_replay_contract(recorded)
+    else:
+        contract = recorded['ops_version']
     fresh = run_program(recorded['program'], panel, template=recorded.get('template') or 'general',
                         version=contract, replay=True,
                         record_version='g3-ops-v6' if contract == V6_LATE else recorded['ops_version'])

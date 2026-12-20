@@ -124,6 +124,7 @@ class Disclosure:
     basis: str
     form: str
     scope: str = 'consolidated'
+    available_at: str | None = None
 
     def __post_init__(self):
         if self.kind not in ('instant', 'flow') or not self.value.is_finite():
@@ -134,6 +135,10 @@ class Disclosure:
             raise ValueError('季度流量必须标明起始日')
         if self.filed_at and date.fromisoformat(self.filed_at) < date.fromisoformat(self.period.period_end):
             raise ValueError('披露日早于报告期末')
+        if self.available_at:
+            available = date.fromisoformat(self.available_at)
+            if self.filed_at and available < date.fromisoformat(self.filed_at):
+                raise ValueError('版本可用日不得早于原始披露日')
         if not all((self.field, self.source, self.accession, self.revision_id, self.currency,
                     self.unit, self.tag, self.basis, self.form, self.scope)):
             raise ValueError('披露记录缺少来源或口径')

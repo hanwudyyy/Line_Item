@@ -14,7 +14,10 @@ VERSION = 'company-period-v1'
 
 
 def encode(fact: Disclosure) -> str:
-    return json.dumps(asdict(fact), ensure_ascii=False, default=str, sort_keys=True, separators=(',', ':'))
+    raw = asdict(fact)
+    if raw.get('available_at') is None:
+        raw.pop('available_at', None)
+    return json.dumps(raw, ensure_ascii=False, default=str, sort_keys=True, separators=(',', ':'))
 
 
 def decode(payload: str) -> Disclosure:
@@ -34,20 +37,22 @@ def snapshot_id(payloads):
 
 def select_disclosures(facts, *, as_of: str, policy='latest'):
     """One source and scope per key. Unknown filing dates are never historical evidence."""
+    from .disclosure import available_at
     cutoff = date.fromisoformat(as_of)
     if policy not in ('original', 'latest'):
         raise ValueError('未知披露版本选择方式')
     groups = {}
     for f in facts:
-        if not f.filed_at or date.fromisoformat(f.filed_at) > cutoff:
+        available = available_at(f)
+        if not available or date.fromisoformat(available) > cutoff:
             continue
         if policy == 'original' and f.basis in {'amendment', 'comparative'}:
             continue
         groups.setdefault(f.key, []).append(f)
     chosen = []
     for group in groups.values():
-        when = (max if policy == 'latest' else min)(date.fromisoformat(f.filed_at) for f in group)
-        same_day = [f for f in group if date.fromisoformat(f.filed_at) == when]
+        when = (max if policy == 'latest' else min)(date.fromisoformat(available_at(f)) for f in group)
+        same_day = [f for f in group if date.fromisoformat(available_at(f)) == when]
         if len({f.value for f in same_day}) != 1:
             raise ValueError('同日披露数值冲突，请核对申报版本')
         chosen.append(min(same_day, key=encode))

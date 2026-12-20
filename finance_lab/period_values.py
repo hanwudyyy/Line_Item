@@ -128,7 +128,7 @@ class QuarterBook:
         ent = panel.quarter_entities.get(code) or {}
         self.cik, self.currency = ent.get('company_id'), ent.get('currency')
         self.blocked = (panel.quarter_blocked or {}).get(code, {})
-        self.revised: dict[str, str] = {}  # 截止日之后被来源更新过的输入：申报编号 → 更新日
+        self.revised: dict[str, str] = {}  # 旧版重放的来源更新提示：申报编号 → 更新日
         self.restatements: dict[tuple, dict] = {}
         self._obs: dict[tuple[str, int], dict] = {}
         self._cache: dict[tuple, Any] = {}
@@ -157,7 +157,7 @@ class QuarterBook:
                 slot = (p.fiscal_quarter or 4, p.period_type)
                 versions.setdefault(slot, []).append(f)
                 upd = f.revision_id[3:] if f.revision_id.startswith('em@') else None
-                if self.as_of and upd and f.filed_at <= self.as_of < upd:
+                if not self.use_available_at and self.as_of and upd and f.filed_at <= self.as_of < upd:
                     self.revised[f.accession] = upd
             got, late = {}, {}
             for slot, facts in versions.items():
@@ -265,7 +265,7 @@ class QuarterBook:
             return Value(None, reason=str(exc))
 
     def _mark(self, v: Value) -> Value:
-        """截止日之后被来源更新过的输入：在证据上注明更新日。"""
+        """旧版重放在实际证据上注明来源更新；当前版本不会选用截止日后的更新值。"""
         if self.revised:
             for e in v.evidence:
                 ds = [self.revised[a] for a in e.get('filings') or [] if a in self.revised]
@@ -385,7 +385,9 @@ class PeriodEngine:
             if self.freq == 'annual':
                 for y in self.panel.year_map(c):
                     per = self.panel.period(c, y) or {}
-                    seen = str(per.get('filed') or per.get('period_end') or '')[:10]  # 截止日按披露日判断
+                    filed = (self.panel.field_availability(c, y, [self.mid]) if self.use_available_at
+                             else per.get('filed'))
+                    seen = str(filed or per.get('period_end') or '')[:10]  # 截止日按披露日判断
                     if not cut or not seen or seen <= cut:
                         keys.add(y)
                 continue
@@ -429,11 +431,12 @@ class PeriodEngine:
             v, err = self.panel.metric(code, self.mid, fy)
             per = self.panel.period(code, fy) or {}
             cut = self.period.get('as_of')
+            avail = self.panel.field_availability(code, fy, [self.mid], use_available_at=self.use_available_at)
             if v is not None and cut:
-                avail = self.panel.field_availability(code, fy, [self.mid]) if 'field_filed' in per else per.get('filed')
                 if not avail or str(avail)[:10] > cut:
                     return Value(None, reason=f'截至 {cut} {fy} 财年数据尚未披露或披露日未知')
-            return Value(v, reason=None if v is not None else err, end=per.get('period_end'), filed=per.get('filed'),
+            return Value(v, reason=None if v is not None else err, end=per.get('period_end'),
+                         filed=avail if self.use_available_at else per.get('filed'),
                          method='annual', evidence=[{'year': fy, 'method': 'annual', 'filings': [per['accn']]}]
                          if per.get('accn') else [])
         if code not in self.panel.quarter_entities or not self.book(code).data:

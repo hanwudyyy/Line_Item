@@ -127,9 +127,10 @@ class Panel:
             return None, err or '缺少必要字段'
         return val, None
 
-    def field_availability(self, code: str, year: int, metrics: list[str]) -> str | None:
+    def field_availability(self, code: str, year: int, metrics: list[str], *, use_available_at: bool = True) -> str | None:
         """Latest filing required by the query, including comparative and lagged inputs."""
         from ..dictionary import get_metric
+        from ..disclosure import field_available_at
         dates = []
         for metric in metrics:
             mid = canonical_metric_id(metric)
@@ -140,14 +141,17 @@ class Panel:
                     if self.raw(code, field, y) is None:
                         continue  # ordinary missing-value handling remains in evaluate_metric
                     period = self.period(code, y) or {}
-                    filed = period.get('field_filed', {}).get(field, period.get('filed'))
+                    filed = (field_available_at(period, field) if use_available_at else
+                             period.get('field_filed', {}).get(field, period.get('filed')))
                     if not filed:
                         return None
                     dates.append(filed)
-        return max(dates, default=(self.period(code, year) or {}).get('filed'))
+        default_period = self.period(code, year) or {}
+        default = field_available_at(default_period) if use_available_at else default_period.get('filed')
+        return max(dates, default=default)
 
     def cohort(self, years, metric, *, mode, companies=None, industry=None, as_of: str | None = None,
-               legacy_balanced: bool = False):
+               legacy_balanced: bool = False, use_available_at: bool = True):
         """Return eligible names and denominators. Missing observations never become zero."""
         if mode not in {'dynamic', 'fixed', 'balanced'} or not years:
             raise ValueError('请选择有效样本范围与年份')
@@ -165,7 +169,7 @@ class Panel:
                     continue
                 value, why = self.metric(c, metric, y)
                 if value is not None and as_of:
-                    filed = self.field_availability(c, y, [metric])
+                    filed = self.field_availability(c, y, [metric], use_available_at=use_available_at)
                     if not filed or filed > as_of:
                         value, why = None, f'截至 {as_of} 尚未披露或披露日期未知'
                 if value is None:
