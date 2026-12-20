@@ -31,8 +31,8 @@
   "pending": [],
   "program_run": {
    "dataset": "fd411b2553a2f0efa71d6f71f6cd2ab4f88be4a8203cfd6a7511c96ec7a911af",
-   "ops_version": "g3-ops-v6",
-   "program_digest": "cf267b79b47a210b383bf9e9c3621c7a3f4bcc61ce6e41ccdc94d2724ff632db"
+   "ops_version": "g3-ops-v9",
+   "program_digest": "c69e4a3e8f3ba4d5d7e8a2ae0e33eb1fdb6dfe1f25f311fcc6b96ab3442db7a6"
   },
   "q": "比亚迪和长城汽车谁的毛利率更高？",
   "results": [
@@ -92,9 +92,36 @@
          },
          "missing": [],
          "n": 2,
+         "reference": {
+          "candidate_n": 6,
+          "excluded_n": 0,
+          "industry": "A股·汽车整车",
+          "label": "A股·汽车整车行业全体（动态样本）",
+          "median": {
+           "fraction": "109714493726553534951175/6592504771753603088173",
+           "value": 16.642307822
+          },
+          "n": 6,
+          "q25": {
+           "fraction": "809166694820121215387835515/70645878655884246193120794",
+           "value": 11.453841473
+          },
+          "q75": {
+           "fraction": "12875148168474772280123/716571518240395654270",
+           "value": 17.967708513
+          },
+          "sample_mode": "dynamic",
+          "scope": "industry",
+          "target_code": "002594",
+          "target_in_sample": true
+         },
          "rows": [
           {
            "code": "601633",
+           "industry": "A股·汽车整车",
+           "industry_n": 6,
+           "industry_rank": 2,
+           "industry_tie_count": 1,
            "name": "长城汽车",
            "rank": 1,
            "tie_count": 1,
@@ -105,6 +132,10 @@
           },
           {
            "code": "002594",
+           "industry": "A股·汽车整车",
+           "industry_n": 6,
+           "industry_rank": 3,
+           "industry_tie_count": 1,
            "name": "比亚迪",
            "rank": 2,
            "tie_count": 1,
@@ -114,6 +145,12 @@
            }
           }
          ],
+         "sample": {
+          "excluded_n": 0,
+          "label": "所选 2 家",
+          "n": 2,
+          "scope": "selected_companies"
+         },
          "spread": {
           "fraction": "106615943407766533082/358285759120197827135",
           "value": 0.297572373
@@ -122,8 +159,69 @@
         }
        ],
        "direction": "higher_better",
+       "indexed_series": [
+        {
+         "available": true,
+         "base_value": {
+          "fraction": "7132989850/401982479",
+          "value": 17.744529234
+         },
+         "base_year": 2025,
+         "code": "002594",
+         "points": [
+          {
+           "value": {
+            "fraction": "100/1",
+            "value": 100.0
+           },
+           "year": 2025
+          }
+         ],
+         "reason": null
+        },
+        {
+         "available": true,
+         "base_value": {
+          "fraction": "16080870206508/891296954065",
+          "value": 18.042101606
+         },
+         "base_year": 2025,
+         "code": "601633",
+         "points": [
+          {
+           "value": {
+            "fraction": "100/1",
+            "value": 100.0
+           },
+           "year": 2025
+          }
+         ],
+         "reason": null
+        }
+       ],
+       "latest_comparison": {
+        "available": true,
+        "difference": {
+         "fraction": "106615943407766533082/358285759120197827135",
+         "value": 0.297572373
+        },
+        "difference_unit": "pp",
+        "from": {
+         "fraction": "7132989850/401982479",
+         "value": 17.744529234
+        },
+        "from_code": "002594",
+        "to": {
+         "fraction": "16080870206508/891296954065",
+         "value": 18.042101606
+        },
+        "to_code": "601633",
+        "unit": "%",
+        "year": 2025
+       },
        "metric_id": "gross_margin_pct",
        "order": "desc",
+       "slope_changes": [],
        "unit": "%",
        "zh_name": "毛利率"
       }
@@ -264,9 +362,36 @@
          },
          "missing": [],
          "n": 2,
+         "reference": {
+          "candidate_n": 6,
+          "excluded_n": 0,
+          "industry": "A股·汽车整车",
+          "label": "A股·汽车整车行业全体（动态样本）",
+          "median": {
+           "fraction": "664341274943768198030/58660631901967091997",
+           "value": 11.325163971
+          },
+          "n": 6,
+          "q25": {
+           "fraction": "1190771979757962877088095/142693268882797015775392",
+           "value": 8.34497653
+          },
+          "q75": {
+           "fraction": "3021430391989677639220/196552203722307409431",
+           "value": 15.372152206
+          },
+          "sample_mode": "dynamic",
+          "scope": "industry",
+          "target_code": "002594",
+          "target_in_sample": true
+         },
          "rows": [
           {
            "code": "601633",
+           "industry": "A股·汽车整车",
+           "industry_n": 6,
+           "industry_rank": 2,
+           "industry_tie_count": 1,
            "name": "长城汽车",
            "rank": 1,
            "tie_count": 1,
@@ -277,6 +402,10 @@
           },
           {
            "code": "002594",
+           "industry": "A股·汽车整车",
+           "industry_n": 6,
+           "industry_rank": 3,
+           "industry_tie_count": 1,
            "name": "比亚迪",
            "rank": 2,
            "tie_count": 1,
@@ -286,6 +415,12 @@
            }
           }
          ],
+         "sample": {
+          "excluded_n": 0,
+          "label": "所选 2 家",
+          "n": 2,
+          "scope": "selected_companies"
+         },
          "spread": {
           "fraction": "616067955317406824720/196552203722307409431",
           "value": 3.134373177
@@ -312,9 +447,36 @@
          },
          "missing": [],
          "n": 2,
+         "reference": {
+          "candidate_n": 6,
+          "excluded_n": 0,
+          "industry": "A股·汽车整车",
+          "label": "A股·汽车整车行业全体（动态样本）",
+          "median": {
+           "fraction": "113927086217074797950/8034770189097983839",
+           "value": 14.179258838
+          },
+          "n": 6,
+          "q25": {
+           "fraction": "617067703873864776749888875/61473192261777971943446739",
+           "value": 10.037996746
+          },
+          "q75": {
+           "fraction": "77047515643516334875/4101442347155781678",
+           "value": 18.785468409
+          },
+          "sample_mode": "dynamic",
+          "scope": "industry",
+          "target_code": "002594",
+          "target_in_sample": true
+         },
          "rows": [
           {
            "code": "601633",
+           "industry": "A股·汽车整车",
+           "industry_n": 6,
+           "industry_rank": 2,
+           "industry_tie_count": 1,
            "name": "长城汽车",
            "rank": 1,
            "tie_count": 1,
@@ -325,6 +487,10 @@
           },
           {
            "code": "002594",
+           "industry": "A股·汽车整车",
+           "industry_n": 6,
+           "industry_rank": 3,
+           "industry_tie_count": 1,
            "name": "比亚迪",
            "rank": 2,
            "tie_count": 1,
@@ -334,6 +500,12 @@
            }
           }
          ],
+         "sample": {
+          "excluded_n": 0,
+          "label": "所选 2 家",
+          "n": 2,
+          "scope": "selected_companies"
+         },
          "spread": {
           "fraction": "4782282496661651650/2050721173577890839",
           "value": 2.332000351
@@ -360,9 +532,36 @@
          },
          "missing": [],
          "n": 2,
+         "reference": {
+          "candidate_n": 6,
+          "excluded_n": 0,
+          "industry": "A股·汽车整车",
+          "label": "A股·汽车整车行业全体（动态样本）",
+          "median": {
+           "fraction": "735190675505207970397681450/54228060269856780189500657",
+           "value": 13.557384716
+          },
+          "n": 6,
+          "q25": {
+           "fraction": "356231532579347485606529875/37183425595410180058249042",
+           "value": 9.580384993
+          },
+          "q75": {
+           "fraction": "4698127211120642401423183800/262065899770397955169238509",
+           "value": 17.927274076
+          },
+          "sample_mode": "dynamic",
+          "scope": "industry",
+          "target_code": "002594",
+          "target_in_sample": true
+         },
          "rows": [
           {
            "code": "002594",
+           "industry": "A股·汽车整车",
+           "industry_n": 6,
+           "industry_rank": 1,
+           "industry_tie_count": 1,
            "name": "比亚迪",
            "rank": 1,
            "tie_count": 1,
@@ -373,6 +572,10 @@
           },
           {
            "code": "601633",
+           "industry": "A股·汽车整车",
+           "industry_n": 6,
+           "industry_rank": 2,
+           "industry_tie_count": 1,
            "name": "长城汽车",
            "rank": 2,
            "tie_count": 1,
@@ -382,6 +585,12 @@
            }
           }
          ],
+         "sample": {
+          "excluded_n": 0,
+          "label": "所选 2 家",
+          "n": 2,
+          "scope": "selected_companies"
+         },
          "spread": {
           "fraction": "2242442053108944639450/5216414666477593643569",
           "value": 0.429881863
@@ -408,9 +617,36 @@
          },
          "missing": [],
          "n": 2,
+         "reference": {
+          "candidate_n": 6,
+          "excluded_n": 0,
+          "industry": "A股·汽车整车",
+          "label": "A股·汽车整车行业全体（动态样本）",
+          "median": {
+           "fraction": "568978521913844223810/33101048808457484941",
+           "value": 17.189138785
+          },
+          "n": 6,
+          "q25": {
+           "fraction": "140892171289048287018731705/13078388416781967305218163",
+           "value": 10.772900055
+          },
+          "q75": {
+           "fraction": "61246944881218314521155/3142505650918160026259",
+           "value": 19.489843992
+          },
+          "sample_mode": "dynamic",
+          "scope": "industry",
+          "target_code": "002594",
+          "target_in_sample": true
+         },
          "rows": [
           {
            "code": "601633",
+           "industry": "A股·汽车整车",
+           "industry_n": 6,
+           "industry_rank": 2,
+           "industry_tie_count": 1,
            "name": "长城汽车",
            "rank": 1,
            "tie_count": 1,
@@ -421,6 +657,10 @@
           },
           {
            "code": "002594",
+           "industry": "A股·汽车整车",
+           "industry_n": 6,
+           "industry_rank": 3,
+           "industry_tie_count": 1,
            "name": "比亚迪",
            "rank": 2,
            "tie_count": 1,
@@ -430,6 +670,12 @@
            }
           }
          ],
+         "sample": {
+          "excluded_n": 0,
+          "label": "所选 2 家",
+          "n": 2,
+          "scope": "selected_companies"
+         },
          "spread": {
           "fraction": "215790443017894030580/3142505650918160026259",
           "value": 0.068668275
@@ -456,9 +702,36 @@
          },
          "missing": [],
          "n": 2,
+         "reference": {
+          "candidate_n": 6,
+          "excluded_n": 0,
+          "industry": "A股·汽车整车",
+          "label": "A股·汽车整车行业全体（动态样本）",
+          "median": {
+           "fraction": "109714493726553534951175/6592504771753603088173",
+           "value": 16.642307822
+          },
+          "n": 6,
+          "q25": {
+           "fraction": "809166694820121215387835515/70645878655884246193120794",
+           "value": 11.453841473
+          },
+          "q75": {
+           "fraction": "12875148168474772280123/716571518240395654270",
+           "value": 17.967708513
+          },
+          "sample_mode": "dynamic",
+          "scope": "industry",
+          "target_code": "002594",
+          "target_in_sample": true
+         },
          "rows": [
           {
            "code": "601633",
+           "industry": "A股·汽车整车",
+           "industry_n": 6,
+           "industry_rank": 2,
+           "industry_tie_count": 1,
            "name": "长城汽车",
            "rank": 1,
            "tie_count": 1,
@@ -469,6 +742,10 @@
           },
           {
            "code": "002594",
+           "industry": "A股·汽车整车",
+           "industry_n": 6,
+           "industry_rank": 3,
+           "industry_tie_count": 1,
            "name": "比亚迪",
            "rank": 2,
            "tie_count": 1,
@@ -478,6 +755,12 @@
            }
           }
          ],
+         "sample": {
+          "excluded_n": 0,
+          "label": "所选 2 家",
+          "n": 2,
+          "scope": "selected_companies"
+         },
          "spread": {
           "fraction": "106615943407766533082/358285759120197827135",
           "value": 0.297572373
@@ -486,8 +769,166 @@
         }
        ],
        "direction": "higher_better",
+       "indexed_series": [
+        {
+         "available": true,
+         "base_value": {
+          "fraction": "562894120/43228479",
+          "value": 13.021372323
+         },
+         "base_year": 2021,
+         "code": "002594",
+         "points": [
+          {
+           "value": {
+            "fraction": "100/1",
+            "value": 100.0
+           },
+           "year": 2021
+          },
+          {
+           "value": {
+            "fraction": "52050658667890750/397835396608277",
+            "value": 130.834659539
+           },
+           "year": 2022
+          },
+          {
+           "value": {
+            "fraction": "604747017026488875/4237997139403981",
+            "value": 142.696419354
+           },
+           "year": 2023
+          },
+          {
+           "value": {
+            "fraction": "326495708201944050/2187132012785323",
+            "value": 149.28029323
+           },
+           "year": 2024
+          },
+          {
+           "value": {
+            "fraction": "770870754844845375/5656839344303087",
+            "value": 136.272343605
+           },
+           "year": 2025
+          }
+         ],
+         "reason": null
+        },
+        {
+         "available": true,
+         "base_value": {
+          "fraction": "73457300702600/4546822101289",
+          "value": 16.1557455
+         },
+         "base_year": 2021,
+         "code": "601633",
+         "points": [
+          {
+           "value": {
+            "fraction": "100/1",
+            "value": 100.0
+           },
+           "year": 2021
+          },
+          {
+           "value": {
+            "fraction": "75592769594530016405226975/630539036901744765057511",
+            "value": 119.885947056
+           },
+           "year": 2022
+          },
+          {
+           "value": {
+            "fraction": "714760075213711875774522200/6361845803866017405574861",
+            "value": 112.35105302
+           },
+           "year": 2023
+          },
+          {
+           "value": {
+            "fraction": "11350353728056653366014400/94003856148060950973503",
+            "value": 120.743490673
+           },
+           "year": 2024
+          },
+          {
+           "value": {
+            "fraction": "36558428031455189961494406/327361341850320822130345",
+            "value": 111.676069706
+           },
+           "year": 2025
+          }
+         ],
+         "reason": null
+        }
+       ],
+       "latest_comparison": {
+        "available": true,
+        "difference": {
+         "fraction": "106615943407766533082/358285759120197827135",
+         "value": 0.297572373
+        },
+        "difference_unit": "pp",
+        "from": {
+         "fraction": "7132989850/401982479",
+         "value": 17.744529234
+        },
+        "from_code": "002594",
+        "to": {
+         "fraction": "16080870206508/891296954065",
+         "value": 18.042101606
+        },
+        "to_code": "601633",
+        "unit": "%",
+        "year": 2025
+       },
        "metric_id": "gross_margin_pct",
        "order": "desc",
+       "slope_changes": [
+        {
+         "available": true,
+         "change": {
+          "fraction": "82074728165814670/17377091151819441",
+          "value": 4.723156911
+         },
+         "change_unit": "pp",
+         "code": "002594",
+         "from": {
+          "fraction": "562894120/43228479",
+          "value": 13.021372323
+         },
+         "from_year": 2021,
+         "to": {
+          "fraction": "7132989850/401982479",
+          "value": 17.744529234
+         },
+         "to_year": 2025,
+         "unit": "%"
+        },
+        {
+         "available": true,
+         "change": {
+          "fraction": "7644587692846215496919812/4052568689554308610289785",
+          "value": 1.886356106
+         },
+         "change_unit": "pp",
+         "code": "601633",
+         "from": {
+          "fraction": "73457300702600/4546822101289",
+          "value": 16.1557455
+         },
+         "from_year": 2021,
+         "to": {
+          "fraction": "16080870206508/891296954065",
+          "value": 18.042101606
+         },
+         "to_year": 2025,
+         "unit": "%"
+        }
+       ],
        "unit": "%",
        "zh_name": "毛利率"
       }

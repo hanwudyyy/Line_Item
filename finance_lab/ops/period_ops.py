@@ -27,8 +27,13 @@ def _legacy(period: dict, transform: dict) -> bool:
     return period['frequency'] == 'annual' and transform['type'] == 'level' and not period.get('as_of')
 
 
+def _engine(r, period: dict, transform: dict, mid: str) -> PeriodEngine:
+    from .engine import OPS_VERSION
+    return PeriodEngine(r.panel, period, transform, mid, use_available_at=r.version == OPS_VERSION)
+
+
 def _years(r, period: dict, codes: list[str], mid: str) -> list[int]:
-    eng = PeriodEngine(r.panel, period, {'type': 'level'}, mid)
+    eng = _engine(r, period, {'type': 'level'}, mid)
     return [int(k) for k in eng.keys(codes)]
 
 
@@ -67,7 +72,7 @@ def series(r, a: dict) -> tuple[dict, list]:
         return {**out, 'period': describe_period(period, transform, 'annual')}, sig
     metrics_out, sig, keys = [], [], None
     for mid in mids:
-        eng = PeriodEngine(r.panel, period, transform, mid)
+        eng = _engine(r, period, transform, mid)
         keys = keys or eng.keys([code])
         pts = [point_dict(eng, k, *eng.value(code, k), num) for k in keys]
         metrics_out.append({'metric_id': mid, 'zh_name': eng.zh, 'base_zh': get_metric(mid)['zh_name'], 'unit': eng.unit,
@@ -90,7 +95,7 @@ def company_compare(r, a: dict) -> tuple[dict, list]:
     sig: list[dict] = []
     metrics_out, keys = [], None
     for mid in mids:
-        eng = PeriodEngine(r.panel, period, transform, mid)
+        eng = _engine(r, period, transform, mid)
         keys = keys or eng.keys(codes)
         order = _sem.default_rank_order(mid)
         by_period, missing = [], []
@@ -133,7 +138,7 @@ def cross_section(r, a: dict) -> tuple[dict, list]:
     from .engine import HIGH_MISSING_SHARE, OUTLIER_PCT, SMALL_SAMPLE_N, _signal, num
     mid = canonical_metric_id(a['metric'])
     period, transform = _norm(a, [mid])
-    eng = PeriodEngine(r.panel, period, transform, mid)
+    eng = _engine(r, period, transform, mid)
     target = a.get('target')
     year_hint = max(r.panel.years)
     if period['range']['type'] != 'latest':
@@ -198,7 +203,7 @@ def trend(r, a: dict) -> tuple[dict, list]:
     from .engine import _signal, num
     code, mid = a['company'], canonical_metric_id(a['metric'])
     period, transform = _norm(a, [mid])
-    eng = PeriodEngine(r.panel, period, transform, mid)
+    eng = _engine(r, period, transform, mid)
     if _legacy(period, transform):
         ys = _years(r, period, [code], mid)
         if len(ys) >= 2:

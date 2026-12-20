@@ -15,7 +15,7 @@ from ..base import FISCAL_YEAR_RULE, SEC_SIC_STANDARD, SEC_SIC_VERSION, CompanyY
 from ..sample_files import write_sample
 from .client import EdgarClient
 from .concepts import CONCEPTS
-from .extract import annual_filings, annual_filings_from_facts, extract_company_years, merge_filings
+from .extract import annual_filings, annual_filings_from_facts, extract_company_years, filing_events, merge_filings
 from .industry import industry_label, list_sic_companies, statement_template
 from .names import aliases_for, display_name
 
@@ -157,6 +157,7 @@ def _build_panel(sic, years, client, out_dir, progress, candidates, exclusions,
     template = statement_template(sic)
     rows: list[CompanyYear] = []
     members: list[dict] = []
+    disclosure_events: dict[str, list[dict]] = {}
     for i, c in enumerate(candidates, 1):
         progress.update('companies', i - 1, len(candidates), f"{c['title']}（{c['ticker']}）")
         try:
@@ -165,6 +166,7 @@ def _build_panel(sic, years, client, out_dir, progress, candidates, exclusions,
             facts, fmeta = client.company_facts(c['cik'])
             # 大型申报者的 submissions 只覆盖最近一年左右，用 companyfacts 中的申报记录补齐更早的 10-K
             filings = merge_filings(filings, annual_filings_from_facts(facts))
+            amendments = [e for e in filing_events(sub) if e['basis'] == 'amendment']
         except SourceError as exc:
             if frozen and exc.code == 'offline_cache_miss':
                 exclusions.append({'cik': c['cik'], 'ticker': c['ticker'], 'reason': exc.code})
@@ -184,6 +186,8 @@ def _build_panel(sic, years, client, out_dir, progress, candidates, exclusions,
             exclusions.append({'cik': c['cik'], 'name': c['title'], 'ticker': c['ticker'], 'reason': 'core_fields_missing'})
             continue
         rows += got
+        if amendments:
+            disclosure_events[code] = amendments
         fetches += [{k: m[k] for k in ('url', 'fetched_at', 'sha256')} for m in (smeta, fmeta)]
         members.append({'code': code, 'ticker': c['ticker'], 'cik': c['cik'], 'name': display_name(c['ticker'], c['title']),
                         'sec_name': c['title'], 'aliases': list(aliases_for(c['ticker'], c['title'])),
@@ -265,6 +269,7 @@ def _build_panel(sic, years, client, out_dir, progress, candidates, exclusions,
         # D-01：每家公司每个财年的期末日期与 10-K 申报日期（用于财年对齐与截止日过滤）
         'periods': {r.code.split('.')[0]: {} for r in rows},
         'provenance_file': 'provenance.json',
+        **({'disclosure_events': disclosure_events} if disclosure_events else {}),
         'source_fetch_count': len(fetches),
     }
 

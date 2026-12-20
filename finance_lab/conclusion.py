@@ -341,7 +341,8 @@ def build_catalog(results: list[dict], currency: str = 'CNY') -> dict[str, dict[
                     years=span, metrics={'roe', 'dupont_roe'})
                 labels = {'net_profit_margin_parent': '归母净利率', 'asset_turnover': '总资产周转率', 'equity_multiplier': '权益乘数'}
                 fmet = {'net_profit_margin_parent': {'net_margin', 'parent_profit'}, 'asset_turnover': {'asset_turnover'},
-                        'equity_multiplier': {'debt_to_assets', 'debt_to_equity'}}
+                        # G5-2R1：权益乘数已是注册指标，同名因子关联须包含它
+                        'equity_multiplier': {'debt_to_assets', 'debt_to_equity', 'equity_multiplier'}}
                 for k, v in dupont_contributions(o):
                     put(rid, f'contributions.{k}', v, 'percentage_point', f'{labels.get(k, k)}对 ROE 变化的贡献', nm, 'change',
                         years=span, metrics=fmet.get(k, set()) | {'roe', 'dupont_roe'})
@@ -358,9 +359,14 @@ def build_catalog(results: list[dict], currency: str = 'CNY') -> dict[str, dict[
                 ):
                     put(rid, k, o.get(k), unit, f'{o["name"]} {zh}', nm, kind, years=yrs, metrics=mids)
             else:
-                for i, it in enumerate(o['items']):
-                    put(rid, f'items[{i}].share_of_revenue_pct', it.get('share_of_revenue_pct'), '%',
-                        f'{o["name"]} {o["year"]} 年{it["zh_name"]}占营收比', nm, years=[o['year']], metrics={it['field']})
+                # G5-2R0：注册表分派（ccc 等）。未知 kind 明确报错，不再兜底成 expense_structure。
+                if o['kind'] == 'expense_structure':
+                    for i, it in enumerate(o['items']):
+                        put(rid, f'items[{i}].share_of_revenue_pct', it.get('share_of_revenue_pct'), '%',
+                            f'{o["name"]} {o["year"]} 年{it["zh_name"]}占营收比', nm, years=[o['year']], metrics={it['field']})
+                else:
+                    from .decompose_methods import get_method
+                    get_method(o['kind']).facts(o, lambda *a, **kw: put(rid, *a, **kw))
         elif op == 'screen':
             yr = [o['year']]
             put(rid, 'eligible_n', o['eligible_n'], 'int', f'{o["year"]} 年参与筛选家数', years=yr)
@@ -1109,6 +1115,24 @@ def rule_draft(record: dict, cat: dict[str, dict[str, Any]], findings: list[dict
                                   f'{cat[f"{rid}:rows[0].threshold"]["display"]} 调到 '
                                   f'{cat[f"{rid}:rows[{len(o["rows"]) - 1}].threshold"]["display"]}，'
                                   f'通过的公司从 {first["passed_count"]} 家变为 {last["passed_count"]} 家。'})
+        elif op == 'decompose' and o.get('available') and o['kind'] == 'ccc':
+            # G5-2R0：CCC 结论与解读，全部引用 Fact Ledger 已登记事实。
+            fid = f'F{len(facts) + 1}'
+            labels = {'ar_turnover_days': '应收天数', 'inventory_turnover_days': '存货天数', 'ap_turnover_days': '应付天数'}
+            c = o['contributions']
+            parts = '，'.join(f'{labels[k]} {cat[f"{rid}:contributions.{k}"]["display"]}' for k in labels)
+            facts.append({'id': fid, 'refs': [f'{rid}:ccc_base', f'{rid}:ccc_curr', f'{rid}:delta',
+                                              *[f'{rid}:contributions.{k}' for k in labels]],
+                          'text': f'{o["name"]}现金转换周期从 {o["base_year"]} 年的 {cat[f"{rid}:ccc_base"]["display"]}'
+                                  f'变为 {o["year"]} 年的 {cat[f"{rid}:ccc_curr"]["display"]}，'
+                                  f'变化 {cat[f"{rid}:delta"]["display"]}；贡献：{parts}'
+                                  + ('，三项相加等于现金转换周期的变化。' if o.get('identity_exact') else '。')})
+            dom = o.get('dominant_part')
+            delta = Fraction(o['delta_fraction'])
+            if dom and delta:
+                interps.append({'id': f'I{len(interps) + 1}', 'based_on': [fid],
+                                'text': f'现金转换周期的{"延长" if delta > 0 else "缩短"}主要来自{labels[dom]}的变化'
+                                        f'（{cat[f"{rid}:contributions.{dom}"]["display"]}）；这是算术贡献，不代表经营动机。'})
         elif op == 'decompose' and o.get('available') and o['kind'] == 'profit':
             fid = f'F{len(facts) + 1}'
             facts.append({'id': fid, 'refs': [f'{rid}:profit_change', f'{rid}:revenue_effect', f'{rid}:margin_effect'],

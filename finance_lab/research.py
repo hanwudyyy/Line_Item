@@ -17,6 +17,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import os
 
 from . import currency as _ccy
 import uuid
@@ -30,9 +31,10 @@ from .dictionary import INDICATOR_DICTIONARY, canonical_metric_id, get_metric
 from .intent import _detect_out_of_bounds, _normalize_text, interpret_question
 from .llm_client import LLMClient, LLMServiceError
 from .model_gateway import ModelBudgetExceeded, ModelGateway, empty_usage
-from .ops import OP_SPECS, OPS_VERSION, OpsValidationError, Panel, op_catalog, run_program, validate_program
+from .ops import OP_SPECS, OPS_VERSION, OpsValidationError, Panel, op_catalog, op_signatures, run_program, validate_program
 from .ops.compile import compile_task_plan
 from .kernels import dupont_contributions
+from .capabilities import compact_capability_catalog, lookup_catalog
 from .topics import detect_topic
 from .research_progress import Cancelled, checkpoint, current
 from .hypotheses import STATUS_ZH as HYP_STATUS_ZH, evaluate as evaluate_hypotheses, guide_catalog, required_steps, validate_hypotheses
@@ -41,8 +43,11 @@ RESEARCH_VERSION = 'g2-research-v2'
 PLANNER_PROMPT_VERSION = 'g2-planner-v5'
 REVIEWER_PROMPT_VERSION = 'g2-reviewer-v2'
 # 默认 5 次模型调用：规划 1 + 审视 2 + 写结论 1 + 重写被拒条目 1（G2-13 盲读排查：默认 4 次时重写几乎没有额度）
-DEFAULT_BUDGET = {'model_calls': 5, 'op_steps': 20, 'review_rounds': 3}
-BUDGET_LIMITS = {'model_calls': (1, 10), 'op_steps': (4, 24), 'review_rounds': (0, 5)}
+
+DEFAULT_BUDGET = {'model_calls': 5, 'op_steps': 20, 'review_rounds': None}
+# G5-1 B1：模型调用与审视轮数不再写死 10 次 / 5 轮上限；op_steps 仍受 Ops 单程序 24 步限制。
+# 部署方可用 FINANCE_LAB_MAX_MODEL_CALLS 设置资源上限，越界明确报错，不静默截断。
+BUDGET_LIMITS = {'model_calls': (1, None), 'op_steps': (4, 24), 'review_rounds': (0, None)}
 
 
 def _now() -> str:
@@ -54,13 +59,19 @@ def _canon(obj: Any) -> str:
 
 
 def normalize_budget(budget: dict | None) -> dict[str, int]:
+    """G5-1：model_calls 显式值须为正整数（拒绝布尔、小数、负数）；
+    未指定 review_rounds 时不限轮数（None），由 _review_loop 按实时余额决定；
+    旧记录里显式保存的轮数限制保持有效。"""
     out = dict(DEFAULT_BUDGET)
     for k, (lo, hi) in BUDGET_LIMITS.items():
         if budget and k in budget:
             v = budget[k]
-            if type(v) is not int or not lo <= v <= hi:
-                raise ValueError(f'预算 {k} 必须为 {lo}–{hi} 的整数')
+            if type(v) is not int or v < lo or (hi is not None and v > hi):
+                raise ValueError(f'预算 {k} 必须为不小于 {lo} 的整数' + (f'且不超过 {hi}' if hi is not None else ''))
             out[k] = v
+    cap = os.getenv('FINANCE_LAB_MAX_MODEL_CALLS')
+    if cap and out['model_calls'] > int(cap):
+        raise ValueError(f'本次部署的模型调用资源上限为 {cap} 次，请调低后再试')
     return out
 
 
@@ -201,18 +212,10 @@ def summarize_result(res: dict, currency: str = 'CNY') -> list[str]:
     elif op == 'decompose':
         if not o.get('available'):
             lines.append(f'{rid} {o["name"]} {o["kind"]} 拆解无法计算：{o.get("reason")}')
-        elif o['kind'] == 'dupont':
-            labels = {'net_profit_margin_parent': '归母净利率', 'asset_turnover': '总资产周转率', 'equity_multiplier': '权益乘数'}
-            contrib = '，'.join(f'{labels[k]} {float(Fraction(v)):+.2f} 个百分点' for k, v in dupont_contributions(o))
-            lines.append(f'{rid} {o["name"]} ROE {o["base_year"]}→{o["year"]}：{_fmt(o["roe_base"], "%", currency)} → '
-                         f'{_fmt(o["roe_curr"], "%", currency)}；贡献：{contrib}')
-        elif o['kind'] == 'profit':
-            lines.append(f'{rid} {o["name"]} 净利润 {o["base_year"]}→{o["year"]} 变化 {_fmt(o["profit_change"], "元", currency)}：'
-                         f'营收变化贡献 {_fmt(o["revenue_effect"], "元", currency)}，净利率变化贡献 {_fmt(o["margin_effect"], "元", currency)}')
         else:
-            items = '，'.join(f'{i["zh_name"]} {_fmt(i["share_of_revenue_pct"], "%", currency)}'
-                              for i in o['items'] if i['share_of_revenue_pct'] is not None)
-            lines.append(f'{rid} {o["name"]} {o["year"]} 年成本费用占营收：{items or "均未披露"}')
+            # G5-2R0：分解方法注册表；未知 kind 明确报错，不再兜底成 expense_structure。
+            from .decompose_methods import get_method
+            lines.append(f'{rid} {get_method(o["kind"]).summarize(o, lambda v, u: _fmt(v, u, currency))}')
     elif op == 'screen':
         names = '、'.join(m['name'] for m in o['matched'][:10])
         lines.append(f'{rid} {o["year"]} 年筛选：{o["eligible_n"]} 家参与，{o["matched_n"]} 家入选' + (f'：{names}' if names else ''))
@@ -310,6 +313,14 @@ def summarize_result(res: dict, currency: str = 'CNY') -> list[str]:
     elif op == 'coverage':
         per = '，'.join(f'{p["year"]} 年 {p["available_n"]}/{o["n_companies"]}' for p in o['per_year'])
         lines.append(f'{rid} {o["zh_name"]}数据覆盖：{o["available_cells"]}/{o["total_cells"]} 个公司年份可计算（{per}）')
+        if o.get('as_of'):
+            lines.append(f'{rid} 年度可用性按 {o["as_of"]} 截止日过滤；披露日未知或尚未披露不视为可用')
+        if o.get('disclosure'):
+            from .disclosure import STATUS_ZH
+            counts = o['disclosure']['by_status']
+            lines.append(f'{rid} 披露状态：' + '，'.join(f'{STATUS_ZH[k]} {v} 项' for k, v in counts.items()) +
+                         f'；多版本待核 {o["disclosure"]["multi_version_n"]} 项，修订申报待核 {o["disclosure"]["restatement_pending_n"]} 项，'
+                         f'数值重述 {o["disclosure"]["restated_n"]} 项')
     elif op == 'diff_results':
         parts = [f'{i["label"]} {float(Fraction(i["delta"]["fraction"])):+.4g}' for i in o['items'] if i.get('delta')]
         lines.append(f'{rid} {o["target"]} 相对 {o["base"]}：' + ('，'.join(parts[:8]) or '无可比项'))
@@ -533,11 +544,20 @@ _PLANNER_SYSTEM = """你是财报研究助手的研究规划模块。你的任�
    流量（营收、利润、现金流）季度口径用 basis=single（单季）、ttm（滚动四季）或 ytd（年初至今）；资产、负债只能取季末值（basis 省略）。
 11. 给了 previous_plan 时这是追问：在上一轮已确认的步骤上只改用户这次要求改变的条件（如“换成滚动四季”只改 period.basis，
    “再加上通用”只在公司列表里加一家，“切回年度”把 frequency 改为 annual），其余公司、指标、期间范围和变换原样保留，用同一个操作。
+   杜邦分解的 chain_order 只能是 net_profit_margin_parent、asset_turnover、equity_multiplier 三个英文因子 ID 的排列，不得使用中文名称或对象；
+   用户要求反向替代时用 ["equity_multiplier", "asset_turnover", "net_profit_margin_parent"]，并与原顺序结果做 diff_results。
 12. 问“谁更稳定、波动更小”时：目前没有已注册的稳定性统计方法，照常取逐期数值（如逐季同比增速），在 sub_questions 里注明只能展示
    逐期数值和可比较的范围、不能判断谁更稳定。“截至某日能看到什么”用 period.as_of，不要改用更早的期间范围。
    同问上半年累计与第二季度单季，生成两个同年 Q2 步骤，basis 分别为 ytd 和 single。现金流与利润要按相同期间比较，归母净利润不能替代净利润。
    切回年报对照排名时分别用原季度与同年年度 cross_section，并说明有效样本差异。多种期间有歧义先澄清。
-   context.quarters.coverage 给出每家公司各字段可算的单季期数和滚动四季期数，据此判断可比较的范围。"""
+   context.quarters.coverage 给出每家公司各字段可算的单季期数和滚动四季期数，据此判断可比较的范围。
+13. 能力发现：capability_map 按主题列出可用指标、分解方法与图表。decompose 的 kind 必须与问题匹配——
+   现金转换周期/回款存货付款谁拖慢现金周转用 ccc；ROE 变化用 dupont；ROA 变化用 roa_two_factor；毛利额变化用 gross_profit_change；
+   自由现金流变化用 fcf_change；净营运资本变化用 nwc_change；费用变化贡献用 expense_change；资产增长结构用 asset_growth_structure；
+   借款净额变化用 net_borrowings_change；存货/应收周转天数变化用 inventory_days_change/ar_days_change；研发投入变化用 rd_change；
+   费用结构快照用 expense_structure（不需要 base_year）。禁止把分解问题写成 expense_structure 来凑数。
+14. 需要完整公式、字段依赖、操作参数或图表输入约束时，先输出 {"status": "lookup", "lookup_catalog": {"metric_ids": [...], "ops": [...], "views": [...]}} 补查；
+   程序返回只读目录后你再给计划。补查不是研究步骤、不生成结果编号，每项研究最多补查一轮，列表最多 12 个 ID。"""
 
 _REVIEWER_SYSTEM = """你是财报研究助手的研究审视模块。你会看到用户问题、子问题、已执行步骤的结果摘要（由程序计算）和充分性信号。
 请判断现有结果是否足以回答各个子问题，并决定下一步。只输出一个 JSON 对象：
@@ -581,6 +601,8 @@ def _context_for_model(question: str, panel: Panel, template: str, currency: str
         'metrics': metrics,
         'op_catalog': op_catalog()['ops'],
         'period_contract': op_catalog()['period_contract'],
+        # G5-2R4：紧凑能力目录（主题 → 指标 + 方法 + 图表），不含公式（公式走按需补查）
+        'capability_map': compact_capability_catalog(),
         'quarters': _quarter_context(panel),
         **guide_catalog(),
         'budget': budget,
@@ -843,6 +865,8 @@ class ResearchEngine:
             'template': self.template, 'currency': self.currency, 'mode': mode,
             'budget': normalize_budget(budget), 'usage': empty_usage(),
             'status': 'new', 'revision': 0, 'round': 0, 'understanding': None,
+            # G5-1：提示策略随研究固定（full / compact_review），旧记录恢复按已保存计划复算。
+            'prompt_strategy': os.getenv('FINANCE_LAB_PROMPT_STRATEGY', 'full'),
             'sub_questions': [], 'steps': [], 'results': [], 'guards': [], 'actions': [],
             'pending': None, 'limitations': [], 'unfinished': [], 'model_calls': [], 'hypotheses': [],
             'created_at': _now(), 'updated_at': _now(),
@@ -899,6 +923,20 @@ class ResearchEngine:
                                         if topic_plan else {'reason': topic.get('reason')})}
         try:
             parsed = self._call_model(record, _PLANNER_SYSTEM, payload, PLANNER_PROMPT_VERSION)
+            # G5-2R4 E4：按需补查（只读目录，不计研究步骤、不生成 R 编号；最多一轮；再次请求按实际发送扣额）
+            if isinstance(parsed, dict) and (parsed.get('status') == 'lookup' or parsed.get('lookup_catalog')) \
+                    and not record.get('catalog_lookup_done'):
+                req = parsed.get('lookup_catalog') or {}
+                record['catalog_lookup_done'] = True
+                try:
+                    found = lookup_catalog(metric_ids=req.get('metric_ids'), ops=req.get('ops'), views=req.get('views'))
+                    record['actions'].append({'actor': 'model', 'action': 'lookup_catalog', 'round': 0, 'at': _now(),
+                                              'reason': '按需补查指标/操作定义（只读目录，不是研究步骤）',
+                                              'notes': [f"指标 {len(found.get('metrics') or {})} 项、操作 {len(found.get('ops') or {})} 项、视图 {len(found.get('views') or {})} 项"]})
+                    payload['catalog_lookup_result'] = found
+                except ValueError as exc:
+                    payload['catalog_lookup_error'] = str(exc)
+                parsed = self._call_model(record, _PLANNER_SYSTEM, payload, PLANNER_PROMPT_VERSION)
             plan, status, notes = self._model_plan(parsed)
             if status == 'failed' and self.gateway(record).remaining() > self._reserve(record):
                 # 校验失败时带着逐条原因重试一次
@@ -1014,6 +1052,12 @@ class ResearchEngine:
             raise ResearchError('not_pending', '当前没有待确认的计划')
         pend = record['pending']
         record['pending'] = None
+        if pend['kind'] == 'resume_review':
+            # G5-1 B4：追加预算后恢复审视——不执行新步骤，直接继续 _review_loop；
+            # 已用额度沿用记录，不重跑已成功步骤。
+            record['actions'].append({'actor': 'user', 'action': 'confirm', 'round': record['round'], 'at': _now(),
+                                      'reason': '追加预算后继续审视'})
+            return self._review_loop(record)
         if pend['kind'] == 'review':
             record['round'] += 1
         actor = pend['steps'][0].get('actor') or 'model'
@@ -1037,7 +1081,8 @@ class ResearchEngine:
             if self.client is None:
                 _finish(record, self.panel)
                 return record
-            if record['round'] >= record['budget']['review_rounds']:
+            rr = record['budget'].get('review_rounds')
+            if rr is not None and record['round'] >= rr:
                 _finish(record, self.panel)
                 return record
             if self.gateway(record).remaining() <= self._reserve(record):
@@ -1052,7 +1097,7 @@ class ResearchEngine:
                 'next_result_id': f'R{len(record["steps"]) + 1}',
                 'remaining_budget': {'op_steps': record['budget']['op_steps'] - len(record['steps']),
                                      'model_calls': self.gateway(record).remaining() - self._reserve(record) - 1},
-                'op_catalog': op_catalog()['ops'],
+                'op_catalog': op_signatures() if record.get('prompt_strategy') == 'compact_review' else op_catalog()['ops'],
             }
             if record.get('hypotheses'):
                 record['hypotheses'] = evaluate_hypotheses(record['hypotheses'], record['results'], self.panel, self.currency)
@@ -1169,7 +1214,7 @@ def company_names(panel: Panel) -> list[str]:
 
 def record_digest(record: dict) -> str:
     keep = {k: record[k] for k in ('question', 'dataset', 'template', 'steps', 'guards',
-                                      'parent_run_id', 'followup', 'reused') if k in record}
+                                      'parent_run_id', 'followup', 'reused', 'update_of', 'update_comparison') if k in record}
     if 'filing_evidence' in record:
         keep['filing_evidence'] = record['filing_evidence']
         keep['hypothesis_specs'] = [{k: v for k, v in h.items() if k not in ('supporting', 'contradicting', 'missing')}

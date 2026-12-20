@@ -504,7 +504,50 @@ export interface EvidenceDetail {
     inputs: Array<{field: string; year: number; value: string | null}> }>;
 }
 
+export interface UpdateValue {
+  id: string;
+  value: { value: number; fraction: string } | null;
+  missing_reason?: string | null;
+  available_on?: string | null;
+  evidence?: string[];
+  [key: string]: unknown;
+}
+
+export interface UpdateComparisonEntry {
+  year: number;
+  previous: UpdateValue | null;
+  current: UpdateValue;
+  delta: { value: number; fraction: string } | null;
+  kind?: 'restatement' | 'adjustment';
+  reason?: string;
+  incomparable?: string | null;
+  value_changed?: boolean;
+  evidence_changed?: boolean;
+}
+
+export interface ResearchUpdateComparison {
+  version: string;
+  previous_run_id: string;
+  current_run_id: string;
+  metric_name: string;
+  unit: string;
+  currency: string;
+  rolling: boolean;
+  added_years: number[];
+  removed_years: number[];
+  withdrawn_years?: number[];
+  latest: (UpdateComparisonEntry & { previous_year: number }) | null;
+  adjustments: UpdateComparisonEntry[];
+  incomparable: UpdateComparisonEntry[];
+  summary: string[];
+  changed: boolean;
+}
+
 export interface ResearchRecord {
+  update_capability?: { supported: boolean; fixed_period?: boolean; note?: string; reason?: string };
+  update_notice?: { status: 'latest' | 'unchanged'; text: string };
+  update_of?: { run_id: string; revision: number; snapshot_id: string; plan_digest: string; version: string };
+  update_comparison?: ResearchUpdateComparison;
   source_quick?: {study_id: string; result_id: string; question_id: string};
   scope_advice?: ScopeAdvice | null;
   parent_run_id?: string;
@@ -532,7 +575,7 @@ export interface ResearchRecord {
     | 'failed'
     | 'new';
   revision: number;
-  budget: { model_calls: number; op_steps: number; review_rounds: number };
+  budget: { model_calls: number; op_steps: number; review_rounds: number | null };
   usage: { model_calls: number; successes?: number; failures?: number; latency_ms?: number; prompt_tokens?: number; completion_tokens?: number; tokens_known?: boolean };
   understanding: {
     source?: string;

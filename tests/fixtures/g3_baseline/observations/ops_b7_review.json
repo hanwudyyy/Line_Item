@@ -54,8 +54,11 @@
   "currency": null,
   "items": 0,
   "keys": null,
-  "n": 6,
-  "signals": []
+  "n": 0,
+  "signals": [
+   "small_sample",
+   "high_missing"
+  ]
  },
  "07_trend_2017-01-01": {
   "change": null,

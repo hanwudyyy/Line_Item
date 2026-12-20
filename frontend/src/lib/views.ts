@@ -60,7 +60,20 @@ export type ViewId =
   | 'lookup_table'
   // 多家公司对比（company_lookup 带 company_codes；图表复用 multi_line / multi_bar）
   | 'cmp_headline'
-  | 'cmp_table';
+  | 'cmp_table'
+  // G5-2R3：新增通用可视化模块（第一批 6 + 第二批 6）
+  | 'factor_tree'
+  | 'dumbbell'
+  | 'period_heatmap'
+  | 'quantile_band'
+  | 'rank_path'
+  | 'small_multiples'
+  | 'box_plot'
+  | 'diverging_bar'
+  | 'stacked_bar'
+  | 'indexed_trend'
+  | 'histogram'
+  | 'slope_chart';
 
 export interface ViewSpec {
   component: ViewId;
@@ -80,3 +93,13 @@ export interface ViewSet {
   summary: ViewSpec[];
   detail: ViewSpec[];
 }
+
+export const VIEW_LABEL: Partial<Record<ViewId, string>> = {
+  line: '走势图', multi_line: '多公司走势', multi_bar: '同期对比', rank_strip: '同业位置', waterfall: '变化瀑布图',
+  share_bars: '占营收比例', factor_tree: '因子分解树', dumbbell: '哑铃对比', period_heatmap: '季度热力图',
+  quantile_band: '行业分位带', rank_path: '行业排名轨迹', small_multiples: '分面小图', box_plot: '箱线分布',
+  diverging_bar: '正负贡献', stacked_bar: '内部构成', indexed_trend: '基期指数走势', histogram: '直方分布', slope_chart: '斜率变化',
+};
+
+export const MAX_VIEW_DEPTH = 4;
+export const MAX_VIEW_NODES = 32;

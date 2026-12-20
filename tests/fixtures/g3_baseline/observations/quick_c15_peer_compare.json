@@ -315,7 +315,7 @@
   "operation": "cross_section",
   "ops_reason": null,
   "ops_status": "replayable",
-  "ops_version": "g3-ops-v6",
+  "ops_version": "g3-ops-v9",
   "snapshot": "4b7984eb2d8bd4fa",
   "summary": [
    "R2 2024 年资产负债率（R1 名单，有效 36 家）：中位数 28.18%，四分位 22.22%–40.16%",
@@ -380,7 +380,7 @@
      "zh_name": "资产负债率"
     }
    ],
-   "id": "a62ce83c50f5a2a3",
+   "id": "6571c3d725fb67ae",
    "params": {
     "company_code": "600519",
     "industry": "酒、饮料和精制茶制造业",
@@ -824,7 +824,13 @@
      "tie_count": 1
     }
    ],
-   "version": "0.1"
+   "version": "0.1",
+   "view_stats": {
+    "max": 77.629630662,
+    "max_fraction": "85146816139500/1096833971939",
+    "min": 13.670904809,
+    "min_fraction": "3087173385500/225820706721"
+   }
   },
   "same_universe": null,
   "summary_zh": "在 2024 年酒、饮料和精制茶制造业同业中，按资产负债率升序计算企业 `600519` 的行业排名、分位数与中位数对比。",

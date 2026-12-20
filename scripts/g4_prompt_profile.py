@@ -19,6 +19,13 @@ def _payload_of(body: dict) -> dict:
 
 
 def main() -> None:
+    import argparse
+    import os
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument('--strategy', choices=['full', 'compact_review'], default='full')
+    ap.add_argument('--out', default=None)
+    args = ap.parse_args()
+    os.environ['FINANCE_LAB_PROMPT_STRATEGY'] = args.strategy
     fake = FakeModel(planner=[_plan(_SERIES_ONE_YEAR), _plan(_SERIES_ONE_YEAR)],
                      reviewer=[{'action': 'add_steps', 'reason': '补同业参照', 'steps': [_CROSS]},
                                {'action': 'finish', 'reason': '足够'},
@@ -34,7 +41,7 @@ def main() -> None:
             system_keys[k] = len(json.dumps(v, ensure_ascii=False).encode('utf-8'))
         report.append({'seq': i, 'role': role, 'payload_bytes': len(payload_str.encode('utf-8')),
                        'parts_bytes': dict(sorted(system_keys.items(), key=lambda kv: -kv[1]))})
-    out = Path('reports/g4/prompt_profile.json')
+    out = Path(args.out) if args.out else Path('reports/g4') / f'prompt_profile_{args.strategy}.json'
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
     for r in report:

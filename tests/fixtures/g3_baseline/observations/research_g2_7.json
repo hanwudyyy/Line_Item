@@ -51,8 +51,8 @@
   "pending": [],
   "program_run": {
    "dataset": "fd411b2553a2f0efa71d6f71f6cd2ab4f88be4a8203cfd6a7511c96ec7a911af",
-   "ops_version": "g3-ops-v6",
-   "program_digest": "16408fe8da6c9568e74f784f5696ff0074e90f33c2574d41cc2ea86400883187"
+   "ops_version": "g3-ops-v9",
+   "program_digest": "605eb9cf22d815c6db24f104db61852f762e6f59698db0c7af5d3ceb7cd6231e"
   },
   "q": "长安汽车利润为什么下降",
   "results": [
@@ -1474,6 +1474,67 @@
      "available": true,
      "base_year": 2021,
      "company": "000625",
+     "factor_tree": {
+      "base": {
+       "fraction": "180210909499/50",
+       "value": 3604218189.98
+      },
+      "children": [
+       {
+        "base": {
+         "fraction": "2102837544741/20",
+         "value": 105141877237.05
+        },
+        "children": [],
+        "contribution": {
+         "fraction": "530342024540358614007559/262854693092625",
+         "value": 2017624331.9097831
+        },
+        "contribution_unit": "元",
+        "curr": {
+         "fraction": "16399980387587/100",
+         "value": 163999803875.87
+        },
+        "id": "revenue",
+        "label": "营业收入",
+        "op": "mul",
+        "value_unit": "元"
+       },
+       {
+        "base": {
+         "fraction": "7208436379960/2102837544741",
+         "value": 3.427956857
+        },
+        "children": [],
+        "contribution": {
+         "fraction": "-2580550386018636439254751/1051418772370500",
+         "value": -2454350686.7397833
+        },
+        "contribution_unit": "元",
+        "curr": {
+         "fraction": "31674918351500/16399980387587",
+         "value": 1.93139977
+        },
+        "id": "net_margin",
+        "label": "合并净利率",
+        "op": "mul",
+        "value_unit": "%"
+       }
+      ],
+      "contribution": {
+       "fraction": "-43672635483/100",
+       "value": -436726354.83
+      },
+      "contribution_unit": "元",
+      "curr": {
+       "fraction": "63349836703/20",
+       "value": 3167491835.15
+      },
+      "id": "profit",
+      "label": "合并净利润",
+      "op": "mul",
+      "value_unit": "元"
+     },
      "formula": "净利润变化 = (营收₁ − 营收₀) × 净利率₀ + 营收₁ × (净利率₁ − 净利率₀)",
      "identity_exact": true,
      "kind": "profit",

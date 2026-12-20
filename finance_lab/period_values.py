@@ -94,18 +94,47 @@ def _cal_key(start: str | None, end: str) -> tuple[int, int]:
     return mid.year, (mid.month - 1) // 3 + 1
 
 
+def _available_at(fact: Disclosure) -> str | None:
+    from .disclosure import available_at
+    return available_at(fact)
+
+
+def _latest_disclosure(facts: list, *, check_values: bool = True, date_fn=_available_at) -> Disclosure | None:
+    if not facts:
+        return None
+    latest = max(date_fn(f) for f in facts)
+    same_day = [f for f in facts if date_fn(f) == latest]
+    if check_values and len({f.value for f in same_day}) != 1:
+        raise ValueError('同日披露数值冲突，请核对申报版本')
+    from .periods import encode
+    return min(same_day, key=encode)
+
+
+def _next_disclosure(facts: list, *, date_fn=_available_at) -> Disclosure | None:
+    if not facts:
+        return None
+    from .periods import encode
+    first = min(date_fn(f) for f in facts)
+    return min((f for f in facts if date_fn(f) == first), key=encode)
+
+
 class QuarterBook:
     """一家公司冻结的季度披露。所有取值都从这里来，按截止日过滤。"""
 
-    def __init__(self, panel, code: str, as_of: str | None):
+    def __init__(self, panel, code: str, as_of: str | None, *, use_available_at: bool = True):
         self.panel, self.code, self.as_of = panel, code, as_of
+        self.use_available_at = use_available_at
         self.data = (panel.quarter_data or {}).get(code, {})
         ent = panel.quarter_entities.get(code) or {}
         self.cik, self.currency = ent.get('company_id'), ent.get('currency')
         self.blocked = (panel.quarter_blocked or {}).get(code, {})
-        self.revised: dict[str, str] = {}  # 截止日之后被来源更新过的输入：申报编号 → 更新日
+        self.revised: dict[str, str] = {}  # 旧版重放的来源更新提示：申报编号 → 更新日
+        self.restatements: dict[tuple, dict] = {}
         self._obs: dict[tuple[str, int], dict] = {}
         self._cache: dict[tuple, Any] = {}
+
+    def _date(self, fact: Disclosure) -> str | None:
+        return _available_at(fact) if self.use_available_at else fact.filed_at
 
     def years(self) -> list[int]:
         return sorted(int(y) for y in self.data)
@@ -113,22 +142,45 @@ class QuarterBook:
     def obs(self, fld: str, fy: int) -> dict:
         k = (fld, fy)
         if k not in self._obs:
-            got, late = {}, {}
+            from .periods import encode
+            versions: dict[tuple[int, str], list] = {}
             for raw in self.data.get(str(fy), []):
                 if raw['field'] != fld:
                     continue
                 f = decode(json.dumps(raw))
                 p = f.period
-                if (p.company_id != self.cik or p.fiscal_year != fy or not f.filed_at or f.currency != self.currency
-                        or f.unit != self.currency or f.basis != 'reported'):
-                    raise ValueError('披露与公司、财年或币种不符')
+                if (p.company_id != self.cik or p.fiscal_year != fy or f.currency != self.currency
+                        or f.unit != self.currency or f.basis not in ('reported', 'amendment')):
+                    raise ValueError('披露与公司、财年、币种或版本口径不符')
+                if not self._date(f):
+                    raise ValueError(f'{fy} 年{get_metric(fld)["zh_name"]}披露日期未知，不能用于截止日还原')
                 slot = (p.fiscal_quarter or 4, p.period_type)
-                if slot in got or slot in late:
-                    raise ValueError('同一期间多条披露')
-                (late if self.as_of and f.filed_at > self.as_of else got)[slot] = f
+                versions.setdefault(slot, []).append(f)
                 upd = f.revision_id[3:] if f.revision_id.startswith('em@') else None
-                if self.as_of and upd and f.filed_at <= self.as_of < upd:
+                if not self.use_available_at and self.as_of and upd and f.filed_at <= self.as_of < upd:
                     self.revised[f.accession] = upd
+            got, late = {}, {}
+            for slot, facts in versions.items():
+                unique = {encode(f): f for f in facts}
+                available = [f for f in unique.values() if not self.as_of or self._date(f) <= self.as_of]
+                future = [f for f in unique.values() if self.as_of and self._date(f) > self.as_of]
+                if len(unique) > 1:
+                    history = []
+                    for f in sorted(available, key=lambda f: (self._date(f), encode(f))):
+                        item = {'accession': f.accession, 'revision_id': f.revision_id, 'filed_at': f.filed_at,
+                                'value': str(Fraction(f.value))}
+                        if self.use_available_at and self._date(f) != f.filed_at:
+                            item['available_at'] = self._date(f)
+                        history.append(item)
+                    for version in available:
+                        key = (self.code, fld, fy, slot, version.accession, version.revision_id)
+                        self.restatements[key] = {'selection': 'latest_available', 'versions': history}
+                chosen = _latest_disclosure(available, date_fn=self._date)
+                later = _next_disclosure(future, date_fn=self._date)
+                if chosen is not None:
+                    got[slot] = chosen
+                if later is not None:
+                    late[slot] = later
             self._obs[k] = {'got': got, 'late': late}
         return self._obs[k]
 
@@ -136,7 +188,8 @@ class QuarterBook:
         late = self.obs(fld, fy)['late'].get(slot)
         zh = get_metric(fld)['zh_name']
         if late:
-            return f'截至 {self.as_of} {fy} 财年第{"一二三四"[q - 1]}季度{zh}尚未披露（{late.filed_at} 披露）'
+            return (f'截至 {self.as_of} {fy} 财年第{"一二三四"[q - 1]}季度{zh}尚未披露或无法确认当时原值；'
+                    f'后续版本于 {self._date(late)} 才可用')
         return f'{fy} 财年第{"一二三四"[q - 1]}季度缺少可匹配的{zh}'
 
     def single(self, fld: str, fy: int, q: int):
@@ -157,12 +210,12 @@ class QuarterBook:
             if original and original.source == 'cninfo_table':
                 if direct not in obs:
                     raise ValueError(self._missing(fld, fy, q, direct))
-                out = single_quarter(original)
+                out = single_quarter(original, use_available_at=self.use_available_at)
             elif fld in STOCK_FIELDS:
                 slot = (q, 'FY' if q == 4 else 'Q')
                 if slot not in obs:
                     raise ValueError(self._missing(fld, fy, q, slot))
-                out = single_quarter(obs[slot])
+                out = single_quarter(obs[slot], use_available_at=self.use_available_at)
             else:
                 slot = (q, 'FY' if q == 4 else 'YTD')
                 if slot not in obs:
@@ -170,7 +223,7 @@ class QuarterBook:
                 prev = obs.get((q - 1, 'YTD')) if q > 1 else None
                 if q > 1 and prev is None:
                     raise ValueError(self._missing(fld, fy, q - 1, (q - 1, 'YTD')))
-                out = single_quarter(obs[slot], prev, direct=obs.get((q, 'Q')))
+                out = single_quarter(obs[slot], prev, direct=obs.get((q, 'Q')), use_available_at=self.use_available_at)
         except ValueError as exc:
             self._cache[ck] = exc
             raise
@@ -182,7 +235,7 @@ class QuarterBook:
         slot = (q, 'FY' if q == 4 else 'YTD')
         if slot not in obs:
             raise ValueError(self._missing(fld, fy, q, slot))
-        return single_quarter(obs[slot]) if q == 1 else _ytd_point(obs[slot])
+        return single_quarter(obs[slot], use_available_at=self.use_available_at) if q == 1 else _ytd_point(obs[slot], use_available_at=self.use_available_at)
 
     def ttm(self, fld: str, fy: int, q: int):
         idx = key_index(fy, q)
@@ -195,35 +248,42 @@ class QuarterBook:
             if fld in STOCK_FIELDS or basis == 'single':
                 p = self.single(fld, fy, q)
                 return self._mark(Value(p.value, start=p.start, end=p.end, filed=p.available_on, method=p.method,
-                                        evidence=[_ev(p)]))
+                                        evidence=[_ev(p, use_available_at=self.use_available_at)]))
             if basis == 'ytd':
                 if any(r['source'] == 'cninfo_table' and r['field'] == fld for r in self.data.get(str(fy), [])):
                     pts = [self.single(fld, fy, i) for i in range(1, q+1)]
                     return Value(sum(p.value for p in pts), start=pts[0].start, end=pts[-1].end,
                                  filed=max(p.available_on for p in pts), method='sum_year_to_date',
-                                 evidence=[_ev(p) for p in pts])
+                                 evidence=[_ev(p, use_available_at=self.use_available_at) for p in pts])
                 p = self.ytd(fld, fy, q)
                 return self._mark(Value(p.value, start=p.start, end=p.end, filed=p.available_on, method='reported_ytd',
-                                        evidence=[_ev(p)]))
+                                        evidence=[_ev(p, use_available_at=self.use_available_at)]))
             pts, total = self.ttm(fld, fy, q)
             return self._mark(Value(total, start=pts[0].start, end=pts[-1].end, filed=max(x.available_on for x in pts),
-                                    method='sum_four_quarters', evidence=[_ev(x) for x in pts]))
+                                    method='sum_four_quarters', evidence=[_ev(x, use_available_at=self.use_available_at) for x in pts]))
         except ValueError as exc:
             return Value(None, reason=str(exc))
 
     def _mark(self, v: Value) -> Value:
-        """截止日之后被来源更新过的输入：在证据上注明更新日。"""
+        """旧版重放在实际证据上注明来源更新；当前版本不会选用截止日后的更新值。"""
         if self.revised:
             for e in v.evidence:
                 ds = [self.revised[a] for a in e.get('filings') or [] if a in self.revised]
                 if ds:
                     e['updated_after_as_of'] = max(ds)
+        for e in v.evidence:
+            history = [h for (company, field, year, slot, accession, _revision), h in self.restatements.items()
+                       if company == self.code and field == e.get('field') and year == e.get('year')
+                       and slot[0] == (e.get('quarter') or 4) and accession in (e.get('filings') or [])]
+            if history:
+                e['revision_history'] = history[0]
         return v
 
     def first_filed(self, fy: int, q: int) -> str | None:
         """该财季最早一份披露的日期。"""
-        ds = [r['filed_at'] for r in self.data.get(str(fy), [])
-              if (r['period'].get('fiscal_quarter') or 4) == q and r.get('filed_at')]
+        ds = [self._date(decode(json.dumps(r))) for r in self.data.get(str(fy), [])
+              if (r['period'].get('fiscal_quarter') or 4) == q]
+        ds = [d for d in ds if d]
         return min(ds) if ds else None
 
     def end_of(self, fy: int, q: int) -> tuple[str | None, str | None]:
@@ -261,15 +321,19 @@ class _YtdPoint:
     rounding: dict | None = None
 
 
-def _ytd_point(f) -> _YtdPoint:
-    return _YtdPoint(Fraction(f.value), f.period.period_start, f.period.period_end, f.filed_at, 'reported_ytd', (f,),
+def _ytd_point(f, *, use_available_at: bool = True) -> _YtdPoint:
+    available = _available_at(f) if use_available_at else f.filed_at
+    return _YtdPoint(Fraction(f.value), f.period.period_start, f.period.period_end, available, 'reported_ytd', (f,),
                      f.period.fiscal_year, f.period.fiscal_quarter or 4)
 
 
-def _ev(x) -> dict:
+def _ev(x, *, use_available_at: bool = True) -> dict:
     from .ops.engine import num
     e = {'field': x.inputs[0].field, 'year': x.year, 'quarter': x.quarter, 'method': x.method,
          'value': num(x.value), 'filings': [f.accession for f in x.inputs]}
+    if use_available_at:
+        e['filed_at'] = [f.filed_at for f in x.inputs]
+        e['revision_ids'] = [f.revision_id for f in x.inputs]
     if getattr(x, 'rounding', None):  # 直接披露与累计差分只差取整：取直接披露值，差分结果一并保留
         r = x.rounding
         e['rounding'] = {'calculated': num(r['calculated']), 'difference': num(r['difference']), 'unit': r['unit'],
@@ -280,8 +344,9 @@ def _ev(x) -> dict:
 class PeriodEngine:
     """在一个已校验的期间与变换下，为若干公司取一个指标的值。"""
 
-    def __init__(self, panel, period: dict, transform: dict, mid: str):
+    def __init__(self, panel, period: dict, transform: dict, mid: str, *, use_available_at: bool = True):
         self.panel, self.period, self.transform = panel, period, transform
+        self.use_available_at = use_available_at
         self.mid = canonical_metric_id(mid)
         self.freq = period['frequency']
         self.books: dict[str, QuarterBook] = {}
@@ -296,7 +361,8 @@ class PeriodEngine:
     # ---- 日历
     def book(self, code: str) -> QuarterBook:
         if code not in self.books:
-            self.books[code] = QuarterBook(self.panel, code, self.period.get('as_of'))
+            self.books[code] = QuarterBook(self.panel, code, self.period.get('as_of'),
+                                           use_available_at=self.use_available_at)
         return self.books[code]
 
     def fiscal_of(self, code: str, key: str) -> tuple[int, int | None] | None:
@@ -319,7 +385,9 @@ class PeriodEngine:
             if self.freq == 'annual':
                 for y in self.panel.year_map(c):
                     per = self.panel.period(c, y) or {}
-                    seen = str(per.get('filed') or per.get('period_end') or '')[:10]  # 截止日按披露日判断
+                    filed = (self.panel.field_availability(c, y, [self.mid]) if self.use_available_at
+                             else per.get('filed'))
+                    seen = str(filed or per.get('period_end') or '')[:10]  # 截止日按披露日判断
                     if not cut or not seen or seen <= cut:
                         keys.add(y)
                 continue
@@ -363,11 +431,12 @@ class PeriodEngine:
             v, err = self.panel.metric(code, self.mid, fy)
             per = self.panel.period(code, fy) or {}
             cut = self.period.get('as_of')
+            avail = self.panel.field_availability(code, fy, [self.mid], use_available_at=self.use_available_at)
             if v is not None and cut:
-                avail = self.panel.field_availability(code, fy, [self.mid]) if 'field_filed' in per else per.get('filed')
                 if not avail or str(avail)[:10] > cut:
                     return Value(None, reason=f'截至 {cut} {fy} 财年数据尚未披露或披露日未知')
-            return Value(v, reason=None if v is not None else err, end=per.get('period_end'), filed=per.get('filed'),
+            return Value(v, reason=None if v is not None else err, end=per.get('period_end'),
+                         filed=avail if self.use_available_at else per.get('filed'),
                          method='annual', evidence=[{'year': fy, 'method': 'annual', 'filings': [per['accn']]}]
                          if per.get('accn') else [])
         if code not in self.panel.quarter_entities or not self.book(code).data:

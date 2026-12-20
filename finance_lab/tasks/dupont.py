@@ -257,6 +257,9 @@ class DupontTask(TaskPlugin):
                     }
                 )
 
+        if group_entry.get('available') and records:
+            from ..decompose_methods import factor_tree
+            group_entry['factor_tree'] = factor_tree({'kind': 'dupont', **group_entry, **records[0]})
         result = {
             'version': rule_version,
             'dataset': dataset_sha256,
@@ -373,6 +376,8 @@ class DupontTask(TaskPlugin):
         ):
             if ag.get(k) != eg.get(k):
                 add_mismatch(k, eg.get(k), ag.get(k), f'groups[0].{k} 与重算不一致')
+        if ag.get('factor_tree') is not None and ag.get('factor_tree') != eg.get('factor_tree'):
+            add_mismatch('groups[0].factor_tree', eg.get('factor_tree'), ag.get('factor_tree'), '因子树与重算不一致')
         if eg.get('available'):
             for fk in ('roe_base_pct', 'roe_curr_pct', 'delta_roe_pp'):
                 ev, av = eg.get(fk), ag.get(fk)

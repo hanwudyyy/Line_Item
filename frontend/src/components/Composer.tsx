@@ -5,6 +5,7 @@ import type { Execution } from '../types';
 import { clsx } from '../lib/format';
 
 import { Spinner } from './ui';
+import { BudgetControl } from './BudgetControl';
 
 interface Props {
   value: string;
@@ -25,6 +26,9 @@ interface Props {
   docked?: boolean;
   /** 提交前的提示（例如问题里的公司在别的数据集），带一个一键操作。 */
   hint?: { text: string; action: string; onAction: () => void } | null;
+  /** G5-1 B2：深入研究的模型调用预算（仅模型模式下显示） */
+  modelBudget?: number;
+  onModelBudgetChange?: (n: number) => void;
 }
 
 const isNarrow = () => typeof window !== 'undefined' && window.matchMedia('(max-width: 640px)').matches;
@@ -43,7 +47,7 @@ export interface FollowTarget {
 }
 
 export const Composer = forwardRef<HTMLTextAreaElement, Props>(function Composer(
-  { value, onChange, onSubmit, depth, onDepthChange, mode, onModeChange, modelConfigured, modelName, onOpenModelSettings, parsing, follow, intent, onIntentChange, docked, hint },
+  { value, onChange, onSubmit, depth, onDepthChange, mode, onModeChange, modelConfigured, modelName, onOpenModelSettings, parsing, follow, intent, onIntentChange, docked, hint, modelBudget, onModelBudgetChange },
   ref,
 ) {
   const cat = useCatalog();
@@ -179,6 +183,13 @@ export const Composer = forwardRef<HTMLTextAreaElement, Props>(function Composer
               <span className={clsx('depth-opt', depth === 'quick' && 'cur')}>快速</span>
               <span className={clsx('depth-opt', depth === 'research' && 'cur')}>深入</span>
             </button>
+          )}
+          {depth === 'research' && mode === 'model' && modelBudget != null && onModelBudgetChange && (
+            <BudgetControl
+              value={modelBudget}
+              onChange={onModelBudgetChange}
+              disabled={parsing}
+            />
           )}
           <EngineMenu
             mode={mode}

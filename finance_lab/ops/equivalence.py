@@ -36,9 +36,10 @@ def generate_plans(panel: Panel, sample: str, template: str = 'general', *, max_
                     yield {'task': 'peer_compare', 'sample': sample, 'year': y, 'industry': ind,
                            'company_code': t, 'metric': m, 'order': order}
             allm = derived + raw
+            company_years = sorted(panel.year_map(t)) or years  # G5-2：案例年份取该公司实际有数据的年份，缺年问题由专门用例覆盖
             for i in range(0, len(allm), 6):
                 yield {'task': 'company_lookup', 'sample': sample, 'year': y, 'industry': ind,
-                       'company_code': t, 'metrics': allm[i:i + 6], 'years': years}
+                       'company_code': t, 'metrics': allm[i:i + 6], 'years': company_years}
         for c in members:
             if len(years) >= 2:
                 yield {'task': 'dupont', 'sample': sample, 'year': y, 'base_year': years[-2], 'industry': ind,

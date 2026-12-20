@@ -1,11 +1,12 @@
 import { AnnualSeries, RankingTable, DupontBridge, ComparisonBars, numeric as n } from './SharedFigures';
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useCatalog } from '../../lib/catalog';
 import { EVENT_ZH, OP_ZH, fmtNum, fmtPct, fmtSigned, isMoneyUnit, isNum, unitSuffix } from '../../lib/format';
-import type { ViewId, ViewSpec } from '../../lib/views';
+import { VIEW_LABEL, type ViewId, type ViewSpec } from '../../lib/views';
 import type { Dict, ResearchConclusion, ResearchResult } from '../../types';
 import { GroupBars, LineChart, MultiLine, PairedBars, RankStrip, Scatter, Waterfall } from '../charts';
 import { Disclosure } from '../ui';
+import * as G5 from './g5Adapters';
 import { moneyScale, unitLabel } from './LookupResult';
 
 /*
@@ -108,6 +109,11 @@ function PeriodSources({ rows }: { rows: Array<{ head: string; p: Dict }> }) {
                   {e.quarter ? `${e.year} Q${e.quarter}` : `${e.year} 年`} · {e.field ? `${e.field} · ` : ''}{METHOD_ZH[e.method] || e.method} · {(e.filings || []).join(' − ')}
                   {e.rounding && ` · 累计差分与直接披露相差 ${fmtNum((n(e.rounding.difference) ?? 0) / 1e4, 0)} 万美元，在披露取整范围内，取直接披露值`}
                   {e.updated_after_as_of && ` · 来源于 ${e.updated_after_as_of} 更新过，取当前版本`}
+                  {e.revision_history && (
+                    <div className="muted">
+                      共 {e.revision_history.versions.length} 个披露版本；当前计算使用 {(e.filings || []).join(' − ')}，其余版本保留供重述核对
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
@@ -317,6 +323,44 @@ function DecomposeWaterfall({ out }: OpProps) {
             { label: `${out.year} 净利润`, value: c, kind: 'total' },
           ]}
         />
+      </Titled>
+    );
+  }
+  if (out.kind === 'ccc') {
+    const c: Dict = out.contributions || {};
+    const vals = [out.ccc_base, c.ar_turnover_days, c.inventory_turnover_days, c.ap_turnover_days, out.ccc_curr].map(n);
+    if (vals.some((v) => !isNum(v))) return null;
+    const [b, ar, inv, ap, cur] = vals as number[];
+    return (
+      <Titled title={`${out.name} · 现金转换周期变化分解`} note={`${out.base_year}→${out.year} 年 · 单位：天（应付天数上升为负贡献）`}>
+        <Waterfall
+          label="现金转换周期变化瀑布图"
+          unit=" 天"
+          steps={[
+            { label: `${out.base_year} CCC`, value: b, kind: 'total' },
+            { label: '应收天数变化', value: ar, kind: 'delta' },
+            { label: '存货天数变化', value: inv, kind: 'delta' },
+            { label: '应付天数变化', value: ap, kind: 'delta' },
+            { label: `${out.year} CCC`, value: cur, kind: 'total' },
+          ]}
+        />
+      </Titled>
+    );
+  }
+  if (out.start != null && out.end != null && out.contributions) {
+    const labels: Dict = out.labels || {};
+    const contributions = Object.entries(out.contributions as Dict).map(([key, value]) => ({ key, value: n(value) }));
+    const unexplained = n(out.unexplained);
+    const vals = [n(out.start), ...contributions.map((c) => c.value), unexplained, n(out.end)].filter(isNum);
+    const sc = scaleFor(vals, out.unit);
+    return (
+      <Titled title={`${out.name} · ${out.kind}变化分解`} note={`${out.base_year}→${out.year} 年 · ${sc.label}${out.analysis_status === 'partial' ? ' · 部分可计算，缺项不作经营解释' : ''}`}>
+        <Waterfall label={`${out.kind}变化分解瀑布图`} unit={sc.suffix} steps={[
+          { label: `${out.base_year} 起点`, value: (n(out.start) as number) / sc.div, kind: 'total' },
+          ...contributions.map((c) => ({ label: labels[c.key] || c.key, value: (c.value as number) / sc.div, kind: 'delta' as const })),
+          ...(unexplained != null && unexplained !== 0 ? [{ label: '未解释剩余项', value: unexplained / sc.div, kind: 'delta' as const }] : []),
+          { label: `${out.year} 终点`, value: (n(out.end) as number) / sc.div, kind: 'total' },
+        ]} />
       </Titled>
     );
   }
@@ -590,10 +634,14 @@ function CoverageMatrix({ out }: OpProps) {
   const gaps = rows.filter((r) => r.available_n < years.length).sort((a, b) => a.available_n - b.available_n);
   const full = rows.length - gaps.length;
   const shown = gaps.slice(0, 30);
+  const disclosure = out.disclosure;
   return (
-    <Titled title={`${out.zh_name} · 数据覆盖`} note={out.cohort
-      ? `${out.basis} · 纳入 ${out.available_cells}/${out.total_cells} 个公司年份`
-      : `${out.available_cells}/${out.total_cells} 个公司年份可计算`}>
+    <Titled title={`${out.zh_name} · 数据覆盖`} note={[
+      out.cohort ? `${out.basis} · 纳入 ${out.available_cells}/${out.total_cells} 个公司年份`
+        : `${out.available_cells}/${out.total_cells} 个公司年份可计算`,
+      out.as_of ? `截至 ${out.as_of}` : '',
+      disclosure ? `多版本 ${disclosure.multi_version_n} 项 · 修订待核 ${disclosure.restatement_pending_n} 项 · 数值重述 ${disclosure.restated_n} 项` : '',
+    ].filter(Boolean).join(' · ')}>
       <div className="cov-wrap">
         <table className="cov">
           <thead>
@@ -619,7 +667,10 @@ function CoverageMatrix({ out }: OpProps) {
               <tr key={r.code}>
                 <th scope="row">{shortName(r.name)}</th>
                 {r.cells.map((c: Dict) => (
-                  <td key={c.year} title={c.available ? '可计算' : c.reason || '缺数据'}>
+                  <td key={c.year} title={[
+                    c.available ? '可计算' : c.reason || '缺数据',
+                    c.disclosure ? `${c.disclosure.status_zh}；版本 ${c.disclosure.version_n} 个；来源 ${(c.disclosure.sources || []).join('、') || '年度记录'}` : '',
+                  ].filter(Boolean).join(' · ')}>
                     <i className={`cov-cell ${c.available ? 'ok' : 'miss'}`} aria-label={c.available ? '可计算' : `缺失：${c.reason || ''}`} />
                   </td>
                 ))}
@@ -667,6 +718,19 @@ const OP_COMPONENTS: Partial<Record<ViewId, (p: OpProps) => ReactNode>> = {
   scatter: (p) => <PairScatter {...p} />,
   threshold_bars: (p) => <ThresholdBars {...p} />,
   coverage: (p) => <CoverageMatrix {...p} />,
+  // G5-2R3：新增通用可视化模块（纯展示，数据由后端可信计算层生成）
+  factor_tree: (p) => <G5.FactorTreeOp {...p} />,
+  dumbbell: (p) => <G5.DumbbellOp {...p} />,
+  period_heatmap: (p) => <G5.PeriodHeatmapOp {...p} />,
+  quantile_band: (p) => <G5.QuantileBandOp {...p} />,
+  rank_path: (p) => <G5.RankPathOp {...p} />,
+  small_multiples: (p) => <G5.SmallMultiplesOp {...p} />,
+  box_plot: (p) => <G5.BoxPlotOp {...p} />,
+  diverging_bar: (p) => <G5.DivergingBarOp {...p} />,
+  stacked_bar: (p) => <G5.StackedBarOp {...p} />,
+  indexed_trend: (p) => <G5.IndexedTrendOp {...p} />,
+  histogram: (p) => <G5.HistogramOp {...p} />,
+  slope_chart: (p) => <G5.SlopeChartOp {...p} />,
 };
 
 /** 每种操作结果的默认图（研究步骤用）。没有合适图的操作返回空列表。 */
@@ -675,9 +739,14 @@ export function defaultOpViews(r: ResearchResult): ViewSpec[] {
   const v = (component: ViewId, extra: Partial<ViewSpec> = {}): ViewSpec => ({ component, data: r.result_id, ...extra });
   switch (r.op) {
     case 'quarter_series':
-      return [v('line', { metric: out.metrics[0].metric_id })];
+      return [v('line', { metric: out.metrics[0].metric_id }), v('period_heatmap', { metric: out.metrics[0].metric_id })];
     case 'series': {
-      if (isPeriodOut(out)) return (out.metrics || []).map((m: Dict) => v('line', { metric: m.metric_id }));
+      if (isPeriodOut(out)) {
+        const lines = (out.metrics || []).map((m: Dict) => v('line', { metric: m.metric_id }));
+        const heatmaps = (out.metrics || []).filter((m: Dict) => (m.points || []).some((p: Dict) => p.quarter != null || p.fiscal_quarter != null))
+          .map((m: Dict) => v('period_heatmap', { metric: m.metric_id }));
+        return [...lines, ...heatmaps];
+      }
       const ms: Dict[] = (out.metrics || []).filter((m: Dict) => Number(m.available_n) > 1);
       if (ms.length <= 1) return ms.map((m) => v('line', { metric: m.metric_id }));
       return [v('grid', { children: ms.map((m) => v('line', { metric: m.metric_id, size: 'half' })) })];
@@ -685,16 +754,41 @@ export function defaultOpViews(r: ResearchResult): ViewSpec[] {
     case 'trend':
       return [v('line')];
     case 'cross_section':
-      return [v('rank_strip')];
-    case 'decompose':
-      return out.kind === 'expense_structure' ? [v('share_bars')] : [v('waterfall')];
+      return [
+        ...((out.members || []).length ? [v('rank_strip')] : []),
+        ...(out.stats?.q1 != null && out.stats?.q3 != null && out.stats?.min != null && out.stats?.max != null ? [v('box_plot')] : []),
+        ...((out.stats?.histogram || []).length ? [v('histogram')] : []),
+      ];
+    case 'decompose': {
+      if (out.kind === 'expense_structure') {
+        return [v('share_bars'), ...((out.items || []).some((i: Dict) => i.share_of_disclosed_expenses_pct != null) ? [v('stacked_bar')] : [])];
+      }
+      return [
+        ...((out.kind === 'dupont' || out.kind === 'profit' || out.kind === 'ccc' || (out.start != null && out.end != null)) ? [v('waterfall')] : []),
+        ...(out.factor_tree ? [v('factor_tree')] : []),
+        ...(out.contributions || out.contributions_fraction ? [v('diverging_bar')] : []),
+      ];
+    }
     case 'screen':
       return [v('funnel')];
     case 'group_compare':
       return [v('group_bars')];
     case 'company_compare': {
       const multiYear = (out.years || out.keys || []).length > 1;
-      return (out.metrics || []).map((m: Dict) => v(multiYear ? 'multi_line' : 'multi_bar', { metric: m.metric_id }));
+      const metrics: Dict[] = out.metrics || [];
+      const base = metrics.map((m: Dict) => v(multiYear ? 'multi_line' : 'multi_bar', { metric: m.metric_id }));
+      if (isPeriodOut(out)) return base;
+      const first = metrics[0] || {};
+      const by = first.by_year || [];
+      return [
+        ...base,
+        ...(multiYear && by.some((y: Dict) => (y.rows || []).some((r: Dict) => r.industry_rank != null)) ? [v('rank_path', { metric: first.metric_id })] : []),
+        ...(by.filter((y: Dict) => y.reference?.median != null).length >= 2 ? [v('quantile_band', { metric: first.metric_id })] : []),
+        ...(metrics.some((m: Dict) => m.latest_comparison?.available) ? [v('dumbbell')] : []),
+        ...((out.companies || []).length >= 2 ? [v('small_multiples', { metric: first.metric_id })] : []),
+        ...((first.indexed_series || []).filter((s: Dict) => s.available).length >= 2 ? [v('indexed_trend', { metric: first.metric_id })] : []),
+        ...((first.slope_changes || []).some((s: Dict) => s.available) ? [v('slope_chart', { metric: first.metric_id })] : []),
+      ];
     }
     case 'cash_quality':
       return [v('cash_vs_profit')];
@@ -824,7 +918,7 @@ export function FeaturedChart({ f, onSource }: { f: Featured; onSource?: () => v
       <OpCharts result={f.result} views={[f.view]} />
       <figcaption className="rs-figure-src">
         图：来自第 {f.result.result_id.replace(/^R/, '')} 步分析
-        {chartCount(f.result) > 1 ? `（该步还有 ${chartCount(f.result) - 1} 张图，在“研究过程与依据”中）` : ''}
+        {chartCount(f.result) > 1 ? `（可在上方切换另外 ${chartCount(f.result) - 1} 种兼容视图）` : ''}
         {onSource && (
           <button type="button" className="rs-ref" onClick={onSource}>
             依据
@@ -846,17 +940,33 @@ export function StepCharts({ result }: { result: ResearchResult }) {
   );
 }
 
-/** 渲染一个研究步骤的图。 */
+/** 默认只展示一张主图；切换只改变本地展示状态，不调用模型或重新执行操作。 */
 export function OpCharts({ result, views }: { result: ResearchResult; views?: ViewSpec[] }) {
-  const list = views ?? defaultOpViews(result);
-  if (!list.length) return null;
+  const options = flatViews(defaultOpViews(result));
+  const requested = views?.[0];
+  const requestedIndex = Math.max(0, options.findIndex((v) => v.component === requested?.component && (v.metric || '') === (requested?.metric || '')));
+  const [selected, setSelected] = useState(requestedIndex);
+  useEffect(() => setSelected(requestedIndex), [result.result_id, requestedIndex]);
+  if (!options.length) return null;
+  const spec = options[Math.min(selected, options.length - 1)];
+  const C = OP_COMPONENTS[spec.component];
   const out = (result.output || {}) as Dict;
+  if (!C) return null;
   return (
     <div className="rs-charts">
-      {list.map((spec, i) => {
-        const C = OP_COMPONENTS[spec.component];
-        return C ? <C key={`${spec.component}-${spec.metric || ''}-${i}`} out={out} spec={spec} /> : null;
-      })}
+      {options.length > 1 && (
+        <div className="rs-view-picker">
+          <label htmlFor={`view-${result.result_id}`}>切换图表</label>
+          <select id={`view-${result.result_id}`} aria-label={`切换 ${result.result_id} 图表`} value={Math.min(selected, options.length - 1)}
+                  onChange={(e) => setSelected(Number(e.target.value))}>
+            {options.map((option, i) => <option key={`${option.component}-${option.metric || ''}`} value={i}>
+              {VIEW_LABEL[option.component] || option.component}{option.metric ? ` · ${option.metric}` : ''}
+            </option>)}
+          </select>
+          <span className="muted small">同一计算结果，不重新运行研究</span>
+        </div>
+      )}
+      <C key={`${spec.component}-${spec.metric || ''}`} out={out} spec={spec} />
     </div>
   );
 }

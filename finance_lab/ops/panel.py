@@ -28,6 +28,7 @@ class Panel:
         self.quarter_entities: dict[str, dict] = {}
         self.quarter_blocked: dict[str, dict] = {}
         self.quarter_manifest: dict = {}
+        self.disclosure_events = {}
         # B7-6：跨市场样本各公司的原币（{code: 'USD'}）；单一币种样本为空
         self.currencies: dict[str, str] = {}
         self.currency: str | None = None
@@ -41,6 +42,7 @@ class Panel:
         periods = {str(c): {int(y): dict(v) for y, v in ys.items()}
                    for c, ys in ((meta or {}).get('periods') or {}).items()}
         panel = cls(data.dataset_sha256, rows, value_fields, periods)
+        panel.disclosure_events = (meta or {}).get('disclosure_events') or {}
         panel.currencies = {str(c): str(v) for c, v in ((meta or {}).get('company_currency') or {}).items()}
         if meta:  # G3-1：样本币种与会计准则（数值记录用；逐公司、逐年的登记优先）
             from ..currency import normalize
@@ -125,9 +127,10 @@ class Panel:
             return None, err or '缺少必要字段'
         return val, None
 
-    def field_availability(self, code: str, year: int, metrics: list[str]) -> str | None:
+    def field_availability(self, code: str, year: int, metrics: list[str], *, use_available_at: bool = True) -> str | None:
         """Latest filing required by the query, including comparative and lagged inputs."""
         from ..dictionary import get_metric
+        from ..disclosure import field_available_at
         dates = []
         for metric in metrics:
             mid = canonical_metric_id(metric)
@@ -138,13 +141,17 @@ class Panel:
                     if self.raw(code, field, y) is None:
                         continue  # ordinary missing-value handling remains in evaluate_metric
                     period = self.period(code, y) or {}
-                    filed = period.get('field_filed', {}).get(field, period.get('filed'))
+                    filed = (field_available_at(period, field) if use_available_at else
+                             period.get('field_filed', {}).get(field, period.get('filed')))
                     if not filed:
                         return None
                     dates.append(filed)
-        return max(dates, default=(self.period(code, year) or {}).get('filed'))
+        default_period = self.period(code, year) or {}
+        default = field_available_at(default_period) if use_available_at else default_period.get('filed')
+        return max(dates, default=default)
 
-    def cohort(self, years, metric, *, mode, companies=None, industry=None):
+    def cohort(self, years, metric, *, mode, companies=None, industry=None, as_of: str | None = None,
+               legacy_balanced: bool = False, use_available_at: bool = True):
         """Return eligible names and denominators. Missing observations never become zero."""
         if mode not in {'dynamic', 'fixed', 'balanced'} or not years:
             raise ValueError('请选择有效样本范围与年份')
@@ -161,13 +168,18 @@ class Panel:
                     reasons[y][c] = '当年不属于指定行业'
                     continue
                 value, why = self.metric(c, metric, y)
+                if value is not None and as_of:
+                    filed = self.field_availability(c, y, [metric], use_available_at=use_available_at)
+                    if not filed or filed > as_of:
+                        value, why = None, f'截至 {as_of} 尚未披露或披露日期未知'
                 if value is None:
                     reasons[y][c] = why
                 else:
                     eligible[y].append(c)
         common = set(codes).intersection(*map(set, eligible.values()))
         return {
-            'mode': mode, 'candidates': codes,
+            'mode': mode, 'candidates': codes if mode == 'balanced' and legacy_balanced else
+                                   (sorted(common) if mode == 'balanced' else codes),
             'periods': [{'year': y, 'roster': codes if mode == 'fixed' else
                          (sorted(common) if mode == 'balanced' else eligible[y]),
                          'effective': sorted(common) if mode == 'balanced' else eligible[y],

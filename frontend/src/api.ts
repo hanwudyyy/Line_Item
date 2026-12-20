@@ -153,7 +153,7 @@ export const api = {
   researchEvidence: (run: string, rid: string) => request<EvidenceDetail>(`/api/v1/research/${encodeURIComponent(run)}/evidence/${encodeURIComponent(rid)}`),
   record: (id: string) => request<QuestionLogItem>(`/api/v1/records/${encodeURIComponent(id)}`),
   fromQuick: (id: string) => post<ResearchRecord>(`/api/v1/records/${encodeURIComponent(id)}/research`, {}),
-  researchStart: (body: { token: string; parent_run_id?: string; sample: string; question: string; mode: 'confirm' | 'auto'; engine: 'auto' | 'rule' }) =>
+  researchStart: (body: { token: string; parent_run_id?: string; sample: string; question: string; mode: 'confirm' | 'auto'; engine: 'auto' | 'rule'; budget?: { model_calls: number } }) =>
     post<ResearchRecord>('/api/v1/research/start', body),
 
   questions: (p: { status?: string; sample?: string } = {}) => {
@@ -171,11 +171,19 @@ export const api = {
 
   researchGet: (runId: string) => request<ResearchRecord>(`/api/v1/research/${encodeURIComponent(runId)}`),
 
+  researchUpdate: (runId: string, expectedRevision: number) =>
+    post<ResearchRecord>(`/api/v1/research/${encodeURIComponent(runId)}/update`, { expected_revision: expectedRevision }),
+
   researchConfirm: (runId: string, revision: number, token: string, auto = false) =>
     post<ResearchRecord>(`/api/v1/research/${encodeURIComponent(runId)}/confirm`, { expected_revision: revision, token, auto }),
 
   researchDecline: (runId: string, revision: number, token: string) =>
     post<ResearchRecord>(`/api/v1/research/${encodeURIComponent(runId)}/decline`, { expected_revision: revision, token }),
+
+  /** G5-1 B4：预算耗尽后追加 N 次（原总额加 N，不重置用量）；token 为幂等请求号。 */
+  extendBudget: (p: { run_id: string; additional_calls: number; expected_revision: number; token: string }) =>
+    post<ResearchRecord>(`/api/v1/research/${encodeURIComponent(p.run_id)}/extend-budget`, {
+      additional_calls: p.additional_calls, expected_revision: p.expected_revision, token: p.token }),
 
   researchExportUrl: (runId: string) => `/api/v1/research/${encodeURIComponent(runId)}/export.zip`,
 };

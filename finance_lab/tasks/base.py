@@ -35,7 +35,7 @@ def legacy_metric_of(selected: list, compute_metric: Callable) -> Callable:
 
 
 def removal_reasons(exclude_set: set[str]) -> dict[str, str]:
-    return {c: '已按指定条件移除' for c in exclude_set}
+    return {c: '已按指定条件移除' for c in sorted(exclude_set)}
 
 
 def metric_window_years(metric_id: str, at_year: int) -> set[int]:

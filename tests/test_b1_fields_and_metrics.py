@@ -261,7 +261,7 @@ def test_all_26_derived_metrics_exact_and_abnormal_cases():
     derived_ids = [
         mid for mid, spec in INDICATOR_DICTIONARY.items() if spec.get('kind') != 'raw' and spec.get('expr_spec')
     ]
-    assert len(derived_ids) == 44  # G1-B 新增 sga_ratio_pct；G1 数据扩充新增 17 个指标
+    assert len(derived_ids) == 77  # G1-B/G1 扩充；G5-2A 3 个；G5-2R1 新增 30 个（metrics_g5.py）
 
     # Exact multi-year panel: scale 100 in 2020, 120 in 2021, 150 in 2022, 200 in 2023, 250 in 2024
     ymap = {
@@ -468,7 +468,7 @@ def test_v2_snapshot_storage_tools_and_query_integration(tmp_path):
     suite = ToolRunner(db, study_id=study_id, session_id=sess_id, snapshot_id=snap_owned['snapshot_id'])
     ins = suite.call('inspect_dataset', {})
     assert set(ins['field_missing_rates']) == set(ALL_REGISTERED_FIELDS)
-    assert len(ins['available_metrics']) == 44
+    assert len(ins['available_metrics']) == 77  # G5-2R1 新增 30 个
 
     qres = suite.call(
         'query_data',

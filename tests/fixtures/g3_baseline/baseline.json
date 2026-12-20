@@ -5,14 +5,14 @@
    "id": "quick_c15_company_lookup",
    "group": "clean",
    "title": "快速回答·company_lookup",
-   "digest": "9559583559e1780ce05153b16fa90ebb80384f2f87b851103c7d31848f4be630",
+   "digest": "7c7ca030e20c2cf25aec18022868e75d75bab248194d228426b43dd6404a7560",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
     "model_calls": 0
    },
    "versions": {
-    "ops_version": "g3-ops-v6",
+    "ops_version": "g3-ops-v9",
     "task_versions": {
      "company_lookup": "0.1.0",
      "compare": "0.1",
@@ -25,22 +25,22 @@
     }
    },
    "seconds": [
-    9.26,
-    8.71
+    5.94,
+    0.79
    ]
   },
   {
    "id": "quick_c15_peer_compare",
    "group": "clean",
    "title": "快速回答·peer_compare",
-   "digest": "e6f050b8899879d7e8320fd323b7ce291370ff1e8d128dfb7b307ca422e3cd6c",
+   "digest": "349d967da9711474446a3af91d5ead8d88690495b02e383d466b6ae737c37ccd",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
     "model_calls": 0
    },
    "versions": {
-    "ops_version": "g3-ops-v6",
+    "ops_version": "g3-ops-v9",
     "task_versions": {
      "company_lookup": "0.1.0",
      "compare": "0.1",
@@ -53,22 +53,22 @@
     }
    },
    "seconds": [
-    9.21,
-    9.07
+    1.23,
+    1.27
    ]
   },
   {
    "id": "quick_c15_screen",
    "group": "clean",
    "title": "快速回答·screen",
-   "digest": "40bc1e3b16f897c8dfb71e1e9a9a9252380847e2dfe573db58ba82b842c2ef84",
+   "digest": "d2f8f3d280c04f7b833bc2dcc87d7602303a2ddfb078c9a3645245239d59b481",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
     "model_calls": 0
    },
    "versions": {
-    "ops_version": "g3-ops-v6",
+    "ops_version": "g3-ops-v9",
     "task_versions": {
      "company_lookup": "0.1.0",
      "compare": "0.1",
@@ -81,22 +81,22 @@
     }
    },
    "seconds": [
-    9.18,
-    9.0
+    1.26,
+    1.23
    ]
   },
   {
    "id": "quick_c15_dupont",
    "group": "clean",
    "title": "快速回答·dupont",
-   "digest": "36fa6319d823c5f2e7125abb87a0db44748f97b164da231584746815cf6caedb",
+   "digest": "ddfb9f9915a6a6fdd26bf000b7f09d8a05c881c073a38186f068dd75f7fa1e28",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
     "model_calls": 0
    },
    "versions": {
-    "ops_version": "g3-ops-v6",
+    "ops_version": "g3-ops-v9",
     "task_versions": {
      "company_lookup": "0.1.0",
      "compare": "0.1",
@@ -109,22 +109,22 @@
     }
    },
    "seconds": [
-    8.87,
-    8.58
+    0.8,
+    0.88
    ]
   },
   {
    "id": "quick_c15_compare",
    "group": "clean",
    "title": "快速回答·compare",
-   "digest": "e2217742a7ad257ba156f4b3afa7f2b9136f7e0d862824bda8a20e8a62ad7dbe",
+   "digest": "38a4ef9a8fa4b145893208ff51f2dec22562747868464621af533ce09c01a079",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
     "model_calls": 0
    },
    "versions": {
-    "ops_version": "g3-ops-v6",
+    "ops_version": "g3-ops-v9",
     "task_versions": {
      "company_lookup": "0.1.0",
      "compare": "0.1",
@@ -137,22 +137,22 @@
     }
    },
    "seconds": [
-    9.04,
-    9.0
+    1.53,
+    1.38
    ]
   },
   {
    "id": "quick_us_sic3711_peer_compare",
    "group": "clean",
    "title": "快速回答·美股同业排名",
-   "digest": "dc149e9c029ef60a3476a5a4e3ef67889e60ee8df0152f9db46763ad74bf2d57",
+   "digest": "4629e217d44f3009c394e637671d0a93732e1c6b67e7f25a0789830913d3a38e",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
     "model_calls": 0
    },
    "versions": {
-    "ops_version": "g3-ops-v6",
+    "ops_version": "g3-ops-v9",
     "task_versions": {
      "company_lookup": "0.1.0",
      "compare": "0.1",
@@ -165,8 +165,8 @@
     }
    },
    "seconds": [
-    2.3,
-    2.26
+    2.79,
+    2.73
    ]
   },
   {
@@ -180,7 +180,7 @@
     "model_calls": 0
    },
    "versions": {
-    "ops_version": "g3-ops-v6",
+    "ops_version": "g3-ops-v9",
     "task_versions": {
      "company_lookup": "0.1.0",
      "compare": "0.1",
@@ -193,22 +193,22 @@
     }
    },
    "seconds": [
-    2.21,
-    1.41
+    1.98,
+    1.74
    ]
   },
   {
    "id": "research_c15_company_lookup",
    "group": "clean",
    "title": "深入研究·规则·company_lookup",
-   "digest": "6b2a2c37b0c74e52cb74ce5670dbbc13925bcc196358f2861be8a025205e279e",
+   "digest": "793a387b49f213dc08724a9cdf00c2d1202b0b256ef5d9541bcc4f32a898fd84",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
     "model_calls": 0
    },
    "versions": {
-    "ops_version": "g3-ops-v6",
+    "ops_version": "g3-ops-v9",
     "task_versions": {
      "company_lookup": "0.1.0",
      "compare": "0.1",
@@ -221,22 +221,22 @@
     }
    },
    "seconds": [
-    8.19,
-    8.14
+    0.28,
+    0.28
    ]
   },
   {
    "id": "research_c15_peer_compare",
    "group": "clean",
    "title": "深入研究·规则·peer_compare",
-   "digest": "d5c072c505f8898772f7ecd9567858be005a5f2fc3219209fc448f83fa930370",
+   "digest": "3707d416e98006044a532f62290d102f4b36bd7040464298e653f99e0b6238e6",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
     "model_calls": 0
    },
    "versions": {
-    "ops_version": "g3-ops-v6",
+    "ops_version": "g3-ops-v9",
     "task_versions": {
      "company_lookup": "0.1.0",
      "compare": "0.1",
@@ -249,22 +249,22 @@
     }
    },
    "seconds": [
-    7.97,
-    7.97
+    0.22,
+    0.27
    ]
   },
   {
    "id": "research_c15_screen",
    "group": "clean",
    "title": "深入研究·规则·screen",
-   "digest": "8f9e7ca747aa3640d8fb5968f8dfb2b6cb628fff677bb977344f184b8ca52a52",
+   "digest": "f43e00f3d368e900dfa8b28837cba891e61690c510ab209f7072dd13df873f62",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
     "model_calls": 0
    },
    "versions": {
-    "ops_version": "g3-ops-v6",
+    "ops_version": "g3-ops-v9",
     "task_versions": {
      "company_lookup": "0.1.0",
      "compare": "0.1",
@@ -277,22 +277,22 @@
     }
    },
    "seconds": [
-    7.96,
-    8.4
+    0.21,
+    0.21
    ]
   },
   {
    "id": "research_c15_dupont",
    "group": "clean",
    "title": "深入研究·规则·dupont",
-   "digest": "1549f7759d0ecfaac5d004a6b0c035aa541e8555dda305490e992101d8895fcd",
+   "digest": "5c4980ce92f9ed12f1920c17c1bd718ff2541e128c412cbcccb0308dc1b3d599",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
     "model_calls": 0
    },
    "versions": {
-    "ops_version": "g3-ops-v6",
+    "ops_version": "g3-ops-v9",
     "task_versions": {
      "company_lookup": "0.1.0",
      "compare": "0.1",
@@ -305,22 +305,22 @@
     }
    },
    "seconds": [
-    8.05,
-    8.0
+    0.26,
+    0.26
    ]
   },
   {
    "id": "research_c15_compare",
    "group": "clean",
    "title": "深入研究·规则·compare",
-   "digest": "8760156d072f8d5d023fb426f3c037ed355eba05886e945d834550390715fd29",
+   "digest": "090791084147f153da17948d728cfc9162efc29d2390823e3cc472a4f617bd46",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
     "model_calls": 0
    },
    "versions": {
-    "ops_version": "g3-ops-v6",
+    "ops_version": "g3-ops-v9",
     "task_versions": {
      "company_lookup": "0.1.0",
      "compare": "0.1",
@@ -333,22 +333,22 @@
     }
    },
    "seconds": [
-    8.14,
-    8.5
+    0.2,
+    0.2
    ]
   },
   {
    "id": "research_g2_7",
    "group": "clean",
    "title": "深入研究·规则·G2-7 冻结问题",
-   "digest": "5dcb4a15b80054545a817f404c39dc379be2c3974f0b84190fae4950971c716d",
+   "digest": "54d99c9d67f816e086fd881a5d9babad7e860e15226287152f8d708428fc32cd",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
     "model_calls": 0
    },
    "versions": {
-    "ops_version": "g3-ops-v6",
+    "ops_version": "g3-ops-v9",
     "task_versions": {
      "company_lookup": "0.1.0",
      "compare": "0.1",
@@ -361,22 +361,22 @@
     }
    },
    "seconds": [
-    1.66,
-    1.9
+    2.01,
+    1.97
    ]
   },
   {
    "id": "research_compare_two",
    "group": "clean",
    "title": "深入研究·规则·两家比较",
-   "digest": "0579bd8031fb60a1f1b819d22cb1c6a0ba665d16c1a8bc1495aa100632fa50cd",
+   "digest": "7d48764d32ce62f261215b4dfa9067b357b6dbd35dbacf8dacb50cd95ae27231",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
     "model_calls": 0
    },
    "versions": {
-    "ops_version": "g3-ops-v6",
+    "ops_version": "g3-ops-v9",
     "task_versions": {
      "company_lookup": "0.1.0",
      "compare": "0.1",
@@ -389,22 +389,22 @@
     }
    },
    "seconds": [
-    1.79,
-    1.55
+    1.86,
+    1.94
    ]
   },
   {
    "id": "research_us_cash",
    "group": "clean",
    "title": "深入研究·规则·美股现金流",
-   "digest": "9a14c6846658c7687f283d9c106f0a89861a404011d3ae1584090903a197af2b",
+   "digest": "fc7dd8fd500665a39467870003e05d4b147596a662f06c06cff028360946b3b8",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
     "model_calls": 0
    },
    "versions": {
-    "ops_version": "g3-ops-v6",
+    "ops_version": "g3-ops-v9",
     "task_versions": {
      "company_lookup": "0.1.0",
      "compare": "0.1",
@@ -417,22 +417,22 @@
     }
    },
    "seconds": [
-    1.87,
-    1.85
+    2.17,
+    2.19
    ]
   },
   {
    "id": "vertical_quarter_chain",
    "group": "clean",
    "title": "纵向：第二季度 → 上半年累计 → 加上汽 → 截止日 → 切回年度 → 导出复算",
-   "digest": "11cd5c60772f3d448d354d719296510fe63c189aadf58628f3c213d55be31309",
+   "digest": "4a934e71c12eac59a754fe556f95c028c07be180b895f25725757d162eedd3d2",
    "counts": {
     "program_runs": 5,
     "task_runs": 0,
     "model_calls": 0
    },
    "versions": {
-    "ops_version": "g3-ops-v6",
+    "ops_version": "g3-ops-v9",
     "task_versions": {
      "company_lookup": "0.1.0",
      "compare": "0.1",
@@ -445,22 +445,22 @@
     }
    },
    "seconds": [
-    2.51,
-    2.4
+    2.85,
+    2.98
    ]
   },
   {
    "id": "followups_us",
    "group": "clean",
    "title": "年度追问：再加上、以后、截至某日、哪家最高",
-   "digest": "4084060571246febc5fc1a0f17cc438e3a8b28a9050c7f43f25c9ff7527128d6",
+   "digest": "fc6b4acdd7747d1118ae1bd9bfbaf3129bb3d7448dd574649254796eb363e54f",
    "counts": {
     "program_runs": 5,
     "task_runs": 0,
     "model_calls": 0
    },
    "versions": {
-    "ops_version": "g3-ops-v6",
+    "ops_version": "g3-ops-v9",
     "task_versions": {
      "company_lookup": "0.1.0",
      "compare": "0.1",
@@ -473,22 +473,22 @@
     }
    },
    "seconds": [
-    2.56,
-    2.57
+    3.15,
+    3.14
    ]
   },
   {
    "id": "quarter_parsing",
    "group": "clean",
    "title": "季度问法：列举多季、前三季度、下半年、配对子句",
-   "digest": "c801dfd37f332576bfb829f2ae7911deca60711f72cba37fe9da6a1652e785a5",
+   "digest": "d9329c657bc18d8df53bc0c5cbcbafa66272aeb0b62275952add258e6921ec20",
    "counts": {
     "program_runs": 3,
     "task_runs": 0,
     "model_calls": 0
    },
    "versions": {
-    "ops_version": "g3-ops-v6",
+    "ops_version": "g3-ops-v9",
     "task_versions": {
      "company_lookup": "0.1.0",
      "compare": "0.1",
@@ -501,22 +501,22 @@
     }
    },
    "seconds": [
-    5.75,
-    5.51
+    6.86,
+    7.07
    ]
   },
   {
    "id": "xm_synthetic",
    "group": "clean",
    "title": "合成跨市场：跨币种拒绝、受限导出、单公司金额不补跨币种参照",
-   "digest": "45a4f80ae24f657caf900a5632caf10593921cc2c864d4f2778c03c121a93af2",
+   "digest": "6bf615eeb3c51a5911a9f76b77450785ba9f88ea48970003982efaae7dab76a9",
    "counts": {
     "program_runs": 4,
     "task_runs": 0,
     "model_calls": 0
    },
    "versions": {
-    "ops_version": "g3-ops-v6",
+    "ops_version": "g3-ops-v9",
     "task_versions": {
      "company_lookup": "0.1.0",
      "compare": "0.1",
@@ -527,22 +527,22 @@
     "samples": {}
    },
    "seconds": [
-    1.32,
-    1.01
+    1.43,
+    1.33
    ]
   },
   {
    "id": "model_plan_review",
    "group": "clean",
    "title": "模型路径（假模型）：规划、审视追加、兜底参照",
-   "digest": "6720e8f08258d29061e3da10cb0824e1e69de4e097ac220a1692dc45cf02bbbc",
+   "digest": "6dcd5b5bf9eb1faf14299709549629e9a28a6e8916d7d5635af42cf90cc8d7a6",
    "counts": {
     "program_runs": 3,
     "task_runs": 0,
     "model_calls": 5
    },
    "versions": {
-    "ops_version": "g3-ops-v6",
+    "ops_version": "g3-ops-v9",
     "task_versions": {
      "company_lookup": "0.1.0",
      "compare": "0.1",
@@ -555,8 +555,8 @@
     }
    },
    "seconds": [
-    8.17,
-    8.07
+    0.24,
+    0.23
    ]
   },
   {
@@ -570,7 +570,7 @@
     "model_calls": 2
    },
    "versions": {
-    "ops_version": "g3-ops-v6",
+    "ops_version": "g3-ops-v9",
     "task_versions": {
      "company_lookup": "0.1.0",
      "compare": "0.1",
@@ -583,8 +583,8 @@
     }
    },
    "seconds": [
-    8.02,
-    8.03
+    0.2,
+    0.2
    ]
   },
   {
@@ -598,7 +598,7 @@
     "model_calls": 0
    },
    "versions": {
-    "ops_version": "g3-ops-v6",
+    "ops_version": "g3-ops-v9",
     "task_versions": {
      "company_lookup": "0.1.0",
      "compare": "0.1",
@@ -609,22 +609,22 @@
     "samples": {}
    },
    "seconds": [
-    0.4,
-    0.38
+    0.5,
+    0.48
    ]
   },
   {
    "id": "ops_b7_review",
    "group": "clean",
    "title": "B7 审阅操作层场景",
-   "digest": "907739c2c4c0f5f41516d9116afe39578532618d1b190eeb9b7c64dd9bb9d174",
+   "digest": "c64ecdbf9a9ec3651c1eb4385030a9ebb6940671aeb242599dad384b97993c98",
    "counts": {
     "program_runs": 11,
     "task_runs": 0,
     "model_calls": 0
    },
    "versions": {
-    "ops_version": "g3-ops-v6",
+    "ops_version": "g3-ops-v9",
     "task_versions": {
      "company_lookup": "0.1.0",
      "compare": "0.1",
@@ -637,22 +637,22 @@
     }
    },
    "seconds": [
-    0.01,
-    0.01
+    0.1,
+    0.03
    ]
   },
   {
    "id": "local_xm_six_rounds",
    "group": "local",
    "title": "真实跨市场六轮（规则路径）",
-   "digest": "6585f9b0550a14c01ce60acfcf051fdbbad1baf2f532179a854cd40f3d2b826d",
+   "digest": "0eed343e471990fc4ecd5b91fd0efa11c46e7faa5e5288bdf3ce92ffb68f4a81",
    "counts": {
     "program_runs": 5,
     "task_runs": 0,
     "model_calls": 0
    },
    "versions": {
-    "ops_version": "g3-ops-v6",
+    "ops_version": "g3-ops-v9",
     "task_versions": {
      "company_lookup": "0.1.0",
      "compare": "0.1",
@@ -665,22 +665,22 @@
     }
    },
    "seconds": [
-    5.98,
-    6.01
+    7.48,
+    7.52
    ]
   },
   {
    "id": "local_kr_quarter",
    "group": "local",
    "title": "韩国季度：SK 海力士 2025 年各季度营收",
-   "digest": "f8f90b3048adec06dc207515766b2580ccd92227acd62416eff18a65d3098511",
+   "digest": "38ad7acdf3578b450accf872306632b46b8d75cbbde687d95df82bd9ec45e0d2",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
     "model_calls": 0
    },
    "versions": {
-    "ops_version": "g3-ops-v6",
+    "ops_version": "g3-ops-v9",
     "task_versions": {
      "company_lookup": "0.1.0",
      "compare": "0.1",
@@ -693,22 +693,22 @@
     }
    },
    "seconds": [
-    7.56,
-    7.48
+    9.44,
+    9.78
    ]
   },
   {
    "id": "local_jp_quarter",
    "group": "local",
    "title": "日本季度：丰田汽车 2023 年各季度营收",
-   "digest": "2c81dc540df439de86ecd963427071548def91ee75dc48e0e6f187fb8cc5e9ab",
+   "digest": "b26b57e4f587b6b87ee5f7760c99bf2fcb72b422d724ae21c600b2e9e77c4d3f",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
     "model_calls": 0
    },
    "versions": {
-    "ops_version": "g3-ops-v6",
+    "ops_version": "g3-ops-v9",
     "task_versions": {
      "company_lookup": "0.1.0",
      "compare": "0.1",
@@ -721,8 +721,8 @@
     }
    },
    "seconds": [
-    15.25,
-    15.17
+    18.94,
+    19.42
    ]
   }
  ]

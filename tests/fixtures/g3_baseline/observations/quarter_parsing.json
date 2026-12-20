@@ -42,8 +42,8 @@
    "pending": [],
    "program_run": {
     "dataset": "fd411b2553a2f0efa71d6f71f6cd2ab4f88be4a8203cfd6a7511c96ec7a911af",
-    "ops_version": "g3-ops-v6",
-    "program_digest": "832db249c6e4485024594ce6864b8650434e8cd816af1b01608a271cea3acf41"
+    "ops_version": "g3-ops-v9",
+    "program_digest": "1a9868be110dcb13aca75e2cb23cd3632c0af95440d9b64fbc41f55db067381d"
    },
    "q": "比亚迪2024年上半年累计营收和第二季度净利润分别是多少",
    "results": [
@@ -85,11 +85,17 @@
           "evidence": [
            {
             "field": "revenue",
+            "filed_at": [
+             "2024-08-29"
+            ],
             "filings": [
              "SZ002594:2024-06-30"
             ],
             "method": "reported_ytd",
             "quarter": 2,
+            "revision_ids": [
+             "em@2025-08-30"
+            ],
             "value": {
              "fraction": "301126713000/1",
              "value": 301126713000.0
@@ -97,7 +103,7 @@
             "year": 2024
            }
           ],
-          "filed": "2024-08-29",
+          "filed": "2025-08-30",
           "fiscal_year": 2024,
           "key": "2024Q2",
           "label": "2024 财年第二季度",
@@ -135,7 +141,7 @@
       "values": [
        {
         "accounting_standard": "中国企业会计准则",
-        "available_on": "2024-08-29",
+        "available_on": "2025-08-30",
         "basis": {
          "alignment": "fiscal",
          "as_of": null,
@@ -212,12 +218,20 @@
           "evidence": [
            {
             "field": "profit",
+            "filed_at": [
+             "2024-08-29",
+             "2024-04-30"
+            ],
             "filings": [
              "SZ002594:2024-06-30",
              "SZ002594:2024-03-31"
             ],
             "method": "difference",
             "quarter": 2,
+            "revision_ids": [
+             "em@2025-08-30",
+             "em@2025-04-26"
+            ],
             "value": {
              "fraction": "9342337000/1",
              "value": 9342337000.0
@@ -225,7 +239,7 @@
             "year": 2024
            }
           ],
-          "filed": "2024-08-29",
+          "filed": "2025-08-30",
           "fiscal_year": 2024,
           "key": "2024Q2",
           "label": "2024 财年第二季度",
@@ -263,7 +277,7 @@
       "values": [
        {
         "accounting_standard": "中国企业会计准则",
-        "available_on": "2024-08-29",
+        "available_on": "2025-08-30",
         "basis": {
          "alignment": "fiscal",
          "as_of": null,
@@ -372,8 +386,8 @@
    "pending": [],
    "program_run": {
     "dataset": "fd411b2553a2f0efa71d6f71f6cd2ab4f88be4a8203cfd6a7511c96ec7a911af",
-    "ops_version": "g3-ops-v6",
-    "program_digest": "b6cfe30f3926feec3be7531a2c3c406bf8398cce25cde9c6226ffea90f304743"
+    "ops_version": "g3-ops-v9",
+    "program_digest": "5eecc253eea9d29cf87dd7aad065c4ba9dac86ce877e3b9060bacc144fedbfa4"
    },
    "q": "比亚迪2024年前三季度营收",
    "results": [
@@ -415,11 +429,17 @@
           "evidence": [
            {
             "field": "revenue",
+            "filed_at": [
+             "2024-10-31"
+            ],
             "filings": [
              "SZ002594:2024-09-30"
             ],
             "method": "reported_ytd",
             "quarter": 3,
+            "revision_ids": [
+             "em@2025-10-31"
+            ],
             "value": {
              "fraction": "502251312000/1",
              "value": 502251312000.0
@@ -427,7 +447,7 @@
             "year": 2024
            }
           ],
-          "filed": "2024-10-31",
+          "filed": "2025-10-31",
           "fiscal_year": 2024,
           "key": "2024Q3",
           "label": "2024 财年第三季度",
@@ -465,7 +485,7 @@
       "values": [
        {
         "accounting_standard": "中国企业会计准则",
-        "available_on": "2024-10-31",
+        "available_on": "2025-10-31",
         "basis": {
          "alignment": "fiscal",
          "as_of": null,
@@ -552,8 +572,8 @@
    "pending": [],
    "program_run": {
     "dataset": "fd411b2553a2f0efa71d6f71f6cd2ab4f88be4a8203cfd6a7511c96ec7a911af",
-    "ops_version": "g3-ops-v6",
-    "program_digest": "da4b99b29ce4736f18d8b2939402f549e940c362bd85f2783de727a060b6789c"
+    "ops_version": "g3-ops-v9",
+    "program_digest": "9e07170ee916982625e04c37fd50a8acd1bc4987ab04669e9d23eb8571f98662"
    },
    "q": "比亚迪2024年第二、三季度营收",
    "results": [
@@ -596,12 +616,20 @@
           "evidence": [
            {
             "field": "revenue",
+            "filed_at": [
+             "2024-08-29",
+             "2024-04-30"
+            ],
             "filings": [
              "SZ002594:2024-06-30",
              "SZ002594:2024-03-31"
             ],
             "method": "difference",
             "quarter": 2,
+            "revision_ids": [
+             "em@2025-08-30",
+             "em@2025-04-26"
+            ],
             "value": {
              "fraction": "176182316000/1",
              "value": 176182316000.0
@@ -609,7 +637,7 @@
             "year": 2024
            }
           ],
-          "filed": "2024-08-29",
+          "filed": "2025-08-30",
           "fiscal_year": 2024,
           "key": "2024Q2",
           "label": "2024 财年第二季度",
@@ -627,12 +655,20 @@
           "evidence": [
            {
             "field": "revenue",
+            "filed_at": [
+             "2024-10-31",
+             "2024-08-29"
+            ],
             "filings": [
              "SZ002594:2024-09-30",
              "SZ002594:2024-06-30"
             ],
             "method": "difference",
             "quarter": 3,
+            "revision_ids": [
+             "em@2025-10-31",
+             "em@2025-08-30"
+            ],
             "value": {
              "fraction": "201124599000/1",
              "value": 201124599000.0
@@ -640,7 +676,7 @@
             "year": 2024
            }
           ],
-          "filed": "2024-10-31",
+          "filed": "2025-10-31",
           "fiscal_year": 2024,
           "key": "2024Q3",
           "label": "2024 财年第三季度",
@@ -679,7 +715,7 @@
       "values": [
        {
         "accounting_standard": "中国企业会计准则",
-        "available_on": "2024-08-29",
+        "available_on": "2025-08-30",
         "basis": {
          "alignment": "fiscal",
          "as_of": null,
@@ -712,7 +748,7 @@
        },
        {
         "accounting_standard": "中国企业会计准则",
-        "available_on": "2024-10-31",
+        "available_on": "2025-10-31",
         "basis": {
          "alignment": "fiscal",
          "as_of": null,

@@ -17,7 +17,7 @@ from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, StrictInt, model_validator
 
 from .core import decode_csv_bytes
 from . import diagnostics as diag
@@ -415,12 +415,22 @@ class _ResearchStartReq(_ResearchRequest):
     question: str = Field(min_length=1, max_length=500)
     mode: str = Field(default='confirm', pattern=r'^(confirm|auto)$')
     engine: str = Field(default='auto', pattern=r'^(auto|rule)$')
-    budget: dict[str, int] | None = None
+    budget: dict[str, Any] | None = None  # G5-1：保留原始值，normalize_budget 严格校验（拒绝布尔/小数）
 
 
 class _ResearchActReq(_ResearchRequest):
     expected_revision: int
     auto: bool = False  # 确认计划时一并授权：之后的追加分析不再逐步确认
+
+
+class _ResearchUpdateReq(BaseModel):
+    expected_revision: int
+
+
+class _ExtendBudgetReq(_ResearchRequest):
+    """G5-1 B4：追加模型调用额度。additional_calls 为正整数（StrictInt 拒绝布尔/小数）；token 为幂等请求号。"""
+    additional_calls: StrictInt
+    expected_revision: int
 
 
 class _WorkspaceResetReq(BaseModel):
@@ -801,6 +811,8 @@ def create_app(
 
     def _research_public(record: dict) -> dict[str, Any]:
         out = deepcopy(record)
+        from .research_update import update_capability
+        out['update_capability'] = update_capability(record)
         for call in out.get('model_calls') or []:
             call.pop('raw_text', None)
         return _sanitize_public_payload(out)
@@ -960,6 +972,21 @@ def create_app(
         except Exception as exc:
             raise _research_error(exc) from exc
 
+    @app.post('/api/v1/research/{run_id}/update')
+    def research_update(run_id: str, req: _ResearchUpdateReq, request: Request, response: Response) -> dict[str, Any]:
+        session_id = _get_or_issue_session(request, response)
+        store = _research_store()
+        try:
+            original = store.load(session_id, run_id)
+            eng, _ = _research_engine(session_id, original['sample'], 'rule')
+            from .research_update import update_research
+            out = update_research(store, session_id, run_id, target_sample=original['sample'],
+                                  target_blob=eng.snapshot_blob, target_meta=eng.snapshot_meta,
+                                  expected_revision=req.expected_revision)
+            return _research_public(out)
+        except Exception as exc:
+            raise _research_error(exc) from exc
+
     def _research_act(run_id: str, req: _ResearchActReq, request: Request, response: Response, action: str) -> dict[str, Any]:
         session_id = _get_or_issue_session(request, response)
         diag.bind(run_id=run_id)
@@ -991,6 +1018,37 @@ def create_app(
     def research_decline(run_id: str, req: _ResearchActReq, request: Request, response: Response) -> dict[str, Any]:
         return _research_act(run_id, req, request, response, 'decline')
 
+    @app.post('/api/v1/research/{run_id}/extend-budget')
+    def research_extend_budget(run_id: str, req: _ExtendBudgetReq, request: Request, response: Response) -> dict[str, Any]:
+        """G5-1 B4：预算耗尽后追加调用次数。原总额加 N，不重置用量；幂等请求号重复只生效一次。"""
+        session_id = _get_or_issue_session(request, response)
+        store = _research_store()
+        try:
+            if type(req.additional_calls) is not int or req.additional_calls < 1:
+                raise ResearchError('bad_budget', '追加次数须为正整数')
+            if not req.token:
+                raise ResearchError('bad_request', '需要幂等请求号（token）')
+            rec = store.load(session_id, run_id)
+            if rec.get('revision') != req.expected_revision:
+                raise ResearchConflict('研究记录已被更新，请刷新后再操作')
+            for a in rec.get('actions') or []:
+                if a.get('action') == 'extend_budget' and a.get('request_id') == req.token:
+                    return _research_public(rec)  # 幂等：同一请求号不重复追加
+            if rec['status'] != 'budget_exhausted':
+                raise ResearchConflict('仅预算耗尽的研究可以追加次数；当前状态可继续追问或确认')
+            before = rec['budget']['model_calls']
+            from .research import _now
+            rec['budget']['model_calls'] = before + req.additional_calls
+            rec['status'] = 'awaiting_confirmation'
+            rec['pending'] = {'kind': 'resume_review', 'steps': []}
+            rec['actions'].append({'actor': 'user', 'action': 'extend_budget', 'round': rec.get('round', 0),
+                                   'at': _now(), 'additional': req.additional_calls, 'request_id': req.token,
+                                   'reason': f'追加 {req.additional_calls} 次模型调用（{before} → {before + req.additional_calls}），用量不重置'})
+            store.save(session_id, rec, expected_revision=req.expected_revision)
+        except Exception as exc:
+            raise _research_error(exc) from exc
+        return _research_public(rec)
+
     @app.get('/api/v1/research/{run_id}/export.zip')
     def research_export(run_id: str, request: Request, response: Response,
                         variant: str = Query(default='share', pattern=r'^(share|audit)$')) -> Response:
@@ -998,14 +1056,22 @@ def create_app(
         try:
             rec = _research_store().load(session_id, run_id)
             blob, meta = _record_data(rec)
+            previous = None
+            if rec.get('update_of'):
+                try:
+                    previous_record = _research_store().load(session_id, rec['update_of']['run_id'])
+                    previous_blob, previous_meta = _record_data(previous_record)
+                    previous = (previous_record, previous_blob, previous_meta)
+                except (KeyError, ResearchError):
+                    previous = None
             with diag.span('research_export', run_id=run_id, operation=variant):
                 # G4-2：同修订号 + 同快照 + 同授权 + 同变体的重复导出直接复用，追加操作后修订号变化即失效
                 from .export_policy import cache_key as policy_cache_key
                 key = (run_id, rec.get('revision'), variant, (rec.get('snapshot') or {}).get('id'),
-                       policy_cache_key(meta))
+                       ((previous[0].get('snapshot') or {}).get('id') if previous else None), policy_cache_key(meta))
                 data = _research_export_cache.get(key)
                 if data is None:
-                    data = build_research_bundle(rec, blob, meta, variant=variant)
+                    data = build_research_bundle(rec, blob, meta, variant=variant, previous=previous)
                     _research_export_cache[key] = data
                     _research_export_cache.move_to_end(key)
                     while len(_research_export_cache) > 32:  # 字节预算：至多 32 个最近包

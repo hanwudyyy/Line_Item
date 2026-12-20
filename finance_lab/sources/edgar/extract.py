@@ -1,7 +1,7 @@
 """Pure extraction of canonical annual values from EDGAR companyfacts (no I/O).
 
 Rules (recorded in sample metadata):
-- Annual filings are original ``10-K`` forms; ``10-K/A`` amendments are not used.
+- Annual values come from original ``10-K`` forms; ``10-K/A`` amendments are recorded as separate disclosure events, not silently adopted.
 - Fiscal-year label: period end in June or later counts as that calendar year,
   otherwise the previous year (a year ending 2025-01-31 is fiscal 2024).
 - A value is the one first reported in that year's 10-K (same accession number and
@@ -46,6 +46,36 @@ def annual_filings(submissions: dict) -> list[dict[str, Any]]:
         if prev is None or rec['filed'] < prev['filed']:
             out[rec['fiscal_year']] = rec
     return sorted(out.values(), key=lambda r: r['fiscal_year'])
+
+
+def filing_events(submissions: dict) -> list[dict[str, Any]]:
+    """原始 10-K 与 10-K/A 的事件清单；修订关联到同报告期的原始申报，不改动年度取值。"""
+    recent = (submissions.get('filings') or {}).get('recent') or {}
+    forms = recent.get('form') or []
+    originals: dict[str, dict[str, Any]] = {}
+    out = []
+    for i, form in enumerate(forms):
+        if form not in ('10-K', '10-K/A'):
+            continue
+        period_end = (recent.get('reportDate') or [''])[i]
+        accn = (recent.get('accessionNumber') or [''])[i]
+        filed = (recent.get('filingDate') or [''])[i]
+        if not period_end or not accn or not filed:
+            continue
+        event = {'event_id': accn, 'accession': accn, 'form': form, 'filed_at': filed,
+                 'period_end': period_end, 'fiscal_year': fiscal_year_label(period_end),
+                 'basis': 'amendment' if form == '10-K/A' else 'reported',
+                 'amendment_filing': form == '10-K/A', 'review_status': 'pending', 'numeric_restatement': False}
+        out.append(event)
+        if form == '10-K':
+            previous = originals.get(period_end)
+            if previous is None or filed < previous['filed_at']:
+                originals[period_end] = event
+    for event in out:
+        if event['basis'] == 'amendment':
+            original = originals.get(event['period_end'])
+            event['supersedes'] = original['event_id'] if original else None
+    return sorted(out, key=lambda e: (e['filed_at'], e['event_id']))
 
 
 def annual_filings_from_facts(facts: dict) -> list[dict[str, Any]]:

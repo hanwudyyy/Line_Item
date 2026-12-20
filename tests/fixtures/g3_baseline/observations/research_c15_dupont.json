@@ -34,8 +34,8 @@
   "pending": [],
   "program_run": {
    "dataset": "474ee28295956c2a2a2367aa224204baaf60bfc5e75bca157568473db71cfd73",
-   "ops_version": "g3-ops-v6",
-   "program_digest": "27c9e51e20e38db8e4cd9f8b8c0e374f96a28dd1bb6ac7272c50b4bbe902325a"
+   "ops_version": "g3-ops-v9",
+   "program_digest": "2f42e0cd503e3efd52af934e7f97b9b476e53c66586f71bc351affc5f77f0502"
   },
   "q": "贵州茅台2024年ROE变化做杜邦分解",
   "results": [
@@ -74,6 +74,87 @@
      "dominant_factors": [
       "asset_turnover"
      ],
+     "factor_tree": {
+      "base": {
+       "fraction": "1494681431015000/41314861284689",
+       "value": 36.17781555
+      },
+      "children": [
+       {
+        "base": {
+         "fraction": "373670357753750/7384680249707",
+         "value": 50.600749812
+        },
+        "children": [],
+        "contribution": {
+         "fraction": "-36643677210902494264948200/353033738498396472556947913",
+         "value": -0.103796531
+        },
+        "contribution_unit": "percentage_point",
+        "curr": {
+         "fraction": "431140732108100/8544957613817",
+         "value": 50.455572935
+        },
+        "id": "net_profit_margin_parent",
+        "label": "归母净利率",
+        "op": "mul",
+        "value_unit": "%"
+       },
+       {
+        "base": {
+         "fraction": "29538720998828/52720048618827",
+         "value": 0.560293888
+        },
+        "children": [],
+        "contribution": {
+         "fraction": "3259376559784689428977531098078612187040/1345398020947602081400365252139797997649",
+         "value": 2.422611383
+        },
+        "contribution_unit": "percentage_point",
+        "curr": {
+         "fraction": "34179830455268/57164424001095",
+         "value": 0.597921365
+        },
+        "id": "asset_turnover",
+        "label": "总资产周转率",
+        "op": "mul",
+        "value_unit": "次"
+       },
+       {
+        "base": {
+         "fraction": "52720048618827/41314861284689",
+         "value": 1.276055322
+        },
+        "children": [],
+        "contribution": {
+         "fraction": "-48303778969045293213114980062344333800/706592620807179950805587017307667898493",
+         "value": -0.068361567
+        },
+        "contribution_unit": "percentage_point",
+        "curr": {
+         "fraction": "11432884800219/8975491120138",
+         "value": 1.273789328
+        },
+        "id": "equity_multiplier",
+        "label": "权益乘数",
+        "op": "mul",
+        "value_unit": "次"
+       }
+      ],
+      "contribution": {
+       "fraction": "417257860735019380749117360/185410585295229681159483541",
+       "value": 2.250453285
+      },
+      "contribution_unit": "percentage_point",
+      "curr": {
+       "fraction": "172456292843240/4487745560069",
+       "value": 38.428268835
+      },
+      "id": "roe",
+      "label": "ROE（归母）",
+      "op": "mul",
+      "value_unit": "%"
+     },
      "identity_exact": true,
      "kind": "dupont",
      "name": "贵州茅台",
@@ -859,6 +940,67 @@
      "available": true,
      "base_year": 2023,
      "company": "600519",
+     "factor_tree": {
+      "base": {
+       "fraction": "387607381389/5",
+       "value": 77521476277.8
+      },
+      "children": [
+       {
+        "base": {
+         "fraction": "7384680249707/50",
+         "value": 147693604994.14
+        },
+        "children": [],
+        "contribution": {
+         "fraction": "89946414157521678109758/7384680249707",
+         "value": 12180136595.770746
+        },
+        "contribution_unit": "元",
+        "curr": {
+         "fraction": "8544957613817/50",
+         "value": 170899152276.34
+        },
+        "id": "revenue",
+        "label": "营业收入",
+        "op": "mul",
+        "value_unit": "元"
+       },
+       {
+        "base": {
+         "fraction": "387607381389000/7384680249707",
+         "value": 52.488038518
+        },
+        "children": [],
+        "contribution": {
+         "fraction": "-27093272885109158469513/73846802497070",
+         "value": -366884847.67074555
+        },
+        "contribution_unit": "元",
+        "curr": {
+         "fraction": "446673640129500/8544957613817",
+         "value": 52.273359368
+        },
+        "id": "net_margin",
+        "label": "合并净利率",
+        "op": "mul",
+        "value_unit": "%"
+       }
+      ],
+      "contribution": {
+       "fraction": "118132517481/10",
+       "value": 11813251748.1
+      },
+      "contribution_unit": "元",
+      "curr": {
+       "fraction": "893347280259/10",
+       "value": 89334728025.9
+      },
+      "id": "profit",
+      "label": "合并净利润",
+      "op": "mul",
+      "value_unit": "元"
+     },
      "formula": "净利润变化 = (营收₁ − 营收₀) × 净利率₀ + 营收₁ × (净利率₁ − 净利率₀)",
      "identity_exact": true,
      "kind": "profit",

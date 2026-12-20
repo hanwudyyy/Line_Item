@@ -88,7 +88,7 @@
    "operation": "series",
    "ops_reason": null,
    "ops_status": "replayable",
-   "ops_version": "g3-ops-v6",
+   "ops_version": "g3-ops-v9",
    "snapshot": "6a06ec42caf57d01",
    "summary": [
     "R1 现代汽车 营业收入：2024 年 40.00 万韩元"
@@ -269,8 +269,8 @@
    "pending": [],
    "program_run": {
     "dataset": "0c208bc40e2938bf0e72f4fd69b2d7116dde56bd0c4e2a0180ee78d5ef65a9d5",
-    "ops_version": "g3-ops-v6",
-    "program_digest": "e1194ee3047025f832ceb0433ea07ec91bdee2652e334fb7c17afcb20092808f"
+    "ops_version": "g3-ops-v9",
+    "program_digest": "4073db3c7ac083bbb983bc912b050c91579a971ab6d591077f90bf558fe3c344"
    },
    "q": "现代汽车2024年营收是多少",
    "results": [
@@ -648,8 +648,8 @@
    "pending": [],
    "program_run": {
     "dataset": "0c208bc40e2938bf0e72f4fd69b2d7116dde56bd0c4e2a0180ee78d5ef65a9d5",
-    "ops_version": "g3-ops-v6",
-    "program_digest": "cbf7d77312bf6e4ea66c4e95f0a5fcb8d877bdbc99cc6780337ab6e505cc5ea5"
+    "ops_version": "g3-ops-v9",
+    "program_digest": "764fb2f797f6a9dc69d2dc81ccf95112518af8643f04e4118290e1f9ad5dfbab"
    },
    "q": "丰田汽车和通用汽车 2024 年的净利率对比",
    "results": [
@@ -709,9 +709,36 @@
           },
           "missing": [],
           "n": 2,
+          "reference": {
+           "candidate_n": 4,
+           "excluded_n": 0,
+           "industry": "汽车整车（跨市场）",
+           "label": "汽车整车（跨市场）行业全体（动态样本）",
+           "median": {
+            "fraction": "5/1",
+            "value": 5.0
+           },
+           "n": 4,
+           "q25": {
+            "fraction": "5/1",
+            "value": 5.0
+           },
+           "q75": {
+            "fraction": "5/1",
+            "value": 5.0
+           },
+           "sample_mode": "dynamic",
+           "scope": "industry",
+           "target_code": "7203.JP",
+           "target_in_sample": true
+          },
           "rows": [
            {
             "code": "7203.JP",
+            "industry": "汽车整车（跨市场）",
+            "industry_n": 4,
+            "industry_rank": 1,
+            "industry_tie_count": 4,
             "name": "丰田汽车",
             "rank": 1,
             "tie_count": 2,
@@ -722,6 +749,10 @@
            },
            {
             "code": "GM",
+            "industry": "汽车整车（跨市场）",
+            "industry_n": 4,
+            "industry_rank": 1,
+            "industry_tie_count": 4,
             "name": "通用汽车",
             "rank": 1,
             "tie_count": 2,
@@ -731,6 +762,12 @@
             }
            }
           ],
+          "sample": {
+           "excluded_n": 0,
+           "label": "所选 2 家",
+           "n": 2,
+           "scope": "selected_companies"
+          },
           "spread": {
            "fraction": "0/1",
            "value": 0.0
@@ -739,8 +776,69 @@
          }
         ],
         "direction": "higher_better",
+        "indexed_series": [
+         {
+          "available": true,
+          "base_value": {
+           "fraction": "5/1",
+           "value": 5.0
+          },
+          "base_year": 2024,
+          "code": "7203.JP",
+          "points": [
+           {
+            "value": {
+             "fraction": "100/1",
+             "value": 100.0
+            },
+            "year": 2024
+           }
+          ],
+          "reason": null
+         },
+         {
+          "available": true,
+          "base_value": {
+           "fraction": "5/1",
+           "value": 5.0
+          },
+          "base_year": 2024,
+          "code": "GM",
+          "points": [
+           {
+            "value": {
+             "fraction": "100/1",
+             "value": 100.0
+            },
+            "year": 2024
+           }
+          ],
+          "reason": null
+         }
+        ],
+        "latest_comparison": {
+         "available": true,
+         "difference": {
+          "fraction": "0/1",
+          "value": 0.0
+         },
+         "difference_unit": "pp",
+         "from": {
+          "fraction": "5/1",
+          "value": 5.0
+         },
+         "from_code": "7203.JP",
+         "to": {
+          "fraction": "5/1",
+          "value": 5.0
+         },
+         "to_code": "GM",
+         "unit": "%",
+         "year": 2024
+        },
         "metric_id": "net_margin",
         "order": "desc",
+        "slope_changes": [],
         "unit": "%",
         "zh_name": "销售净利率"
        }
@@ -876,9 +974,36 @@
           },
           "missing": [],
           "n": 2,
+          "reference": {
+           "candidate_n": 4,
+           "excluded_n": 0,
+           "industry": "汽车整车（跨市场）",
+           "label": "汽车整车（跨市场）行业全体（动态样本）",
+           "median": {
+            "fraction": "5/1",
+            "value": 5.0
+           },
+           "n": 4,
+           "q25": {
+            "fraction": "5/1",
+            "value": 5.0
+           },
+           "q75": {
+            "fraction": "5/1",
+            "value": 5.0
+           },
+           "sample_mode": "dynamic",
+           "scope": "industry",
+           "target_code": "7203.JP",
+           "target_in_sample": true
+          },
           "rows": [
            {
             "code": "7203.JP",
+            "industry": "汽车整车（跨市场）",
+            "industry_n": 4,
+            "industry_rank": 1,
+            "industry_tie_count": 4,
             "name": "丰田汽车",
             "rank": 1,
             "tie_count": 2,
@@ -889,6 +1014,10 @@
            },
            {
             "code": "GM",
+            "industry": "汽车整车（跨市场）",
+            "industry_n": 4,
+            "industry_rank": 1,
+            "industry_tie_count": 4,
             "name": "通用汽车",
             "rank": 1,
             "tie_count": 2,
@@ -898,6 +1027,12 @@
             }
            }
           ],
+          "sample": {
+           "excluded_n": 0,
+           "label": "所选 2 家",
+           "n": 2,
+           "scope": "selected_companies"
+          },
           "spread": {
            "fraction": "0/1",
            "value": 0.0
@@ -924,9 +1059,36 @@
           },
           "missing": [],
           "n": 2,
+          "reference": {
+           "candidate_n": 4,
+           "excluded_n": 0,
+           "industry": "汽车整车（跨市场）",
+           "label": "汽车整车（跨市场）行业全体（动态样本）",
+           "median": {
+            "fraction": "5/1",
+            "value": 5.0
+           },
+           "n": 4,
+           "q25": {
+            "fraction": "5/1",
+            "value": 5.0
+           },
+           "q75": {
+            "fraction": "5/1",
+            "value": 5.0
+           },
+           "sample_mode": "dynamic",
+           "scope": "industry",
+           "target_code": "7203.JP",
+           "target_in_sample": true
+          },
           "rows": [
            {
             "code": "7203.JP",
+            "industry": "汽车整车（跨市场）",
+            "industry_n": 4,
+            "industry_rank": 1,
+            "industry_tie_count": 4,
             "name": "丰田汽车",
             "rank": 1,
             "tie_count": 2,
@@ -937,6 +1099,10 @@
            },
            {
             "code": "GM",
+            "industry": "汽车整车（跨市场）",
+            "industry_n": 4,
+            "industry_rank": 1,
+            "industry_tie_count": 4,
             "name": "通用汽车",
             "rank": 1,
             "tie_count": 2,
@@ -946,6 +1112,12 @@
             }
            }
           ],
+          "sample": {
+           "excluded_n": 0,
+           "label": "所选 2 家",
+           "n": 2,
+           "scope": "selected_companies"
+          },
           "spread": {
            "fraction": "0/1",
            "value": 0.0
@@ -972,9 +1144,36 @@
           },
           "missing": [],
           "n": 2,
+          "reference": {
+           "candidate_n": 4,
+           "excluded_n": 0,
+           "industry": "汽车整车（跨市场）",
+           "label": "汽车整车（跨市场）行业全体（动态样本）",
+           "median": {
+            "fraction": "5/1",
+            "value": 5.0
+           },
+           "n": 4,
+           "q25": {
+            "fraction": "5/1",
+            "value": 5.0
+           },
+           "q75": {
+            "fraction": "5/1",
+            "value": 5.0
+           },
+           "sample_mode": "dynamic",
+           "scope": "industry",
+           "target_code": "7203.JP",
+           "target_in_sample": true
+          },
           "rows": [
            {
             "code": "7203.JP",
+            "industry": "汽车整车（跨市场）",
+            "industry_n": 4,
+            "industry_rank": 1,
+            "industry_tie_count": 4,
             "name": "丰田汽车",
             "rank": 1,
             "tie_count": 2,
@@ -985,6 +1184,10 @@
            },
            {
             "code": "GM",
+            "industry": "汽车整车（跨市场）",
+            "industry_n": 4,
+            "industry_rank": 1,
+            "industry_tie_count": 4,
             "name": "通用汽车",
             "rank": 1,
             "tie_count": 2,
@@ -994,6 +1197,12 @@
             }
            }
           ],
+          "sample": {
+           "excluded_n": 0,
+           "label": "所选 2 家",
+           "n": 2,
+           "scope": "selected_companies"
+          },
           "spread": {
            "fraction": "0/1",
            "value": 0.0
@@ -1002,8 +1211,138 @@
          }
         ],
         "direction": "higher_better",
+        "indexed_series": [
+         {
+          "available": true,
+          "base_value": {
+           "fraction": "5/1",
+           "value": 5.0
+          },
+          "base_year": 2022,
+          "code": "7203.JP",
+          "points": [
+           {
+            "value": {
+             "fraction": "100/1",
+             "value": 100.0
+            },
+            "year": 2022
+           },
+           {
+            "value": {
+             "fraction": "100/1",
+             "value": 100.0
+            },
+            "year": 2023
+           },
+           {
+            "value": {
+             "fraction": "100/1",
+             "value": 100.0
+            },
+            "year": 2024
+           }
+          ],
+          "reason": null
+         },
+         {
+          "available": true,
+          "base_value": {
+           "fraction": "5/1",
+           "value": 5.0
+          },
+          "base_year": 2022,
+          "code": "GM",
+          "points": [
+           {
+            "value": {
+             "fraction": "100/1",
+             "value": 100.0
+            },
+            "year": 2022
+           },
+           {
+            "value": {
+             "fraction": "100/1",
+             "value": 100.0
+            },
+            "year": 2023
+           },
+           {
+            "value": {
+             "fraction": "100/1",
+             "value": 100.0
+            },
+            "year": 2024
+           }
+          ],
+          "reason": null
+         }
+        ],
+        "latest_comparison": {
+         "available": true,
+         "difference": {
+          "fraction": "0/1",
+          "value": 0.0
+         },
+         "difference_unit": "pp",
+         "from": {
+          "fraction": "5/1",
+          "value": 5.0
+         },
+         "from_code": "7203.JP",
+         "to": {
+          "fraction": "5/1",
+          "value": 5.0
+         },
+         "to_code": "GM",
+         "unit": "%",
+         "year": 2024
+        },
         "metric_id": "net_margin",
         "order": "desc",
+        "slope_changes": [
+         {
+          "available": true,
+          "change": {
+           "fraction": "0/1",
+           "value": 0.0
+          },
+          "change_unit": "pp",
+          "code": "7203.JP",
+          "from": {
+           "fraction": "5/1",
+           "value": 5.0
+          },
+          "from_year": 2022,
+          "to": {
+           "fraction": "5/1",
+           "value": 5.0
+          },
+          "to_year": 2024,
+          "unit": "%"
+         },
+         {
+          "available": true,
+          "change": {
+           "fraction": "0/1",
+           "value": 0.0
+          },
+          "change_unit": "pp",
+          "code": "GM",
+          "from": {
+           "fraction": "5/1",
+           "value": 5.0
+          },
+          "from_year": 2022,
+          "to": {
+           "fraction": "5/1",
+           "value": 5.0
+          },
+          "to_year": 2024,
+          "unit": "%"
+         }
+        ],
         "unit": "%",
         "zh_name": "销售净利率"
        }
@@ -1302,8 +1641,8 @@
    "pending": [],
    "program_run": {
     "dataset": "0c208bc40e2938bf0e72f4fd69b2d7116dde56bd0c4e2a0180ee78d5ef65a9d5",
-    "ops_version": "g3-ops-v6",
-    "program_digest": "812ae1cfc5b2983b0f44c4fa8b1ffecc177ed35443b571359b057834788cb1ae"
+    "ops_version": "g3-ops-v9",
+    "program_digest": "808d9d5a654cdac4ebd3948eb103b449d517b8cd19a7c992d154e8c691316951"
    },
    "q": "现代汽车2024年净利率是多少",
    "results": [
@@ -1670,6 +2009,13 @@
        "note": "样本没有记录期末日期，无法检查财年是否对齐"
       },
       "stats": {
+       "histogram": [
+        {
+         "count": 4,
+         "hi": 5.0,
+         "lo": 5.0
+        }
+       ],
        "max": {
         "fraction": "5/1",
         "value": 5.0

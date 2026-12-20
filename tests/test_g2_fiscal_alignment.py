@@ -74,7 +74,7 @@ def test_builtin_sample_without_periods_and_v1_replay() -> None:
     v1 = run_program(prog, panel, version='g1c-ops-v1')
     assert v1['ops_version'] == 'g1c-ops-v1' and 'periods' not in v1['results'][0]['output']
     assert replay_program(v1, blob)['ok'] is True
-    assert OPS_VERSION in ('g1c-ops-v2', 'g1c-ops-v3', 'g1c-ops-v4', 'g1c-ops-v5', 'g3-ops-v6')
+    assert OPS_VERSION in ('g1c-ops-v2', 'g1c-ops-v3', 'g1c-ops-v4', 'g1c-ops-v5', 'g3-ops-v6', 'g3-ops-v7', 'g3-ops-v8', 'g3-ops-v9')
 
 
 def test_validation_of_new_args() -> None:

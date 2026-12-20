@@ -69,6 +69,12 @@ export default function App() {
   const [depth, setDepth] = useState<'quick' | 'research'>('quick');
   const [research, setResearch] = useState<ResearchRecord | null>(null);
   const {researching, jobToken, researchStarted, begin, end} = useResearchProgress();
+  const [updating, setUpdating] = useState(false);
+  // G5-1 B2：深入研究模型调用预算；初始 5 次，选定后自动记住（localStorage 只存数字）。
+  const [modelBudget, setModelBudget] = useState<number>(() => {
+    const saved = Number(localStorage.getItem('fl_model_budget'));
+    return Number.isInteger(saved) && saved >= 1 ? saved : 5;
+  });
   const [parsed, setParsed] = useState<ParseResponse | null>(null);
   const [parsedQuestion, setParsedQuestion] = useState('');
   const [stale, setStale] = useState<string | null>(null);
@@ -112,7 +118,7 @@ export default function App() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [sideOpen]);
-  const busy = parsing || confirming || runningChecks || runningAgent || exporting || researching;
+  const busy = parsing || confirming || runningChecks || runningAgent || exporting || researching || updating;
   const fresh = Boolean(exported) && JSON.stringify(exported?.export_sig) === JSON.stringify(exportSig);
 
   const applyWorkspace = useCallback((ws: Workspace) => {
@@ -318,7 +324,8 @@ export default function App() {
     setResearch(null);
     markSubmitted(q, parent ? 'followup' : 'research');
     try {
-      const rec = await api.researchStart({ token, parent_run_id: parent, sample, question: q, mode: 'confirm', engine: engineOverride || (effectiveMode === 'model' ? 'auto' : 'rule') });
+      const rec = await api.researchStart({ token, parent_run_id: parent, sample, question: q, mode: 'confirm', engine: engineOverride || (effectiveMode === 'model' ? 'auto' : 'rule'),
+        budget: { model_calls: modelBudget } });
       if (epoch !== switchId.current) return;
       setResearch(rec);
       setIntent('followup');
@@ -357,6 +364,49 @@ export default function App() {
       }
     } finally {
       end();
+      void loadQuestions();
+    }
+  };
+
+  const extendBudget = async () => {
+    if (!research || researching) return;
+    const token = begin();
+    if (!token) return;
+    const epoch = switchId.current;
+    setError(null);
+    try {
+      // G5-1 B4：追加 5 次 = 原总额 +5，用量不重置；确认后继续审视，已完成步骤不重跑。
+      const ext = await api.extendBudget({ run_id: research.run_id, additional_calls: 5,
+        expected_revision: research.revision, token: crypto.randomUUID() });
+      if (epoch !== switchId.current) return;
+      setResearch(ext);
+      const rec = await api.researchConfirm(ext.run_id, ext.revision, token, false);
+      if (epoch !== switchId.current) return;
+      setResearch(rec);
+    } catch (e) {
+      if (epoch === switchId.current) setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      end();
+      void loadQuestions();
+    }
+  };
+
+  const updateResearch = async () => {
+    if (!research || researching || updating) return;
+    const epoch = switchId.current;
+    const ticket = ++opening.current;
+    setUpdating(true);
+    setError(null);
+    try {
+      const rec = await api.researchUpdate(research.run_id, research.revision);
+      if (epoch !== switchId.current || ticket !== opening.current) return;
+      setResearch(rec);
+      setIntent('followup');
+      scrollToId('research');
+    } catch (e) {
+      if (epoch === switchId.current && ticket === opening.current) setError(errMsg(e, '更新研究失败，原结果仍可查看'));
+    } finally {
+      setUpdating(false);
       void loadQuestions();
     }
   };
@@ -692,6 +742,8 @@ export default function App() {
                         }
                       : null
                   }
+                  modelBudget={modelBudget}
+                  onModelBudgetChange={(n) => { setModelBudget(n); localStorage.setItem('fl_model_budget', String(n)); }}
                 />
   );
 
@@ -894,16 +946,17 @@ export default function App() {
                 {researching && !jobToken && <Spinner label="正在打开已核验的结果…" />}
                 {researching && jobToken && (
                   <div id={research ? undefined : "research"}>
-                    <ResearchPending key={jobToken} startedAt={researchStarted} token={jobToken} />
+                    <ResearchPending key={jobToken} startedAt={researchStarted} token={jobToken} budget={research?.budget?.model_calls ?? modelBudget} />
                   </div>
                 )}
                 {research && (
                   <div id="research">
                     <ResearchView
                       record={research}
-                      busy={researching}
+                      busy={researching || updating}
                       key={research.run_id}
                       onParent={openResearch}
+                      onUpdate={() => void updateResearch()}
                       onFollow={(q) => void startResearch(q, undefined, research.run_id)}
                       onConfirm={() => void actResearch('confirm')}
                       onConfirmAll={() => void actResearch('confirm', true)}
@@ -918,6 +971,7 @@ export default function App() {
                         void startResearch(q);
                       }}
                       onImport={() => setImportOpen(true)}
+                      onExtendBudget={() => void extendBudget()}
                       sampleTitle={samples.find((x) => x.key === research.sample)?.title}
                     />
                   </div>

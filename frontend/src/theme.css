@@ -980,6 +980,10 @@ body { font-family: var(--sans); font-size: 14.5px; line-height: 1.6; letter-spa
 
 /* 研究步骤与结论里的图：细横线分隔，不再套卡片 */
 .rs-charts { display: grid; gap: 14px; margin-top: 8px; }
+.rs-view-picker { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.rs-view-picker label { font-size: 12px; font-weight: 600; }
+.rs-view-picker select { max-width: min(100%, 360px); padding: 5px 8px; color: var(--fg); background: var(--bg-card); border: 1px solid var(--line); border-radius: 6px; }
+@media print { .rs-view-picker { display: none; } }
 .rs-chart { border-top: 1px solid var(--line); padding-top: 10px; min-width: 0; }
 .lookup-grid .rs-chart { border-top: 0; padding-top: 0; }
 .rs-chart-title { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 4px; }

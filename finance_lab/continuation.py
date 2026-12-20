@@ -48,16 +48,16 @@ def state_of(rec: dict) -> dict[str, Any] | None:
         if a.get('period') and period is None:
             period, transform = a['period'], a.get('transform') or {'type': 'level'}
         codes = a.get('companies') or [a.get('company') or a.get('target')]
-        codes = [c for c in codes if c]
+        codes = [c for c in codes if isinstance(c, str) and c]
         if not codes:
             continue
         if not companies:
             companies = list(codes)
         elif set(codes) != set(companies):
             continue
-        years |= set(a.get('years') or ([a['year']] if a.get('year') else []))
+        years |= {y for y in (a.get('years') or ([a['year']] if a.get('year') else [])) if type(y) is int}
         for m in a.get('metrics') or ([a['metric']] if a.get('metric') else []):
-            if m not in metrics:
+            if isinstance(m, str) and m not in metrics:
                 metrics.append(m)
     if not companies or not metrics or (not years and period is None):
         return None

@@ -49,7 +49,7 @@ def edge_plans(panel: Panel, sample: str) -> Iterator[tuple[dict[str, Any], list
                    'group_by': {'metric': 'net_margin', 'op': 'gt', 'threshold_pp': 0},
                    'outcome': {'metric': 'net_margin', 'horizon': 1, 'event': 'increase'}, 'summary': 'event_rate'}, drop
         yield {'task': 'company_lookup', 'sample': sample, 'year': y, 'industry': ind, 'company_code': t,
-               'metrics': ['net_margin', 'roe'], 'years': panel.years}, drop
+               'metrics': ['net_margin', 'roe'], 'years': sorted(panel.year_map(t)) or panel.years}, drop
         break
 
 

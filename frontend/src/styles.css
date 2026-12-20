@@ -2234,6 +2234,15 @@ html { scroll-padding-bottom: 180px; }
 .continuation .cont-changed { display: inline-block; margin-right: 6px; padding: 0 5px; border-radius: 3px; font-size: 11px;
   color: var(--accent); border: 1px solid var(--accent-line); background: var(--accent-soft); }
 
+/* G5-4：已有研究的手动更新与前后对照 */
+.rs-update { padding: 4px 0; }
+.update-comparison { margin: 8px 0 12px; padding: 10px 12px; border-left: 3px solid var(--accent-line);
+  background: var(--surface); border-radius: var(--radius-sm); }
+.update-comparison .rs-summary { margin: 4px 0; }
+.update-comparison .disclosure { margin-top: 6px; }
+.update-table { min-width: 560px; }
+.update-table td, .update-table th { white-space: nowrap; }
+
 /* 模型运行时的思考链 / 状态词（一行，右侧箭头展开；文字右侧渐隐） */
 .thinking-line { margin: 10px 0 2px; }
 .thinking-head { display: flex; align-items: center; gap: 8px; width: 100%; padding: 2px 0; border: 0; background: none;
@@ -2257,3 +2266,76 @@ html { scroll-padding-bottom: 180px; }
 .import-confirm { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .import-confirm p { margin: 0; flex: 1 1 260px; }
 .modal-body > .seg, .cn-form > .seg { align-self: flex-start; }
+
+/* G5-1 B2：模型调用预算控件。双横线滑轨 + 衬线 I 滑块，取自 Line Item 标志 */
+.budget-control { position: relative; flex: none; }
+.budget-pop {
+  position: absolute; bottom: calc(100% + 6px); left: 0; z-index: 30; width: 232px; padding: 7px 12px 4px;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-sm); box-shadow: var(--shadow-lg);
+  animation: pop-in 160ms var(--ease) both;
+}
+.budget-figure { display: inline-flex; align-items: baseline; align-self: start; gap: 3px; min-width: 42px; justify-content: flex-end; font-size: 11.5px; color: var(--muted); cursor: text; }
+.budget-num {
+  min-width: 0; padding: 0; border: none; border-bottom: 1px solid var(--line); border-radius: 0; background: none; outline: none;
+  font-family: var(--display); font-size: 19px; font-weight: 500; line-height: 24px; text-align: center; color: var(--ink);
+  font-variant-numeric: lining-nums tabular-nums; transition: border-color var(--fast) var(--ease);
+}
+.budget-figure:hover .budget-num { border-bottom-color: var(--control); }
+.budget-num:focus, .budget-num:focus-visible { outline: none; border-bottom-color: var(--accent); box-shadow: 0 1px 0 var(--accent); }
+.budget-figure.bad .budget-num { border-bottom-color: var(--red); box-shadow: 0 1px 0 var(--red); }
+
+.budget-scale {
+  --beam: 9px;
+  --fill: calc(var(--beam) / 2 + var(--at) * (100% - var(--beam)));
+  --serif-i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='223 0 150 348' preserveAspectRatio='none'%3E%3Cpath d='M223 0H373V9C343 13 330 28 330 58V290C330 320 343 335 373 339V348H223V339C253 335 266 320 266 290V58C266 28 253 13 223 9Z'/%3E%3C/svg%3E");
+}
+.budget-range {
+  -webkit-appearance: none; appearance: none; display: block; width: 100%; height: 24px; margin: 0; padding: 0;
+  background: none; cursor: pointer; touch-action: pan-y;
+}
+.budget-range::-webkit-slider-runnable-track {
+  height: 5px; border: none; border-radius: 0;
+  background:
+    linear-gradient(to right, var(--accent) var(--fill), var(--control) var(--fill)) top / 100% 1px no-repeat,
+    linear-gradient(to right, var(--accent) var(--fill), var(--control) var(--fill)) bottom / 100% 1px no-repeat;
+}
+.budget-range::-moz-range-track {
+  height: 5px; border: none; border-radius: 0;
+  background:
+    linear-gradient(to right, var(--accent) var(--fill), var(--control) var(--fill)) top / 100% 1px no-repeat,
+    linear-gradient(to right, var(--accent) var(--fill), var(--control) var(--fill)) bottom / 100% 1px no-repeat;
+}
+.budget-range::-webkit-slider-thumb {
+  -webkit-appearance: none; margin-top: -7.5px; cursor: grab;
+  width: var(--beam); height: 20px; border: none; border-radius: 0; background: var(--accent);
+  -webkit-mask: var(--serif-i) center / 100% 100% no-repeat; mask: var(--serif-i) center / 100% 100% no-repeat;
+  transition: background var(--fast) var(--ease);
+}
+.budget-range::-moz-range-thumb {
+  cursor: grab;
+  width: var(--beam); height: 20px; border: none; border-radius: 0; background: var(--accent);
+  -webkit-mask: var(--serif-i) center / 100% 100% no-repeat; mask: var(--serif-i) center / 100% 100% no-repeat;
+  transition: background var(--fast) var(--ease);
+}
+.budget-range:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; border-radius: var(--radius-xs); }
+.budget-range:hover::-webkit-slider-thumb { background: var(--accent-hover); }
+.budget-range:hover::-moz-range-thumb { background: var(--accent-hover); }
+.budget-range:active::-webkit-slider-thumb { background: var(--accent-active); cursor: grabbing; }
+.budget-range:active::-moz-range-thumb { background: var(--accent-active); cursor: grabbing; }
+
+.budget-ticks { position: relative; height: 18px; }
+.budget-ticks button {
+  position: absolute; top: 0; left: calc(var(--beam) / 2 + var(--at) * (100% - var(--beam))); transform: translateX(-50%);
+  min-width: 22px; height: 18px; padding: 0; border: none; background: none; cursor: pointer;
+  font: 400 10.5px/16px var(--sans); font-variant-numeric: tabular-nums; color: var(--faint);
+}
+.budget-ticks button:hover { color: var(--ink); }
+.budget-ticks button.cur { color: var(--accent-ink); font-weight: 600; }
+.budget-pop .error-text { grid-column: 1 / -1; margin: 2px 0 4px; }
+@media (max-width: 640px) {
+  .budget-control { position: static; }
+  /* 多了一个控件，窄屏一行放不下：换行，避免提交按钮被挤出屏幕 */
+  .composer-bar:has(.budget-control) { flex-wrap: wrap; }
+}
+@media (prefers-reduced-motion: reduce) { .budget-pop { animation: none; } }

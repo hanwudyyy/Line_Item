@@ -34,14 +34,18 @@ from .. import kernels as K
 from ..tasks.ranking import exact_quantiles, rank_metric_items
 from .panel import Panel
 
-OPS_VERSION = 'g3-ops-v6'
+OPS_VERSION = 'g3-ops-v9'
+V6_LATE = 'g3-ops-v6-g5-late'  # 仅重放：G5-2 曾用 v6 写入直方图与所选公司分位数
+V8_LATE = 'g3-ops-v8-g5-3-late'  # 仅重放：3e0b5c5 的披露视图与截止日平衡面板
+G5_FIELD_VERSIONS = frozenset({'g3-ops-v7', 'g3-ops-v8', 'g3-ops-v9', V8_LATE})
 # v1：无期末对齐信息；v2：加入期末对齐；v3：加入多公司对比与三个研究专题操作（旧研究包按原版本复算）
-SUPPORTED_OPS_VERSIONS = ('g1c-ops-v1', 'g1c-ops-v2', 'g1c-ops-v3', 'g1c-ops-v4', 'g1c-ops-v5', 'g3-ops-v6')
+SUPPORTED_OPS_VERSIONS = ('g1c-ops-v1', 'g1c-ops-v2', 'g1c-ops-v3', 'g1c-ops-v4', 'g1c-ops-v5', 'g3-ops-v6', 'g3-ops-v7', 'g3-ops-v8', 'g3-ops-v9')
 # v4（G2-7）：与快速回答共用指标可用性校验，所需字段在样本中没有数据的指标直接拒绝；计算与输出同 v3
 # v5（G2-12 阶段 3）：新增 dupont_gap、metric_pair、threshold_sweep、coverage；已有操作的计算与输出同 v4
-DATA_CHECK_VERSIONS = frozenset({'g1c-ops-v4', 'g1c-ops-v5', 'g3-ops-v6'})
+# v6（G3）：统一记录与执行。v7（G5-2）：新增可信图表统计与通用分解差值；v6 重放保持原输出
+DATA_CHECK_VERSIONS = frozenset({'g1c-ops-v4', 'g1c-ops-v5', 'g3-ops-v6', 'g3-ops-v7', 'g3-ops-v8', 'g3-ops-v9', V6_LATE, V8_LATE})
 # G3-1：结果带逐值记录（指标、单位、币种、期间、口径、可得日、准则、证据）与口径摘要的版本
-VALUE_VERSIONS = frozenset({'g3-ops-v6'})
+VALUE_VERSIONS = frozenset({'g3-ops-v6', 'g3-ops-v7', 'g3-ops-v8', 'g3-ops-v9', V6_LATE, V8_LATE})
 V3_OPS = frozenset({'company_compare', 'cash_quality', 'peer_persistence'})
 V5_OPS = frozenset({'dupont_gap', 'metric_pair', 'threshold_sweep', 'coverage'})
 MAX_SWEEP_THRESHOLDS = 15
@@ -77,8 +81,58 @@ def fstr(v: Fraction | None) -> str | None:
     return None if v is None else f'{v.numerator}/{v.denominator}'
 
 
-def num(v: Fraction | None) -> dict[str, Any] | None:
-    return None if v is None else {'value': float(v), 'fraction': fstr(v)}
+def _histogram_bins(values: list[Fraction], max_bins: int = 10) -> list[dict[str, Any]]:
+    """G5-2R3：直方图分箱（后端计算，等宽最多 10 箱，返回边界与频数）。空输入返回空。"""
+    if not values:
+        return []
+    xs = sorted(float(v) for v in values)
+    lo, hi = xs[0], xs[-1]
+    if hi == lo:
+        return [{'lo': lo, 'hi': hi, 'count': len(xs)}]
+    n = min(max_bins, max(1, len(xs) // 2))
+    step = (hi - lo) / n
+    bins = [{'lo': lo + i * step, 'hi': lo + (i + 1) * step, 'count': 0} for i in range(n)]
+    for v in xs:
+        i = min(int((v - lo) / step), n - 1)
+        bins[i]['count'] += 1
+    return bins
+
+
+def num(v: Fraction | None) -> dict[str, Any] | None:    return None if v is None else {'value': float(v), 'fraction': fstr(v)}
+
+
+def _company_compare_derived(codes: list[str], years: list[int], by_year: list[dict], unit: str) -> dict[str, Any]:
+    change_unit = 'pp' if unit == '%' else unit
+    entries = {int(e['year']): e for e in by_year}
+
+    def raw(code: str, year: int) -> Fraction | None:
+        row = next((r for r in entries.get(year, {}).get('rows') or [] if r['code'] == code), None)
+        return Fraction(row['value']['fraction']) if row and row.get('value') else None
+
+    indexed = []
+    for code in codes:
+        base = raw(code, years[0]) if years else None
+        valid = base is not None and base > 0
+        indexed.append({
+            'code': code, 'available': valid, 'base_year': years[0] if years else None,
+            'base_value': num(base), 'reason': None if valid else '共同基期缺失或基期非正，不能计算普通基期指数',
+            'points': [{'year': y, 'value': num(100 * raw(code, y) / base) if valid and raw(code, y) is not None else None}
+                       for y in years],
+        })
+    slopes = []
+    if len(years) >= 2:
+        for code in codes:
+            start, end = raw(code, years[0]), raw(code, years[-1])
+            slopes.append({'code': code, 'from_year': years[0], 'to_year': years[-1],
+                           'from': num(start), 'to': num(end), 'change': num(end - start) if start is not None and end is not None else None,
+                           'unit': unit, 'change_unit': change_unit, 'available': start is not None and end is not None})
+    latest = None
+    if len(codes) == 2 and years:
+        start, end = raw(codes[0], years[-1]), raw(codes[1], years[-1])
+        latest = {'year': years[-1], 'from_code': codes[0], 'to_code': codes[1], 'from': num(start), 'to': num(end),
+                  'difference': num(end - start) if start is not None and end is not None else None,
+                  'unit': unit, 'difference_unit': change_unit, 'available': start is not None and end is not None}
+    return {'indexed_series': indexed, 'slope_changes': slopes, 'latest_comparison': latest}
 
 
 def _canon(obj: Any) -> str:
@@ -140,10 +194,10 @@ OP_SPECS: dict[str, dict[str, Any]] = {
     },
     'decompose': {
         'zh': '拆解',
-        'required': {'company': 'company', 'kind': 'enum:dupont|profit|expense_structure', 'year': 'int'},
+        'required': {'company': 'company', 'kind': 'enum:dupont|profit|expense_structure|ccc', 'year': 'int'},
         'optional': {'base_year': 'int', 'chain_order': 'chain_order'},
         'produces': 'decompose',
-        'description': 'dupont：杜邦三因子连环替代（base_year→year）；profit：净利润变化 = 营收变化贡献 + 净利率变化贡献；expense_structure：各项成本费用占营收比例。',
+        'description': 'dupont：杜邦三因子连环替代（base_year→year）；profit：净利润变化 = 营收变化贡献 + 净利率变化贡献；expense_structure：各项成本费用占营收比例；ccc：现金转换周期变化 = Δ应收天数 + Δ存货天数 − Δ应付天数（G5-2B）。',
     },
     'screen': {
         'zh': '多条件筛选',
@@ -173,7 +227,7 @@ OP_SPECS: dict[str, dict[str, Any]] = {
         'optional': {'period': 'period', 'transform': 'transform', },
         'produces': 'company_compare',
         'description': '2–5 家公司、1–6 个指标、1–10 个年份逐项对比：各家数值与名次、最高与最低之差；'
-                       '检查各公司同一财年的期末日期是否错位。只比较所列公司，不换成全行业排名。',
+                       '检查各公司同一财年的期末日期是否错位。数值与主排名只比较所列公司；行业分位带和行业排名另用每家公司的当期行业全体，并分别标明样本口径。',
     },
     'cash_quality': {
         'zh': '利润与现金流对照',
@@ -220,11 +274,13 @@ OP_SPECS: dict[str, dict[str, Any]] = {
     'coverage': {
         'zh': '数据覆盖',
         'required': {'metric': 'metric', 'start_year': 'int', 'end_year': 'int'},
-        'optional': {'peers': 'peers', 'companies': 'companies', 'sample_mode': 'enum:dynamic|fixed|balanced'},
+        'optional': {'peers': 'peers', 'companies': 'companies', 'sample_mode': 'enum:dynamic|fixed|balanced',
+                     'as_of': 'date', 'include_disclosure': 'bool'},
         'produces': 'coverage',
         'description': f'公司 × 年份的指标可得性矩阵：每格是否能算、算不了的原因，以及每年可算的公司数。'
                        'sample_mode 可选 dynamic 逐年、fixed 固定名单、balanced 各年均有效。'
-                       f'companies 指定名单（最多 {MAX_COVERAGE_COMPANIES} 家），否则取 peers 或 end_year 的唯一行业；最多 {MAX_TOPIC_SPAN} 年。',
+                       f'companies 指定名单（最多 {MAX_COVERAGE_COMPANIES} 家），否则取 peers 或 end_year 的唯一行业；最多 {MAX_TOPIC_SPAN} 年。'
+                       'as_of 按当时披露日过滤年度可用性；include_disclosure=true 时逐公司逐年返回披露状态、版本、来源与会计准则。',
     },
     'diff_results': {
         'zh': '两个结果的精确差值',
@@ -234,6 +290,12 @@ OP_SPECS: dict[str, dict[str, Any]] = {
         'description': '同类型结果之间逐项相减：series、cross_section、trend、decompose。',
     },
 }
+
+# G5-2R0：decompose 的 kind 枚举与说明从分解方法注册表生成（操作目录、参数校验与执行同源）。
+from ..decompose_methods import all_methods as _decompose_methods
+
+OP_SPECS['decompose']['required']['kind'] = 'enum:' + '|'.join(m.kind for m in _decompose_methods())
+OP_SPECS['decompose']['description'] = '；'.join(f'{m.kind}：{m.description}' for m in _decompose_methods())
 
 _DIFFABLE = {'series', 'cross_section', 'trend', 'decompose'}
 # 在多家公司之间比较、排名、筛选或合计的操作（B7-6 币种检查）
@@ -264,6 +326,33 @@ def _period_contract_doc() -> dict[str, Any]:
             'transform': {'type': 'growth_rate', 'comparison': 'yoy'}}},
         'errors': PERIOD_ERRORS,
     }
+
+
+_SIGNATURE_CACHE: dict[str, list[str]] = {}
+
+
+def op_signatures() -> list[str]:
+    """G5-1 E1：紧凑操作签名。操作名、用途、必填/可选参数与类型（含合法枚举与引用类型），
+    删长例子与重复描述。按 OPS_VERSION 缓存静态签名；动态权限仍由 validate_program 逐次判断。
+    仅用于 compact_review 提示策略；full 策略继续发送完整 op_catalog。
+    """
+    if OPS_VERSION not in _SIGNATURE_CACHE:
+        out = []
+        for name, spec in OP_SPECS.items():
+            if spec.get('legacy'):
+                continue
+            req = ','.join(f'{k}:{v}' for k, v in (spec.get('required') or {}).items())
+            opt = ','.join(f'{k}:{v}' for k, v in (spec.get('optional') or {}).items())
+            line = f"{name}（{spec['zh']}）"
+            if req:
+                line += f' 必填[{req}]'
+            if opt:
+                line += f' 可选[{opt}]'
+            if spec.get('produces'):
+                line += f" 产出 {spec['produces']}"
+            out.append(line)
+        _SIGNATURE_CACHE[OPS_VERSION] = out
+    return list(_SIGNATURE_CACHE[OPS_VERSION])
 
 
 def op_catalog() -> dict[str, Any]:
@@ -304,10 +393,12 @@ def op_catalog() -> dict[str, Any]:
 # ---------------------------------------------------------------- 校验
 
 class _Validator:
-    def __init__(self, panel: Panel, template: str, *, check_data: bool = True, allow_legacy: bool = False):
+    def __init__(self, panel: Panel, template: str, *, check_data: bool = True, allow_legacy: bool = False,
+                 version: str = OPS_VERSION):
         self.panel = panel
         self.check_data = check_data
         self.allow_legacy = allow_legacy
+        self.version = version
         self.template = _sem.normalize_template(template)
         self.years = set(panel.years)
         self.errors: list[dict[str, Any]] = []
@@ -402,7 +493,10 @@ class _Validator:
                 for i, c in enumerate(v):
                     self.company(c, f'{key}[{i}]')
         elif typ == 'years':
-            if not isinstance(v, list) or not v or len(v) > 20 or v != sorted(set(v)):
+            if (not isinstance(v, list) or not v or len(v) > 20
+                    or any(type(y) is not int for y in v)):
+                self.err('bad_type', f'{key} 必须为升序不重复的年份整数数组')
+            elif v != sorted(set(v)):
                 self.err('bad_type', f'{key} 必须为升序不重复的年份数组')
             else:
                 for y in v:
@@ -471,6 +565,9 @@ class _Validator:
         elif typ == 'window':
             if type(v) is not int or not 1 <= v <= 400:
                 self.err('bad_value', f'{key} 必须为 1–400 的整数（天）')
+        elif typ == 'bool':
+            if type(v) is not bool:
+                self.err('bad_type', f'{key} 必须为 true 或 false')
         elif typ == 'date':
             import re as _re
             if not isinstance(v, str) or not _re.fullmatch(r'\d{4}-\d{2}-\d{2}', v):
@@ -629,16 +726,21 @@ class _Validator:
                 self.err('diff_mismatch', f'{rb} 与 {rt} 的同业范围不同，分位、中位数和排名不可相减；请用同一个同业名单')
                 return
         cur = self.panel.currencies
-        amounts = [m for m in mb if get_metric(m)['unit'] == '元'] if ob != 'decompose' else ['profit']
+        if ob == 'decompose' and self.version == OPS_VERSION:
+            from ..decompose_methods import get_method
+            method = get_method(ab.get('kind'))
+            amount_names = [method.zh_name] if method.unit == '元' else []
+        else:
+            amounts = [m for m in mb if get_metric(m)['unit'] == '元']
+            amount_names = [get_metric(canonical_metric_id(m))['zh_name'] for m in amounts]
         if (ab.get('transform') or {}).get('type') == 'growth_rate':
-            amounts = []  # 增速是比率，可跨币种比较
-        if cur and amounts:
+            amount_names = []  # 增速是比率，可跨币种比较
+        if cur and amount_names:
             kinds = sorted({cur.get(c, '?') for x in (ab, at) for c in (scope_codes(self.panel, ob, x, self.ref_codes) or cur)})
             if len(kinds) > 1:
                 from ..fin_values import money_conflict_message
                 self.err('mixed_currency', f'{rb} 与 {rt}：' + money_conflict_message(
-                    [get_metric(canonical_metric_id(m))['zh_name'] for m in amounts],
-                    kinds, what='相减'), currencies=kinds)
+                    amount_names, kinds, what='相减'), currencies=kinds)
 
     def cross_checks(self, op: str, args: dict) -> None:
         if op == 'diff_results':
@@ -703,15 +805,23 @@ class _Validator:
             if 'peers' not in args and not self.panel.industry(args['company'], args['end_year']):
                 self.err('missing_arg', f'目标公司 {args["end_year"]} 年没有行业归属，peer_persistence 需要指定 peers（行业名称）')
         if op == 'decompose':
-            by = args.get('base_year')
-            if args['kind'] in ('dupont', 'profit'):
-                by = by if by is not None else args['year'] - 1
-                if by >= args['year']:
-                    self.err('bad_value', 'base_year 必须早于 year')
-                elif by not in self.years:
-                    self.err('year_out_of_range', f'base_year={by} 不在数据集年份内')
-            elif 'base_year' in args:
-                self.err('unknown_arg', 'expense_structure 不需要 base_year')
+            # G5-2R2：参数校验由注册表驱动（uses_base_year），新增方法不再需要改这里。
+            from ..decompose_methods import get_method
+            try:
+                method = get_method(args.get('kind'))
+            except ValueError as exc:
+                self.err('bad_value', str(exc))
+                method = None
+            if method is not None:
+                by = args.get('base_year')
+                if method.uses_base_year:
+                    by = by if by is not None else args['year'] - 1
+                    if by >= args['year']:
+                        self.err('bad_value', 'base_year 必须早于 year')
+                    elif by not in self.years:
+                        self.err('year_out_of_range', f'base_year={by} 不在数据集年份内')
+                elif 'base_year' in args:
+                    self.err('unknown_arg', f'{method.kind} 不需要 base_year')
             if 'chain_order' in args and args['kind'] != 'dupont':
                 self.err('unknown_arg', '只有 dupont 拆解接受 chain_order')
         if op == 'group_compare':
@@ -890,7 +1000,8 @@ def _basis_zh(sig: tuple) -> str:
 def validate_program(program: Any, panel: Panel, *, template: str = 'general', version: str = OPS_VERSION,
                      replay: bool = False) -> list[dict[str, Any]]:
     """replay 只在复算已保存的记录时为真：G3-1 至 G3-6 也用 g3-ops-v6 写过旧操作，单看版本号分不出新旧。"""
-    v = _Validator(panel, template, check_data=version in DATA_CHECK_VERSIONS, allow_legacy=replay or version != OPS_VERSION)
+    v = _Validator(panel, template, check_data=version in DATA_CHECK_VERSIONS, allow_legacy=replay or version != OPS_VERSION,
+                   version=version)
     if not isinstance(program, dict) or set(program) - {'steps', 'note'} or not isinstance(program.get('steps'), list):
         return [{'step': None, 'code': 'bad_program', 'message': '程序必须为 {"steps": [...]}'}]
     steps = program['steps']
@@ -945,9 +1056,11 @@ class _Runner:
             if a.get('sort_by'):
                 required.append(a['sort_by']['metric'])
             for c in list(kept):
-                filed = (self.panel.period(c, year) or {}).get('filed')
-                if 'field_filed' in (self.panel.period(c, year) or {}):
-                    available = self.panel.field_availability(c, year, required)
+                period = self.panel.period(c, year) or {}
+                current = self.version == OPS_VERSION
+                filed = (self.panel.field_availability(c, year, required) if current else period.get('filed'))
+                if 'field_filed' in period:
+                    available = self.panel.field_availability(c, year, required, use_available_at=current)
                     if not available or str(available)[:10] > cutoff:
                         dropped[c] = (f'截至 {cutoff} 尚未披露 {year} 财年所需字段（最晚披露日 {str(available)[:10]}）'
                                       if available else f'截至 {cutoff} 无法确认：{year} 财年所需字段的披露日未知')
@@ -1107,6 +1220,9 @@ class _Runner:
         q = cs['quantiles']
         if ranked:
             out['stats'] = {k: num(v) for k, v in q.items()}
+            # G5-2R3：直方图分箱由后端计算；仅在当前版本附加，旧研究包重放时输出不变。
+            if self.version in (*G5_FIELD_VERSIONS, V6_LATE):
+                out['stats']['histogram'] = _histogram_bins([r['value_frac'] for r in ranked])
         if len(ranked) < SMALL_SAMPLE_N:
             sig.append(_signal('small_sample', f'有效样本只有 {len(ranked)} 家', n=len(ranked)))
         total = len(ranked) + len(excluded)
@@ -1172,73 +1288,15 @@ class _Runner:
         return out, sig
 
     def op_decompose(self, a: dict) -> tuple[dict, list]:
-        code, kind, year = a['company'], a['kind'], a['year']
-        ymap = self.panel.year_map(code)
-        out: dict[str, Any] = {'company': code, 'name': self.nm(code, year), 'kind': kind, 'year': year}
-        sig = []
-        if kind == 'dupont':
-            by = a.get('base_year', year - 1)
-            order = list(a.get('chain_order') or DEFAULT_DUPONT_CHAIN_ORDER)
-            dec = evaluate_dupont_change(ymap, by, year, chain_order=order)
-            if self.capture is not None:
-                self.capture['dupont'] = dec
-            out['base_year'] = by
-            out['available'] = bool(dec.get('ok'))
-            if not dec.get('ok'):
-                out['reason'] = dec.get('reason')
-                sig.append(_signal('target_missing', f'杜邦拆解无法计算：{dec.get("reason")}'))
-                return out, sig
-            keys = ('chain_order', 'reverse_order', 'roe_base_fraction', 'roe_curr_fraction', 'delta_roe_fraction',
-                    'base_factors_fraction', 'curr_factors_fraction', 'contributions_fraction',
-                    'reverse_contributions_fraction', 'dominant_factors', 'order_sensitive', 'identity_exact')
-            for k in keys:
-                out[k] = deepcopy(dec[k])
-            out['roe_base'] = num(Fraction(dec['roe_base_fraction']))
-            out['roe_curr'] = num(Fraction(dec['roe_curr_fraction']))
-            out['delta_roe'] = num(Fraction(dec['delta_roe_fraction']))
-            if dec.get('order_sensitive'):
-                sig.append(_signal('order_sensitive', '正序与逆序替代的主导因素不同，归因对顺序敏感'))
-            return out, sig
-        if kind == 'profit':
-            by = a.get('base_year', year - 1)
-            r0, r1 = self.panel.raw(code, 'revenue', by), self.panel.raw(code, 'revenue', year)
-            p0, p1 = self.panel.raw(code, 'profit', by), self.panel.raw(code, 'profit', year)
-            out['base_year'] = by
-            if None in (r0, r1, p0, p1) or r0 <= 0 or r1 <= 0:
-                out['available'] = False
-                out['reason'] = '缺营业收入或净利润，或营业收入非正'
-                sig.append(_signal('target_missing', '净利润拆解无法计算：' + out['reason']))
-                return out, sig
-            m0, m1 = p0 / r0, p1 / r1
-            rev_effect = (r1 - r0) * m0
-            margin_effect = r1 * (m1 - m0)
-            out.update({'available': True, 'profit_base': num(p0), 'profit_curr': num(p1), 'profit_change': num(p1 - p0),
-                        'revenue_base': num(r0), 'revenue_curr': num(r1),
-                        'net_margin_base_pct': num(100 * m0), 'net_margin_curr_pct': num(100 * m1),
-                        'revenue_effect': num(rev_effect), 'margin_effect': num(margin_effect),
-                        'identity_exact': rev_effect + margin_effect == p1 - p0,
-                        'formula': '净利润变化 = (营收₁ − 营收₀) × 净利率₀ + 营收₁ × (净利率₁ − 净利率₀)'})
-            return out, sig
-        # expense_structure
-        rev = self.panel.raw(code, 'revenue', year)
-        if rev is None or rev <= 0:
-            out['available'] = False
-            out['reason'] = '缺营业收入或营业收入非正'
-            sig.append(_signal('target_missing', '费用结构无法计算：' + out['reason']))
-            return out, sig
-        items = []
-        for f in ('cost_of_revenue', 'sga_expense', 'sales_expense', 'admin_expense', 'rd_expense', 'finance_expense'):
-            if f == 'sga_expense' and self.panel.raw(code, 'sales_expense', year) is not None:
-                continue  # 已单独披露销售、管理费用时不再列合计，避免重复
-            v = self.panel.raw(code, f, year)
-            applicable = _sem.applicability(f, self.template)['ok']
-            items.append({'field': f, 'zh_name': get_metric(f)['zh_name'], 'amount': num(v),
-                          'share_of_revenue_pct': num(100 * v / rev) if v is not None else None,
-                          'applicable': applicable})
-        out.update({'available': True, 'revenue': num(rev), 'items': items})
-        miss = [i['zh_name'] for i in items if i['amount'] is None and i['applicable']]
-        if miss:
-            sig.append(_signal('high_missing', '未披露：' + '、'.join(miss)))
+        # G5-2R0：分解方法注册表分派。未知 kind 明确报错，不再兜底成 expense_structure。
+        from ..decompose_methods import get_method
+        method = get_method(a.get('kind'))
+        out, sig = method.run(self, a)
+        if self.version in G5_FIELD_VERSIONS and out.get('available') and out.get('kind') != 'expense_structure':
+            from ..decompose_methods import factor_tree
+            tree = factor_tree(out)
+            if tree is not None:
+                out['factor_tree'] = tree
         return out, sig
 
     def op_screen(self, a: dict) -> tuple[dict, list]:
@@ -1358,6 +1416,25 @@ class _Runner:
             spec = get_metric(mid)
             order = _sem.default_rank_order(mid)
             by_year, missing = [], []
+            industry_cache: dict[tuple[str, int], dict[str, Any]] = {}
+
+            def industry_ranked(code: str, year: int) -> dict[str, Any]:
+                industry = self.panel.industry(code, year)
+                key = (industry, year)
+                if key not in industry_cache:
+                    members = self.panel.members(year, industry)
+                    industry_items, industry_missing = [], []
+                    for member in members:
+                        value, error = self.panel.metric(member, mid, year)
+                        if value is None:
+                            industry_missing.append(member)
+                        else:
+                            industry_items.append({'code': member, 'name': self.nm(member, year), 'value_frac': value})
+                    ranked_industry = rank_metric_items(industry_items, order=order)
+                    industry_cache[key] = {'industry': industry, 'candidate_n': len(members), 'excluded_n': len(industry_missing),
+                                           'ranked': ranked_industry}
+                return industry_cache[key]
+
             for y in years:
                 items, miss = [], []
                 for c in codes:
@@ -1368,10 +1445,35 @@ class _Runner:
                     else:
                         items.append({'code': c, 'name': self.nm(c, y), 'value_frac': v})
                 ranked = rank_metric_items(items, order=order)
-                entry: dict[str, Any] = {
-                    'year': y, 'n': len(ranked), 'missing': miss,
-                    'rows': [{'code': r['code'], 'name': r['name'], 'value': num(r['value_frac']), 'rank': r['rank'],
-                              'tie_count': r['tie_count']} for r in ranked]}
+                rows = []
+                for r in ranked:
+                    row = {'code': r['code'], 'name': r['name'], 'value': num(r['value_frac']), 'rank': r['rank'],
+                           'tie_count': r['tie_count']}
+                    if self.version in G5_FIELD_VERSIONS:
+                        ref = industry_ranked(r['code'], y)
+                        ir = next((x for x in ref['ranked'] if x['code'] == r['code']), None)
+                        row.update(industry_rank=ir['rank'] if ir else None, industry_tie_count=ir['tie_count'] if ir else None,
+                                   industry_n=len(ref['ranked']), industry=ref['industry'])
+                    rows.append(row)
+                entry: dict[str, Any] = {'year': y, 'n': len(ranked), 'missing': miss, 'rows': rows}
+                if self.version == V6_LATE:
+                    q = exact_quantiles([r['value_frac'] for r in ranked]) if ranked else None
+                    if q:
+                        entry['median'] = num(q['median'])
+                        entry['q25'] = num(q['q1'])
+                        entry['q75'] = num(q['q3'])
+                elif self.version in G5_FIELD_VERSIONS:
+                    entry['sample'] = {'scope': 'selected_companies', 'label': f'所选 {len(codes)} 家',
+                                       'n': len(ranked), 'excluded_n': len(miss)}
+                    ref = industry_ranked(codes[0], y)
+                    q = exact_quantiles([r['value_frac'] for r in ref['ranked']]) if ref['ranked'] else None
+                    entry['reference'] = {'scope': 'industry', 'label': f'{ref["industry"]}行业全体（动态样本）',
+                                          'industry': ref['industry'], 'target_code': codes[0],
+                                          'target_in_sample': any(r['code'] == codes[0] for r in ref['ranked']),
+                                          'sample_mode': 'dynamic', 'n': len(ref['ranked']),
+                                          'candidate_n': ref['candidate_n'], 'excluded_n': ref['excluded_n'],
+                                          'median': num(q['median']) if q else None,
+                                          'q25': num(q['q1']) if q else None, 'q75': num(q['q3']) if q else None}
                 if len(ranked) >= 2:
                     by_val = sorted(ranked, key=lambda r: (-r['value_frac'], codes.index(r['code'])))
                     hi, lo = by_val[0], by_val[-1]
@@ -1380,8 +1482,11 @@ class _Runner:
                     entry['spread'] = num(hi['value_frac'] - lo['value_frac'])
                     entry['all_equal'] = hi['value_frac'] == lo['value_frac']
                 by_year.append(entry)
-            metrics_out.append({'metric_id': mid, 'zh_name': spec['zh_name'], 'unit': spec['unit'], 'order': order,
-                                'direction': _sem.direction_of(mid), 'by_year': by_year})
+            metric_out = {'metric_id': mid, 'zh_name': spec['zh_name'], 'unit': spec['unit'], 'order': order,
+                          'direction': _sem.direction_of(mid), 'by_year': by_year}
+            if self.version in G5_FIELD_VERSIONS:
+                metric_out.update(_company_compare_derived(codes, years, by_year, spec['unit']))
+            metrics_out.append(metric_out)
             if missing:
                 sig.append(_signal('target_missing', f'{spec["zh_name"]}无法计算：{"、".join(missing[:6])}'
                                                      + ('等' if len(missing) > 6 else ''), metric=mid))
@@ -1687,6 +1792,7 @@ class _Runner:
     def op_coverage(self, a: dict) -> tuple[dict, list]:
         mid, y0, y1 = canonical_metric_id(a['metric']), a['start_year'], a['end_year']
         years = list(range(y0, y1 + 1))
+        as_of = a.get('as_of')
         if a.get('companies'):
             codes, basis = list(dict.fromkeys(a['companies'])), '指定名单'
         else:
@@ -1696,7 +1802,10 @@ class _Runner:
         if mode:
             explicit = bool(a.get('companies')) or isinstance(a.get('peers'), dict)
             cohort = self.panel.cohort(years, mid, mode=mode, companies=codes if explicit else None,
-                                       industry=None if explicit else basis)
+                                       industry=None if explicit else basis,
+                                       as_of=as_of if self.version in (OPS_VERSION, V8_LATE) else None,
+                                       legacy_balanced=self.version not in (OPS_VERSION, V8_LATE),
+                                       use_available_at=self.version == OPS_VERSION)
             codes = cohort['candidates']
             basis += ' · ' + {'fixed': '固定名单', 'balanced': '平衡面板', 'dynamic': '逐年样本'}[mode]
             exclusions = {p['year']: p['excluded'] for p in cohort['periods']}
@@ -1707,15 +1816,37 @@ class _Runner:
                 v, e = self.metric_of(c, mid, y)
                 if cohort and c in exclusions[y]:
                     v, e = None, exclusions[y][c]
+                if as_of and v is not None:
+                    filed = self.panel.field_availability(c, y, [mid], use_available_at=self.version == OPS_VERSION)
+                    if not filed or filed > as_of:
+                        v, e = None, f'截至 {as_of} 尚未披露或披露日期未知'
                 ok = v is not None
                 per_year[y] += ok
-                cells.append({'year': y, 'available': ok, **({} if ok else {'reason': e})})
+                cell = {'year': y, 'available': ok, **({} if ok else {'reason': e})}
+                if a.get('include_disclosure'):
+                    if self.version == 'g3-ops-v8':
+                        from ..disclosure import legacy_v8_disclosure_entry
+                        cell['disclosure'] = legacy_v8_disclosure_entry(self.panel, c, y, as_of)
+                    elif self.version == V8_LATE:
+                        from ..disclosure import legacy_v8_late_disclosure_entry
+                        cell['disclosure'] = legacy_v8_late_disclosure_entry(self.panel, c, y, as_of, metric=mid)
+                    else:
+                        from ..disclosure import disclosure_entry
+                        cell['disclosure'] = disclosure_entry(self.panel, c, y, as_of, metric=mid)
+                cells.append(cell)
             rows.append({'code': c, 'name': self.nm(c, y1), 'available_n': sum(x['available'] for x in cells), 'cells': cells})
         total = len(codes) * len(years)
         avail = sum(per_year.values())
         out = {'metric_id': mid, 'zh_name': get_metric(mid)['zh_name'], 'years': years, 'basis': basis,
                'n_companies': len(codes), 'available_cells': avail, 'total_cells': total,
                'per_year': [{'year': y, 'available_n': per_year[y]} for y in years], 'rows': rows}
+        if as_of:
+            out['as_of'] = as_of
+        if a.get('include_disclosure'):
+            from ..disclosure import summarize as disclosure_summary
+            out['disclosure'] = disclosure_summary([cell['disclosure'] for row in rows for cell in row['cells']],
+                                                   legacy_unknown=self.version in ('g3-ops-v8', V8_LATE),
+                                                   require_pending=self.version == V8_LATE)
         sig = []
         if cohort:
             out['cohort'] = cohort
@@ -1765,28 +1896,52 @@ class _Runner:
                 if i['field'] in ti:
                     add(f"{i['zh_name']}占营收", i.get('share_of_revenue_pct'), ti[i['field']].get('share_of_revenue_pct'))
         else:  # decompose
+            if self.version == OPS_VERSION:
+                if not bo.get('available') or not to.get('available'):
+                    reasons = '；'.join(x for x in (bo.get('reason'), to.get('reason')) if x)
+                    raise ValueError('分解结果不可比较：至少一项无法计算' + (f'（{reasons}）' if reasons else ''))
+                if (bo.get('kind') or '') != (to.get('kind') or ''):
+                    raise ValueError(f'不同分解方法的结果不能直接相减（{bo.get("kind")} vs {to.get("kind")}）')
+                if bo.get('method_version') and to.get('method_version') and bo['method_version'] != to['method_version']:
+                    raise ValueError(f'分解方法版本不同，不能直接相减（{bo["method_version"]} vs {to["method_version"]}）')
+                from ..decompose_methods import get_method
+                if get_method(bo.get('kind')).uses_base_year:
+                    span_b = bo.get('year') - bo.get('base_year')
+                    span_t = to.get('year') - to.get('base_year')
+                    if span_b != span_t:
+                        raise ValueError(f'分解结果的变化时间跨度不同（{span_b} 年 vs {span_t} 年），不能直接相减；'
+                                         '请用相同的 base_year→year 跨度分别计算')
+                if (bo.get('unit') or '') != (to.get('unit') or ''):
+                    raise ValueError(f'不同单位的结果不能相减（{bo.get("unit")} vs {to.get("unit")}）')
             for k in ('roe_base', 'roe_curr', 'delta_roe', 'profit_change', 'revenue_effect', 'margin_effect'):
                 if k in bo or k in to:
                     add(k, bo.get(k), to.get(k))
+            if self.version in G5_FIELD_VERSIONS:
+                for k in ('ccc_base', 'ccc_curr', 'delta', 'start', 'end'):
+                    if k in bo or k in to:
+                        add(k, bo.get(k), to.get(k))
+                for k in sorted(set((bo.get('contributions') or {}).keys()) | set((to.get('contributions') or {}).keys())):
+                    add(f'contributions.{k}', (bo.get('contributions') or {}).get(k), (to.get('contributions') or {}).get(k))
         out = {'base': a['base']['ref'], 'target': a['target']['ref'], 'op': b['op'], 'items': items}
         return out, []
 
 
 def run_program(program: dict, panel: Panel, *, template: str = 'general', version: str = OPS_VERSION,
                 progress=None, prior: list[dict] | None = None, capture: dict | None = None,
-                replay: bool = False) -> dict[str, Any]:
-    """校验并执行操作程序；非法程序抛出 OpsValidationError（含逐条原因）。version 用于按旧版本复算，replay 只由 replay_program 传入。"""
-    if version not in SUPPORTED_OPS_VERSIONS:
+                replay: bool = False, record_version: str | None = None) -> dict[str, Any]:
+    """version 决定执行契约；内部后期 v6 重放仍用 record_version=g3-ops-v6 计算原摘要。"""
+    if version not in (*SUPPORTED_OPS_VERSIONS, V6_LATE, V8_LATE):
         raise OpsValidationError([{'step': None, 'code': 'ops_version', 'message': f'不支持的操作集版本 {version}'}])
     errors = validate_program(program, panel, template=template, version=version, replay=replay)
     if version != OPS_VERSION and isinstance(program, dict):
         for i, st in enumerate(program.get('steps') or []):
             if isinstance(st, dict) and ((st.get('op') in V3_OPS and version in ('g1c-ops-v1', 'g1c-ops-v2'))
-                                         or (st.get('op') in V5_OPS and version not in ('g1c-ops-v5', 'g3-ops-v6'))):
+                                         or (st.get('op') in V5_OPS and version not in ('g1c-ops-v5', 'g3-ops-v6', 'g3-ops-v7', 'g3-ops-v8', 'g3-ops-v9', V6_LATE, V8_LATE))):
                 errors.append({'step': st.get('id') or f'第 {i + 1} 步', 'code': 'ops_version',
                                'message': f'操作 {st["op"]} 在 {version} 中不存在'})
     if errors:
         raise OpsValidationError(errors)
+    recorded_version = record_version or version
     runner = _Runner(panel, _sem.normalize_template(template), version)
     runner.capture = capture
     steps_out = []
@@ -1826,7 +1981,7 @@ def run_program(program: dict, panel: Panel, *, template: str = 'general', versi
             out, sig = attach(panel, step, out, sig, runner.results)
         body = {'op': step['op'], 'args': deepcopy(step['args']), 'output': out, 'signals': sig}
         res = {'result_id': step['id'], **body, 'reason': step.get('reason'),
-               'digest': _digest({**body, 'dataset': panel.dataset_sha256, 'ops_version': version})}
+               'digest': _digest({**body, 'dataset': panel.dataset_sha256, 'ops_version': recorded_version})}
         if panel.currencies:  # B7-6：跨市场样本，结果标注所涉公司的币种（多币种时为 MIXED，只会是比率类结果）
             if step['op'] == 'diff_results':
                 res['currency'] = runner.results[step['args']['target']['ref']].get('currency')
@@ -1840,11 +1995,11 @@ def run_program(program: dict, panel: Panel, *, template: str = 'general', versi
             progress.completed = len(steps_out)
     return {
         **({'reused': reused} if reused else {}),
-        'ops_version': version,
+        'ops_version': recorded_version,
         'dataset': panel.dataset_sha256,
         'template': _sem.normalize_template(template),
         'program': deepcopy(program),
-        'program_digest': _digest({'program': program, 'dataset': panel.dataset_sha256, 'ops_version': version}),
+        'program_digest': _digest({'program': program, 'dataset': panel.dataset_sha256, 'ops_version': recorded_version}),
         'results': steps_out,
         'signals': [{'result_id': r['result_id'], **s} for r in steps_out for s in r['signals']],
         # B7 审阅 08：币种不进数据集摘要（来自口径元数据），单独记录，复算时逐家核对
@@ -1852,16 +2007,82 @@ def run_program(program: dict, panel: Panel, *, template: str = 'general', versi
     }
 
 
-def replay_program(recorded: dict, blob: bytes, meta: dict | None = None) -> dict[str, Any]:
-    """离线复算：用原始样本（及口径元数据）按记录的操作集版本重新执行程序，逐个结果比对摘要与输出。"""
-    panel = Panel.from_blob(blob, meta)
-    mismatches: list[dict[str, Any]] = []
-    if recorded.get('dataset') != panel.dataset_sha256:
-        return {'ok': False, 'mismatches': [{'field': 'dataset', 'message': '样本文件与记录的数据集摘要不一致'}]}
-    if recorded.get('ops_version') not in SUPPORTED_OPS_VERSIONS:
-        return {'ok': False, 'mismatches': [{'field': 'ops_version', 'message': f'操作集版本 {recorded.get("ops_version")} 无法复算'}]}
+def _v6_replay_contract(recorded: dict) -> str:
+    """只从完整历史输出识别后期 v6；执行后仍逐项比对原摘要、输出、信号和证据。"""
+    for result in recorded.get('results') or []:
+        out = result.get('output') or {}
+        if result.get('op') == 'cross_section' and 'histogram' in (out.get('stats') or {}):
+            return V6_LATE
+        if result.get('op') == 'company_compare':
+            by_year = [y for m in out.get('metrics') or [] for y in m.get('by_year') or []]
+            if any(any(k in y for k in ('median', 'q25', 'q75')) for y in by_year):
+                return V6_LATE
+    return 'g3-ops-v6'
+
+
+def _v8_replay_contract(recorded: dict) -> str:
+    """按完整历史输出区分 6bbe8c0 与 3e0b5c5 的 v8；无差异输入走任一契约结果相同。"""
+    has_disclosure = False
+    for result in recorded.get('results') or []:
+        out = result.get('output') or {}
+        if result.get('op') != 'coverage':
+            continue
+        if 'disclosure' in out:
+            has_disclosure = True
+            if 'restatement_pending_n' in (out.get('disclosure') or {}):
+                return V8_LATE
+        cohort = out.get('cohort') or {}
+        if not has_disclosure and cohort.get('mode') == 'balanced':
+            effective = [set(p.get('effective') or []) for p in cohort.get('periods') or []]
+            common = sorted(set.intersection(*effective)) if effective else []
+            if (cohort.get('candidates') or []) == common:
+                return V8_LATE
+    return 'g3-ops-v8'
+
+
+def _align_early_v7_diff_order(recorded: dict, fresh: dict, dataset: str) -> list[dict[str, Any]]:
+    """早期 v7 的贡献数组顺序不稳定；只允许按历史标签重排完全相同的项目并重算原版本摘要。"""
+    errors: list[dict[str, Any]] = []
+    fresh_by_id = {r['result_id']: r for r in fresh.get('results') or []}
+    for old in recorded.get('results') or []:
+        if old.get('op') != 'diff_results' or (old.get('output') or {}).get('op') != 'decompose':
+            continue
+        new = fresh_by_id.get(old.get('result_id'))
+        if new is None:
+            continue
+        old_items = (old.get('output') or {}).get('items')
+        new_items = (new.get('output') or {}).get('items')
+        if not isinstance(old_items, list) or not isinstance(new_items, list):
+            errors.append({'result_id': old.get('result_id'), 'field': 'items', 'message': '差值结果缺少项目数组'})
+            continue
+        old_labels = [i.get('label') for i in old_items if isinstance(i, dict)]
+        new_labels = [i.get('label') for i in new_items if isinstance(i, dict)]
+        if old_labels == new_labels:
+            continue
+        if len(old_labels) != len(old_items) or len(new_labels) != len(new_items) \
+                or any(not isinstance(x, str) for x in old_labels + new_labels) \
+                or len(set(old_labels)) != len(old_labels) or len(set(new_labels)) != len(new_labels) \
+                or set(old_labels) != set(new_labels):
+            errors.append({'result_id': old.get('result_id'), 'field': 'items',
+                           'message': '差值项目的因子集合不一致、存在重复项或项目格式错误'})
+            continue
+        new_by_label = {i['label']: i for i in new_items}
+        old_by_label = {i['label']: i for i in old_items}
+        if any(_canon(old_by_label[label]) != _canon(new_by_label[label]) for label in old_labels):
+            continue
+        new['output']['items'] = [deepcopy(new_by_label[label]) for label in old_labels]
+        body = {'op': new['op'], 'args': deepcopy(new['args']), 'output': new['output'], 'signals': new['signals']}
+        new['digest'] = _digest({**body, 'dataset': dataset, 'ops_version': 'g3-ops-v7'})
+    return errors
+
+
+def _replay_with_contract(recorded: dict, panel: Panel, contract: str) -> dict[str, Any]:
     fresh = run_program(recorded['program'], panel, template=recorded.get('template') or 'general',
-                        version=recorded['ops_version'], replay=True)
+                        version=contract, replay=True,
+                        record_version='g3-ops-v6' if contract == V6_LATE else recorded['ops_version'])
+    mismatches: list[dict[str, Any]] = []
+    if recorded.get('ops_version') == 'g3-ops-v7':
+        mismatches.extend(_align_early_v7_diff_order(recorded, fresh, panel.dataset_sha256))
     if fresh['program_digest'] != recorded.get('program_digest'):
         mismatches.append({'field': 'program_digest', 'message': '程序摘要不一致'})
     # 文本证据依赖操作类型、结果编号和截止日期，均须来自实际执行过的步骤。
@@ -1891,3 +2112,22 @@ def replay_program(recorded: dict, blob: bytes, meta: dict | None = None) -> dic
         if _canon(old.get('signals')) != _canon(r['signals']):
             mismatches.append({'result_id': r['result_id'], 'field': 'signals', 'message': '充分性信号与重算不一致'})
     return {'ok': not mismatches, 'mismatches': mismatches, 'results_checked': len(fresh['results'])}
+
+
+def replay_program(recorded: dict, blob: bytes, meta: dict | None = None) -> dict[str, Any]:
+    """离线复算：v8 可尝试另一完整契约，但只有严格匹配全部原始结果才接受。"""
+    panel = Panel.from_blob(blob, meta)
+    if recorded.get('dataset') != panel.dataset_sha256:
+        return {'ok': False, 'mismatches': [{'field': 'dataset', 'message': '样本文件与记录的数据集摘要不一致'}]}
+    if recorded.get('ops_version') not in SUPPORTED_OPS_VERSIONS:
+        return {'ok': False, 'mismatches': [{'field': 'ops_version', 'message': f'操作集版本 {recorded.get("ops_version")} 无法复算'}]}
+    if recorded.get('ops_version') == 'g3-ops-v8':
+        preferred = _v8_replay_contract(recorded)
+        first = _replay_with_contract(recorded, panel, preferred)
+        if first['ok']:
+            return first
+        alternate = V8_LATE if preferred == 'g3-ops-v8' else 'g3-ops-v8'
+        second = _replay_with_contract(recorded, panel, alternate)
+        return second if second['ok'] else first
+    contract = _v6_replay_contract(recorded) if recorded.get('ops_version') == 'g3-ops-v6' else recorded['ops_version']
+    return _replay_with_contract(recorded, panel, contract)

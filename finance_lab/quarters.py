@@ -17,10 +17,13 @@ class Quarter:
     method: str
     # 直接披露与累计差分只差披露取整时，取直接披露值，并在这里记下差分结果与差额
     rounding: dict | None = None
+    use_available_at: bool = True
 
     @property
     def available_on(self):
-        return max(f.filed_at for f in self.inputs) if all(f.filed_at for f in self.inputs) else None
+        from .disclosure import available_at
+        dates = [(available_at(f) if self.use_available_at else f.filed_at) for f in self.inputs]
+        return max(dates) if all(dates) else None
 
     @property
     def series(self):
@@ -45,7 +48,7 @@ def rounding_unit(*values) -> int:
 
 
 def single_quarter(current: Disclosure, previous: Disclosure | None = None,
-                   *, direct: Disclosure | None = None) -> Quarter:
+                   *, direct: Disclosure | None = None, use_available_at: bool = True) -> Quarter:
     p = current.period
     q = p.fiscal_quarter or 4
     value = Fraction(current.value)
@@ -65,24 +68,28 @@ def single_quarter(current: Disclosure, previous: Disclosure | None = None,
         prev = previous.period
         if abs(_days(start, p.period_end) - q*91) > 16 or abs(_days(start, prev.period_end) - (q-1)*91) > 16:
             raise ValueError('累计期间跨度异常')
-        if (prev.period_type != 'YTD' or prev.fiscal_year != p.fiscal_year or
-                prev.fiscal_quarter != q-1 or prev.period_start != start or
-                any(x.basis in ('amendment', 'comparative') for x in (current, previous))):
+        if prev.period_type != 'YTD' or prev.fiscal_year != p.fiscal_year or prev.fiscal_quarter != q-1 or prev.period_start != start:
             raise ValueError('累计期间或修订口径不兼容')
+        if any(x.basis == 'comparative' for x in (current, previous)):
+            raise ValueError('比较数据需要单独核对口径')
+        if any(x.basis == 'amendment' for x in (current, previous)) and (
+                current.accession, current.revision_id, current.basis) != (previous.accession, previous.revision_id, previous.basis):
+            raise ValueError('累计值来自不同修订版本，不能直接差分')
         start = (date.fromisoformat(prev.period_end) + timedelta(days=1)).isoformat()
         value -= Fraction(previous.value)
         method = 'difference'
         inputs += (previous,)
     if current.kind == 'flow' and (not start or not 77 <= _days(start, p.period_end) <= 105):
         raise ValueError('非常规财季，需核实财年变动')
-    result = Quarter(p.fiscal_year, q, start, p.period_end, value, inputs, method)
+    result = Quarter(p.fiscal_year, q, start, p.period_end, value, inputs, method,
+                     use_available_at=use_available_at)
     if direct:
         if direct.period.period_type != 'Q':
             raise ValueError('必须提供单季披露')
         if (direct.accession, direct.revision_id, direct.basis) != (
                 current.accession, current.revision_id, current.basis):
             raise ValueError('单季和累计值来自不同披露版本')
-        actual = single_quarter(direct)
+        actual = single_quarter(direct, use_available_at=use_available_at)
         if (actual.series, actual.year, actual.quarter, actual.start, actual.end) != (
                 result.series, result.year, result.quarter, result.start, result.end):
             raise ValueError('直接披露与累计差分存在冲突，请核对')
@@ -93,7 +100,7 @@ def single_quarter(current: Disclosure, previous: Disclosure | None = None,
                 raise ValueError('直接披露与累计差分存在冲突，请核对')
             return Quarter(actual.year, actual.quarter, actual.start, actual.end, actual.value, actual.inputs,
                            actual.method, rounding={'calculated': result.value, 'difference': actual.value - result.value,
-                                                    'unit': unit, 'inputs': inputs})
+                                                    'unit': unit, 'inputs': inputs}, use_available_at=use_available_at)
         return actual
     return result
 
