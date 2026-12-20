@@ -1061,7 +1061,7 @@ def create_app(
         st, detail = question_log.research_status(out)
         _directory().update_run_status(session_id, run_id, st)
         _qlog_update(_qlog_find(session_id, run_id=run_id), status=st, detail=detail)
-        return out
+        return _research_public(out, session_id)
 
     @app.post('/api/v1/research/{run_id}/confirm')
     def research_confirm(run_id: str, req: _ResearchActReq, request: Request, response: Response) -> dict[str, Any]:
