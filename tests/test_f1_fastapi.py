@@ -74,7 +74,7 @@ def test_f1_cookie_session_isolation_and_stale_409(tmp_path: Path) -> None:
 
 def test_f1_six_contract_flows_and_restored_workspace(tmp_path: Path) -> None:
     db = tmp_path / 'f1_flows.duckdb'
-    app1 = create_app(db, llm_client_factory=_FailingLLMClient)
+    app1 = create_app(db)
     c1 = TestClient(app1)
 
     c1.get('/api/v1/workspace', params={'sample': 'c15'})
@@ -119,15 +119,11 @@ def test_f1_six_contract_flows_and_restored_workspace(tmp_path: Path) -> None:
     ).json()
     assert r_rej['candidate']['status'] == 'rejected'
 
-    # 5. degraded ResearchAgent over HTTP
-    r_ag = c1.post(
-        '/api/v1/agent/run',
-        json={'sample': 'c15', 'study_id': study_id, 'enable_model_exploration': True, 'max_extra_rounds': 1},
-    )
+    # 5. deterministic mandatory checks remain independent of the retired agent
+    r_ag = c1.post('/api/v1/mandatory-checks', json={'sample': 'c15', 'study_id': study_id})
     assert r_ag.status_code == 200
     ag_data = r_ag.json()
-    assert ag_data['agent_run']['degraded_mode'] is True
-    assert ag_data['agent_run']['mandatory_checks']['primary_result_id'] == primary_rid
+    assert ag_data['run']['primary_result_id'] == primary_rid
 
     # 6. restored workspace across a brand-new app instance with same cookie
     app2 = create_app(db)
@@ -140,7 +136,7 @@ def test_f1_six_contract_flows_and_restored_workspace(tmp_path: Path) -> None:
     assert ws2['last_result_id'] == primary_rid
     assert ws2['parent_execution']['e1']['result_id'] == primary_rid
     assert len(ws2['mandatory_checks']) == 1
-    assert ws2['latest_agent_run']['degraded_mode'] is True
+    assert ws2['latest_agent_run'] is None
 
 
 def test_f1_five_tasks_end_to_end_export_and_replay(tmp_path: Path) -> None:
@@ -276,7 +272,7 @@ def test_f1m_model_config_url_validation_and_session_isolation(tmp_path: Path, m
     assert st_b1['configured'] is False
     assert client_b.get('/api/v1/catalog', params={'sample': 'c15'}).json()['model']['configured'] is False
 
-    # Session A parse(mode='model') and agent/run both use Session A's custom model, and export ZIP has no secret_key
+    # Session A parse(mode='model') uses Session A's custom model, and export ZIP has no secret_key
     p_a = client_a.post('/api/v1/parse', json={'sample': 'c15', 'question': '2024年贵州茅台毛利率排第几', 'mode': 'model'}).json()
     assert p_a['candidate']['status'].startswith('executable')
     conf_a = client_a.post(
@@ -289,11 +285,6 @@ def test_f1m_model_config_url_validation_and_session_isolation(tmp_path: Path, m
             'expected_revision': p_a['expected_revision'],
         },
     ).json()
-    ag_a = client_a.post(
-        '/api/v1/agent/run',
-        json={'sample': 'c15', 'study_id': conf_a['study_id'], 'enable_model_exploration': True, 'max_extra_rounds': 1},
-    ).json()
-    assert ag_a['agent_run']['run_mode'] == 'model'
     assert any(m == 'gpt-test-a' for _, _, m in seen_calls)
 
     exp_a = client_a.post('/api/v1/export', json={'sample': 'c15', 'study_id': conf_a['study_id']}).json()

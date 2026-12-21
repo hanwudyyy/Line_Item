@@ -86,8 +86,8 @@ def _ask(c, q, **extra):
     return r.json()
 
 
-def test_checks_and_assistant_run_on_ops_and_bundles_replay(tmp_path, monkeypatch):
-    """确认、稳健性检查、研究助手都不碰旧执行器；导出包仍由旧执行器独立复算。"""
+def test_checks_run_on_ops_and_bundles_replay(tmp_path, monkeypatch):
+    """确认与稳健性检查不碰旧执行器；导出包仍由旧执行器独立复算。"""
     app = create_app(tmp_path / 'ops.duckdb')
     for i, q in enumerate(QUESTIONS):
         c = TestClient(app)
@@ -103,9 +103,6 @@ def test_checks_and_assistant_run_on_ops_and_bundles_replay(tmp_path, monkeypatc
             checks = mc.json()['run']['checks']
             assert checks and all('旧执行器' not in json.dumps(x, ensure_ascii=False) for x in checks)
             assert not [x for x in checks if x['status'] in ('failed', 'error')], (q, checks)
-            ag = c.post('/api/v1/agent/run', json=dict(sample='c15', study_id=sid, enable_model_exploration=False,
-                                                       max_extra_rounds=1))
-            assert ag.status_code == 200, ag.text
         exp = c.post('/api/v1/export', json={'sample': 'c15', 'study_id': sid}).json()
         z = tmp_path / f'{i}.zip'
         z.write_bytes(c.get(exp['download_zip_url']).content)

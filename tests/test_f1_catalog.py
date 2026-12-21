@@ -178,56 +178,6 @@ def test_b01_b02_b03_b09_b10_and_b08_replay(tmp_path: Path) -> None:
     assert v['ok'] is True, v.get('semantic_mismatches')
 
 
-def test_b04_agent_exploration_budget_isolated_from_mandatory_checks(tmp_path: Path) -> None:
-    from types import SimpleNamespace
-
-    class _MockExploreLLM:
-        config = SimpleNamespace(model='mock-explore')
-
-        def __init__(self) -> None:
-            self.calls = 0
-
-        def complete_json(self, system_prompt, user_payload, *, prompt_version='test'):
-            self.calls += 1
-            if self.calls == 1:
-                return {
-                    'parsed': {
-                        'action': 'run_check',
-                        'skill_id': 'robustness_critique',
-                        'check_type': 'custom_threshold',
-                        'reason': '测试门槛 15 个百分点',
-                        'expected_criterion': '方向不变',
-                        'tool_name': 'group_compare',
-                        'params': {
-                            'plan': {
-                                'task': 'compare',
-                                'sample': 'c15',
-                                'year': 2023,
-                                'industry': '酒、饮料和精制茶制造业',
-                                'group_by': {'metric': 'ar_minus_revenue_growth_pp', 'op': 'gt', 'threshold_pp': 15},
-                                'outcome': {'metric': 'roa', 'horizon': 1, 'event': 'decrease'},
-                                'summary': 'event_rate',
-                            },
-                            'exclude_codes': [],
-                        },
-                    },
-                    'raw_response': '{}',
-                }
-            return {'parsed': {'action': 'stop', 'skill_id': 'research_writing', 'reason': '完成补充探索'}, 'raw_response': '{}'}
-
-    client = TestClient(create_app(tmp_path / 'b04.duckdb', llm_client_factory=_MockExploreLLM))
-    client.get('/api/v1/workspace', params={'sample': 'c15'})
-    base = _confirm(client, client.post('/api/v1/parse', json={'sample': 'c15', 'question': '2023年应收比营收增速快，次年ROA更容易下降吗', 'mode': 'rule'}).json())
-    ag = client.post(
-        '/api/v1/agent/run',
-        json={'sample': 'c15', 'study_id': base['study_id'], 'enable_model_exploration': True, 'max_extra_rounds': 2},
-    ).json()['agent_run']
-    assert ag['run_metrics']['valid_proposals'] >= 1
-    assert ag['run_metrics']['executed_checks'] >= 1
-    assert ag['run_metrics']['skipped_requests'] == 0
-    assert ag['budget']['used_calls'] < ag['budget']['max_calls']
-
-
 def test_p1a_compound_screen_followups_preserve_all_constraints(tmp_path: Path) -> None:
     client = TestClient(create_app(tmp_path / 'p1a.duckdb'))
     client.get('/api/v1/workspace', params={'sample': 'c15'})

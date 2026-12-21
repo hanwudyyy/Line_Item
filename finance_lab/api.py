@@ -480,18 +480,6 @@ class _MandatoryReq(BaseModel):
     target_result_id: str | None = None
 
 
-class _AgentRunReq(BaseModel):
-    sample: str = 'c15'
-    study_id: str
-    enable_model_exploration: bool = False
-    max_extra_rounds: int = Field(default=2, ge=1, le=3)
-    target_result_id: str | None = None
-
-
-class _AgentCancelReq(BaseModel):
-    study_id: str
-
-
 class _ExportReq(BaseModel):
     sample: str = 'c15'
     study_id: str
@@ -525,7 +513,6 @@ def _recent_samples(db: Path, exclude: str, limit: int = 2) -> list[str]:
 def create_app(
     db_path: Path | str | None = None,
     *,
-    llm_client_factory: Callable[[], Any] | None = None,
     llm_transport_factory: Callable[[LLMConfig], Any] | None = None,
     preload_samples: bool = False,
     warmup_strategy: str | None = None,
@@ -628,7 +615,6 @@ def create_app(
     app.state.build_manager = build_manager  # 启动器据此判断关页后是否还有任务在跑
     for root in built_roots():
         recover_samples(root)
-    agent_controls: dict[tuple[str, str], dict[str, Any]] = {}
     session_llm_configs: dict[str, LLMConfig] = {}
     verified_drafts: dict[str, str] = {}
     # 每个会话的连接测试序号：只有最新一次测试的结果能决定草稿是否已验证。
@@ -1844,75 +1830,9 @@ def create_app(
             raise _map_domain_error(exc) from exc
         return _sanitize_public_payload({'run': run, 'mandatory_checks': mc_list, 'export_sig': exp_sig})
 
-    @app.post('/api/v1/agent/run')
-    def run_agent(req: _AgentRunReq, request: Request) -> dict[str, Any]:
-        session_id = _require_session(request)
-        ctrl_key = (session_id, req.study_id)
-        cancel_ev = threading.Event()
-        with state_lock:
-            agent_controls[ctrl_key] = {'running': True, 'step_message': '正在初始化研究助手...', 'cancel_event': cancel_ev}
-
-        def _on_step(msg: str) -> None:
-            with state_lock:
-                if ctrl_key in agent_controls:
-                    agent_controls[ctrl_key]['step_message'] = msg
-
-        try:
-            snap_id, dataset_key, ctx, _, _ = _build_sample_context(_resolve_db_path(), sample=req.sample, session_id=session_id)
-            svc = _service()
-            injected_client = None
-            if req.enable_model_exploration:
-                src, cfg = _resolve_session_llm(session_id)
-                if src == 'custom' and cfg is not None:
-                    injected_client = _make_llm_client(cfg)
-                elif llm_client_factory is not None:
-                    injected_client = llm_client_factory()
-                elif cfg is not None:
-                    injected_client = _make_llm_client(cfg)
-            agent_run = svc.run_research_agent(
-                session_id,
-                study_id=req.study_id,
-                snapshot_id=snap_id,
-                dataset_key=dataset_key,
-                context=ctx,
-                max_extra_rounds=req.max_extra_rounds,
-                enable_model_exploration=req.enable_model_exploration,
-                llm_client=injected_client,
-                target_result_id=req.target_result_id,
-                on_step=_on_step,
-                cancel_event=cancel_ev,
-            )
-            mc_list = svc.list_mandatory_checks(session_id, study_id=req.study_id)
-            exp_sig = list(svc.get_export_signature(session_id, study_id=req.study_id))
-        except Exception as exc:
-            raise _map_domain_error(exc) from exc
-        finally:
-            with state_lock:
-                if ctrl_key in agent_controls:
-                    agent_controls[ctrl_key]['running'] = False
-                    agent_controls[ctrl_key]['step_message'] = '已完成'
-
-        return _sanitize_public_payload({'agent_run': agent_run, 'mandatory_checks': mc_list, 'export_sig': exp_sig})
-
-    @app.post('/api/v1/agent/cancel')
-    def cancel_agent(req: _AgentCancelReq, request: Request) -> dict[str, Any]:
-        session_id = _require_session(request)
-        with state_lock:
-            ctrl = agent_controls.get((session_id, req.study_id))
-            if ctrl and isinstance(ctrl.get('cancel_event'), threading.Event):
-                ctrl['cancel_event'].set()
-                ctrl['step_message'] = '已请求取消...'
-                return {'cancelled': True}
-        return {'cancelled': False}
-
-    @app.get('/api/v1/agent/status')
-    def get_agent_status(request: Request, study_id: str = Query(...)) -> dict[str, Any]:
-        session_id = _require_session(request)
-        with state_lock:
-            ctrl = agent_controls.get((session_id, study_id))
-            if ctrl:
-                return {'running': bool(ctrl.get('running')), 'step_message': str(ctrl.get('step_message') or '')}
-        return {'running': False, 'step_message': ''}
+    @app.api_route('/api/v1/agent/{operation}', methods=['GET', 'POST'], include_in_schema=False)
+    def retired_agent(operation: str) -> None:
+        raise HTTPException(status_code=404, detail={'code': 'not_found', 'message': '旧研究助手已退役，请使用继续深入'})
 
     @app.post('/api/v1/export')
     def export_study(req: _ExportReq, request: Request) -> dict[str, Any]:
