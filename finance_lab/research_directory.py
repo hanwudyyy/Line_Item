@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from . import question_log
 from .storage import _connect
 
 PROJECT_DDL = """
@@ -61,6 +62,115 @@ class ResearchDirectory:
         with _connect(self.db_path) as con:
             con.execute(PROJECT_DDL)
             con.execute(ENTRY_DDL)
+            con.execute(question_log.HIDDEN)
+
+    @staticmethod
+    def _visible_sql(project: str, entry: str) -> str:
+        return f'''NOT EXISTS (SELECT 1 FROM hidden_questions h WHERE h.session_id = {project}.session_id AND (
+            h.target = 'entry:' || {entry}.entry_id OR
+            ({entry}.source_entry_id IS NULL AND (h.target = {entry}.run_id OR h.target = {entry}.result_id OR
+             h.target = 'question:' || {entry}.question_id))))'''
+
+    def _is_entry_visible(self, con, session_id: str, entry: dict) -> bool:
+        target = 'entry:' + entry['entry_id']
+        legacy = [target]
+        if not entry.get('source_entry_id'):
+            legacy.extend(x for x in (entry.get('run_id'), entry.get('result_id')) if x)
+            if entry.get('question_id'):
+                legacy.append('question:' + entry['question_id'])
+        if not legacy:
+            return True
+        marks = {r[0] for r in con.execute('SELECT target FROM hidden_questions WHERE session_id = ? AND target IN '
+                                           '(SELECT * FROM UNNEST(?))', [session_id, legacy]).fetchall()}
+        return not marks
+
+    def _visible_entries(self, con, session_id: str, project_id: str) -> list[dict]:
+        rows = con.execute('SELECT * FROM research_entries WHERE project_id = ? ORDER BY created_at, entry_id', [project_id]).fetchall()
+        return [entry for row in rows if self._is_entry_visible(con, session_id, entry := self._entry_dict(row))]
+
+    @staticmethod
+    def _resolve_visible_head(entries: list[dict]) -> dict | None:
+        return next((entry for entry in reversed(entries)
+                     if entry['status'] == 'done' and (entry.get('result_id') or entry.get('run_id'))), None)
+
+    def _refresh_project_state(self, con, session_id: str, project_id: str) -> None:
+        project = self._project(con, session_id, project_id)
+        entries = self._visible_entries(con, session_id, project_id)
+        head = self._resolve_visible_head(entries)
+        latest = head or (entries[-1] if entries else None)
+        title, subtitle = project['title'], ''
+        if head:
+            raw = None
+            tables = {r[0] for r in con.execute('SHOW TABLES').fetchall()}
+            if head.get('run_id'):
+                if 'research_runs' in tables:
+                    row = con.execute('SELECT record_json FROM research_runs WHERE run_id = ?', [head['run_id']]).fetchone()
+                    raw = row[0] if row else None
+            elif head.get('result_id') and 'study_operations' in tables:
+                row = con.execute('SELECT execution_json FROM study_operations WHERE session_id = ? AND result_id = ?',
+                                  [session_id, head['result_id']]).fetchone()
+                raw = row[0] if row else None
+            if raw:
+                data = json.loads(raw)
+                meta = research_index_metadata(data) if head.get('run_id') else quick_index_metadata(data)
+                subtitle = meta['subtitle']
+                if project['title_source'] == 'auto' and meta['title']:
+                    title = meta['title'][:120]
+        elif latest and project['title_source'] == 'auto':
+            title = (latest.get('question') or '早期研究')[:120]
+        state = (head and head['entry_id'], title, subtitle, latest['status'] if latest else project['status'],
+                 latest['created_at'] if latest else project['activity_at'])
+        before = (project['head_entry_id'], project['title'], project['subtitle'], project['status'], project['activity_at'])
+        if state != before:
+            con.execute('''UPDATE research_projects SET head_entry_id = ?, title = ?, subtitle = ?, status = ?, activity_at = ?,
+                           revision = revision + 1 WHERE project_id = ?''', [*state, project_id])
+
+    def refresh_visibility(self, session_id: str) -> None:
+        with _connect(self.db_path) as con:
+            con.execute('BEGIN')
+            try:
+                ids = [r[0] for r in con.execute('SELECT project_id FROM research_projects WHERE session_id = ?', [session_id]).fetchall()]
+                for project_id in ids:
+                    self._refresh_project_state(con, session_id, project_id)
+                con.execute('COMMIT')
+            except Exception:
+                con.execute('ROLLBACK')
+                raise
+
+    def hide_question(self, session_id: str, question_id: str) -> bool:
+        with _connect(self.db_path) as con:
+            con.execute(question_log._DDL)
+            con.execute('BEGIN')
+            try:
+                row = con.execute('SELECT run_id, result_id FROM question_log WHERE session_id = ? AND question_id = ?',
+                                  [session_id, question_id]).fetchone()
+                if not row:
+                    con.execute('ROLLBACK')
+                    return False
+                rows = con.execute('''SELECT e.* FROM research_entries e JOIN research_projects p ON p.project_id = e.project_id
+                                      WHERE p.session_id = ? AND e.source_entry_id IS NULL
+                                      AND (e.question_id = ? OR e.run_id = ? OR e.result_id = ?)''',
+                                   [session_id, question_id, row[0], row[1]]).fetchall()
+                entries = [self._entry_dict(r) for r in rows]
+                targets = {'entry:' + e['entry_id'] for e in entries}
+                targets.update(x for x in row if x)
+                if not row[0] and not row[1]:
+                    targets.add('question:' + question_id)
+                for target in targets:
+                    con.execute('INSERT OR IGNORE INTO hidden_questions VALUES (?, ?)', [session_id, target])
+                con.execute('DELETE FROM question_log WHERE session_id = ? AND question_id = ?', [session_id, question_id])
+                for project_id in {e['project_id'] for e in entries}:
+                    self._refresh_project_state(con, session_id, project_id)
+                con.execute('COMMIT')
+                return True
+            except Exception:
+                con.execute('ROLLBACK')
+                raise
+
+    def is_target_hidden(self, session_id: str, target: str) -> bool:
+        with _connect(self.db_path, read_only=True) as con:
+            return bool(con.execute('SELECT 1 FROM hidden_questions WHERE session_id = ? AND target = ?',
+                                    [session_id, target]).fetchone())
 
     def _project(self, con, session_id: str, project_id: str) -> dict:
         row = con.execute('SELECT * FROM research_projects WHERE project_id = ?', [project_id]).fetchone()
@@ -168,12 +278,16 @@ class ResearchDirectory:
             for field, value in refs:
                 if not value:
                     continue
-                row = con.execute(f'''SELECT p.* FROM research_projects p JOIN research_entries e ON p.project_id=e.project_id
-                                      WHERE p.session_id=? AND e.{field}=?
-                                      ORDER BY e.source_entry_id IS NOT NULL, p.activity_at DESC LIMIT 1''',
-                                  [session_id, value]).fetchone()
-                if row:
-                    return self._project_dict(row)
+                if field in ('run_id', 'result_id') and self.is_target_hidden(session_id, value):
+                    return None
+                rows = con.execute(f'''SELECT e.* FROM research_entries e JOIN research_projects p ON p.project_id=e.project_id
+                                       WHERE p.session_id=? AND e.{field}=?
+                                       ORDER BY e.source_entry_id IS NOT NULL, e.created_at DESC, e.entry_id DESC''',
+                                   [session_id, value]).fetchall()
+                for row in rows:
+                    entry = self._entry_dict(row)
+                    if self._is_entry_visible(con, session_id, entry):
+                        return self._project(con, session_id, entry['project_id'])
         return None
 
     def find_entry(self, session_id: str, *, run_id: str | None = None, result_id: str | None = None,
@@ -183,19 +297,26 @@ class ResearchDirectory:
             for field, value in refs:
                 if not value:
                     continue
-                row = con.execute(f'''SELECT e.* FROM research_entries e JOIN research_projects p ON p.project_id=e.project_id
+                if field in ('run_id', 'result_id') and self.is_target_hidden(session_id, value):
+                    return None
+                rows = con.execute(f'''SELECT e.* FROM research_entries e JOIN research_projects p ON p.project_id=e.project_id
                                       WHERE p.session_id=? AND e.{field}=?
-                                      ORDER BY e.source_entry_id IS NOT NULL, e.created_at DESC LIMIT 1''',
-                                  [session_id, value]).fetchone()
-                if row:
-                    return self._entry_dict(row)
+                                      ORDER BY e.source_entry_id IS NOT NULL, e.created_at DESC, e.entry_id DESC''',
+                                  [session_id, value]).fetchall()
+                for row in rows:
+                    entry = self._entry_dict(row)
+                    if self._is_entry_visible(con, session_id, entry):
+                        return entry
         return None
 
     def entry(self, session_id: str, entry_id: str) -> dict | None:
         with _connect(self.db_path, read_only=True) as con:
             row = con.execute('''SELECT e.* FROM research_entries e JOIN research_projects p ON p.project_id=e.project_id
                                  WHERE p.session_id=? AND e.entry_id=?''', [session_id, entry_id]).fetchone()
-        return self._entry_dict(row) if row else None
+            if not row:
+                return None
+            entry = self._entry_dict(row)
+            return entry if self._is_entry_visible(con, session_id, entry) else None
 
     @staticmethod
     def _entry_dict(row) -> dict:
@@ -207,30 +328,39 @@ class ResearchDirectory:
              offset: int = 0) -> dict[str, Any]:
         limit = max(1, min(int(limit), 100))
         offset = max(0, int(offset))
-        where = ['session_id = ?', 'archived_at IS ' + ('NOT ' if archived else '') + 'NULL']
+        visible = self._visible_sql('research_projects', 'e')
+        has_visible = f'''(EXISTS (SELECT 1 FROM research_entries e
+                          WHERE e.project_id = research_projects.project_id AND {visible})
+                          OR NOT EXISTS (SELECT 1 FROM research_entries e WHERE e.project_id = research_projects.project_id))'''
+        where = ['session_id = ?', 'archived_at IS ' + ('NOT ' if archived else '') + 'NULL', has_visible]
         values: list[Any] = [session_id]
         if query.strip():
-            where.append('''(title ILIKE ? OR subtitle ILIKE ? OR EXISTS
-                (SELECT 1 FROM research_entries e WHERE e.project_id=research_projects.project_id
+            where.append(f'''(title ILIKE ? OR subtitle ILIKE ? OR EXISTS
+                (SELECT 1 FROM research_entries e WHERE e.project_id=research_projects.project_id AND {visible}
                  AND (e.question ILIKE ? OR e.result_id ILIKE ? OR e.run_id ILIKE ?)))''')
             term = '%' + query.strip() + '%'
             values += [term] * 5
         with _connect(self.db_path, read_only=True) as con:
             total = con.execute(f'SELECT count(*) FROM research_projects WHERE {" AND ".join(where)}', values).fetchone()[0]
-            counts = con.execute('''SELECT count(*), count(archived_at) FROM research_projects WHERE session_id = ?''',
-                                 [session_id]).fetchone()
+            counts = con.execute(f'''SELECT count(*), count(archived_at) FROM research_projects
+                                     WHERE session_id = ? AND {has_visible}''', [session_id]).fetchone()
             rows = con.execute(f'''SELECT * FROM research_projects WHERE {" AND ".join(where)}
                                    ORDER BY activity_at DESC, project_id DESC LIMIT ? OFFSET ?''',
                                [*values, limit, offset]).fetchall()
             items = []
             for row in rows:
                 item = self._project_dict(row)
-                if item['head_entry_id']:
-                    head = con.execute('SELECT kind, result_id, run_id, study_id FROM research_entries WHERE entry_id = ?',
-                                       [item['head_entry_id']]).fetchone()
-                    item['head'] = dict(zip(('kind', 'result_id', 'run_id', 'study_id'), head)) if head else None
-                else:
-                    item['head'] = None
+                entries = self._visible_entries(con, session_id, item['project_id'])
+                head = self._resolve_visible_head(entries)
+                latest = head or (entries[-1] if entries else None)
+                if latest and item['head_entry_id'] != (head and head['entry_id']):
+                    item['head_entry_id'] = head and head['entry_id']
+                    item['status'] = latest['status']
+                    item['activity_at'] = latest['created_at']
+                    item['subtitle'] = ''
+                    if item['title_source'] == 'auto':
+                        item['title'] = (latest.get('question') or '早期研究')[:120]
+                item['head'] = ({k: head.get(k) for k in ('kind', 'result_id', 'run_id', 'study_id')} if head else None)
                 items.append(item)
         return {'items': items, 'total': total, 'limit': limit, 'offset': offset,
                 # 不受搜索和归档筛选影响：判断是否首次使用、归档入口是否有内容
@@ -240,26 +370,31 @@ class ResearchDirectory:
             history_limit: int = 50, history_offset: int = 0) -> dict:
         with _connect(self.db_path, read_only=True) as con:
             project = self._project(con, session_id, project_id)
-            total = con.execute('SELECT count(*) FROM research_entries WHERE project_id = ?', [project_id]).fetchone()[0]
-            rows = con.execute('''SELECT * FROM research_entries WHERE project_id=? ORDER BY created_at DESC, entry_id DESC
-                                  LIMIT ? OFFSET ?''', [project_id, history_limit, history_offset]).fetchall()
+            thin = self._visible_entries(con, session_id, project_id)
+            raw_total = con.execute('SELECT count(*) FROM research_entries WHERE project_id = ?', [project_id]).fetchone()[0]
+            if not thin and raw_total:
+                raise KeyError('研究不存在或已隐藏')
+            head = self._resolve_visible_head(thin)
+            latest = head or (thin[-1] if thin else None)
+            if latest and project['head_entry_id'] != (head and head['entry_id']):
+                project['head_entry_id'] = head and head['entry_id']
+                project['status'] = latest['status']
+                project['activity_at'] = latest['created_at']
+                project['subtitle'] = ''
+                if project['title_source'] == 'auto':
+                    project['title'] = (latest.get('question') or '早期研究')[:120]
             target = None
             if entry_id:
-                target = con.execute('SELECT * FROM research_entries WHERE project_id=? AND entry_id=?',
-                                     [project_id, entry_id]).fetchone()
+                target = next((e for e in thin if e['entry_id'] == entry_id), None)
                 if not target:
-                    raise KeyError('成果不属于该研究')
-            elif project['head_entry_id']:
-                target = con.execute('SELECT * FROM research_entries WHERE entry_id=?', [project['head_entry_id']]).fetchone()
-            elif total:
-                target = con.execute('''SELECT * FROM research_entries WHERE project_id=?
-                                        ORDER BY created_at DESC, entry_id DESC LIMIT 1''', [project_id]).fetchone()
-            thin = [self._entry_dict(r) for r in con.execute(
-                'SELECT * FROM research_entries WHERE project_id=? ORDER BY created_at, entry_id', [project_id]).fetchall()]
-        target = self._entry_dict(target) if target else None
+                    raise KeyError('成果不属于该研究或已隐藏')
+            else:
+                target = head or latest
+            rows = sorted(thin, key=lambda e: (e['created_at'], e['entry_id']), reverse=True)
+            rows = rows[history_offset:history_offset + history_limit]
         outcomes, attempts = fold_history(thin, project['head_entry_id'])
-        return {'project': project, 'entries': [self._entry_dict(r) for r in rows],
-                'history_total': total, 'history_limit': history_limit, 'history_offset': history_offset,
+        return {'project': project, 'entries': rows,
+                'history_total': len(thin), 'history_limit': history_limit, 'history_offset': history_offset,
                 'selected_entry_id': target['entry_id'] if target else None, 'selected_entry': target,
                 'outcomes': outcomes, 'attempts': attempts}
 
@@ -312,13 +447,10 @@ class ResearchDirectory:
         return self.get(session_id, entry['project_id'])
 
     def save_as(self, session_id: str, entry_id: str) -> dict:
-        with _connect(self.db_path, read_only=True) as con:
-            row = con.execute('''SELECT e.* FROM research_entries e JOIN research_projects p ON p.project_id=e.project_id
-                                 WHERE e.entry_id=? AND p.session_id=?''', [entry_id, session_id]).fetchone()
-            if not row:
-                raise KeyError('成果不存在')
-            entry = self._entry_dict(row)
-            project = self._project(con, session_id, entry['project_id'])
+        entry = self.entry(session_id, entry_id)
+        if not entry:
+            raise KeyError('成果不存在或已隐藏')
+        project = self._project_read(session_id, entry['project_id'])
         created = self.create_project(session_id, title=project['title'] + ' · 副本', sample=project['sample'],
                                       subtitle=project['subtitle'] or '', status=entry['status'])
         with _connect(self.db_path) as con:  # 副本名称已确定，不再按成果重算

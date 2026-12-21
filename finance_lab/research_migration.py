@@ -208,6 +208,10 @@ def migrate_directory(db_path: Path | str) -> dict:
             added_entries += directory.get(session, project_id)['history_total'] > before
             if entry.get('request_id'):
                 entry_ids[entry['request_id']] = request_id
+    with _connect(db_path, read_only=True) as con:
+        sessions = [r[0] for r in con.execute('SELECT DISTINCT session_id FROM research_projects').fetchall()]
+    for session in sessions:
+        directory.refresh_visibility(session)
     return {**preview, 'added_projects': added_projects, 'added_entries': int(added_entries)}
 
 

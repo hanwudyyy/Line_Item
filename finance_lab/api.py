@@ -1680,7 +1680,11 @@ def create_app(
     @app.delete('/api/v1/questions/{question_id}')
     def questions_delete(question_id: str, request: Request) -> dict[str, Any]:
         session_id = _require_session(request)
-        if not question_log.delete(_resolve_db_path(), session_id, question_id):
+        try:
+            hidden = _directory().hide_question(session_id, question_id)
+        except Exception as exc:
+            raise _map_domain_error(exc) from exc
+        if not hidden:
             raise HTTPException(status_code=404, detail={'code': 'not_found', 'message': '没有这条提问记录'})
         return {'ok': True}
 
