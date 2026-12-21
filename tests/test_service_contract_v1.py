@@ -29,17 +29,9 @@ def test_recovery_references_user_result():
 
 
 def test_service_responses_against_v1(tmp_path):
-    from types import SimpleNamespace
-    from finance_lab.llm_client import LLMServiceError
     from finance_lab.samples import load_sample
     from finance_lab.storage import import_snapshot, get_snapshot_coverage
     from finance_lab.study_service import DuckDBStudyStore, StudyService
-
-    class Offline:
-        config = SimpleNamespace(model='contract-offline')
-
-        def complete_json(self, *args, **kwargs):
-            raise LLMServiceError('network_down', 'simulated outage')
 
     db = tmp_path / 'contract.duckdb'
     blob, _, meta = load_sample('c15')
@@ -59,9 +51,8 @@ def test_service_responses_against_v1(tmp_path):
     keys = ('candidate_digest', 'operation_id', 'expected_revision')
     result = svc.confirm_and_execute('normal', **args, **{k: parsed[k] for k in keys})
     study = result['study_id']
-    run = svc.run_research_agent('normal', **args, study_id=study, enable_model_exploration=True,
-                                 llm_client=Offline(), max_extra_rounds=1)
+    run = svc.run_mandatory_checks('normal', **args, study_id=study)
     restored = StudyService(DuckDBStudyStore(db)).open_workspace('normal', **kw, study_id=study)
-    for name, obj in [('degraded', run), ('restored', restored)]:
-        Draft202012Validator(profiles[name]).validate(json.loads(json.dumps(obj, allow_nan=False)))
+    Draft202012Validator(profiles['restored']).validate(json.loads(json.dumps(restored, allow_nan=False)))
     assert restored['last_result_id'] == run['primary_result_id']
+    assert not hasattr(svc, 'run_research_agent')
