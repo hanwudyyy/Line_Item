@@ -1649,7 +1649,7 @@ class StudyService:
         return load_study_mandatory_checks(self.store.db_path, study_id, session_id=session_id)
 
     def get_latest_agent_run(self, session_id: str, *, study_id: str) -> dict[str, Any] | None:
-        """Return the latest persisted ResearchAgent run for a study, if any."""
+        """返回指定快答最新保存的旧助手历史记录（只读）。"""
         if hasattr(self.store, 'load_latest_agent_run'):
             return self.store.load_latest_agent_run(session_id, study_id=study_id)
         return None
