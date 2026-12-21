@@ -87,18 +87,19 @@ def _load_panel_from_snapshot(
         if not any(r[3] == industry for r in base_rows):
             return info['dataset_sha256'], []
 
-        placeholders = ','.join('?' for _ in years_needed)
+        read_years = sorted(set(years_needed) | {year})
+        placeholders = ','.join('?' for _ in read_years)
         period_rows = con.execute(
             f'''SELECT company_id, year
                 FROM financial_periods
                 WHERE snapshot_id = ? AND year IN ({placeholders})''',
-            [snapshot_id, *years_needed],
+            [snapshot_id, *read_years],
         ).fetchall()
         value_rows = con.execute(
             f'''SELECT company_id, year, field, amount
                 FROM financial_values
                 WHERE snapshot_id = ? AND year IN ({placeholders})''',
-            [snapshot_id, *years_needed],
+            [snapshot_id, *read_years],
         ).fetchall()
 
     by_comp_periods: dict[str, set[int]] = {}

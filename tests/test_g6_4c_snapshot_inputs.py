@@ -49,6 +49,9 @@ def test_csv_snapshot_and_ops_panel_share_company_year_inputs(tmp_path):
     assert panel.metric('000002', 'net_margin', 2023) == (None, '缺当年营收或净利润')
     assert panel.metric('600519', 'net_margin', 2023)[0] == Fraction(120 * 100, 1100)
     assert load_panel_from_blob(blob, 2023, '不存在', [2023])[1] == []
+    _, forward_only = _load_panel_from_snapshot(db, sid, 2023, '制造业', [2024], 's')
+    assert [row[0] for row in forward_only] == ['000002', '600519']
+    assert all(list(row[2]) == [2024] for row in forward_only)
 
 
 def test_invalid_or_duplicate_normalized_input_is_rejected():
