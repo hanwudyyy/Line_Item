@@ -75,6 +75,7 @@ export default function App() {
   const [research, setResearch] = useState<ResearchRecord | null>(null);
   const {researching, jobToken, researchStarted, begin, end} = useResearchProgress();
   const [updating, setUpdating] = useState(false);
+  const [modeSwitch, setModeSwitch] = useState<{ question: string; parentRun?: string; attach: boolean } | null>(null);
   // G5-1 B2：深入研究模型调用预算；初始 5 次，选定后自动记住（localStorage 只存数字）。
   const [modelBudget, setModelBudget] = useState<number>(() => {
     const saved = Number(localStorage.getItem('fl_model_budget'));
@@ -418,6 +419,26 @@ export default function App() {
   };
 
   // ---- G1-D 深入研究 ----
+  const recoverResearch = async (token: string, epoch: number) => {
+    try {
+      const status = await api.researchProgress(token);
+      if (epoch !== switchId.current) return;
+      if (!status.run_id) {
+        setError('连接中断，暂时无法确认研究是否已创建。请从研究目录核对后再操作，不会自动重发。');
+        return;
+      }
+      const rec = await api.researchGet(status.run_id);
+      if (epoch !== switchId.current) return;
+      setResearch(rec);
+      setActiveProjectId(rec.project_id || null);
+      setActiveEntryId(rec.entry_id || null);
+      setIntent('followup');
+      setNotice(rec.status === 'done' ? '连接已恢复，已找回完成的研究，没有重复执行。' : '连接已恢复，研究仍在处理中，可继续查看。');
+    } catch {
+      if (epoch === switchId.current) setError('连接中断，暂时无法确认研究状态。请联网后从研究目录核对，不会自动重发。');
+    }
+  };
+
   /** parentRun：接着哪次深入研究；attach：没有父研究、但仍归入当前研究（如在快答后问季度）。 */
   const startResearch = async (text?: string, engineOverride?: 'auto' | 'rule', parentRun?: string, attach = false) => {
     const q = (text ?? question).trim();
@@ -452,7 +473,8 @@ export default function App() {
     } catch (e) {
       if (epoch !== switchId.current) return;
       setResearch(previous);
-      setError(e instanceof Error ? e.message : String(e));
+      if (e instanceof ApiError && e.status === 0) await recoverResearch(token, epoch);
+      else setError(e instanceof Error ? e.message : String(e));
     } finally {
       end();
       void reload();
@@ -569,7 +591,8 @@ export default function App() {
       scrollToId('plan');
       revealPlanActions();
     } catch (e) {
-      if (epoch === switchId.current) setError(errMsg(e, '解析失败'));
+      if (epoch === switchId.current) setError(e instanceof ApiError && e.status === 0
+        ? '连接中断。请检查服务后从研究目录核对；本次没有自动重发。' : errMsg(e, '解析失败'));
     } finally {
       parseInFlight.current = false;
       setParsing(false);
@@ -622,7 +645,17 @@ export default function App() {
       scrollToId('top');
     } catch (e) {
       if (epoch !== switchId.current) return;
-      if (e instanceof ApiError && e.status === 409) {
+      if (e instanceof ApiError && e.status === 0) {
+        try {
+          const saved = await api.record(parsed.operation_id);
+          if (epoch !== switchId.current) return;
+          if (!saved.project_id || !saved.entry_id) throw new Error('no result');
+          await showProject(saved.project_id, saved.entry_id);
+          setNotice('连接已恢复，已找回原计算结果，没有重复执行。');
+        } catch {
+          if (epoch === switchId.current) setError('连接中断，暂时无法确认是否已计算。请从研究目录核对后再操作，不会自动重发。');
+        }
+      } else if (e instanceof ApiError && e.status === 409) {
         setParsed(null);
         setConfirmationContext(null);
         setStale(`${e.message}（生成方案之后研究又有了变化，为避免算错对象，请重新生成方案。）`);
@@ -790,6 +823,11 @@ export default function App() {
   const submitQuestion = () => {
     // 只决定入口（季度问题走深入研究的统一计划与执行器），不决定操作；配置了模型时由模型规划（B4-R4）
     const quarterly = /季度|单季|财季|季报|季末|[一二三四五六七八九十两\d]个?季|Q[1-4]|TTM|滚动四季|滚动十二个月/i.test(question);
+    if (quarterly && depth === 'quick') {
+      setModeSwitch({ question, parentRun: follow?.kind === 'research' ? research?.run_id : undefined,
+        attach: follow?.kind === 'quick' });
+      return;
+    }
     if (follow && intent === 'followup') {
       if (follow.kind === 'research' && research) void startResearch(question, undefined, research.run_id);
       else if (quarterly) void startResearch(question, undefined, undefined, true);
@@ -1017,6 +1055,20 @@ export default function App() {
                     }
                   >
                     {notice}
+                  </Callout>
+                )}
+
+                {modeSwitch && (
+                  <Callout tone="warn" title="这个问题需要按季度深入研究" action={<>
+                    <button type="button" className="btn btn-primary btn-sm" onClick={() => {
+                      const pending = modeSwitch;
+                      setModeSwitch(null);
+                      setDepth('research');
+                      void startResearch(pending.question, undefined, pending.parentRun, pending.attach);
+                    }}>继续深入</button>
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setModeSwitch(null)}>取消</button>
+                  </>}>
+                    季度差分和连续期间需要深入研究的统一计划。当前{mode === 'model' ? `使用外部模型，预算最多 ${modelBudget} 次调用` : '使用本机规则，不调用外部模型'}；确认前没有发送请求。
                   </Callout>
                 )}
 

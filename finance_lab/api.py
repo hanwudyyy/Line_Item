@@ -883,10 +883,18 @@ def create_app(
 
     @app.get('/api/v1/research/progress/{token}')
     def progress_get(token: str, request: Request):
+        session_id = _require_session(request)
+        saved = _research_store().find_request(session_id, token)
         try:
-            return progress.read(_require_session(request), token)
+            out = progress.read(session_id, token)
         except KeyError as exc:
-            raise _research_error(exc) from exc
+            if not saved:
+                raise _research_error(exc) from exc
+            out = {'stage': '研究已保存', 'completed': len(saved.get('results') or []),
+                   'total': len(saved.get('results') or []), 'cancelling': False}
+        if saved:
+            out.update(run_id=saved['run_id'], status=saved.get('status'))
+        return out
 
     @app.post('/api/v1/research/progress/{token}/cancel')
     def progress_cancel(token: str, request: Request):
@@ -976,7 +984,7 @@ def create_app(
                 if decide(eng.snapshot_meta, 'zip_share')['content'] == 'minimal':  # 年度与季度来源统一判定
                     snapshot['export_limited'] = True
             rec = eng.new_record(req.question.strip(), req.sample, req.mode, req.budget)
-            rec.update(engine='model' if eng.client is not None else 'rule', snapshot=snapshot)
+            rec.update(engine='model' if eng.client is not None else 'rule', snapshot=snapshot, request_id=req.token)
             diag.bind(run_id=rec['run_id'])
             # G4-1：创建即持久化，进程中断时至少留下可查看的记录
             _research_store().save(session_id, rec)

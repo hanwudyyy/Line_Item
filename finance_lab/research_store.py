@@ -131,6 +131,12 @@ class ResearchStore:
             raise PermissionError('无权访问该研究记录')
         return json.loads(row[1])
 
+    def find_request(self, session_id: str, request_id: str) -> dict | None:
+        with _connect(self.db_path, read_only=True) as con:
+            row = con.execute("SELECT record_json FROM research_runs WHERE session_id=? AND json_extract_string(record_json, '$.request_id')=?",
+                              [session_id, request_id]).fetchone()
+        return json.loads(row[0]) if row else None
+
     def find_update(self, session_id: str, link: dict[str, Any]) -> dict | None:
         """同一原研究版本、目标快照与结构化方案的更新只返回既有记录。"""
         with _connect(self.db_path, read_only=True) as con:
