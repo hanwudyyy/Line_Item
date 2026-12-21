@@ -84,11 +84,12 @@ def test_cancel_after_finish_reports_no_running_job():
         assert again['status'] == rec['status']  # 取消请求没有改变终态
 
 
-def test_duplicate_start_same_token_rejected():
-    """同一 token 重复提交：执行中拒绝重复，不产生第二条记录。"""
+def test_duplicate_start_same_token_returns_existing():
+    """同一 token 与参数重复提交：返回既有研究，不产生第二条记录。"""
     fake = SlowModel(0.5, planner=[_plan(_SERIES_ONE_YEAR)])
     with _warmed_env(fake) as env:
         first: dict = {}
+        before = {r['run_id'] for r in env.client.get('/api/v1/research').json()['runs']}
 
         def start():
             first['r'] = env.client.post('/api/v1/research/start', json={
@@ -100,9 +101,11 @@ def test_duplicate_start_same_token_rejected():
         dup = env.client.post('/api/v1/research/start', json={
             'sample': 'c15', 'question': '茅台的股东回报到底怎么样', 'mode': 'auto', 'token': 'tok-dup-00001'})
         t.join(timeout=30)
-        assert dup.status_code == 400
-        assert '已在执行' in dup.text
+        assert dup.status_code == 200
         assert first['r'].status_code == 200
+        assert dup.json()['run_id'] == first['r'].json()['run_id']
+        after = {r['run_id'] for r in env.client.get('/api/v1/research').json()['runs']}
+        assert after - before == {first['r'].json()['run_id']}
 
 
 def test_cancelled_research_can_continue_with_followup():
