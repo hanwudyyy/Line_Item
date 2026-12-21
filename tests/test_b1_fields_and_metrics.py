@@ -428,11 +428,11 @@ def test_v2_snapshot_storage_tools_and_query_integration(tmp_path):
                ORDER BY fv.year''',
             [snap['snapshot_id']],
         ).fetchall()
-    assert [(y, a, st_val) for y, a, st_val in states] == [
-        (2021, Decimal('20000.00'), 'reported'),
+    assert [(y, Fraction(a) if a is not None else None, st_val) for y, a, st_val in states] == [
+        (2021, Fraction(20000), 'reported'),
         (2022, None, 'api_missing'),
-        (2023, Decimal('0.00'), 'reported_zero'),
-        (2024, Decimal('40000.00'), 'reported'),
+        (2023, Fraction(0), 'reported_zero'),
+        (2024, Fraction(40000), 'reported'),
     ]
 
     # Explicit metadata value_states (not_separately_reported / confirmed_zero) pass through into DuckDB

@@ -687,7 +687,7 @@ def init_db(db_path: Path | str = DEFAULT_DB) -> Path:
                                 snapshot_id, company_id, year, ?, {field},
                                 CASE
                                     WHEN {field} IS NULL THEN 'missing'
-                                    WHEN {field} = 0 THEN 'reported_zero'
+                                    WHEN TRY_CAST({field} AS DOUBLE) = 0 THEN 'reported_zero'
                                     ELSE 'reported'
                                 END
                             FROM financials''',

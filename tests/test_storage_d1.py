@@ -1,4 +1,5 @@
 import json
+from fractions import Fraction
 from pathlib import Path
 
 import duckdb
@@ -151,8 +152,8 @@ def test_leading_zero_unit_scaling_and_provenance(tmp_path):
                WHERE f.snapshot_id = ? AND c.code = '001' AND f.year = 2023''',
             [demo_snap['snapshot_id']],
         ).fetchone()
-    # 130 万元 -> 1300000.00 元, code '001' keeps leading zeros
-    assert row == ('001', '1300000.00')
+    # 130 万元 -> 1300000 元；文本外形不参与数值判断，code '001' 保留前导零
+    assert row is not None and row[0] == '001' and Fraction(row[1]) == 1300000
 
     annual_blob, _, annual_meta = load_sample('annual')
     annual_snap = import_snapshot(db, annual_blob, annual_meta, sample_key='annual')

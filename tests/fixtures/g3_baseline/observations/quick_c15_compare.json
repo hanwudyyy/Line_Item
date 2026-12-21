@@ -136,7 +136,7 @@
   "ops_reason": null,
   "ops_status": "replayable",
   "ops_version": "g3-ops-v9",
-  "snapshot": "4b7984eb2d8bd4fa",
+  "snapshot": "1c2bcb76d3d590b5",
   "summary": [
    "R2 分组比较（销售净利率事件比例）：符合条件组 1/6，其余 14/29，差 -31.61 个百分点，p=0.20724081421424875"
   ]

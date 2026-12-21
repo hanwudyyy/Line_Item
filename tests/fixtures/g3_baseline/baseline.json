@@ -5,7 +5,7 @@
    "id": "quick_c15_company_lookup",
    "group": "clean",
    "title": "快速回答·company_lookup",
-   "digest": "7c7ca030e20c2cf25aec18022868e75d75bab248194d228426b43dd6404a7560",
+   "digest": "82cca5c85d370a99e8da2ebea3c1ef678a850d25b7810946ccb1b07ae93293bb",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
@@ -25,15 +25,15 @@
     }
    },
    "seconds": [
-    5.94,
-    0.79
+    6.02,
+    0.88
    ]
   },
   {
    "id": "quick_c15_peer_compare",
    "group": "clean",
    "title": "快速回答·peer_compare",
-   "digest": "349d967da9711474446a3af91d5ead8d88690495b02e383d466b6ae737c37ccd",
+   "digest": "4e2a7c07820dcfdaa2e6241a867dead930e44dfaa611619ecfe64562f0390db0",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
@@ -53,15 +53,15 @@
     }
    },
    "seconds": [
-    1.23,
-    1.27
+    1.29,
+    1.31
    ]
   },
   {
    "id": "quick_c15_screen",
    "group": "clean",
    "title": "快速回答·screen",
-   "digest": "d2f8f3d280c04f7b833bc2dcc87d7602303a2ddfb078c9a3645245239d59b481",
+   "digest": "655478c437a605431c9ea418e831119077d368c3f13adcf307bfd3a12f4acef7",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
@@ -81,15 +81,15 @@
     }
    },
    "seconds": [
-    1.26,
-    1.23
+    1.35,
+    1.31
    ]
   },
   {
    "id": "quick_c15_dupont",
    "group": "clean",
    "title": "快速回答·dupont",
-   "digest": "ddfb9f9915a6a6fdd26bf000b7f09d8a05c881c073a38186f068dd75f7fa1e28",
+   "digest": "48a4ca6dcff5adaf21b964cd3ad54c3a60742fcb1f45543284945e815f9815f4",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
@@ -109,15 +109,15 @@
     }
    },
    "seconds": [
-    0.8,
-    0.88
+    0.88,
+    0.89
    ]
   },
   {
    "id": "quick_c15_compare",
    "group": "clean",
    "title": "快速回答·compare",
-   "digest": "38a4ef9a8fa4b145893208ff51f2dec22562747868464621af533ce09c01a079",
+   "digest": "0d1b3ad45397507cebfee7c4cc2e49892e831048c7eb047d5efd927345e4eda1",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
@@ -137,15 +137,15 @@
     }
    },
    "seconds": [
-    1.53,
-    1.38
+    1.48,
+    1.41
    ]
   },
   {
    "id": "quick_us_sic3711_peer_compare",
    "group": "clean",
    "title": "快速回答·美股同业排名",
-   "digest": "4629e217d44f3009c394e637671d0a93732e1c6b67e7f25a0789830913d3a38e",
+   "digest": "8430c14d768c35629b972fa2d7b89c7f7afa7e15b3e27334137e3c3c5a0a666e",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
@@ -165,8 +165,8 @@
     }
    },
    "seconds": [
-    2.79,
-    2.73
+    2.81,
+    2.81
    ]
   },
   {
@@ -509,7 +509,7 @@
    "id": "xm_synthetic",
    "group": "clean",
    "title": "合成跨市场：跨币种拒绝、受限导出、单公司金额不补跨币种参照",
-   "digest": "6bf615eeb3c51a5911a9f76b77450785ba9f88ea48970003982efaae7dab76a9",
+   "digest": "641c43474133f1de2a85fd9486368bfb271e617a822a70e5c84578feb34f8e39",
    "counts": {
     "program_runs": 4,
     "task_runs": 0,
@@ -527,8 +527,8 @@
     "samples": {}
    },
    "seconds": [
-    1.43,
-    1.33
+    1.99,
+    1.73
    ]
   },
   {
