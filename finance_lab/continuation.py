@@ -59,7 +59,18 @@ def state_of(rec: dict) -> dict[str, Any] | None:
     """一项研究的上下文：已保存的直接取用；旧记录按计算步骤推出（公司取第一步，年份与指标取并集）。"""
     saved = (rec.get('continuation') or {}).get('state')
     if saved:
-        return saved
+        out = dict(saved)
+        legacy_steps = [s for s in rec.get('steps') or [] if s.get('op') == 'quarter_series']
+        if legacy_steps and not out.get('period'):
+            contexts = []
+            for step in legacy_steps:
+                context = normalize_legacy_quarter_context(step.get('args') or {})
+                if context not in contexts:
+                    contexts.append(context)
+            if len(contexts) > 1:
+                raise ValueError('旧研究同时包含不同的季度口径，请明确要继续的期间和计算方式')
+            out.update(contexts[0])
+        return out
     companies: list[str] = []
     years: set[int] = set()
     metrics: list[str] = []
