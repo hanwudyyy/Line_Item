@@ -19,9 +19,10 @@ import { Sidebar } from './components/Sidebar';
 import { Welcome } from './components/Welcome';
 import { Callout, Spinner } from './components/ui';
 import { CatalogProvider } from './lib/catalog';
-import { confirmationChanges, sameConfirmation, type ConfirmationContext } from './lib/confirmation';
+import { confirmationChanges, quarterlyTarget, sameConfirmation, type ConfirmationContext } from './lib/confirmation';
 import { setCurrency } from './lib/format';
 import { periodOf, sampleFull, sampleShort } from './lib/samples';
+import { recoveryNotice } from './lib/recovery';
 import { IndustryImport } from './components/IndustryImport';
 import type { QuestionLogItem, ScopeAdvice as ScopeAdviceData, AgentRun, Catalog, Execution, ExportResponse, MandatoryBatch, ModelConfigStatus, ParseResponse, ResearchProjectDetail, ResearchRecord, SampleInfo, Workspace } from './types';
 
@@ -75,7 +76,8 @@ export default function App() {
   const [research, setResearch] = useState<ResearchRecord | null>(null);
   const {researching, jobToken, researchStarted, begin, end} = useResearchProgress();
   const [updating, setUpdating] = useState(false);
-  const [modeSwitch, setModeSwitch] = useState<{ question: string; parentRun?: string; attach: boolean } | null>(null);
+  const [modeSwitch, setModeSwitch] = useState<{ question: string; parentRun?: string; attach: boolean;
+    sample: string; projectId: string | null; entryId: string | null; intent: 'followup' | 'new' } | null>(null);
   // G5-1 B2：深入研究模型调用预算；初始 5 次，选定后自动记住（localStorage 只存数字）。
   const [modelBudget, setModelBudget] = useState<number>(() => {
     const saved = Number(localStorage.getItem('fl_model_budget'));
@@ -430,7 +432,7 @@ export default function App() {
       setActiveEntryId(rec.entry_id || null);
       setBaseEntryId(rec.entry_id || null);
       setIntent('followup');
-      setNotice(rec.status === 'done' ? '连接已恢复，已找回完成的研究，没有重复执行。' : '连接已恢复，研究仍在处理中，可继续查看。');
+      setNotice(recoveryNotice(rec.status));
     } catch {
       if (epoch === switchId.current) setError('连接中断，暂时无法确认研究状态。请联网后从研究目录核对，不会自动重发。');
     }
@@ -651,7 +653,8 @@ export default function App() {
           const saved = await api.record(parsed.operation_id);
           if (epoch !== switchId.current) return;
           if (!saved.project_id || !saved.entry_id) throw new Error('no result');
-          await showProject(saved.project_id, saved.entry_id);
+          if (!(await showProject(saved.project_id, saved.entry_id))) throw new Error('open failed');
+          if (epoch !== switchId.current) return;
           setNotice('连接已恢复，已找回原计算结果，没有重复执行。');
         } catch {
           if (epoch === switchId.current) setError('连接中断，暂时无法确认是否已计算。请从研究目录核对后再操作，不会自动重发。');
@@ -770,12 +773,17 @@ export default function App() {
         older: Boolean(viewed && !viewed.latest && latestEntry) }
     : null;
 
+  useEffect(() => {
+    setModeSwitch(pending => pending && (pending.question !== question || pending.sample !== sample ||
+      pending.projectId !== activeProjectId || pending.entryId !== activeEntryId || pending.intent !== intent) ? null : pending);
+  }, [question, sample, activeProjectId, activeEntryId, intent]);
+
   const submitQuestion = () => {
     // 只决定入口（季度问题走深入研究的统一计划与执行器），不决定操作；配置了模型时由模型规划（B4-R4）
     const quarterly = /季度|单季|财季|季报|季末|[一二三四五六七八九十两\d]个?季|Q[1-4]|TTM|滚动四季|滚动十二个月/i.test(question);
     if (quarterly && depth === 'quick') {
-      setModeSwitch({ question, parentRun: follow?.kind === 'research' ? research?.run_id : undefined,
-        attach: follow?.kind === 'quick' });
+      setModeSwitch({ question, ...quarterlyTarget(intent, follow, research?.run_id),
+        sample, projectId: activeProjectId, entryId: activeEntryId, intent });
       return;
     }
     if (follow && intent === 'followup') {

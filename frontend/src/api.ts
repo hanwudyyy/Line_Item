@@ -44,7 +44,12 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   } catch {
     throw new ApiError(0, 'network', '无法连接到服务，请确认后端已启动（make api）。');
   }
-  const data = await res.json().catch(() => ({}));
+  let data: any = {};
+  try {
+    data = await res.json();
+  } catch {
+    if (res.ok) throw new ApiError(0, 'invalid_response', '服务返回了不完整或无效的响应，请先核对原操作状态后再重试。');
+  }
   if (!res.ok) {
     const detail = (data && data.detail) || {};
     const msg =

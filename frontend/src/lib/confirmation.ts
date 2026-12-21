@@ -20,6 +20,11 @@ export function sameConfirmation(a: ConfirmationContext | null, b: ConfirmationC
   return confirmationChanges(a, b).length === 0;
 }
 
+export function quarterlyTarget(intent: 'followup' | 'new', follow: { kind: 'quick' | 'research' } | null, researchRun?: string) {
+  if (intent === 'new') return { parentRun: undefined, attach: false };
+  return { parentRun: follow?.kind === 'research' ? researchRun : undefined, attach: follow?.kind === 'quick' };
+}
+
 export function quickConfirmation(parsed: ParseResponse, cat: CatalogApi) {
   const candidate = parsed.candidate;
   return {
@@ -32,7 +37,11 @@ export function quickConfirmation(parsed: ParseResponse, cat: CatalogApi) {
 }
 
 function periodText(args: Record<string, any>): string {
-  if (args.years?.length) return args.years.length > 1 ? `${args.years[0]}–${args.years.at(-1)} 年` : `${args.years[0]} 年`;
+  if (args.years?.length) {
+    const years = args.years as number[];
+    const continuous = years.every((year, i) => i === 0 || year === years[i - 1] + 1);
+    return years.length > 1 && continuous ? `${years[0]}–${years.at(-1)} 年` : `${years.join('、')} 年`;
+  }
   const period = args.period;
   if (!period) return args.year ? `${args.year} 年` : '';
   const range = period.range || {};

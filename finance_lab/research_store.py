@@ -37,6 +37,15 @@ CREATE TABLE IF NOT EXISTS research_update_links (
     run_id VARCHAR NOT NULL
 )
 """
+_REQUEST_DDL = """
+CREATE TABLE IF NOT EXISTS research_request_links (
+    session_id VARCHAR NOT NULL,
+    request_id VARCHAR NOT NULL,
+    request_fingerprint VARCHAR NOT NULL,
+    run_id VARCHAR NOT NULL,
+    PRIMARY KEY (session_id, request_id)
+)
+"""
 
 
 def _update_key(session_id: str, update: dict[str, Any]) -> str:
@@ -86,6 +95,13 @@ class ResearchStore:
         with _connect(self.db_path) as con:
             con.execute(_DDL)
             con.execute(_UPDATE_DDL)
+            con.execute(_REQUEST_DDL)
+            rows = con.execute("SELECT session_id, json_extract_string(record_json, '$.request_id'), "
+                               "coalesce(json_extract_string(record_json, '$.request_fingerprint'), ''), run_id "
+                               "FROM research_runs WHERE json_extract_string(record_json, '$.request_id') IS NOT NULL "
+                               "ORDER BY created_at, run_id").fetchall()
+            if rows:
+                con.executemany('INSERT INTO research_request_links VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING', rows)
 
     def save(self, session_id: str, record: dict, *, expected_revision: int | None = None) -> dict:
         with _connect(self.db_path) as con:
@@ -99,6 +115,19 @@ class ResearchStore:
                     if existing and json.loads(existing[0]).get('run_id') != record['run_id']:
                         con.execute('ROLLBACK')
                         return json.loads(existing[0])
+                request_id = record.get('request_id')
+                request_fingerprint = record.get('request_fingerprint') or ''
+                request_link = None
+                if request_id:
+                    request_link = con.execute('SELECT request_fingerprint, run_id FROM research_request_links '
+                                               'WHERE session_id = ? AND request_id = ?', [session_id, request_id]).fetchone()
+                    if request_link:
+                        if request_link[0] != request_fingerprint:
+                            raise ResearchConflict('请求编号已用于不同参数，请使用新的请求编号')
+                        if request_link[1] != record['run_id']:
+                            existing = con.execute('SELECT record_json FROM research_runs WHERE run_id = ?', [request_link[1]]).fetchone()
+                            con.execute('ROLLBACK')
+                            return json.loads(existing[0])
                 row = con.execute('SELECT session_id, revision FROM research_runs WHERE run_id = ?', [record['run_id']]).fetchone()
                 if row is not None:
                     if row[0] != session_id:
@@ -116,6 +145,9 @@ class ResearchStore:
                                 [record['status'], record['revision'], payload, record['updated_at'], record['run_id']])
                 if key and not existing:
                     con.execute('INSERT INTO research_update_links VALUES (?, ?)', [key, record['run_id']])
+                if request_id and not request_link:
+                    con.execute('INSERT INTO research_request_links VALUES (?, ?, ?, ?)',
+                                [session_id, request_id, request_fingerprint, record['run_id']])
                 con.execute('COMMIT')
             except Exception:
                 con.execute('ROLLBACK')
@@ -133,8 +165,8 @@ class ResearchStore:
 
     def find_request(self, session_id: str, request_id: str) -> dict | None:
         with _connect(self.db_path, read_only=True) as con:
-            row = con.execute("SELECT record_json FROM research_runs WHERE session_id=? AND json_extract_string(record_json, '$.request_id')=?",
-                              [session_id, request_id]).fetchone()
+            row = con.execute('SELECT r.record_json FROM research_request_links l JOIN research_runs r ON r.run_id = l.run_id '
+                              'WHERE l.session_id = ? AND l.request_id = ?', [session_id, request_id]).fetchone()
         return json.loads(row[0]) if row else None
 
     def find_update(self, session_id: str, link: dict[str, Any]) -> dict | None:

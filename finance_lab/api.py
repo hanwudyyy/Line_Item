@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import os
 import threading
 import time
@@ -961,10 +962,20 @@ def create_app(
     @app.post('/api/v1/research/start')
     def research_start(req: _ResearchStartReq, request: Request, response: Response) -> dict[str, Any]:
         session_id = _get_or_issue_session(request, response)
+        store = _research_store()
+        request_data = req.model_dump()
+        request_data.pop('token', None)
+        request_data['question'] = req.question.strip()
+        request_fingerprint = hashlib.sha256(json.dumps(request_data, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+        existing = store.find_request(session_id, req.token)
+        if existing:
+            if existing.get('request_fingerprint') != request_fingerprint:
+                raise _research_error(ResearchConflict('请求编号已用于不同参数，请使用新的请求编号'))
+            return _research_public(existing, session_id)
         qid = _qlog_submit(session_id, mode='followup' if req.parent_run_id else 'research', question=req.question,
                            engine=req.engine, sample=req.sample)
         try:
-            parent = _research_store().load(session_id, req.parent_run_id) if req.parent_run_id else None
+            parent = store.load(session_id, req.parent_run_id) if req.parent_run_id else None
             if parent:
                 if parent['sample'] != req.sample or not parent.get('snapshot'):
                     raise ResearchConflict('请在原研究所属样本内追问')
@@ -984,27 +995,30 @@ def create_app(
                 if decide(eng.snapshot_meta, 'zip_share')['content'] == 'minimal':  # 年度与季度来源统一判定
                     snapshot['export_limited'] = True
             rec = eng.new_record(req.question.strip(), req.sample, req.mode, req.budget)
-            rec.update(engine='model' if eng.client is not None else 'rule', snapshot=snapshot, request_id=req.token)
+            rec.update(engine='model' if eng.client is not None else 'rule', snapshot=snapshot, request_id=req.token,
+                       request_fingerprint=request_fingerprint)
             diag.bind(run_id=rec['run_id'])
-            # G4-1：创建即持久化，进程中断时至少留下可查看的记录
-            _research_store().save(session_id, rec)
-            if parent:
-                rec.update(parent_run_id=parent['run_id'], followup=req.question.strip())
-
-            def start():
+            # 创建即持久化；唯一请求键让并发重复提交复用同一条记录。
+            saved = store.save(session_id, rec)
+            if saved['run_id'] == rec['run_id']:
                 if parent:
-                    from .continuation import chain_of, record_state
-                    store = _research_store()
-                    plan_branch(eng, rec, parent, chain_of(lambda rid: store.load(session_id, rid), rec))
-                    record_state(eng.panel, rec, parent)
-                else:
-                    eng.plan(rec, ctx)
-                if req.mode == 'auto' and rec['status'] == 'awaiting_confirmation':
-                    rec['actions'].append({'actor': 'user', 'action': 'authorize_budget', 'round': 0, 'at': rec['created_at'],
-                                           'reason': f'用户授权自动研究，预算：{rec["budget"]}'})
-                    eng.confirm(rec)
-            out = _run_controlled(session_id, req.token, rec, eng, start)
-            _index_research(session_id, out, project_id=req.project_id, parent_entry_id=req.parent_entry_id)
+                    rec.update(parent_run_id=parent['run_id'], followup=req.question.strip())
+
+                def start():
+                    if parent:
+                        from .continuation import chain_of, record_state
+                        plan_branch(eng, rec, parent, chain_of(lambda rid: store.load(session_id, rid), rec))
+                        record_state(eng.panel, rec, parent)
+                    else:
+                        eng.plan(rec, ctx)
+                    if req.mode == 'auto' and rec['status'] == 'awaiting_confirmation':
+                        rec['actions'].append({'actor': 'user', 'action': 'authorize_budget', 'round': 0, 'at': rec['created_at'],
+                                               'reason': f'用户授权自动研究，预算：{rec["budget"]}'})
+                        eng.confirm(rec)
+                out = _run_controlled(session_id, req.token, rec, eng, start)
+                _index_research(session_id, out, project_id=req.project_id, parent_entry_id=req.parent_entry_id)
+            else:
+                out = saved
             out = _research_public(out, session_id)
         except Exception as exc:
             err = _research_error(exc)
