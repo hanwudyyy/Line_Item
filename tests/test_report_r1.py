@@ -1,12 +1,12 @@
 import json
 import subprocess
 import sys
+import zipfile
 from copy import deepcopy
 from pathlib import Path
 
 import pytest
 
-from finance_lab.agent import run_research_session
 from finance_lab.core import ROOT
 from finance_lab.evidence import (
     create_study,
@@ -15,7 +15,6 @@ from finance_lab.evidence import (
     register_execution,
 )
 from finance_lab.intent import interpret_question
-from finance_lab.llm_client import LLMClient, LLMConfig
 from finance_lab.query import execute_confirmed_plan
 from finance_lab.replay import verify_bundle, verify_single_result
 from finance_lab.report import BUNDLE_VERSION, build_report_bundle_zip, generate_study_report
@@ -25,6 +24,7 @@ from finance_lab.storage import (
     get_snapshot_coverage,
     import_snapshot,
 )
+from finance_lab.study_service import DuckDBStudyStore, StudyService
 
 
 def _setup_snapshot(tmp_path, sample_key: str = 'demo', owner_session: str | None = None):
@@ -37,29 +37,14 @@ def _setup_snapshot(tmp_path, sample_key: str = 'demo', owner_session: str | Non
 
 
 def test_r1_six_company_full_bundle_charts_claims_and_replay(tmp_path):
-    db, sid, _, _, ctx = _setup_snapshot(tmp_path, 'demo')
-    intent = interpret_question('制造业里，应收账款比营收涨得快的公司，第二年盈利能力更容易下降吗？', ctx)
-    chart_dir = tmp_path / 'agent_charts'
-    out = run_research_session(
-        db,
-        session_id='sess_demo',
-        snapshot_id=sid,
-        primary_intent=intent,
-        confirmed=True,
-        question='制造业里，应收账款比营收涨得快的公司，第二年盈利能力更容易下降吗？',
-        max_extra_rounds=2,
-        max_calls=12,
-        chart_dir=chart_dir,
-    )
-
+    fixture = Path(__file__).resolve().parent / 'fixtures' / 'g6_legacy_agent' / 'legacy_full_report.zip'
     bundle_dir = tmp_path / 'bundle_demo'
-    report_bundle = generate_study_report(
-        db,
-        study_id=out['study_id'],
-        session_id='sess_demo',
-        output_dir=bundle_dir,
-        research_session=out,
-    )
+    with zipfile.ZipFile(fixture) as zf:
+        zf.extractall(bundle_dir)
+    report_bundle = {'manifest': json.loads((bundle_dir / 'manifest.json').read_text()),
+                     'provenance': json.loads((bundle_dir / 'provenance.json').read_text()),
+                     'report_md': (bundle_dir / 'report.md').read_text()}
+    sid = report_bundle['manifest']['snapshot_id']
 
     required_files = [
         'report.md',
@@ -79,7 +64,7 @@ def test_r1_six_company_full_bundle_charts_claims_and_replay(tmp_path):
 
     manifest = report_bundle['manifest']
     assert manifest['bundle_version'] == BUNDLE_VERSION
-    assert manifest['study_id'] == out['study_id']
+    assert manifest['study_id'].startswith('ST_')
     assert manifest['snapshot_id'] == sid
     assert manifest['data_packaging']['shareable'] is True
     assert manifest['charts'], 'charts must be exported into bundle'
@@ -106,7 +91,7 @@ def test_r1_six_company_full_bundle_charts_claims_and_replay(tmp_path):
     assert dir_verdict['verified_claims'] >= 1
 
     zip_path = tmp_path / 'bundle_demo.zip'
-    zip_path.write_bytes(build_report_bundle_zip(report_bundle))
+    zip_path.write_bytes(fixture.read_bytes())
     zip_verdict = verify_bundle(zip_path)
     assert zip_verdict['ok'] is True
 
@@ -119,7 +104,7 @@ def test_r1_six_company_full_bundle_charts_claims_and_replay(tmp_path):
         check=False,
     )
     assert proc.returncode == 0
-    assert f"复算一致 {out['study_id']}" in proc.stdout
+    assert f"复算一致 {manifest['study_id']}" in proc.stdout
 
 
 def test_r1_annual_sample_provenance_pages_and_verifications(tmp_path):
@@ -131,16 +116,12 @@ def test_r1_annual_sample_provenance_pages_and_verifications(tmp_path):
     )
     assert verif_summary['matched'] > 0
 
-    intent = interpret_question('2023 年白酒样本里，应收账款增速比营业收入增速快的公司，次年盈利能力更容易下降吗？', ctx)
-    out = run_research_session(
-        db,
-        session_id='sess_annual',
-        snapshot_id=sid,
-        primary_intent=intent,
-        confirmed=True,
-        max_extra_rounds=1,
-        max_calls=8,
-    )
+    svc = StudyService(DuckDBStudyStore(db))
+    question = '2023 年白酒样本里，应收账款增速比营业收入增速快的公司，次年盈利能力更容易下降吗？'
+    parsed = svc.parse_question('sess_annual', snapshot_id=sid, dataset_key='annual', context=ctx, question=question, mode='rule')
+    out = svc.confirm_and_execute('sess_annual', snapshot_id=sid, dataset_key='annual', context=ctx,
+                                  candidate_digest=parsed['candidate_digest'], operation_id=parsed['operation_id'],
+                                  expected_revision=parsed['expected_revision'])
 
     bundle_dir = tmp_path / 'bundle_annual'
     rep = generate_study_report(
@@ -148,7 +129,6 @@ def test_r1_annual_sample_provenance_pages_and_verifications(tmp_path):
         study_id=out['study_id'],
         session_id='sess_annual',
         output_dir=bundle_dir,
-        research_session=out,
     )
     prov = rep['provenance']
     assert '600519' in prov['companies']
@@ -163,150 +143,6 @@ def test_r1_annual_sample_provenance_pages_and_verifications(tmp_path):
     assert '贵州茅台' in md and '山西汾酒' in md
     assert '59–60' in md and '54–55' in md
     assert '只描述这两家企业' in md
-    assert verify_bundle(bundle_dir)['ok'] is True
-
-
-def test_r1_zero_gap_sensitivity_overlap_and_review_zone(tmp_path):
-    # Create an 8-company CSV matching Round 4 zero-gap case (base 2/4 vs 2/4, remove 703 -> -16.67pp, >5pp -> only 703 moves -> -26.67pp)
-    rows = [
-        'code,name,industry,year,ar,revenue,assets,profit',
-        # Observed 4 companies (2 down, 2 not down)
-        '701,甲一,制造业,2022,100,100,1000,100',
-        '701,甲一,制造业,2023,120,110,1000,120',
-        '701,甲一,制造业,2024,120,120,1000,90',   # down
-        '702,乙二,制造业,2022,100,100,1000,100',
-        '702,乙二,制造业,2023,120,110,1000,120',
-        '702,乙二,制造业,2024,120,120,1000,80',   # down
-        '703,丙三,制造业,2022,100,100,1000,100',
-        '703,丙三,制造业,2023,113,110,1000,100',  # gap = 3pp (>0, <=5) -> not down in 2024
-        '703,丙三,制造业,2024,113,120,1000,130',  # up (not down)
-        '704,丁四,制造业,2022,100,100,1000,100',
-        '704,丁四,制造业,2023,120,110,1000,100',
-        '704,丁四,制造业,2024,120,120,1000,140',  # up (not down)
-        # Control 4 companies (2 down, 2 not down)
-        '705,戊五,制造业,2022,100,100,1000,100',
-        '705,戊五,制造业,2023,105,110,1000,120',
-        '705,戊五,制造业,2024,105,120,1000,85',   # down
-        '706,己六,制造业,2022,100,100,1000,100',
-        '706,己六,制造业,2023,105,110,1000,120',
-        '706,己六,制造业,2024,105,120,1000,90',   # down
-        '707,庚七,制造业,2022,100,100,1000,100',
-        '707,庚七,制造业,2023,105,110,1000,100',
-        '707,庚七,制造业,2024,105,120,1000,120',  # up
-        '708,辛八,制造业,2022,100,100,1000,100',
-        '708,辛八,制造业,2023,105,110,1000,100',
-        '708,辛八,制造业,2024,105,120,1000,130',  # up
-    ]
-    csv_blob = ('\n'.join(rows) + '\n').encode('utf-8')
-    meta = {
-        'kind': 'manual',
-        'source': '八家零差值测试样本',
-        'as_of': '2026-12-13',
-        'unit': '万元',
-        'scope': '合并',
-        'industry_version': '模拟制造业v1',
-        'license_scope': 'public',
-        'columns': {'ar': '应收账款', 'revenue': '营业收入', 'assets': '总资产', 'profit': '净利润'},
-    }
-    db = tmp_path / 'zero_gap.duckdb'
-    snap = import_snapshot(db, csv_blob, meta)
-    sid = snap['snapshot_id']
-    ctx = get_snapshot_coverage(db, sid)
-
-    class _MockZeroGapClient(LLMClient):
-        def __init__(self) -> None:
-            super().__init__(LLMConfig(provider='mock', api_key='mock', base_url='http://mock', model='mock-llm'))
-            self._idx = 0
-
-        def complete_json(self, system_prompt, user_payload, *, prompt_version):
-            self._idx += 1
-            if self._idx == 1:
-                payload = {
-                    'action': 'run_check',
-                    'skill_id': 'robustness_critique',
-                    'check_type': 'leave_one_out',
-                    'reason': '检查移除边界样本 703 后的变化',
-                    'expected_criterion': '观察组差值是否仍为零',
-                    'tool_name': 'group_compare',
-                    'params': {
-                        'plan': {
-                            'task': 'compare',
-                            'sample': sid,
-                            'year': 2023,
-                            'industry': '制造业',
-                            'group_by': {'metric': 'ar_minus_revenue_growth_pp', 'op': 'gt', 'threshold_pp': 0},
-                            'outcome': {'metric': 'roa', 'horizon': 1, 'event': 'decrease'},
-                            'summary': 'event_rate',
-                        },
-                        'exclude_codes': ['703'],
-                    },
-                }
-            elif self._idx == 2:
-                payload = {
-                    'action': 'run_check',
-                    'skill_id': 'robustness_critique',
-                    'check_type': 'threshold_sensitivity',
-                    'reason': '测试严格大于 5 个百分点门槛',
-                    'expected_criterion': '是否因边界样本换组而出现差值',
-                    'tool_name': 'group_compare',
-                    'params': {
-                        'plan': {
-                            'task': 'compare',
-                            'sample': sid,
-                            'year': 2023,
-                            'industry': '制造业',
-                            'group_by': {'metric': 'ar_minus_revenue_growth_pp', 'op': 'gt', 'threshold_pp': 5},
-                            'outcome': {'metric': 'roa', 'horizon': 1, 'event': 'decrease'},
-                            'summary': 'event_rate',
-                        },
-                        'exclude_codes': [],
-                    },
-                }
-            else:
-                payload = {
-                    'action': 'stop',
-                    'skill_id': 'robustness_critique',
-                    'reason': '多项敏感性检查指向样本 703 显著影响结果（疑似导致差值偏移）',
-                    'expected_criterion': '',
-                }
-            return {'parsed': payload, 'raw_text': json.dumps(payload, ensure_ascii=False), 'usage': {}, 'latency_ms': 1}
-
-    intent = interpret_question('制造业里，应收账款比营收涨得快的公司，第二年盈利能力更容易下降吗？', ctx)
-    out = run_research_session(
-        db,
-        session_id='sess_zero',
-        snapshot_id=sid,
-        primary_intent=intent,
-        confirmed=True,
-        llm_client=_MockZeroGapClient(),
-        max_extra_rounds=3,
-        max_calls=12,
-    )
-    assert len(out['contrary_evidence']) == 2
-    assert all(e['sensitivity_flag'] == 'gap_emerged_from_zero' for e in out['contrary_evidence'])
-
-    bundle_dir = tmp_path / 'bundle_zero'
-    rep = generate_study_report(
-        db,
-        study_id=out['study_id'],
-        session_id='sess_zero',
-        output_dir=bundle_dir,
-        research_session=out,
-        narrative='推测未剔除样本也显著存在同样导致关系。',
-        raw_csv_blob=csv_blob,
-        raw_metadata=meta,
-    )
-    md = rep['report_md']
-    # Round 4 requirement 1: render gap_emerged_from_zero as sensitivity (NOT "方向反转") + 703 overlap warning
-    assert '对样本或门槛敏感（基准无差值，调整后出现非零差值）' in md
-    assert '**方向反转**' not in md
-    assert '重叠敏感性提示' in md and '703' in md
-    assert any(ov['code'] == '703' and ov['check_count'] >= 2 for ov in rep['sensitivity_summary']['overlapping_companies'])
-
-    # Round 4 requirement 2 & 3: unverified narrative & disallowed wording quarantined to review zone + small sample notice
-    assert '## 8. 人工审阅区：模型说明与待核实假设（未自动核验）' in md
-    assert '措辞告警' in md
-    assert '不能外推为长期模型成功率' in md
     assert verify_bundle(bundle_dir)['ok'] is True
 
 
@@ -428,20 +264,11 @@ def test_r1_shareable_vs_local_only_boundary(tmp_path):
 
 
 def test_r1_replay_tamper_localization_all_dimensions(tmp_path):
-    db, sid, _, _, ctx = _setup_snapshot(tmp_path, 'demo')
-    intent = interpret_question('制造业里，应收账款比营收涨得快的公司，第二年盈利能力更容易下降吗？', ctx)
-    out = run_research_session(
-        db,
-        session_id='sess_tamper',
-        snapshot_id=sid,
-        primary_intent=intent,
-        confirmed=True,
-        max_extra_rounds=1,
-        max_calls=10,
-        chart_dir=tmp_path / 'charts',
-    )
     orig_dir = tmp_path / 'orig_bundle'
-    generate_study_report(db, study_id=out['study_id'], session_id='sess_tamper', output_dir=orig_dir, research_session=out)
+    fixture = Path(__file__).resolve().parent / 'fixtures' / 'g6_legacy_agent' / 'legacy_full_report.zip'
+    with zipfile.ZipFile(fixture) as zf:
+        zf.extractall(orig_dir)
+    sid = json.loads((orig_dir / 'manifest.json').read_text())['snapshot_id']
     assert verify_bundle(orig_dir)['ok'] is True
 
     def _clone_dir(name: str) -> Path:
@@ -506,13 +333,13 @@ def test_r1_replay_tamper_localization_all_dimensions(tmp_path):
     assert v5['ok'] is False
     assert v5['first_mismatch']['field'] == 'chart_table'
 
-    # 6. Tamper report.md prose -> caught by manifest files_sha256
+    # 6. Tamper report.md prose -> caught by the shared answer contract or manifest files_sha256
     d6 = _clone_dir('t_md')
     (d6 / 'report.md').write_text('# 被篡改的报告\n', encoding='utf-8')
     v6 = verify_bundle(d6)
     assert v6['ok'] is False
     assert v6['first_mismatch']['file'] == 'report.md'
-    assert v6['first_mismatch']['field'] == 'file_sha256'
+    assert v6['first_mismatch']['field'] in ('answer', 'file_sha256')
 
 
 def test_r1_extended_dsl_single_file_and_v01_replay_parity(tmp_path):

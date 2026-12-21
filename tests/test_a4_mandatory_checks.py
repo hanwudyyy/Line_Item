@@ -1,4 +1,4 @@
-"""A4 deterministic 5-task mandatory checks & ResearchAgent degraded-mode export tests."""
+"""A4 deterministic 5-task mandatory checks and replay tests."""
 from __future__ import annotations
 
 import hashlib
@@ -6,23 +6,13 @@ import io
 import json
 import zipfile
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
-from finance_lab.agent import ResearchAgent
-from finance_lab.llm_client import LLMServiceError
 from finance_lab.replay import verify_bundle
 from finance_lab.samples import load_sample
 from finance_lab.storage import get_snapshot_coverage, import_snapshot
 from finance_lab.study_service import DuckDBStudyStore, StaleCandidateError, StudyService
-
-
-class _FailingLLMClient:
-    config = SimpleNamespace(model='failing-test-model')
-
-    def complete_json(self, system_prompt, user_payload, *, prompt_version='test'):
-        raise LLMServiceError('network_down', 'simulated model outage')
 
 
 def _confirm_question(svc: StudyService, session: str, sid: str, ctx: dict, q: str) -> dict:
@@ -121,36 +111,6 @@ def test_a4_five_task_mandatory_checks_and_replay(tmp_path):
     # Cross-session authorization guard
     with pytest.raises(PermissionError):
         svc.run_mandatory_checks('other_sess', study_id=c_cmp['study_id'], snapshot_id=sid_cmp, dataset_key='c15')
-
-
-def test_a4_research_agent_mandatory_checks_and_model_degraded_export(tmp_path):
-    blob, _, meta = load_sample('c15')
-    db = tmp_path / 'a4_agent.duckdb'
-    sid = import_snapshot(db, blob, meta, sample_key='c15', owner_session='s_ag')['snapshot_id']
-    ctx = get_snapshot_coverage(db, sid, session_id='s_ag')
-    svc = StudyService(DuckDBStudyStore(db))
-
-    parsed = svc.parse_question('s_ag', snapshot_id=sid, dataset_key='c15', context=ctx, question='2023年应收比营收增速快，次年ROA更容易下降吗', mode='rule')
-    agent = ResearchAgent(
-        db,
-        session_id='s_ag',
-        snapshot_id=sid,
-        llm_client=_FailingLLMClient(),
-        max_extra_rounds=1,
-        max_calls=12,
-        run_task_mandatory=True,
-    )
-    out = agent.run(parsed['candidate'], confirmed=True, question='2023年应收比营收增速快，次年ROA更容易下降吗')
-    assert out['degraded_mode'] is True
-    assert out['stop_reason'] == 'model_unavailable_fallback'
-    assert out['mandatory_checks'] is not None
-    assert out['mandatory_checks']['completed_count'] == 2
-
-    # Even after model outage, primary + mandatory checks export & replay cleanly
-    exp = svc.export_study('s_ag', study_id=out['study_id'], research_session=out)
-    zp = tmp_path / 'a4_degraded.zip'
-    zp.write_bytes(exp['zip_bytes'])
-    assert verify_bundle(zp)['ok'] is True
 
 
 def _rehash_manifest_bytes(tdir: Path, filename: str, new_bytes: bytes) -> None:

@@ -1,6 +1,6 @@
 """G3-4 规划、审视与模型调用合并的回归用例。
 
-- 快速回答的模型理解、“继续探索”的补充检查与深入研究一样经统一模型网关：计数、额度、失败记录。
+- 快速回答的模型理解与深入研究经统一模型网关：计数、额度、失败记录。旧助手探索网关用例冻结于 `tests/frozen_legacy/`。
 - 模型不可用时明确说明，规则只在用户选择离线后使用。
 - 自动补充的步骤逐个校验；运行失败时撤下补充步骤并保留主结果。
 - 追问只改用户明确提出的条件（含研究被拒绝后的追问）；季度问题不在快答里按年报回答；规则路径认得日韩简称与年份区间。
@@ -65,31 +65,6 @@ def test_gateway_keeps_client_retries_only_when_asked():
     assert client.transport_retries == 2
     ModelGateway(client, {'budget': {'model_calls': 1}})
     assert client.transport_retries == 0  # 深入研究：重试必须经网关计数
-
-
-def test_explorer_model_calls_are_logged_by_gateway(tmp_path):
-    from finance_lab.agent import run_research_session
-    from tests.test_agent_c2 import _setup_snapshot
-    db, sid, ctx = _setup_snapshot(tmp_path, 'demo')
-    q = '制造业里，应收账款比营收涨得快的公司，第二年盈利能力更容易下降吗？'
-    client, sent = _counting_client([{'action': 'stop', 'reason': '证据已足够'}])
-    out = run_research_session(db, session_id='sess_c2', snapshot_id=sid, primary_intent=interpret_question(q, ctx),
-                               confirmed=True, question=q, llm_client=client)
-    assert out['stop_reason'] == 'model_stopped'
-    assert out['model_usage']['model_calls'] == len(sent) == 1
-    assert out['model_call_log'][0]['role'] == 'explorer' and out['model_call_log'][0]['ok'] is True
-
-
-def test_explorer_model_failure_keeps_primary_and_logs(tmp_path):
-    from finance_lab.agent import run_research_session
-    from tests.test_agent_c2 import _setup_snapshot
-    db, sid, ctx = _setup_snapshot(tmp_path, 'demo')
-    q = '制造业里，应收账款比营收涨得快的公司，第二年盈利能力更容易下降吗？'
-    client, _ = _counting_client([LLMServiceError('timeout', '模型服务超时')])
-    out = run_research_session(db, session_id='sess_c2', snapshot_id=sid, primary_intent=interpret_question(q, ctx),
-                               confirmed=True, question=q, llm_client=client)
-    assert out['primary_result_id'] and out['stop_reason'] == 'model_unavailable_fallback'
-    assert out['model_usage']['failures'] == 1 and out['model_call_log'][0]['ok'] is False
 
 
 # ---------------------------------------------------------------- 模型不可用：明确说明，离线由用户选择

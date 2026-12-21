@@ -10,7 +10,6 @@ from pathlib import Path
 import pytest
 import requests
 
-from finance_lab.agent import ResearchAgent, run_research_session
 from finance_lab.core import DEMO, detect_industry_inconsistencies, panel, run
 from finance_lab.evidence import list_study_executions
 from finance_lab.import_csv import parse_and_validate_csv
@@ -21,8 +20,8 @@ from finance_lab.intent import (
 )
 from finance_lab.llm_client import LLMClient, LLMConfig, LLMServiceError
 from finance_lab.query import execute_confirmed_plan
-from finance_lab.report import build_report_bundle_zip, generate_study_report
 from finance_lab.samples import load_sample
+from finance_lab.study_service import DuckDBStudyStore, StudyService
 from finance_lab.storage import (
     get_snapshot_coverage,
     import_snapshot,
@@ -299,42 +298,32 @@ def test_p24_single_industry_autofill_when_not_mentioned():
 # --- P2-5 & P2-6: Agent mandatory thresholds & clean report wording ---
 
 
-def test_p25_p26_agent_mandatory_thresholds_and_report_cleanliness(tmp_path: Path):
+def test_p25_p26_mandatory_thresholds_and_report_cleanliness(tmp_path: Path):
     db_path = tmp_path / 'p25.duckdb'
     blob, _, meta = load_sample('demo')
-    snap = import_snapshot(db_path, blob, meta, sample_key='demo')
+    snap = import_snapshot(db_path, blob, meta, sample_key='demo', owner_session='r1_s')
     cov = get_snapshot_coverage(db_path, snap['snapshot_id'], session_id='r1_s')
     ctx = {**_demo_context('r1_s'), **cov, 'sample': 'demo'}
-    cand = interpret_question('制造业2023年应收增速高于营收增速的公司，次年ROA更容易下降吗？', ctx)
-
-    session = run_research_session(
-        db_path,
-        session_id='r1_s',
-        snapshot_id=snap['snapshot_id'],
-        primary_intent=cand,
-        confirmed=True,
-        question='制造业研究',
-        mandatory_thresholds=(10, 20),
-    )
-    execs = list_study_executions(db_path, session['study_id'], session_id='r1_s')
+    svc = StudyService(DuckDBStudyStore(db_path))
+    question = '制造业2023年应收增速高于营收增速的公司，次年ROA更容易下降吗？'
+    parsed = svc.parse_question('r1_s', snapshot_id=snap['snapshot_id'], dataset_key='demo', context=ctx,
+                                question=question, mode='rule')
+    confirmed = svc.confirm_and_execute('r1_s', snapshot_id=snap['snapshot_id'], dataset_key='demo', context=ctx,
+                                        candidate_digest=parsed['candidate_digest'], operation_id=parsed['operation_id'],
+                                        expected_revision=parsed['expected_revision'])
+    svc.run_mandatory_checks('r1_s', study_id=confirmed['study_id'], snapshot_id=snap['snapshot_id'],
+                             dataset_key='demo', context=ctx)
+    execs = list_study_executions(db_path, confirmed['study_id'], session_id='r1_s')
     thresholds = [e['plan']['group_by']['threshold_pp'] for e in execs]
     assert 0 in thresholds and 10 in thresholds and 20 in thresholds
 
-    bundle = generate_study_report(
-        db_path,
-        study_id=session['study_id'],
-        session_id='r1_s',
-        raw_csv_blob=blob,
-        raw_metadata=meta,
-        research_session=session,
-    )
+    bundle = svc.export_study('r1_s', study_id=confirmed['study_id'], raw_csv_blob=blob, raw_metadata=meta)
     md = bundle['report_md']
     assert '未核验' in md
     assert '单位：元（原始数据单位为万元' in md
     assert '不构成投资建议' in md
     assert '随机性' in md
-    zbytes = build_report_bundle_zip(bundle)
-    assert len(zbytes) > 0
+    assert len(bundle['zip_bytes']) > 0
 
 
 def test_eval_intent_model_cli_entrypoint_runs_offline():
