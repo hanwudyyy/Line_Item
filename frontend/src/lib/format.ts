@@ -83,7 +83,7 @@ export function isNum(v: unknown): v is number {
 
 export function fmtNum(v: unknown, digits = 2): string {
   if (!isNum(v)) return '—';
-  return v.toLocaleString('zh-CN', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  return v.toLocaleString('zh-CN', { minimumFractionDigits: digits, maximumFractionDigits: digits }).replace('-', '−'); // 负号与 fmtSigned 一致
 }
 
 export function fmtSigned(v: unknown, digits = 2): string {

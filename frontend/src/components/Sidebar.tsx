@@ -1,74 +1,150 @@
+import type { ReactNode } from 'react';
 import { Brand } from './Brand';
 import { clsx } from '../lib/format';
-import type { ResearchProjectItem, SampleInfo } from '../types';
+import { sampleShort } from '../lib/samples';
+import type { ResearchOutcome, ResearchProjectDetail, ResearchProjectItem, SampleInfo } from '../types';
 
 interface Props {
   samples: SampleInfo[];
+  dataCard: ReactNode;
   projects: ResearchProjectItem[];
   total: number;
+  allTotal: number;
+  archivedTotal: number;
   projectsLoaded: boolean;
+  failed: boolean;
+  onRetry: () => void;
   activeProjectId?: string | null;
+  detail: ResearchProjectDetail | null;
+  viewedEntryId?: string | null;
   query: string;
   onQuery: (value: string) => void;
   archived: boolean;
   onArchived: (value: boolean) => void;
-  onOpenProject: (projectId: string) => void;
+  onOpenProject: (projectId: string, entryId?: string) => void;
+  onShowHistory: () => void;
   onNewStudy: () => void;
   onMore: () => void;
+  onHelp: () => void;
   busy: boolean;
 }
 
 const STATUS: Record<string, string> = {
   awaiting_confirmation: '待确认', needs_clarification: '待补充', needs_model: '需要模型', submitted: '处理中',
 };
+const DEAD = ['failed', 'cancelled', 'out_of_scope', 'rejected', 'missing_data', 'new'];
+const KEEP = 4;
 
-export function Sidebar({ samples, projects, total, projectsLoaded, activeProjectId, query, onQuery, archived,
-  onArchived, onOpenProject, onNewStudy, onMore, busy }: Props) {
-  const sampleTitle = (key?: string | null) => samples.find(x => x.key === key)?.title.replace(/（.*$/, '').replace(/^(美股|A股)·/, '') || key || '';
-  const unfinished = projects.filter(p => ['failed', 'cancelled', 'out_of_scope'].includes(p.status));
-  const active = projects.filter(p => !unfinished.includes(p));
-  const row = (p: ResearchProjectItem) => (
-    <li key={p.project_id}>
-      <button type="button" className={clsx('project-item', p.project_id === activeProjectId && 'active')}
-        onClick={() => onOpenProject(p.project_id)} disabled={busy} title={p.title}>
-        <span className="project-title">{p.title}</span>
-        <span className="project-meta">
-          {[sampleTitle(p.sample), p.subtitle, STATUS[p.status]].filter(Boolean).join(' · ') || '尚无有效成果'}
-        </span>
-      </button>
-    </li>
-  );
+const day = (iso: string) => {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? '' : `${d.getMonth() + 1}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+/** 同名同期的研究靠时间区分，当天的写到分钟。 */
+const stamp = (iso: string) => {
+  const d = new Date(iso);
+  return new Date().toDateString() === d.toDateString()
+    ? `今天 ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` : day(iso);
+};
+
+/** 展开的研究下最多 5 行：最近几次，加上正在看的那次。 */
+function visibleOutcomes(all: ResearchOutcome[], viewed?: string | null): ResearchOutcome[] {
+  if (all.length <= KEEP + 1) return all;
+  const head = all.slice(0, KEEP);
+  const cur = all.find((o) => o.entry_id === viewed);
+  return cur && !head.includes(cur) ? [...head.slice(0, KEEP - 1), cur] : head;
+}
+
+export function Sidebar({ samples, dataCard, projects, total, allTotal, archivedTotal, projectsLoaded, failed, onRetry, activeProjectId,
+  detail, viewedEntryId, query, onQuery, archived, onArchived, onOpenProject, onShowHistory, onNewStudy, onMore, onHelp, busy }: Props) {
+  const sampleTitle = (key?: string | null) => sampleShort(samples.find((x) => x.key === key)) || '';
+  // 已有有效成果的研究，后来一次追问失败也仍是正常研究
+  const unfinished = projects.filter((p) => !p.head_entry_id && DEAD.includes(p.status));
+  const active = projects.filter((p) => !unfinished.includes(p));
+  const meta = (p: ResearchProjectItem) => [sampleTitle(p.sample), p.subtitle].filter(Boolean).join(' · ');
+  const seen = new Map<string, number>();
+  projects.forEach((p) => { const k = `${p.title}|${meta(p)}`; seen.set(k, (seen.get(k) || 0) + 1); });
+
+  const row = (p: ResearchProjectItem) => {
+    const on = p.project_id === activeProjectId;
+    const outcomes = on && detail?.project.project_id === p.project_id ? detail.outcomes : [];
+    const shown = outcomes.length > 1 ? visibleOutcomes(outcomes, viewedEntryId) : []; // 只有一次结果时，研究本身就是那一行
+    const twin = (seen.get(`${p.title}|${meta(p)}`) || 0) > 1;
+    const state = p.head_entry_id ? '' : STATUS[p.status];
+    return (
+      <li key={p.project_id}>
+        <button type="button" className={clsx('pj', on && 'on', on && !shown.length && 'solo')} aria-expanded={on} aria-current={on ? 'true' : undefined}
+          onClick={() => onOpenProject(p.project_id)} disabled={busy} title={p.title}>
+          <span className="pj-caret" aria-hidden>›</span>
+          <span className="pj-title">{p.title}</span>
+          <span className="pj-meta">
+            {[meta(p), twin && stamp(p.activity_at)].filter(Boolean).join(' · ')}
+            {state && <em>{meta(p) ? ' · ' : ''}{state}</em>}
+          </span>
+        </button>
+        {shown.length > 0 && (
+          <ul className="pj-kids" aria-label={`${p.title}的历次结果`}>
+            {shown.map((o) => (
+              <li key={o.entry_id}>
+                <button type="button" className={clsx('kid', o.entry_id === viewedEntryId && 'on')} disabled={busy}
+                  aria-current={o.entry_id === viewedEntryId ? 'page' : undefined} title={o.question || o.label}
+                  onClick={() => onOpenProject(p.project_id, o.entry_id)}>
+                  <span>{o.label}</span><small>{o.latest ? '最新' : day(o.created_at)}</small>
+                </button>
+              </li>
+            ))}
+            {outcomes.length > shown.length && (
+              <li><button type="button" className="kid more" onClick={onShowHistory}>全部 {outcomes.length} 次</button></li>
+            )}
+          </ul>
+        )}
+      </li>
+    );
+  };
+
+  const empty = () => {
+    if (query) return <>没有匹配「{query}」的研究。<button type="button" className="link-btn" onClick={() => onQuery('')}>清除搜索</button></>;
+    if (archived) return '还没有归档的研究。';
+    return allTotal > 0 ? '研究都已归档，可从下方“已归档”恢复。' : '提交第一个问题后，研究会留在这里。';
+  };
+
   return (
-    <aside className="sidebar project-sidebar" aria-label="研究目录">
-      <div className="side-brand">
-        <div className="side-brand-text"><Brand variant="lockup" /><span className="brand-name">财报研究助手</span></div>
-      </div>
-      <button type="button" className="btn btn-primary new-project" onClick={onNewStudy} disabled={busy}>＋ 新研究</button>
-      <label className="project-search">
+    <aside className="sidebar g6-side" aria-label="研究目录">
+      <div className="g6-brand"><Brand variant="lockup" /></div>
+      <button type="button" className="side-act strong" onClick={onNewStudy} disabled={busy}>
+        <svg viewBox="0 0 18 18" aria-hidden><path d="M9 3.5v11M3.5 9h11" /></svg>新研究
+      </button>
+      <label className="side-act search">
+        <svg viewBox="0 0 18 18" aria-hidden><circle cx="8" cy="8" r="4.6" /><path d="M11.5 11.5 15 15" /></svg>
         <span className="sr-only">搜索研究</span>
-        <input value={query} onChange={e => onQuery(e.target.value)} placeholder="搜索研究、公司或原问题" />
+        <input type="search" value={query} onChange={(e) => onQuery(e.target.value)} placeholder="搜索研究" />
       </label>
-      <div className="side-head">
-        <span className="side-label">{archived ? '已归档' : '研究'}</span>
-        <span className="muted small">{total}</span>
+      {dataCard}
+      <div className="g6-head">
+        {archived
+          ? <button type="button" onClick={() => onArchived(false)}>← 返回研究</button>
+          : <span>研究</span>}
+        <span>{archived ? `已归档 ${total}` : total || ''}</span>
       </div>
-      {!projectsLoaded ? <div className="side-skeleton" aria-hidden><i /><i /><i /></div> : (
-        <div className="project-list">
-          {active.length === 0 && unfinished.length === 0 &&
-            <p className="side-empty">{query ? '没有匹配的研究。' : archived ? '没有已归档的研究。' : '完成一次查询后，研究会出现在这里。'}</p>}
-          <ul className="project-list">{active.map(row)}</ul>
+      {failed ? (
+        <p className="g6-empty" role="alert">目录没有读出来，研究内容不受影响。<button type="button" className="link-btn" onClick={onRetry}>重试</button></p>
+      ) : !projectsLoaded ? <div className="side-skeleton" aria-hidden><i /><i /><i /></div> : (
+        <nav className="g6-list" aria-label={archived ? '已归档的研究' : '研究'}>
+          {projects.length === 0 && <p className="g6-empty">{empty()}</p>}
+          <ul>{active.map(row)}</ul>
           {unfinished.length > 0 && (
-            <details className="unfinished-projects">
-              <summary>未完成 <span className="muted small">{unfinished.length}</span></summary>
-              <ul className="project-list">{unfinished.map(row)}</ul>
+            <details className="g6-undone" open={Boolean(query) || unfinished.some((p) => p.project_id === activeProjectId) || undefined}>
+              <summary>未完成 {unfinished.length}</summary>
+              <ul>{unfinished.map(row)}</ul>
             </details>
           )}
           {projects.length < total && <button type="button" className="btn btn-ghost btn-sm" onClick={onMore}>加载更多</button>}
-        </div>
+        </nav>
       )}
-      <button type="button" className="link-btn small archived-toggle" onClick={() => onArchived(!archived)}>
-        {archived ? '← 返回研究' : '查看已归档'}
-      </button>
+      <div className="g6-foot">
+        {!archived && <button type="button" onClick={() => onArchived(true)}>已归档{archivedTotal > 0 && ` ${archivedTotal}`}</button>}
+        <button type="button" onClick={onHelp}>帮助</button>
+      </div>
     </aside>
   );
 }

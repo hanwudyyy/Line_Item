@@ -4,6 +4,7 @@ import App from './App';
 import { startPresence } from './presence';
 import './styles.css';
 import './theme.css';
+import './reading.css';
 
 void startPresence();
 

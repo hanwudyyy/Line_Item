@@ -153,8 +153,8 @@ export const api = {
   studyAnswer: (study: string, rid: string, sample: string) => request<QuickAnswer>(`/api/v1/studies/${encodeURIComponent(study)}/answer/${encodeURIComponent(rid)}?sample=${encodeURIComponent(sample)}`),
   studyEvidence: (study: string, rid: string, sample: string) => request<EvidenceDetail>(`/api/v1/studies/${encodeURIComponent(study)}/evidence/${encodeURIComponent(rid)}?sample=${encodeURIComponent(sample)}`),
   researchEvidence: (run: string, rid: string) => request<EvidenceDetail>(`/api/v1/research/${encodeURIComponent(run)}/evidence/${encodeURIComponent(rid)}`),
-  record: (id: string) => request<QuestionLogItem>(`/api/v1/records/${encodeURIComponent(id)}`),
-  fromQuick: (id: string) => post<ResearchRecord>(`/api/v1/records/${encodeURIComponent(id)}/research`, {}),
+  record: (id: string) => request<QuestionLogItem & { project_id?: string | null; entry_id?: string | null }>(`/api/v1/records/${encodeURIComponent(id)}`),
+  fromQuick: (id: string, entryId: string | null) => post<ResearchRecord>(`/api/v1/records/${encodeURIComponent(id)}/research`, { entry_id: entryId }),
   researchStart: (body: { token: string; parent_run_id?: string; project_id?: string | null; parent_entry_id?: string | null; sample: string; question: string; mode: 'confirm' | 'auto'; engine: 'auto' | 'rule'; budget?: { model_calls: number } }) =>
     post<ResearchRecord>('/api/v1/research/start', body),
 
@@ -193,7 +193,7 @@ export const api = {
     if (p.archived) qs.set('archived', 'true');
     qs.set('limit', String(p.limit ?? 30));
     qs.set('offset', String(p.offset ?? 0));
-    return request<{ items: ResearchProjectItem[]; total: number; limit: number; offset: number }>(`/api/v1/research-projects?${qs}`);
+    return request<{ items: ResearchProjectItem[]; total: number; limit: number; offset: number; all_total: number; archived_total: number }>(`/api/v1/research-projects?${qs}`);
   },
   researchProject: (projectId: string, entryId?: string | null, historyOffset = 0) =>
     request<ResearchProjectDetail>(`/api/v1/research-projects/${encodeURIComponent(projectId)}?${new URLSearchParams({

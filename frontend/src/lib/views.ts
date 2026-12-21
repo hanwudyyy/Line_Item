@@ -95,11 +95,22 @@ export interface ViewSet {
 }
 
 export const VIEW_LABEL: Partial<Record<ViewId, string>> = {
-  line: '走势图', multi_line: '多公司走势', multi_bar: '同期对比', rank_strip: '同业位置', waterfall: '变化瀑布图',
-  share_bars: '占营收比例', factor_tree: '因子分解树', dumbbell: '哑铃对比', period_heatmap: '季度热力图',
-  quantile_band: '行业分位带', rank_path: '行业排名轨迹', small_multiples: '分面小图', box_plot: '箱线分布',
-  diverging_bar: '正负贡献', stacked_bar: '内部构成', indexed_trend: '基期指数走势', histogram: '直方分布', slope_chart: '斜率变化',
+  line: '走势', multi_line: '多家走势', multi_bar: '同期对比', rank_strip: '同业位置', waterfall: '变化拆解',
+  share_bars: '占营收比例', factor_tree: '因子分解', dumbbell: '两家对比', period_heatmap: '各季热力图',
+  quantile_band: '同业区间', rank_path: '名次变化', small_multiples: '逐家走势', box_plot: '分布范围',
+  diverging_bar: '各项影响', stacked_bar: '内部构成', indexed_trend: '相对基期', histogram: '公司分布', slope_chart: '首末两年',
+  cash_vs_profit: '利润与现金流', peer_gap: '与同行的差距', diff_bridge: '差异拆解', scatter: '两项指标分布', threshold_bars: '门槛与家数', coverage: '数据覆盖',
+  funnel: '筛选漏斗', group_bars: '分组比较',
 };
 
 export const MAX_VIEW_DEPTH = 4;
 export const MAX_VIEW_NODES = 32;
+
+/** 分解类型的显示名；未知类型显示其 kind。 */
+export const DECOMPOSE_LABEL: Record<string, string> = {
+  dupont: '杜邦分解', profit: '净利润变化拆解', expense_structure: '成本费用结构',
+  ccc: '现金转换周期分解', fcf_change: '自由现金流变化', roa_two_factor: 'ROA 两因素分解',
+  gross_profit_change: '毛利额变化', nwc_change: '净营运资本变化', expense_change: '期间费用变化',
+  asset_growth_structure: '资产增长结构', net_borrowings_change: '借款净额变化',
+  inventory_days_change: '存货周转天数变化', ar_days_change: '应收周转天数变化', rd_change: '研发投入变化',
+};

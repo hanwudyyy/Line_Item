@@ -4,6 +4,9 @@ import { Brand } from './components/Brand';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api } from './api';
 import { Composer, type FollowTarget } from './components/Composer';
+import { DataCard, DataPicker } from './components/DataPicker';
+import { EngineMenu } from './components/EngineMenu';
+import { ProjectHeader } from './components/ProjectHeader';
 import { QuickResult } from './components/QuickResult';
 import { HelpDrawer } from './components/HelpDrawer';
 import { ModelSettingsModal } from './components/ModelSettingsModal';
@@ -17,8 +20,9 @@ import { Welcome } from './components/Welcome';
 import { Callout, Spinner } from './components/ui';
 import { CatalogProvider } from './lib/catalog';
 import { setCurrency } from './lib/format';
+import { periodOf, sampleFull, sampleShort } from './lib/samples';
 import { IndustryImport } from './components/IndustryImport';
-import type { QuestionLogItem, ScopeAdvice as ScopeAdviceData, AgentRun, Catalog, Execution, ExportResponse, MandatoryBatch, ModelConfigStatus, ParseResponse, ResearchRecord, SampleInfo, Workspace } from './types';
+import type { QuestionLogItem, ScopeAdvice as ScopeAdviceData, AgentRun, Catalog, Execution, ExportResponse, MandatoryBatch, ModelConfigStatus, ParseResponse, ResearchProjectDetail, ResearchRecord, SampleInfo, Workspace } from './types';
 
 const errMsg = (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback);
 
@@ -66,7 +70,7 @@ export default function App() {
       /* storage may be unavailable */
     }
   };
-  const [depth, setDepth] = useState<'quick' | 'research'>('quick');
+  const [depth, setDepth] = useState<'quick' | 'research'>('research');
   const [research, setResearch] = useState<ResearchRecord | null>(null);
   const {researching, jobToken, researchStarted, begin, end} = useResearchProgress();
   const [updating, setUpdating] = useState(false);
@@ -98,10 +102,17 @@ export default function App() {
   const [modelOpen, setModelOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [companyHint, setCompanyHint] = useState<{ name: string; sample: string; title: string } | null>(null);
-  const { projects, total: projectsTotal, loaded: projectsLoaded, query: projectQuery, setQuery: setProjectQuery,
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const { projects, total: projectsTotal, allTotal, archivedTotal, failed: projectsFailed, loaded: projectsLoaded, query: projectQuery, setQuery: setProjectQuery,
     archived: showArchived, setArchived: setShowArchived, loadProjects, loadMore } = useProjectHistory(booting);
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
+  /** 正在查看的那次有效结果；还没得到结果的提问记在 pendingEntry，不改变标题和所看结果。 */
   const [activeEntryId, setActiveEntryId] = useState<string | null>(null);
+  const [pendingEntry, setPendingEntry] = useState<string | null>(null);
+  const [detail, setDetail] = useState<ResearchProjectDetail | null>(null);
+  const [tick, setTick] = useState(0);
+  const [opening, setOpening] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [revisit, setRevisit] = useState<{ item: QuestionLogItem; advice: ScopeAdviceData | null } | null>(null);
   const [modelConfig, setModelConfig] = useState<ModelConfigStatus | null>(null);
 
@@ -109,9 +120,7 @@ export default function App() {
   const pollRef = useRef<number | null>(null);
 
   const steps = useMemo(() => executions.filter((e) => e.origin !== 'check'), [executions]);
-  const selected = steps.find((e) => e.e1?.result_id === selectedId) || steps[steps.length - 1] || null;
-  const selectedNo = selected ? steps.indexOf(selected) + 1 : 0;
-  const parent = steps[steps.length - 1] || null;
+  const selected = (selectedId ? steps.find((e) => e.e1?.result_id === selectedId) : steps[steps.length - 1]) || null;
   const checkedIds = useMemo(() => new Set(batches.map((b) => b.primary_result_id)), [batches]);
   useEffect(() => {
     if (!sideOpen) return;
@@ -147,7 +156,20 @@ export default function App() {
     if (model) setModelConfig(model);
     applyWorkspace(ws);
   }, [applyWorkspace]);
-  const {switching, switchId, loadSample} = useSampleSwitch(sampleReady);
+  const {switching, switchId, cancelLoad, loadSample} = useSampleSwitch(sampleReady);
+
+  /** 目录列表和当前研究的详情一起刷新。 */
+  const reload = useCallback(async () => {
+    setTick((n) => n + 1);
+    await loadProjects();
+  }, [loadProjects]);
+  // 详情只按研究编号和所看结果读取：搜索、翻页、归档筛选都不影响正在读的研究
+  useEffect(() => {
+    if (!activeProjectId) { setDetail(null); return; }
+    let live = true;
+    api.researchProject(activeProjectId, activeEntryId).then((d) => { if (live) setDetail(d); }).catch(() => undefined);
+    return () => { live = false; };
+  }, [activeProjectId, activeEntryId, tick]);
 
   // Boot: restore sample and study from the URL.
   useEffect(() => {
@@ -155,110 +177,183 @@ export default function App() {
     return () => window.clearTimeout(t);
   }, []);
 
+  const booted = useRef(false);
   useEffect(() => {
+    if (booted.current) return; // 开发模式会重复执行一次，避免两次恢复互相覆盖
+    booted.current = true;
     (async () => {
       try {
         const s = await api.samples();
         setSamples(s.samples);
         const params = new URLSearchParams(window.location.search);
-        const runId = params.get('run_id');
-        const run = runId ? await api.researchGet(runId).catch(() => {
-          setNotice('这条深入研究不可用，请检查当前会话。');
-          return null;
-        }) : null;
-        const key = params.get('result_id') || params.get('study_id');
-        const source = !run && key && (!params.get('sample') || !params.get('study_id'))
-          ? await api.record(key).catch(() => null) : null;
-        const requested = run?.sample || source?.sample || params.get('sample');
-        const hit = s.samples.find(x => x.key === requested);
-        const study = run?.source_quick?.study_id || source?.study_id || params.get('study_id');
-        const initial = hit && (!hit.retired || study || run) ? hit.key : s.default_sample;
-        const loaded = await loadSample(initial, study);
-        if (!loaded && !run) return;
-        const result = run?.source_quick?.result_id || params.get('result_id');
-        if (loaded && result && study) setSelectedId(result);
-        if (run && run.sample === initial) {
-          setResearch(run);
-          setDepth('research');
-          setIntent('followup');
+        let project = params.get('project_id'), entry = params.get('entry_id');
+        const key = params.get('run_id') || params.get('result_id') || params.get('study_id');
+        if (!project && key) { // 旧地址只有结果编号：找回它所在的研究
+          const rec = await api.record(key).catch(() => null);
+          project = rec?.project_id || null;
+          entry = rec?.entry_id || null;
         }
+        if (project && await showProject(project, entry, { list: s.samples, force: true })) return;
+        if (project || key) setNotice(openFail.current.includes('数据集') ? openFail.current : '这项研究不存在，或不属于当前浏览器的记录。');
+        setError(null);
+        const hit = s.samples.find((x) => x.key === params.get('sample'));
+        await loadSample(hit && !hit.retired ? hit.key : s.default_sample, null);
       } catch (e) {
         setError(errMsg(e, '初始化失败'));
       } finally {
         setBooting(false);
       }
     })();
-  }, [loadSample]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-  useRecordUrl(booting, sample, studyId, selected?.e1?.result_id ?? null, research?.run_id);
+  useRecordUrl(booting || opening || Boolean(switching), sample, studyId, selected?.e1?.result_id ?? null, research?.run_id, activeProjectId, activeEntryId);
+
+  /** 返回、前进：按地址里的研究打开；地址里没有研究就是空白首页。 */
+  const onPop = useRef<() => void>(() => undefined);
+  onPop.current = () => {
+    if (busy) return;
+    const params = new URLSearchParams(window.location.search);
+    const project = params.get('project_id');
+    if (project) void showProject(project, params.get('entry_id'));
+    else void goHome(params.get('sample') || sample);
+  };
+  useEffect(() => {
+    const go = () => onPop.current();
+    window.addEventListener('popstate', go);
+    return () => window.removeEventListener('popstate', go);
+  }, []);
 
   useEffect(() => () => {
     if (pollRef.current) window.clearInterval(pollRef.current);
   }, []);
 
-  /** 提交后由目录服务保留草稿和状态，前端不再伪造一条提问消息。 */
-  const markSubmitted = (_q: string, _mode: 'quick' | 'research' | 'followup') => {
-    setRevisit(null);
-  };
-  const settleSubmitted = async () => {
-    await loadProjects();
-  };
-
-
-  const opening = useRef(0);
-  const openResearch = async (runId: string) => {
+  const ticketRef = useRef(0);
+  const openFail = useRef('');
+  /**
+   * 打开一项研究的某次结果（不指定时为最新一次）。读取成功之前不动页面；
+   * 连续点击只有最后一次生效；打不开时保留原来的内容和选中状态。
+   */
+  const showProject = async (projectId: string, entryId?: string | null,
+                             opts: { list?: SampleInfo[]; force?: boolean } = {}): Promise<boolean> => {
+    if (researching) return false;
+    const ticket = ++ticketRef.current;
+    const stale = () => ticket !== ticketRef.current;
+    cancelLoad();
+    setOpening(true);
     setError(null);
     try {
-      if (researching) return;
-      const epoch = switchId.current;
-      const ticket = ++opening.current;
-      const run = await api.researchGet(runId);
-      if (epoch !== switchId.current || ticket !== opening.current) return;
-      if (!samples.some(x => x.key === run.sample)) throw new Error('原研究使用的数据集暂不可用。');
-      if (run.sample !== sample || switching || (run.source_quick && studyId !== run.source_quick.study_id)) {
-        if (!await loadSample(run.sample, run.source_quick?.study_id)) return;
-        if (ticket !== opening.current) return;
+      let d = await api.researchProject(projectId, entryId);
+      let retry: ResearchProjectDetail['selected_entry'] = null;
+      const got = d.selected_entry;
+      if (!stale() && got && !got.run_id && !got.result_id && d.outcomes.length) {
+        // 一次没有结果的追问：显示它所接的那次结果，把问题填回输入框
+        retry = got;
+        const base = d.outcomes.find((o) => o.entry_id === got.parent_entry_id) || d.outcomes[0];
+        d = await api.researchProject(projectId, base.entry_id);
       }
-      if (run.source_quick) setSelectedId(run.source_quick.result_id);
+      if (stale()) return false;
+      const entry = d.selected_entry;
+      const key = d.project.sample || sample;
+      if (!(opts.list || samples).some((x) => x.key === key)) throw new Error('这项研究所用的数据集已不在本机，重新导入该行业后可以再打开。');
+      const run = entry?.run_id ? await api.researchGet(entry.run_id) : null;
+      if (stale()) return false;
+      const study = run ? run.source_quick?.study_id ?? null : entry?.result_id ? entry.study_id : null;
+      const result = run ? run.source_quick?.result_id ?? null : entry?.result_id ?? null;
+      const known = !result || steps.some((x) => x.e1?.result_id === result);
+      if (opts.force || key !== sample || study !== studyId || !known) {
+        if (!(await loadSample(key, study, true)) || stale()) return false;
+      }
       setParsed(null);
+      setStale(null);
+      setNotice(null);
+      setExported(null);
+      setCompanyHint(null);
+      setHistoryOpen(false);
+      setPendingEntry(null);
+      setDetail(d);
+      setActiveProjectId(projectId);
       setResearch(run);
-      setActiveProjectId(run.project_id || null);
-      setActiveEntryId(run.entry_id || null);
-      setDepth('research');
+      setSelectedId(result);
       setIntent('followup');
-      scrollToId('research');
+      if (run || result) {
+        setActiveEntryId(entry!.entry_id);
+        setRevisit(null);
+        if (retry) {
+          setQuestion(retry.question || '');
+          setNotice(`「${retry.question || '这次追问'}」上次没有得到结果。问题已填回输入框，可以修改后再提交。`);
+        } else if (revisit) setQuestion('');
+        window.requestAnimationFrame(() => window.scrollTo({ top: 0 }));
+        return true;
+      }
+      // 还没有任何结果：摆出问题、原因和建议，接着提交仍归入这项研究
+      setActiveEntryId(null);
+      if (!entry) { setNotice('这项研究还没有结果，可以直接提问。'); return true; }
+      setPendingEntry(entry.entry_id);
+      setQuestion(entry.question || '');
+      const item: QuestionLogItem = {
+        question_id: entry.question_id || entry.entry_id, created_at: entry.created_at, updated_at: entry.created_at,
+        mode: 'quick', engine: null, sample: key, sample_title: null, question: entry.question || d.project.title,
+        status: entry.status as QuestionLogItem['status'], detail: entry.summary, study_id: entry.study_id,
+        result_id: null, run_id: null, operation_id: null,
+      };
+      setRevisit({ item, advice: null });
+      if (['out_of_scope', 'needs_clarification', 'failed', 'needs_model'].includes(entry.status)) {
+        void api.scopeAdvice(key, item.question).then((advice) => { if (!stale()) setRevisit((r0) => (r0 ? { ...r0, advice } : r0)); })
+          .catch(() => undefined);
+      }
+      return true;
+    } catch (e) {
+      openFail.current = errMsg(e, '');
+      if (!stale()) setError(`${errMsg(e, '打开研究失败')}${opts.force ? '' : ' 当前内容没有变化。'}`);
+      return false;
+    } finally {
+      if (!stale()) setOpening(false);
+    }
+  };
+  /** 按运行编号打开（研究链、更新对照里的“回看”）。 */
+  const openRun = async (runId: string) => {
+    try {
+      const run = await api.researchGet(runId);
+      if (!run.project_id) throw new Error('这次研究不在目录中。');
+      await showProject(run.project_id, run.entry_id);
     } catch (e) {
       setError(errMsg(e, '打开研究记录失败'));
     }
   };
 
-  const openProject = async (projectId: string, entryId?: string | null) => {
+  const blank = () => {
+    setResearch(null);
+    setDetail(null);
+    setActiveProjectId(null);
+    setActiveEntryId(null);
+    setPendingEntry(null);
+    setHistoryOpen(false);
+    setRevisit(null);
+  };
+  /** 空白首页；keep 时保留输入框里的问题。 */
+  const goHome = async (key: string, keep = false) => {
+    ticketRef.current++;
+    cancelLoad();
     setError(null);
+    setNotice(null);
+    setCompanyHint(null);
+    setOpening(true);
     try {
-      const detail = await api.researchProject(projectId, entryId);
-      const selectedEntry = detail.entries.find(x => x.entry_id === detail.selected_entry_id) || detail.entries[0];
-      if (!selectedEntry) {
-        setNotice('这项研究还没有可展示的成果，请在下方继续提问。');
-        setActiveProjectId(projectId);
-        setActiveEntryId(null);
-        setResearch(null);
-        setParsed(null);
-        setIntent('new');
-        return;
+      if (key !== sample) {
+        if (!(await loadSample(key, null))) return false;
+      } else applyWorkspace(await api.reset(key));
+      blank();
+      if (!keep) {
+        setQuestion('');
+        setDepth('research'); // 新研究默认深入
       }
-      const q: QuestionLogItem = {
-        question_id: selectedEntry.question_id || selectedEntry.entry_id,
-        created_at: selectedEntry.created_at, updated_at: selectedEntry.created_at,
-        mode: selectedEntry.run_id ? 'research' : 'quick', engine: null, sample: detail.project.sample,
-        sample_title: null, question: selectedEntry.question || detail.project.title,
-        status: selectedEntry.status as QuestionLogItem['status'], detail: selectedEntry.summary,
-        study_id: selectedEntry.study_id, result_id: selectedEntry.result_id, run_id: selectedEntry.run_id, operation_id: null,
-      };
-      await openQuestion(q);
-      setActiveProjectId(projectId);
-      setActiveEntryId(selectedEntry.entry_id);
+      return true;
     } catch (e) {
-      setError(errMsg(e, '打开研究失败'));
+      setError(errMsg(e, key !== sample ? '切换数据集失败' : '新建研究失败'));
+      return false;
+    } finally {
+      setOpening(false);
     }
   };
 
@@ -267,19 +362,19 @@ export default function App() {
     if (!id || busy || !begin(false)) return;
     const epoch = switchId.current;
     try {
-      const record = await api.fromQuick(id);
+      const record = await api.fromQuick(id, activeEntryId);
       if (epoch !== switchId.current) return;
       setResearch(record);
       setActiveProjectId(record.project_id || null);
       setActiveEntryId(record.entry_id || null);
       setIntent('followup');
       setDepth('research');
-      scrollToId('research');
+      scrollToId('top');
     } catch (e) {
       if (epoch === switchId.current) setError(errMsg(e, '无法继续研究'));
     } finally {
       end();
-      void loadProjects();
+      void reload();
     }
   };
 
@@ -288,22 +383,10 @@ export default function App() {
       if (company) setNotice(`「${company}」就在当前数据集里，可以直接提问。`);
       return;
     }
-    setError(null);
-    setNotice(null);
-    setParsed(null);
-    setRevisit(null);
-    try {
-      if (!(await loadSample(next, null))) return;
-      setActiveProjectId(null);
-      setActiveEntryId(null);
-      if (!keepQuestion) setQuestion('');
-      if (company) {
-        const t = samples.find((x) => x.key === next)?.title.replace(/（.*$/, '') || next;
-        setNotice(`已切换到「${t}」，${company}在这个数据集里，可以直接提问。`);
-        window.requestAnimationFrame(() => composerRef.current?.focus());
-      }
-    } catch (e) {
-      setError(errMsg(e, '切换数据集失败'));
+    if (!(await goHome(next, keepQuestion))) return;
+    if (company) {
+      setNotice(`已切换到「${sampleShort(samples.find((x) => x.key === next)) || next}」，${company}在这个数据集里，可以直接提问。`);
+      window.requestAnimationFrame(() => composerRef.current?.focus());
     }
   };
 
@@ -329,50 +412,48 @@ export default function App() {
   }, [question, sample, booting, switching]);
 
   const newStudy = async () => {
-    setError(null);
-    setNotice(null);
-    setCompanyHint(null);
-    try {
-      setResearch(null);
-      setActiveProjectId(null);
-      setActiveEntryId(null);
-      applyWorkspace(await api.reset(sample));
-      setQuestion('');
-      composerRef.current?.focus();
-    } catch (e) {
-      setError(errMsg(e, '新建研究失败'));
-    }
+    if (await goHome(sample)) window.requestAnimationFrame(() => composerRef.current?.focus());
   };
 
   // ---- G1-D 深入研究 ----
-  const startResearch = async (text?: string, engineOverride?: 'auto' | 'rule', parent?: string) => {
+  /** parentRun：接着哪次深入研究；attach：没有父研究、但仍归入当前研究（如在快答后问季度）。 */
+  const startResearch = async (text?: string, engineOverride?: 'auto' | 'rule', parentRun?: string, attach = false) => {
     const q = (text ?? question).trim();
     if (!q || researching) return;
     const token = begin();
     if (!token) return;
     const epoch = switchId.current;
+    const inside = Boolean(parentRun) || attach || !(research || steps.length > 0);
     setError(null);
     setParsed(null);
     const previous = research;
     setResearch(null);
-    markSubmitted(q, parent ? 'followup' : 'research');
+    setRevisit(null);
     try {
-      const rec = await api.researchStart({ token, parent_run_id: parent,
-        project_id: parent ? activeProjectId : null, parent_entry_id: parent ? activeEntryId : null,
+      const rec = await api.researchStart({ token, parent_run_id: parentRun,
+        project_id: inside ? activeProjectId : null, parent_entry_id: inside ? activeEntryId ?? pendingEntry : null,
         sample, question: q, mode: 'confirm', engine: engineOverride || (effectiveMode === 'model' ? 'auto' : 'rule'),
         budget: { model_calls: modelBudget } });
       if (epoch !== switchId.current) return;
+      if (!rec.source_quick) { // 不带着上一份快答的结果
+        setStudyId(null);
+        setExecutions([]);
+        setSelectedId(null);
+      }
       setResearch(rec);
+      setActiveProjectId(rec.project_id || null);
+      setActiveEntryId(rec.entry_id || null);
+      setPendingEntry(null);
       setIntent('followup');
       setQuestion('');
-      scrollToId('research');
+      scrollToId('top');
     } catch (e) {
       if (epoch !== switchId.current) return;
       setResearch(previous);
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       end();
-      void settleSubmitted();
+      void reload();
     }
   };
 
@@ -399,7 +480,7 @@ export default function App() {
       }
     } finally {
       end();
-      void loadProjects();
+      void reload();
     }
   };
 
@@ -422,29 +503,29 @@ export default function App() {
       if (epoch === switchId.current) setError(e instanceof Error ? e.message : String(e));
     } finally {
       end();
-      void loadProjects();
+      void reload();
     }
   };
 
   const updateResearch = async () => {
     if (!research || researching || updating) return;
     const epoch = switchId.current;
-    const ticket = ++opening.current;
+    const ticket = ++ticketRef.current;
     setUpdating(true);
     setError(null);
     try {
       const rec = await api.researchUpdate(research.run_id, research.revision);
-      if (epoch !== switchId.current || ticket !== opening.current) return;
+      if (epoch !== switchId.current || ticket !== ticketRef.current) return;
       setResearch(rec);
       setActiveProjectId(rec.project_id || activeProjectId);
       setActiveEntryId(rec.entry_id || null);
       setIntent('followup');
       scrollToId('research');
     } catch (e) {
-      if (epoch === switchId.current && ticket === opening.current) setError(errMsg(e, '更新研究失败，原结果仍可查看'));
+      if (epoch === switchId.current && ticket === ticketRef.current) setError(errMsg(e, '更新研究失败，原结果仍可查看'));
     } finally {
       setUpdating(false);
-      void loadProjects();
+      void reload();
     }
   };
 
@@ -455,23 +536,29 @@ export default function App() {
     parseInFlight.current = true;
     if (text !== undefined) setQuestion(text);
     const continueNew = Boolean(opts?.continueNew);
-    const asNew = continueNew || (!opts?.followup && steps.length > 0 && Boolean(opts?.asNew || intent === 'new'));
+    const open = steps.length > 0 || Boolean(research);
+    const asNew = !continueNew && !opts?.followup && open && Boolean(opts?.asNew || intent === 'new');
+    const fresh0 = asNew || continueNew;
     setParsing(true);
     setError(null);
     setStale(null);
-    markSubmitted(q, 'quick');
     try {
-      // A new question starts a fresh study; the current one stays reachable via history.
-      if (asNew && !continueNew) await api.reset(sample);
+      // 新问题在独立研究里提；原研究留在目录中，解析成功后才离开当前页面
+      const empty = asNew ? await api.reset(sample) : null;
       if (epoch !== switchId.current) return;
-      const resp = await api.parse({ sample, question: q, mode: effectiveMode, study_id: asNew ? null : studyId,
-        project_id: !asNew && intent === 'followup' ? activeProjectId : null,
-        parent_entry_id: !asNew && intent === 'followup' ? activeEntryId : null });
+      const resp = await api.parse({ sample, question: q, mode: effectiveMode, study_id: fresh0 ? null : studyId,
+        project_id: asNew ? null : activeProjectId,
+        parent_entry_id: asNew ? null : activeEntryId ?? pendingEntry });
       if (epoch !== switchId.current) return;
+      if (empty) {
+        applyWorkspace(empty);
+        blank();
+      }
+      setRevisit(null);
       if (resp.project_id) setActiveProjectId(resp.project_id);
-      if (resp.entry_id) setActiveEntryId(resp.entry_id);
+      setPendingEntry(resp.entry_id || null);
       setParsed(resp);
-      setParsedAsNew(asNew);
+      setParsedAsNew(fresh0);
       setParsedQuestion(q);
       scrollToId('plan');
       revealPlanActions();
@@ -480,7 +567,7 @@ export default function App() {
     } finally {
       parseInFlight.current = false;
       setParsing(false);
-      void settleSubmitted();
+      void reload();
     }
   };
 
@@ -498,7 +585,7 @@ export default function App() {
         operation_id: parsed.operation_id,
         expected_revision: parsed.expected_revision,
         project_id: activeProjectId,
-        parent_entry_id: activeEntryId,
+        parent_entry_id: pendingEntry ?? activeEntryId,
       });
       if (epoch !== switchId.current) return;
       if (parsedAsNew || resp.study_id !== studyId) {
@@ -512,11 +599,12 @@ export default function App() {
       setSelectedId(resp.execution?.e1?.result_id || null);
       if (resp.project_id) setActiveProjectId(resp.project_id);
       if (resp.entry_id) setActiveEntryId(resp.entry_id);
+      setPendingEntry(null);
       setParsed(null);
       setParsedAsNew(false);
       setIntent('followup');
       setQuestion('');
-      scrollToId('result');
+      scrollToId('top');
     } catch (e) {
       if (epoch !== switchId.current) return;
       if (e instanceof ApiError && e.status === 409) {
@@ -535,7 +623,7 @@ export default function App() {
       }
     } finally {
       setConfirming(false);
-      void loadProjects();
+      void reload();
     }
   };
 
@@ -629,6 +717,7 @@ export default function App() {
 
   const pickExample = (q: string) => {
     setQuestion(q);
+    setDepth('quick'); // 这类示例按快速回答执行，改问题后仍用快速
     void parse(q);
   };
 
@@ -648,54 +737,14 @@ export default function App() {
 
   /** 切到建议的数据集，把问题填回输入框，让用户确认后再提交。 */
   const switchAndPrefill = async (next: string, q: string) => {
-    setParsed(null);
-    setResearch(null);
-    await changeSample(next);
-    // 换了数据集再提问，按新问题处理，不接到该数据集上次的研究后面
-    setIntent('new');
+    if (!(await goHome(next))) return;
     setQuestion(q);
-    const title = samples.find((x) => x.key === next)?.title.replace(/（.*$/, '') || next;
+    const title = sampleShort(samples.find((x) => x.key === next)) || next;
     setNotice(`已切换到「${title}」，问题已填回输入框，确认无误后提交即可。`);
     window.requestAnimationFrame(() => {
       composerRef.current?.focus();
       composerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     });
-  };
-
-  /** 打开一条提问：有研究就打开研究，有结果就打开结果，没算出来就把问题和原因、建议摆出来。 */
-  const openQuestion = async (q: QuestionLogItem) => {
-    setError(null);
-    setNotice(null);
-    try {
-      const otherSample = Boolean(q.sample && q.sample !== sample && samples.some((x) => x.key === q.sample));
-      if (q.run_id) {
-        setRevisit(null);
-        await openResearch(q.run_id);
-        return;
-      }
-      opening.current++;
-      if (q.study_id && q.sample && q.result_id) {
-        if (!(await loadSample(q.sample, q.study_id))) return;
-        setRevisit(null);
-        setDepth('quick');
-        setSelectedId(q.result_id);
-        scrollToId('result');
-        return;
-      }
-      if (otherSample && !(await loadSample(q.sample as string, null))) return;
-      setParsed(null);
-      setResearch(null);
-      setDepth(q.mode === 'quick' ? 'quick' : 'research');
-      setIntent('new');
-      setQuestion(q.question);
-      const advice = ['out_of_scope', 'needs_clarification', 'failed', 'needs_model'].includes(q.status)
-        ? await api.scopeAdvice(q.sample || sample, q.question).catch(() => null)
-        : null;
-      setRevisit({ item: q, advice });
-      scrollToId('top');
-    } catch (e) {
-      setError(errMsg(e, '打开记录失败'));
-    }
   };
 
   const fu = selected && catalog
@@ -713,20 +762,21 @@ export default function App() {
       (['done', 'budget_exhausted', 'needs_clarification', 'rejected'].includes(research.status) ||
         (research.status === 'cancelled' && research.results.length > 0)),
   );
-  const follow: FollowTarget | null = research
-    ? researchFollowable
-      ? { kind: 'research', label: research.question.length > 28 ? `${research.question.slice(0, 28)}…` : research.question, full: research.question }
-      : null
-    : parent
-      ? { kind: 'quick', label: '', plan: parent.plan, summary: parent.summary_zh, step: steps.length, viewing: selected ? steps.indexOf(selected) + 1 : undefined }
-      : null;
+  const shownDetail = detail && detail.project.project_id === activeProjectId ? detail : null;
+  const viewed = shownDetail?.outcomes.find((o) => o.entry_id === activeEntryId) || null;
+  const period = periodOf(research, selected) || shownDetail?.project.subtitle || '';
+  const latestEntry = shownDetail?.outcomes.find((o) => o.latest)?.entry_id;
+  const follow: FollowTarget | null = (research ? researchFollowable : selected)
+    ? { kind: research ? 'research' : 'quick', name: shownDetail?.project.title || '', period,
+        older: Boolean(viewed && !viewed.latest && latestEntry) }
+    : null;
 
   const submitQuestion = () => {
     // 只决定入口（季度问题走深入研究的统一计划与执行器），不决定操作；配置了模型时由模型规划（B4-R4）
     const quarterly = /季度|单季|财季|季报|季末|[一二三四五六七八九十两\d]个?季|Q[1-4]|TTM|滚动四季|滚动十二个月/i.test(question);
     if (follow && intent === 'followup') {
       if (follow.kind === 'research' && research) void startResearch(question, undefined, research.run_id);
-      else if (quarterly) void startResearch(question);
+      else if (quarterly) void startResearch(question, undefined, undefined, true);
       else void parse();
       return;
     }
@@ -734,10 +784,13 @@ export default function App() {
       void startResearch();
       return;
     }
-    // 新的快速回答：关掉正在看的研究，让方案卡片出现在主区
-    if (research) setResearch(null);
-    void parse(undefined, steps.length > 0 ? { asNew: true } : undefined);
+    void parse(undefined, steps.length > 0 || research ? { asNew: true } : undefined);
   };
+
+  const engineEl = (
+    <EngineMenu mode={effectiveMode} onModeChange={setMode} modelConfigured={activeModelConfigured}
+      modelName={activeModelName} onOpenModelSettings={() => setModelOpen(true)} />
+  );
 
   const composerEl = (docked: boolean) => (
     <Composer
@@ -748,16 +801,11 @@ export default function App() {
                     if (parsed) setParsed(null);
                   }}
                   onSubmit={submitQuestion}
-                  scopeValue={sample}
-                  scopeOptions={samples}
-                  onScopeChange={(next) => void changeSample(next, undefined, true)}
                   depth={depth}
                   onDepthChange={setDepth}
+                  engine={engineEl}
                   mode={effectiveMode}
-                  onModeChange={setMode}
-                  modelConfigured={activeModelConfigured}
-                  modelName={activeModelName}
-                  onOpenModelSettings={() => setModelOpen(true)}
+                  onLatest={activeProjectId ? () => void showProject(activeProjectId) : undefined}
                   parsing={parsing || researching}
                   follow={follow}
                   intent={intent}
@@ -789,7 +837,7 @@ export default function App() {
                   confirming={confirming}
                   busy={parsing}
                   onConfirm={confirm}
-                  onDiscard={() => setParsed(null)}
+                  onDiscard={() => { setParsed(null); setPendingEntry(null); }}
                   onAnswer={(opt) => {
                     setQuestion(opt);
                     void parse(opt, parsedAsNew ? { continueNew: true } : { followup: true });
@@ -812,45 +860,41 @@ export default function App() {
                 />
   );
 
-  const currentProject = projects.find(p => p.project_id === activeProjectId) || null;
+  const project = shownDetail?.project || null;
   const renameCurrentProject = async (title: string) => {
-    if (!currentProject) return;
+    if (!project) return;
     try {
-      await api.renameResearchProject(currentProject.project_id, title, currentProject.revision);
-      await loadProjects();
+      setDetail(await api.renameResearchProject(project.project_id, title, project.revision).then(() => api.researchProject(project.project_id, activeEntryId)));
     } catch (e) {
       setError(errMsg(e, '重命名失败'));
     }
+    await reload();
   };
   const archiveCurrentProject = async () => {
-    if (!currentProject) return;
+    if (!project) return;
     try {
-      const restore = currentProject.archived;
-      await api.archiveResearchProject(currentProject.project_id, !restore, currentProject.revision);
-      if (!restore) {
-        setResearch(null);
-        setActiveProjectId(null);
-        setActiveEntryId(null);
-      }
-      setShowArchived(!restore);
-      setNotice(restore ? '研究已恢复到正常目录。' : '研究已归档，可在“已归档”中恢复；原始计算记录未删除。');
-      await loadProjects();
+      const restore = project.archived;
+      await api.archiveResearchProject(project.project_id, !restore, project.revision);
+      if (!restore) await goHome(sample);
+      if (restore) setShowArchived(false);
+      setNotice(restore ? '研究已恢复到目录。' : `「${project.title}」已归档，可从左栏“已归档”恢复；计算记录都还在。`);
     } catch (e) {
       setError(errMsg(e, '归档状态更新失败'));
     }
+    await reload();
   };
   const saveCurrentAs = async () => {
-    if (!currentProject) return;
-    const entryId = activeEntryId || research?.entry_id || currentProject.head_entry_id;
-    if (!entryId) return;
+    if (!project || !activeEntryId) return;
     try {
-      const copied = await api.saveResearchAs(currentProject.project_id, entryId);
+      const copied = await api.saveResearchAs(project.project_id, activeEntryId);
       await loadProjects();
-      await openProject(copied.project.project_id, copied.selected_entry_id);
+      if (await showProject(copied.project.project_id, copied.selected_entry_id)) setNotice('已另存为一项新研究，原研究不变。');
     } catch (e) {
       setError(errMsg(e, '另存失败'));
     }
   };
+  const curSample = samples.find((x) => x.key === sample);
+  const isHome = steps.length === 0 && !research && !researching;
 
   return (
     <CatalogProvider catalog={catalog}>
@@ -860,23 +904,38 @@ export default function App() {
           <Sidebar
             projects={projects}
             total={projectsTotal}
+            allTotal={allTotal}
+            archivedTotal={archivedTotal}
             projectsLoaded={projectsLoaded}
+            failed={projectsFailed}
+            onRetry={() => void reload()}
             samples={samples}
+            dataCard={
+              <DataCard sample={curSample} companies={catalog?.coverage.company_count} years={catalog?.coverage.years}
+                quarterYears={catalog?.coverage.quarter_years} total={samples.filter((x) => !x.hidden && !x.retired).length}
+                disabled={busy || booting}
+                onChange={() => { setSideOpen(false); setPickerOpen(true); }}
+                onImport={() => { setSideOpen(false); setImportOpen(true); }} />
+            }
             activeProjectId={activeProjectId}
+            detail={shownDetail}
+            viewedEntryId={activeEntryId}
             query={projectQuery}
             onQuery={setProjectQuery}
             archived={showArchived}
             onArchived={setShowArchived}
-            onOpenProject={(id) => {
+            onOpenProject={(id, entry) => {
               setSideOpen(false);
-              void openProject(id);
+              void showProject(id, entry);
             }}
+            onShowHistory={() => { setSideOpen(false); setHistoryOpen(true); scrollToId('top'); }}
             onMore={() => void loadMore()}
             onNewStudy={() => {
               setSideOpen(false);
               void newStudy();
             }}
-            busy={busy}
+            onHelp={() => { setSideOpen(false); setHelpOpen(true); }}
+            busy={busy || booting}
           />
 
           <div className="main-col">
@@ -897,19 +956,11 @@ export default function App() {
                 <Brand variant="symbol" />
               </span>
             </div>
-            <div className="topbar-right">
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setImportOpen(true)}>
-                数据
-              </button>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setHelpOpen(true)}>
-                帮助
-              </button>
-            </div>
           </header>
-          <main className={`main${steps.length === 0 && !research && !researching ? ' home' : ''}`}>
-            {switching && !booting ? (
+          <main className={`main${isHome ? ' home' : ''}`}>
+            {switching && switching !== sample && !booting ? (
               <div className="boot switching-view">
-                <Spinner label={`正在切换到「${samples.find((x) => x.key === switching)?.title.replace(/（.*$/, '') || switching}」…`} />
+                <Spinner label={`正在切换到「${sampleShort(samples.find((x) => x.key === switching)) || switching}」…`} />
                 <p className="muted small">第一次打开某个数据集需要把它导入本地数据库，之后会很快。</p>
               </div>
             ) : booting ? (
@@ -983,6 +1034,12 @@ export default function App() {
                     </div>
                   </section>
                 )}
+                {shownDetail && !isHome && (
+                  <ProjectHeader detail={shownDetail} viewed={viewed} sampleTitle={sampleFull(curSample)} period={period} busy={busy}
+                    historyOpen={historyOpen} onHistory={setHistoryOpen}
+                    onOpenEntry={(id) => void showProject(shownDetail.project.project_id, id)}
+                    onRename={renameCurrentProject} onSaveAs={() => void saveCurrentAs()} onArchive={() => void archiveCurrentProject()} />
+                )}
                 {researching && !jobToken && <Spinner label="正在打开已核验的结果…" />}
                 {researching && jobToken && (
                   <div id={research ? undefined : "research"}>
@@ -995,21 +1052,15 @@ export default function App() {
                       record={research}
                       busy={researching || updating}
                       key={research.run_id}
-                      onParent={openResearch}
+                      onParent={(id) => void openRun(id)}
                       onUpdate={() => void updateResearch()}
-                      project={currentProject}
-                      onOpenEntry={currentProject ? (entryId) => void openProject(currentProject.project_id, entryId) : undefined}
-                      onSaveAs={currentProject ? () => void saveCurrentAs() : undefined}
-                      onArchive={currentProject ? () => void archiveCurrentProject() : undefined}
-                      onRename={currentProject ? renameCurrentProject : undefined}
                       onFollow={(q) => void startResearch(q, undefined, research.run_id)}
                       onConfirm={() => void actResearch('confirm')}
                       onConfirmAll={() => void actResearch('confirm', true)}
                       onDecline={() => void actResearch('decline')}
                       onAnswer={(opt) => void startResearch(opt, undefined, research.run_id)}
-                      onClose={() => { setResearch(null); setDepth('quick'); }}
                       onOpenModelSettings={() => setModelOpen(true)}
-                      onOfflineRetry={() => void startResearch(research.question, 'rule', research.parent_run_id || undefined)}
+                      onOfflineRetry={() => void startResearch(research.question, 'rule', research.parent_run_id || undefined, true)}
                       onSwitchSample={(k, q) => void switchAndPrefill(k, q)}
                       onAsk={(q) => {
                         setQuestion(q);
@@ -1017,18 +1068,15 @@ export default function App() {
                       }}
                       onImport={() => setImportOpen(true)}
                       onExtendBudget={() => void extendBudget()}
-                      sampleTitle={samples.find((x) => x.key === research.sample)?.title}
                     />
                   </div>
                 )}
 
-                {research && steps.length === 0 ? (
-                  composerEl(true)
-                ) : steps.length === 0 ? (
+                {isHome && (
                   <>
                     <Welcome
                       composer={composerEl(false)}
-                      showExamples={!parsed && !stale && !revisit && projectsLoaded && projectsTotal === 0}
+                      showExamples={!parsed && !stale && !revisit}
                       onPick={pickExample}
                       modelConfigured={activeModelConfigured}
                       mode={effectiveMode}
@@ -1038,27 +1086,28 @@ export default function App() {
                         setQuestion(q);
                         void startResearch(q, engine);
                       }}
-                      onHelp={() => setHelpOpen(true)}
+                      sample={curSample}
+                      onPickData={() => setPickerOpen(true)}
+                      busy={busy}
                     />
                     {planEl}
                   </>
-                ) : null}
+                )}
 
                 {selected && !research && !researching && (
                   <QuickResult
                     busy={busy}
                     onDeepen={deepen}
-                    view={{ ex: selected, stepNo: selectedNo, steps, isLatest: selected === parent,
-                            followUpList: fu, onFollowUp: pickFollowUp }}
+                    view={{ ex: selected, followUpList: fu, onFollowUp: pickFollowUp }}
                     checks={{ batches, agentRun, modelConfigured: activeModelConfigured,
                               onOpenModelSettings: () => setModelOpen(true), runningChecks, runningAgent,
                               agentStatus, onRunChecks: runChecks, onRunAgent: runAgent, onCancelAgent: cancelAgent }}
                     download={{ exported, fresh, exporting, stepCount: steps.length, onExport: doExport }}
                   />
                 )}
-                {steps.length > 0 && (
+                {!isHome && (
                   <>
-                    {planEl}
+                    {!research && !researching && planEl}
                     {composerEl(true)}
                   </>
                 )}
@@ -1067,6 +1116,8 @@ export default function App() {
           </main>
           </div>
         </div>
+        <DataPicker open={pickerOpen} samples={samples} current={sample} onClose={() => setPickerOpen(false)}
+          onPick={(k) => void changeSample(k, undefined, isHome)} onImport={() => setImportOpen(true)} />
         <HelpDrawer open={helpOpen} onClose={() => setHelpOpen(false)} modelConfig={modelConfig} />
         <IndustryImport
           open={importOpen}
@@ -1082,8 +1133,7 @@ export default function App() {
             const s = await api.samples();
             setSamples(s.samples);
             if (deletedKey && deletedKey === sample) {
-              setResearch(null);
-              await loadSample(s.default_sample, null);
+              await goHome(s.default_sample);
             }
           }}
         />

@@ -1,17 +1,15 @@
-import { useEffect, useMemo, useState } from 'react';
-import { useCatalog, useReadableSummary } from '../../lib/catalog';
-import { TASK_LABEL, taskLabelOf } from '../../lib/format';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCatalog } from '../../lib/catalog';
 import { diffText, planRows } from '../../lib/plan';
 import type { Dict, Execution, QuickAnswer as QuickAnswerResp, TaskId } from '../../types';
-import { Tabs } from '../ui';
+import { Disclosure } from '../ui';
+import { ExecutionContext } from './common';
 import { QuickEvidence } from '../ResearchEvidence';
 import { api } from '../../api';
 import { Comparison, ComparisonTrace } from './Comparison';
 import { defaultViews } from './defaultViews';
 import { shortName } from './opViews';
 import { ViewList } from './registry';
-
-type Tab = 'summary' | 'detail' | 'trace';
 
 function planMetricIds(plan: Dict): string[] {
   const ids = new Set<string>();
@@ -95,140 +93,74 @@ function QuickAnswer({ ex }: { ex: Execution }) {
   );
 }
 
-export function ResultView({
-  ex,
-  stepNo,
-  steps,
-  isLatest,
-  followUpList,
-  onFollowUp,
-}: {
+export function ResultView({ ex, followUpList, onFollowUp, more }: {
   ex: Execution;
-  stepNo: number;
-  steps?: Execution[];
-  isLatest: boolean;
   followUpList: string[];
   onFollowUp: (q: string) => void;
+  /** 稳健性检查、报告等折叠行 */
+  more?: ReactNode;
 }) {
   const cat = useCatalog();
-  const readable = useReadableSummary();
-  const [tab, setTab] = useState<Tab>('summary');
-  useEffect(() => setTab('summary'), [ex.e1?.result_id]);
   const task = ex.plan.task as TaskId;
-  // 展示方案：阶段 0 使用每种任务的默认方案，页面与重构前一致。
   const views = useMemo(() => defaultViews(ex), [ex]);
   const diffs = (ex.diff || []).map((d) => diffText(d, cat));
-  const parentIdx = ex.parent_plan_id && steps ? steps.findIndex((s) => s.e1?.plan_id === ex.parent_plan_id) : -1;
-  const parentStep = parentIdx >= 0 ? parentIdx + 1 : Math.max(1, stepNo - 1);
-
+  if (!views) return <p className="muted">暂不支持展示该任务类型：{task}</p>;
+  // 主要发现与注意事项在前，补充说明随后，再到图
+  const at = views.summary.findIndex((v) => !/headline|notes|missing|empty/.test(v.component));
+  const lead = at < 0 ? views.summary.length : at;
   return (
-    <section className={`result${ex.step_comparison ? ' has-compare' : ''}`} id="result" aria-labelledby="result-title">
-      <div className="result-meta">
-        <h2 className="task-tag" id="result-title">
-          {taskLabelOf(ex.plan) || task}
-        </h2>
-        <span>第 {stepNo} 步{!isLatest && ' · 回看'}</span>
-        <span>{ex.mode === 'model' ? 'AI 模型理解' : '内置规则理解'}</span>
-        <span className="verified">✓ 程序计算 · 可复算</span>
-      </div>
-      <p className="result-scope">{readable(ex.summary_zh)}</p>
+    <ExecutionContext.Provider value={ex}>
+      <section className="result" id="result" aria-label="结果" key={ex.e1?.result_id}>
+        <ViewList ex={ex} views={views.summary.slice(0, lead)} />
+        <QuickAnswer ex={ex} />
+        <ViewList ex={ex} views={views.summary.slice(lead)} />
+        {ex.step_comparison && <Comparison cmp={ex.step_comparison} />}
 
-      <Tabs<Tab>
-        value={tab}
-        onChange={setTab}
-        tabs={[
-          { id: 'summary', label: ex.step_comparison ? '本步结论' : '结论' },
-          { id: 'detail', label: '明细数据' },
-          { id: 'trace', label: '口径与溯源' },
-        ]}
-      />
-
-      {views ? (
-        tab === 'summary' ? (
-          <>
-            {ex.step_comparison && (
-              <Comparison cmp={ex.step_comparison} parentStep={parentStep} onShowTrace={() => setTab('trace')} />
-            )}
-            <QuickAnswer ex={ex} />
-            <ViewList ex={ex} views={views.summary} />
-          </>
-        ) : tab === 'detail' ? (
-          <ViewList ex={ex} views={views.detail} />
-        ) : (
-          <div className="result-body">
-            <dl className="plan-grid compact">
-              {planRows(ex.plan, cat).map((r) => (
-                <div key={r.label} className="plan-row">
-                  <dt>{r.label}</dt>
-                  <dd>{r.value}</dd>
-                </div>
-              ))}
-            </dl>
-            {diffs.length > 0 && (
-              <p className="small">
-                相对上一步的改动：{diffs.map((d) => `${d.field} ${d.from} → ${d.to}`).join('；')}
-              </p>
-            )}
-            <h3 className="sub-title">指标定义</h3>
-            <ul className="formula-list">
-              {planMetricIds(ex.plan).map((id) => {
-                const m = cat.metric(id);
-                return (
-                  <li key={id}>
-                    <b>{m.zh_name}</b>
-                    <span>= {cat.prettyFormula(m.formula) || '—'}</span>
-                  </li>
-                );
-              })}
-            </ul>
-            <h3 className="sub-title">计算依据</h3>
-            <p className="small muted">与深入研究使用同一套证据：每个数字的口径、公式、所用原始字段和精确值。</p>
-            <QuickEvidence ex={ex} />
-            {ex.step_comparison && <ComparisonTrace cmp={ex.step_comparison} parentStep={parentStep} />}
-            <h3 className="sub-title">溯源编号</h3>
-            <p className="small muted">
-              每个结果都由研究编号、方案编号和结果编号唯一确定，导出的复算包可以按这些编号离线重算并核对。
-            </p>
-            <dl className="id-grid">
-              <dt>研究</dt>
-              <dd>
-                <code>{ex.e1?.study_id}</code>
-              </dd>
-              <dt>方案</dt>
-              <dd>
-                <code>{ex.e1?.plan_id}</code>
-              </dd>
-              <dt>结果</dt>
-              <dd>
-                <code>{ex.e1?.result_id}</code>
-              </dd>
-              <dt>数据快照</dt>
-              <dd>
-                <code>{ex.snapshot_id}</code>
-              </dd>
-              <dt>计算规则</dt>
-              <dd>
-                <code>v{ex.result?.version}</code>
-              </dd>
-              <dt>样本公司</dt>
-              <dd>{ex.e1?.member_count ?? '—'} 家</dd>
-            </dl>
-          </div>
-        )
-      ) : (
-        <p className="muted">暂不支持展示该任务类型：{task}</p>
-      )}
-
-      {isLatest && followUpList.length > 0 && (
-        <div className="followups">
-          <span className="muted small">接着问：</span>
-          {followUpList.map((q) => (
-            <button key={q} type="button" className="chip-btn" onClick={() => onFollowUp(q)}>
-              {q}
-            </button>
-          ))}
+        <div className="folds">
+          <Disclosure summary={DETAIL[task] || '逐项数值'}><ViewList ex={ex} views={views.detail} /></Disclosure>
+          <Disclosure summary="计算口径与依据">
+            <div className="result-body">
+              <dl className="plan-grid compact">
+                {planRows(ex.plan, cat).map((r) => (
+                  <div key={r.label} className="plan-row"><dt>{r.label}</dt><dd>{r.value}</dd></div>
+                ))}
+              </dl>
+              {diffs.length > 0 && <p className="small">这次改动：{diffs.map((d) => `${d.field} ${d.from} → ${d.to}`).join('；')}</p>}
+              <h3 className="sub-title">指标定义</h3>
+              <ul className="formula-list">
+                {planMetricIds(ex.plan).map((id) => {
+                  const m = cat.metric(id);
+                  return <li key={id}><b>{m.zh_name}</b><span>= {cat.prettyFormula(m.formula) || '—'}</span></li>;
+                })}
+              </ul>
+              <h3 className="sub-title">每个数字的来源</h3>
+              <QuickEvidence ex={ex} />
+              {ex.step_comparison && <ComparisonTrace cmp={ex.step_comparison} />}
+              <h3 className="sub-title">溯源编号</h3>
+              <p className="small muted">问题由{ex.mode === 'model' ? ' AI 模型' : '内置规则'}理解，数字由程序计算；导出的复算包可以按这些编号离线重算并核对。</p>
+              <dl className="id-grid">
+                <dt>研究</dt><dd><code>{ex.e1?.study_id}</code></dd>
+                <dt>方案</dt><dd><code>{ex.e1?.plan_id}</code></dd>
+                <dt>结果</dt><dd><code>{ex.e1?.result_id}</code></dd>
+                <dt>数据快照</dt><dd><code>{ex.snapshot_id}</code></dd>
+                <dt>计算规则</dt><dd><code>v{ex.result?.version}</code></dd>
+                <dt>样本公司</dt><dd>{ex.e1?.member_count ?? '—'} 家</dd>
+              </dl>
+            </div>
+          </Disclosure>
+          {more}
         </div>
-      )}
-    </section>
+
+        {followUpList.length > 0 && (
+          <div className="followups" aria-label="接着问">
+            {followUpList.map((q) => <button key={q} type="button" className="chip-btn" onClick={() => onFollowUp(q)}>{q}</button>)}
+          </div>
+        )}
+      </section>
+    </ExecutionContext.Provider>
   );
 }
+
+const DETAIL: Partial<Record<TaskId, string>> = {
+  peer_compare: '全部公司的数值与排名', screen: '通过与未通过的公司', compare: '每家公司的数值与分组', dupont: '各因子的数值与贡献',
+};

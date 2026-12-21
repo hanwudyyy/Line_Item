@@ -709,6 +709,20 @@ export interface ResearchProjectDetail {
   history_limit: number;
   history_offset: number;
   selected_entry_id: string | null;
+  selected_entry: ResearchEntry | null;
+  outcomes: ResearchOutcome[];
+  attempts: Array<Pick<ResearchEntry, 'entry_id' | 'kind' | 'created_at' | 'question' | 'status'>>;
+}
+
+/** 折叠后的一次有效成果：待确认、澄清、重试都已并入。 */
+export interface ResearchOutcome {
+  entry_id: string;
+  parent_entry_id: string | null;
+  kind: string;
+  label: string;
+  question: string | null;
+  created_at: string;
+  latest: boolean;
 }
 
 export interface HypothesisEvidence {

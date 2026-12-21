@@ -87,7 +87,7 @@ export function BudgetControl({
         disabled={disabled}
         onClick={toggle}
       >
-        最多 {value} 次<span aria-hidden className="engine-caret">▾</span>
+        最多 {value} 次<span aria-hidden className="engine-caret" />
       </button>
       {open && (
         <div className="budget-pop" role="group" aria-label="模型调用次数设置">

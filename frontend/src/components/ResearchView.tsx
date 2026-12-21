@@ -1,4 +1,6 @@
 import { Brand } from './Brand';
+import { Notes } from './Notes';
+import { DECOMPOSE_LABEL } from '../lib/views';
 import { FeaturedChart, StepCharts, pickFeatured, resolveFigure, type FeaturedSpec } from './results/opViews';
 import { api } from '../api';
 import type { Continuation, ResearchProgress } from '../types';
@@ -7,7 +9,8 @@ import { FilingEvidence } from './FilingEvidence';
 import { useEffect, useState, useRef } from 'react';
 import { useCatalog, useReadableSummary } from '../lib/catalog';
 import { clsx, fmtDelta, fmtValue, optionText, splitOptions } from '../lib/format';
-import type { ContentBlock, FindingFormula, HypothesisEvidence, ResearchAction, ResearchConclusion, ResearchHypothesis, ResearchRecord, ResearchResult, ResearchStep, ResearchProjectDetail, ResearchProjectItem, UpdateValue } from '../types';
+import type { ReactNode } from 'react';
+import type { ContentBlock, FindingFormula, HypothesisEvidence, ResearchAction, ResearchConclusion, ResearchHypothesis, ResearchRecord, ResearchResult, ResearchStep, UpdateValue } from '../types';
 import { Badge, Callout, ClarifyInput, Disclosure, Spinner } from './ui';
 import { ScopeAdvice } from './ScopeAdvice';
 import type { ScopeAdvice as ScopeAdviceData } from '../types';
@@ -212,14 +215,7 @@ function useDescribe() {
         return `${c(a.company)} ${m(a.metric)} ${a.start_year}→${a.end_year}`;
       case 'decompose': {
         // G5-2R0：分解类型的显示名按完整映射，未知类型显示其 kind，不再兜底成"成本费用结构"。
-        const kindLabels: Record<string, string> = {
-          dupont: '杜邦分解', profit: '净利润变化拆解', expense_structure: '成本费用结构',
-          ccc: '现金转换周期分解', fcf_change: '自由现金流分解', roa_two_factor: 'ROA 两因素分解',
-          gross_profit_change: '毛利额变化分解', nwc_change: '净营运资本分解', expense_change: '期间费用变化分析',
-          asset_growth_structure: '资产增长结构分解', net_borrowings_change: '借款净额分解',
-          inventory_days_change: '存货周转天数分解', ar_days_change: '应收周转天数分解', rd_change: '研发投入分解',
-        };
-        return `${c(a.company)} ${kindLabels[a.kind] || a.kind} ${a.base_year ? `${a.base_year}→` : ''}${a.year}`;
+        return `${c(a.company)} ${DECOMPOSE_LABEL[a.kind] || a.kind} ${a.base_year ? `${a.base_year}→` : ''}${a.year}`;
       }
       case 'screen':
         return `${a.year} 年筛选：${(a.conditions || []).map((x: any) => `${m(x.metric)} ${({ gt: '>', ge: '≥', lt: '<', le: '≤' } as any)[x.op]} ${x.threshold}`).join(' 且 ')}`;
@@ -443,11 +439,11 @@ function expandRefs(c: ResearchConclusion, refs: string[]): string[] {
   return uniq.length ? uniq.filter((r) => r.split(':')[0] === rid) : refs;
 }
 
-function Conclusion({ c, subq, run, results, viewPlan }: { run: string; c: ResearchConclusion; subq: ResearchRecord['sub_questions']; results: ResearchResult[]; viewPlan?: ResearchRecord['view_plan'] }) {
+function Conclusion({ c, subq, run, results, viewPlan, notes }: { notes: ReactNode; run: string; c: ResearchConclusion; subq: ResearchRecord['sub_questions']; results: ResearchResult[]; viewPlan?: ResearchRecord['view_plan'] }) {
   const human = useHuman();
   const [expanded, setExpanded] = useState<Record<number, boolean>>({});
   const [proof,setProof] = useState<{id: string; refs: string[]}>();
-  if (c.blocks?.version === BLOCKS_V1) return <BlocksConclusion run={run} c={c} results={results} />;
+  if (c.blocks?.version === BLOCKS_V1) return <BlocksConclusion run={run} c={c} results={results} notes={notes} />;
   const FOLD = 4;
   const facts = new Map(c.facts.map((f) => [f.id, f]));
   const interps = new Map(c.interpretations.map((i) => [i.id, i]));
@@ -505,24 +501,18 @@ function Conclusion({ c, subq, run, results, viewPlan }: { run: string; c: Resea
     return [...byResult.entries()].map(([rid, vals]) => (
       <button type="button" key={rid} className="rs-ref" aria-label={`查看 ${rid} 的计算依据`}
         onClick={() => setProof({id:f.id, refs:f.refs.filter(r => r.split(':')[0] === rid)})} title={`第 ${rid.replace(/^R/, '')} 步分析中的引用值：${vals.join('，')}`}>
-        依据{byResult.size > 1 ? rid.replace(/^R/, '') : ''}
+        依据
       </button>
     ));
   };
   return (
     <div className="rs-conclusion">
-      <div className="rs-label rs-concl-head">
-        结论
-        <span className="rs-verified" title={`${c.source === 'model' ? '模型撰写' : '程序生成'}；每个数字都已与计算结果逐项核对，点数字可看计算依据`}>
-          ✓ 数字已核对
-        </span>
-      </div>
       {c.takeaway && (
         <div className="rs-takeaway">
-          <span className="rs-takeaway-label">一句话总结</span>
           <p>{human(c.takeaway.text)}</p>
         </div>
       )}
+      {notes}
       {groups.map((g, gi) => (
         <div key={gi} className="rs-answer">
           {g.title && (
@@ -556,7 +546,7 @@ function Conclusion({ c, subq, run, results, viewPlan }: { run: string; c: Resea
           {figureFor(gi)}
           {g.plain && (
             <div className="rs-plain">
-              <span className="rs-plain-label">大白话</span> {human(g.plain.text)}
+              <b>换句话说</b> {human(g.plain.text)}
             </div>
           )}
         </div>
@@ -586,7 +576,7 @@ const NUM_TOKEN = /([+−-]?\d[\d,]*(?:\.\d+)?(?:%|个百分点|亿元|万元|�
 
 type Fact = ResearchConclusion['facts'][number];
 
-function BlocksConclusion({ c, run, results }: { run: string; c: ResearchConclusion; results: ResearchResult[] }) {
+function BlocksConclusion({ c, run, results, notes }: { notes: ReactNode; run: string; c: ResearchConclusion; results: ResearchResult[] }) {
   const human = useHuman();
   const [proof, setProof] = useState<{ block: string; id: string; refs: string[] }>();
   const facts = new Map(c.facts.map((f) => [f.id, f]));
@@ -624,7 +614,7 @@ function BlocksConclusion({ c, run, results }: { run: string; c: ResearchConclus
     for (const r of f.refs) byResult.set(r.split(':')[0], [...(byResult.get(r.split(':')[0]) || []), r]);
     return [...byResult.entries()].map(([rid, refs]) => (
       <button type="button" key={rid} className="rs-ref" aria-label={`查看 ${rid} 的计算依据`} onClick={() => setProof({ block, id: f.id, refs })}>
-        依据{byResult.size > 1 ? rid.replace(/^[RX]/, '') : ''}
+        依据
       </button>
     ));
   };
@@ -638,11 +628,7 @@ function BlocksConclusion({ c, run, results }: { run: string; c: ResearchConclus
           </div>
         );
       case 'notice':
-        return (
-          <Callout key={b.id} tone="warn">
-            {human(b.text)}
-          </Callout>
-        );
+        return null; // 与主要发现放在一起，见 notes
       case 'section':
         return (
           <div key={b.id} className="rs-answer-q rs-block-section">
@@ -697,29 +683,16 @@ function BlocksConclusion({ c, run, results }: { run: string; c: ResearchConclus
         );
       }
       case 'limits':
-        return (
-          <div key={b.id} className="rs-block-limits">
-            <span className="rs-plain-label">限制与说明</span>
-            <ul className="plain-list muted small">
-              {b.items.map((x, i) => (
-                <li key={i}>{human(x.text)}</li>
-              ))}
-            </ul>
-          </div>
-        );
+        return null; // 同上
       default:
         return null; // 未知块类型：忽略（新版本内容在旧页面上不报错）
     }
   };
   return (
     <div className="rs-conclusion rs-blocks">
-      <div className="rs-label rs-concl-head">
-        结论
-        <span className="rs-verified" title={`${c.source === 'model' ? '模型撰写' : '程序生成'}；每个数字都已与计算结果逐项核对，点数字可看计算依据`}>
-          ✓ 数字已核对
-        </span>
-      </div>
-      {items.map(render)}
+      {items.filter((b) => b.type === 'answer').map(render)}
+      {notes}
+      {items.filter((b) => b.type !== 'answer').map(render)}
       {c.dropped.length > 0 && (
         <Disclosure summary={`${c.dropped.length} 条声明未通过核对，已从结论中删去`}>
           <ul className="plain-list muted small">
@@ -753,22 +726,6 @@ function MethodNotes({ u }: { u: NonNullable<ResearchRecord['understanding']> | 
   );
 }
 
-/** 用户原话：引用样式，默认两行，长问题可展开。 */
-function QuestionQuote({ text }: { text: string }) {
-  const [open, setOpen] = useState(false);
-  const long = text.length > 90;
-  return (
-    <blockquote className={clsx('rs-quote', !open && long && 'clamped')} aria-label="你的问题">
-      <span className="rs-quote-text">{text}</span>
-      {long && (
-        <button type="button" className="link-btn small" onClick={() => setOpen((v) => !v)}>
-          {open ? '收起' : '展开全文'}
-        </button>
-      )}
-    </blockquote>
-  );
-}
-
 function UpdateComparisonPanel({ record, busy, onParent }: { record: ResearchRecord; busy: boolean; onParent: (id: string) => void }) {
   const comparison = record.update_comparison;
   const [proofYear, setProofYear] = useState<number | null>(null);
@@ -781,93 +738,52 @@ function UpdateComparisonPanel({ record, busy, onParent }: { record: ResearchRec
     return index >= 0 ? `${record.results[0].result_id}:metrics[0].points[${index}].value` : null;
   };
   const showValue = (row: UpdateValue | null) => row?.value ? fmtValue(row.value.value, comparison.unit, 2, comparison.currency) : '—';
-  const evidenceButton = (year: number) => {
-    const ref = refFor(year);
-    return ref ? <button type="button" className="link-btn small" onClick={() => setProofYear(year)}>本次依据</button> : null;
-  };
-  const rows = [...comparison.adjustments, ...comparison.incomparable].sort((a, b) => a.year - b.year);
+  const current = (row: { year: number; current: UpdateValue }) => refFor(row.year)
+    ? <button type="button" className="rs-number" title="查看计算依据" onClick={() => setProofYear(row.year)}>{showValue(row.current)}</button>
+    : showValue(row.current);
+  const latest = comparison.latest;
+  const added = latest && comparison.added_years.includes(latest.year) ? latest : null;
+  const revised = [...comparison.adjustments, ...comparison.incomparable].sort((a, b) => b.year - a.year);
+  const delta = (d: { value: number } | null) => fmtDelta(d?.value, comparison.unit, 2, comparison.currency);
+  const revision = (row: (typeof revised)[number]) => row.reason ? `${row.reason}，不可比`
+    : !row.current.value ? '本次缺失' : !row.previous?.value ? '补充' : row.value_changed === false ? '只更新了依据'
+      : `${row.kind === 'restatement' ? '重述' : '数据调整'} ${delta(row.delta)}`;
+  const windowOut = comparison.rolling ? comparison.removed_years.filter((y) => !withdrawnYears.includes(y)) : [];
   return (
     <section className="update-comparison" aria-label="与上次研究的对照">
-      <div className="rs-label">与上次研究相比</div>
-      <ul className="rs-summary">
-        {comparison.summary.map((line, i) => <li key={i}>{line}</li>)}
-      </ul>
-      <div className="rs-actions">
-        {comparison.latest && evidenceButton(comparison.latest.year)}
-        <button type="button" className="link-btn small" disabled={busy}
-          onClick={() => onParent(comparison.previous_run_id)}>查看上次研究</button>
-      </div>
-      <Disclosure summary="查看逐项数值与依据">
-        {comparison.added_years.length > 0 && <p className="muted small">新增年度：{comparison.added_years.join('、')}</p>}
-        {withdrawnYears.length > 0 &&
-          <p className="muted small">数据消失：{withdrawnYears.join('、')}（请核对数据撤回或覆盖收缩）</p>}
-        {comparison.rolling && comparison.removed_years.length > withdrawnYears.length &&
-          <p className="muted small">窗口移出：{comparison.removed_years.filter(y => !withdrawnYears.includes(y)).join('、')}（不作为数据丢失）</p>}
-        {rows.length > 0 && (
-          <div className="table-wrap">
-            <table className="data-table update-table">
-              <thead><tr><th>财年</th><th>上次研究</th><th>本次研究</th><th>变化</th><th>依据</th></tr></thead>
-              <tbody>
-                {rows.map((row) => (
-                  <tr key={row.year}>
-                    <td>{row.year}</td>
-                    <td title={row.previous?.missing_reason || undefined}>{showValue(row.previous)}</td>
-                    <td title={row.current.missing_reason || undefined}>{showValue(row.current)}</td>
-                    <td>{row.reason ? row.reason + '，不可比' : fmtDelta(row.delta?.value, comparison.unit, 2, comparison.currency)}</td>
-                    <td>{evidenceButton(row.year)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Disclosure>
+      <h3>和上次研究相比</h3>
+      <dl className="upd-split">
+        <div><dt>比上年</dt><dd>{latest
+          ? <>{latest.year} 年 {current(latest)}{latest.incomparable ? `，${latest.incomparable}，不可比`
+            : latest.delta ? `，比 ${latest.previous_year} 年${latest.delta.value === 0 ? '持平' : `${latest.delta.value > 0 ? '上升' : '下降'} ${delta(latest.delta).replace(/^[+−-]\s*/, '')}`}` : '，缺少上年可比数据'}</>
+          : '没有可比年度'}</dd></div>
+        <div><dt>数据修订</dt><dd>{revised.length
+          ? `${revised.map((r) => r.year).join('、')} 年的数字或依据在新版数据中有变动，不是经营变化。`
+          : '以前年度的数字没有变动。'}</dd></div>
+      </dl>
+      {(added || revised.length > 0) && (
+        <div className="table-wrap">
+          <table className="ctable upd-table">
+            <thead><tr><th>财年</th><th>上次研究</th><th>这次更新</th><th>数据修订</th></tr></thead>
+            <tbody>
+              {added && <tr><td>{added.year}</td><td>—</td><td>{current(added)}</td><td>新增年度</td></tr>}
+              {revised.map((row) => (
+                <tr key={row.year}>
+                  <td>{row.year}</td>
+                  <td title={row.previous?.missing_reason || undefined}>{showValue(row.previous)}</td>
+                  <td title={row.current.missing_reason || undefined}>{current(row)}</td>
+                  <td>{revision(row)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {withdrawnYears.length > 0 && <p className="muted small">{withdrawnYears.join('、')} 年的数据在新版中消失，请核对是否撤回或覆盖收缩。</p>}
+      {windowOut.length > 0 && <p className="muted small">{windowOut.join('、')} 年已移出最近几年的窗口，不是数据丢失。</p>}
+      <button type="button" className="link-btn small" disabled={busy} onClick={() => onParent(comparison.previous_run_id)}>查看上次研究</button>
       {proofYear !== null && refFor(proofYear) &&
         <ResearchEvidence run={record.run_id} refs={[refFor(proofYear)!]} close={() => setProofYear(null)} />}
-    </section>
-  );
-}
-
-function ResearchHistory({ project, currentEntryId, busy, onOpen, onClose }: {
-  project: ResearchProjectItem; currentEntryId?: string; busy: boolean;
-  onOpen: (entryId: string) => void; onClose: () => void;
-}) {
-  const [detail, setDetail] = useState<ResearchProjectDetail | null>(null);
-  const [error, setError] = useState('');
-  const load = async (offset = 0) => {
-    try {
-      const next = await api.researchProject(project.project_id, null, offset);
-      setDetail(old => offset && old ? { ...next, entries: [...old.entries, ...next.entries] } : next);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : '读取研究历程失败');
-    }
-  };
-  useEffect(() => { void load(); }, [project.project_id]);
-  return (
-    <section className="research-history" aria-label="研究历程">
-      <div className="rs-plan-head"><span className="rs-label">研究历程</span>
-        <button type="button" className="link-btn small" onClick={onClose}>收起</button></div>
-      {error && <p className="error-text">{error}</p>}
-      {!detail && !error && <Spinner label="正在读取历程…" />}
-      {detail && <>
-        {currentEntryId !== detail.project.head_entry_id && detail.project.head_entry_id &&
-          <button type="button" className="link-btn small" disabled={busy}
-            onClick={() => onOpen(detail.project.head_entry_id!)}>回到最新结果</button>}
-        <ol className="history-list">
-          {detail.entries.map(entry => (
-            <li key={entry.entry_id} className={clsx(entry.entry_id === currentEntryId && 'active')}>
-              <button type="button" className="link-btn" disabled={busy} onClick={() => onOpen(entry.entry_id)}>
-                {entry.summary || entry.question || '研究成果'}
-              </button>
-              <span className="muted small">{new Date(entry.created_at).toLocaleDateString('zh-CN')}
-                {entry.entry_id === detail.project.head_entry_id ? ' · 最新' : ''}
-                {entry.parent_entry_id ? ' · 基于前一成果' : ''}</span>
-            </li>
-          ))}
-        </ol>
-        {detail.entries.length < detail.history_total &&
-          <button type="button" className="btn btn-ghost btn-sm" onClick={() => void load(detail.entries.length)}>加载更多历程</button>}
-      </>}
     </section>
   );
 }
@@ -878,16 +794,10 @@ interface Props {
   onFollow: (q:string) => void;
   onParent: (id:string) => void;
   onUpdate?: () => void;
-  project?: ResearchProjectItem | null;
-  onOpenEntry?: (entryId: string) => void;
-  onSaveAs?: () => void;
-  onArchive?: () => void;
-  onRename?: (title: string) => Promise<void>;
   onConfirm: () => void;
   onConfirmAll?: () => void;
   onDecline: () => void;
   onAnswer: (text: string) => void;
-  onClose: () => void;
   onOpenModelSettings: () => void;
   /** G3-4：模型不可用时由用户选择改用内置规则离线回答（程序不自动改用） */
   onOfflineRetry?: () => void;
@@ -896,7 +806,6 @@ interface Props {
   onImport: () => void;
   /** G5-1 B4：预算耗尽时"追加 5 次继续"。 */
   onExtendBudget?: () => void;
-  sampleTitle?: string;
 }
 
 /** G2-13 A6：本轮沿用了哪些条件、改了哪些；总结时每个结果来自第几轮，哪些轮次只作历史记录。 */
@@ -942,12 +851,8 @@ function ContinuationNote({ c, busy, onOpen }: { c: Continuation; busy: boolean;
   );
 }
 
-export function ResearchView({ record, busy, onFollow, onParent, onUpdate, project, onOpenEntry, onSaveAs, onArchive, onRename, onConfirm, onConfirmAll, onDecline, onAnswer, onClose, onOpenModelSettings, onOfflineRetry, onSwitchSample, onAsk, onImport, onExtendBudget, sampleTitle }: Props) {
+export function ResearchView({ record, busy, onFollow, onParent, onUpdate, onConfirm, onConfirmAll, onDecline, onAnswer, onOpenModelSettings, onOfflineRetry, onSwitchSample, onAsk, onImport, onExtendBudget }: Props) {
   const [advice, setAdvice] = useState<ScopeAdviceData | null>(record.scope_advice || null);
-  const [historyOpen, setHistoryOpen] = useState(false);
-  const [editingTitle, setEditingTitle] = useState(false);
-  const [projectTitle, setProjectTitle] = useState(project?.title || '');
-  useEffect(() => { setProjectTitle(project?.title || ''); }, [project?.title]);
   const failedish = ['rejected', 'missing_data', 'failed', 'needs_clarification', 'needs_model'].includes(record.status);
   useEffect(() => {
     // 打开旧记录时没有附带建议，按需向后端要一次
@@ -974,64 +879,21 @@ export function ResearchView({ record, busy, onFollow, onParent, onUpdate, proje
       ))}
     </ol>
   );
+  // 主要发现旁边的注意事项：结论自带的提示与限制、研究记录的局限，同一句只出现一次
+  const blocks = record.conclusion?.blocks?.items || [];
+  const noteTexts = [...new Set([
+    ...blocks.flatMap((b) => (b.type === 'notice' ? [b.text] : b.type === 'limits' ? b.items.map((x) => x.text) : [])),
+    ...openLimits.map((l) => l.text),
+    ...record.unfinished.map((t) => `未完成：${t}`),
+  ].map((t) => human(t)))];
   const closedLimits = record.limitations.filter((l) => l.addressed);
 
   return (
     <section className="card research" aria-label="研究过程">
-      <QuestionQuote text={record.question} />
-      <div className="rs-top">
-        <div className="rs-top-left">
-          <Brand variant="symbol" className="agent-mark" decorative />
-          {project && onRename ? (
-            editingTitle ? <input className="project-title-input" aria-label="研究名称" value={projectTitle} autoFocus
-              onChange={e => setProjectTitle(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}
-              onBlur={async () => {
-                setEditingTitle(false);
-                if (projectTitle.trim() && projectTitle.trim() !== project.title) await onRename(projectTitle.trim());
-              }} />
-              : <button type="button" className="project-title-button" onClick={() => setEditingTitle(true)} title="点击重命名">
-                  {project.title}
-                </button>
-          ) : <h2 className="rs-kicker">深入研究</h2>}
-          {record.status !== 'done' && <Badge tone={hasAdvice ? 'red' : st.tone}>{hasAdvice ? '超出数据范围' : st.text}</Badge>}
-          <span className="rs-engine">{[sampleTitle?.replace(/（.*$/, ''), project?.subtitle].filter(Boolean).join(' · ')}</span>
-        </div>
-        <div className="rs-top-right">
-          {project && onOpenEntry && <button type="button" className="btn btn-ghost btn-sm" onClick={() => setHistoryOpen(!historyOpen)}>
-            {historyOpen ? '收起历程' : '研究历程'}
-          </button>}
-          {project && (onSaveAs || onArchive) && <details className="result-menu">
-            <summary className="btn btn-ghost btn-sm">成果</summary>
-            <div className="result-menu-pop">
-              {onSaveAs && <button type="button" className="link-btn" disabled={busy} onClick={onSaveAs}>另存为新研究</button>}
-              {onArchive && <button type="button" className="link-btn" disabled={busy} onClick={onArchive}>
-                {project.archived ? '恢复研究' : '归档研究'}</button>}
-            </div>
-          </details>}
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭研究" title="关闭（研究会保存在研究目录里）">×</button>
-        </div>
-      </div>
-      {project && historyOpen && onOpenEntry && <ResearchHistory project={project} currentEntryId={record.entry_id}
-        busy={busy} onOpen={onOpenEntry} onClose={() => setHistoryOpen(false)} />}
-
-      {record.parent_run_id && <button type="button" disabled={busy} className="link-btn small"
-        onClick={() => onParent(record.parent_run_id!)}>← 回到上一步研究</button>}
-      {record.update_notice && <Callout tone="ok">{record.update_notice.text}</Callout>}
-      {ended && record.update_capability?.supported && onUpdate && (
-        <div className="rs-actions rs-update" aria-label="更新研究">
-          <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={onUpdate}>
-            {busy ? <Spinner label="正在更新…" /> : '更新这份研究'}
-          </button>
-          <span className="muted small">{record.update_capability.note}</span>
-          {record.update_capability.fixed_period &&
-            <button type="button" className="link-btn small" disabled={busy}
-              onClick={() => onFollow(record.question)}>沿用原问题再问</button>}
-        </div>
-      )}
-      <UpdateComparisonPanel record={record} busy={busy} onParent={onParent} />
-      {record.continuation && <ContinuationNote c={record.continuation} busy={busy} onOpen={onParent} />}
+      {!ended && <p className="rs-asked">{record.question}</p>}
+      {record.status !== 'done' && <p className="rs-state"><Badge tone={hasAdvice ? 'red' : st.tone}>{hasAdvice ? '超出数据范围' : st.text}</Badge></p>}
+      {record.update_notice && <p className="rs-updated">{record.update_notice.text}</p>}
       {record.status === 'cancelled' && <p>已停止研究，保留 {record.results.length} 项计算结果，未生成完整结论。</p>}
-      {!!record.reused?.length && <p className="muted small">沿用上一步计算：{record.reused.map(x => x.parent_result_id + ' → ' + x.result_id).join('、')}</p>}
       {u.intent && !ended && !planPending && !hasAdvice && <p className="rs-intent">{human(u.intent)}</p>}
 
       {hasAdvice && (
@@ -1062,7 +924,7 @@ export function ResearchView({ record, busy, onFollow, onParent, onUpdate, proje
                 <span className="muted small">不调用模型，由内置规则理解问题；规则理解不了的问法会说明原因。</span>
               </div>
             ) : (
-              <p className="muted small">可以换个问法、换一个数据集，或在左上角“数据集”里导入需要的公司。</p>
+              <p className="muted small">可以换个问法、换一个数据集，或从左栏“导入行业”加入需要的公司。</p>
             )}
           </Callout>
         )
@@ -1177,7 +1039,9 @@ export function ResearchView({ record, busy, onFollow, onParent, onUpdate, proje
         </div>
       )}
 
-      {ended && record.conclusion && <Conclusion run={record.run_id} c={record.conclusion} subq={record.sub_questions} results={record.results} viewPlan={record.view_plan} />}
+      {ended && record.conclusion && <Conclusion run={record.run_id} c={record.conclusion} subq={record.sub_questions} results={record.results} viewPlan={record.view_plan} notes={<><Notes items={noteTexts} /><UpdateComparisonPanel record={record} busy={busy} onParent={onParent} /></>} />}
+      {ended && !record.conclusion && <Notes items={noteTexts} />}
+      {!(ended && record.conclusion) && <UpdateComparisonPanel record={record} busy={busy} onParent={onParent} />}
 
       {record.sub_questions.length > 0 && !(ended && record.conclusion) && !planPending && !hasAdvice && (
         <div className="rs-subq">
@@ -1200,21 +1064,6 @@ export function ResearchView({ record, busy, onFollow, onParent, onUpdate, proje
       {ended && record.filing_evidence && <FilingEvidence reports={record.filing_evidence.reports} />}
 
 
-      {ended && (openLimits.length > 0 || record.unfinished.length > 0) && (
-        <Callout tone="warn" title="局限与未完成项">
-          <ul className="plain-list">
-            {openLimits.map((l, i) => (
-              <li key={i}>
-                <span title={[l.result_id, ...(l.also || [])].filter(Boolean).join('、')}>{human(l.text)}</span>
-              </li>
-            ))}
-            {record.unfinished.map((t, i) => (
-              <li key={`u${i}`}>未完成：{t}</li>
-            ))}
-          </ul>
-        </Callout>
-      )}
-
       {(ended || (record.status === 'cancelled' && record.results.length > 0)) && (
         <div className="rs-actions rs-export">
           {record.status === 'budget_exhausted' && onExtendBudget && (
@@ -1224,22 +1073,30 @@ export function ResearchView({ record, busy, onFollow, onParent, onUpdate, proje
             </button>
           )}
           {record.conclusion && (
-            <a className="btn btn-secondary btn-sm" href={`/api/v1/research/${record.run_id}/report.md`}>
+            <a className="btn btn-ghost btn-sm" href={`/api/v1/research/${record.run_id}/report.md`}>
               下载报告
             </a>
           )}
-          <a className="btn btn-secondary btn-sm" href={`/api/v1/research/${record.run_id}/export.zip`}>
+          <a className="btn btn-ghost btn-sm" href={`/api/v1/research/${record.run_id}/export.zip`} title={record.snapshot?.export_limited ? undefined : '含数据和你的问题，可离线重算每个数字'}>
             {record.snapshot?.export_limited ? '下载来源清单' : '下载复算包'}
           </a>
-          <span className="muted small">{record.snapshot?.export_limited
-            ? '本次季度原文仅供本地核验。清单提供公告位置和快照摘要，缺少授权输入，无法独立复算。'
-            : '复算包含数据和你的问题，可离线重算每个数字。'}</span>
+          {ended && record.update_capability?.supported && onUpdate && (
+            <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={onUpdate} title={record.update_capability.note || undefined}>
+              {busy ? <Spinner label="正在更新…" /> : '用最新数据更新'}
+            </button>
+          )}
+          {ended && record.update_capability?.supported && record.update_capability.fixed_period && (
+            <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => onFollow(record.question)}>沿用原问题再问</button>
+          )}
+          {Boolean(record.snapshot?.export_limited) && <span className="muted small">本次季度原文仅供本地核验。清单提供公告位置和快照摘要，缺少授权输入，无法独立复算。</span>}
         </div>
       )}
 
       {(ended || record.status === 'cancelled') && (
-        <Disclosure summary="研究过程与依据（分析步骤、假设检验、操作记录）">
+        <Disclosure summary="计算过程与依据">
           <div className="rs-process">
+            <p className="rs-asked">{record.question}</p>
+            {record.continuation && <ContinuationNote c={record.continuation} busy={busy} onOpen={onParent} />}
             <MethodNotes u={u} />
             {record.sub_questions.length > 0 && (
               <div>
@@ -1256,7 +1113,7 @@ export function ResearchView({ record, busy, onFollow, onParent, onUpdate, proje
             )}
             {record.steps.length > 0 && (
               <div>
-                <div className="rs-label">已执行的分析（{record.steps.length} 步，数字均由程序计算；结论里的“依据”对应这里的编号）</div>
+                <div className="rs-label">已执行的分析（{record.steps.length} 步，数字均由程序计算）</div>
                 {stepList}
               </div>
             )}
