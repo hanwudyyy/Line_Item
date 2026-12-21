@@ -30,7 +30,6 @@ PKG = ROOT / 'finance_lab'
 # 允许引用兼容模块的文件，以及各自的理由
 ALLOWED = {
     'query.py': '没有登记样本原文的历史快照',
-    'tasks/base.py': '历史研究包复算',
     'ops/engine.py': '复算旧记录中的 quarter_series',
     'continuation.py': '读取旧季度研究的口径名称',
     'ops/golden.py': '等价核对',
