@@ -385,7 +385,7 @@ button.rs-ref { border: 0; }
   .front-index button, .front-index button:first-child, .front-index button:last-child { padding: 13px 0; }
   .front-index button + button { box-shadow: 0 -1px 0 var(--line); }
   .ph-row { flex-wrap: wrap; gap: 0 16px; }
-  .pj-head h1 { flex-basis: 100%; }
+  .pj-head h1 { flex-basis: 100%; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
   .ph-act { order: 3; }
   .ph-menu { right: auto; left: 0; }
   .ph-history { padding: 12px 14px 6px; }

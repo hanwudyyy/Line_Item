@@ -403,6 +403,12 @@ def _short_name(name: Any) -> str:
     return re.sub(r'（[^（）]*）', '', text).strip() or text
 
 
+def _company_label(names: list) -> str:
+    """一两家写全，更多写成“甲等 N 家”。"""
+    names = [_short_name(n) for n in names]
+    return f'{names[0]}等 {len(names)} 家' if len(names) > 2 else '与'.join(names)
+
+
 def _metric_label(metric_id: str) -> str:
     from .dictionary import get_metric
     try:
@@ -461,7 +467,7 @@ def quick_index_metadata(execution: dict) -> dict[str, str]:
     elif task == 'company_lookup':
         codes = plan.get('company_codes') or []
         if len(codes) > 1:
-            name = '与'.join(names.get(c) or c for c in codes[:2]) + ('等' if len(codes) > 2 else '')
+            name = _company_label([names.get(c) or c for c in codes])
         title = f"{name} · {_theme(list(plan.get('metrics') or []), '')}"
     elif task == 'dupont':
         title = f'{name} · 杜邦分解'
@@ -485,7 +491,7 @@ def research_index_metadata(record: dict) -> dict[str, str]:
         out = r.get('output') or {}
         name = out.get('name') or ''
         if not name and out.get('companies'):
-            name = '与'.join(_short_name(x.get('name') or x.get('code')) for x in out['companies'][:2])
+            name = _company_label([x.get('name') or x.get('code') for x in out['companies']])
         if not name and out.get('members') and len(results) == 1:
             name = out['members'][0].get('name') or out['members'][0].get('code') or ''
         if name:

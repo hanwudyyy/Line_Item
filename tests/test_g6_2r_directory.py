@@ -16,6 +16,18 @@ def test_quick_titles_come_from_confirmed_plan():
     assert quick_index_metadata({}) == {'title': '', 'subtitle': ''}
 
 
+def test_more_than_two_companies_are_counted_in_the_title():
+    names = ['甲汽车（A Motor）', '乙', '丙', '丁']
+    lookup = {'plan': {'task': 'company_lookup', 'company_codes': list('ABCD'), 'metrics': ['roe'], 'years': [2024]},
+              'result': {'records': [{'code': c, 'name': n} for c, n in zip('ABCD', names)]}}
+    assert quick_index_metadata(lookup)['title'] == '甲汽车等 4 家 · ROE'
+
+    def compare(n):
+        return research_index_metadata({'question': '对比', 'steps': [{'op': 'company_compare', 'args': {'metrics': ['roe'], 'years': [2024]}}],
+                                        'results': [{'output': {'companies': [{'name': x} for x in names[:n]]}}]})['title']
+    assert compare(4) == '甲汽车等 4 家 · ROE' and compare(2) == '甲汽车与乙 · ROE'
+
+
 def test_research_title_uses_theme_only_when_metrics_support_it():
     def rec(question, metrics):
         return {'question': question, 'steps': [{'op': 'series', 'args': {'company': 'X', 'metrics': metrics}}],

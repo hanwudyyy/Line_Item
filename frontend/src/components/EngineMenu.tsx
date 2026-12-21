@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { clsx } from '../lib/format';
 
 /** “理解问题用”下拉：平时只显示当前用的是什么，点开再选。 */
@@ -22,7 +22,7 @@ export function EngineMenu({
     const onDoc = (e: MouseEvent) => {
       if (box.current && !box.current.contains(e.target as Node)) setOpen(false);
     };
-    const onKey = (e: globalThis.KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    const onKey = (e: globalThis.KeyboardEvent) => { if (e.key === 'Escape') close(); };
     document.addEventListener('mousedown', onDoc);
     document.addEventListener('keydown', onKey);
     return () => {
@@ -31,8 +31,21 @@ export function EngineMenu({
     };
   }, [open]);
   const useModel = mode === 'model' && modelConfigured;
-  const pick = (m: 'rule' | 'model') => {
+  const close = () => {
     setOpen(false);
+    box.current?.querySelector<HTMLButtonElement>('.model-chip')?.focus(); // 选完或取消都回到入口，键盘不丢位置
+  };
+  /** 上下键在菜单项之间移动；从入口按下键进入第一项。 */
+  const onArrow = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (!open || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
+    e.preventDefault();
+    const items = [...(box.current?.querySelectorAll<HTMLButtonElement>('.engine-pop button') || [])];
+    const i = items.indexOf(document.activeElement as HTMLButtonElement);
+    const next = e.key === 'ArrowDown' ? i + 1 : i < 0 ? items.length - 1 : i - 1 + items.length;
+    items[next % items.length]?.focus();
+  };
+  const pick = (m: 'rule' | 'model') => {
+    close();
     if (m === 'model' && !modelConfigured) {
       onOpenModelSettings?.();
       return;
@@ -40,7 +53,7 @@ export function EngineMenu({
     onModeChange(m);
   };
   return (
-    <div className="engine-menu" ref={box}>
+    <div className="engine-menu" ref={box} onKeyDown={onArrow}>
       <button
         type="button"
         className={clsx('model-chip', useModel && 'on')}
@@ -78,7 +91,7 @@ export function EngineMenu({
                 type="button"
                 role="menuitem"
                 onClick={() => {
-                  setOpen(false);
+                  close();
                   onOpenModelSettings();
                 }}
               >
