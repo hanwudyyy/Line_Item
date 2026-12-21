@@ -1,5 +1,5 @@
 import type { CatalogApi } from './catalog';
-import { EVENT_ZH, OP_ZH, unitSuffix } from './format';
+import { EVENT_ZH, OP_ZH, unitSuffix } from './format.ts';
 import type { Dict } from '../types';
 
 export interface PlanRow {

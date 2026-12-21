@@ -1,6 +1,6 @@
 import { useCatalog, useFriendlyText, useReadableSummary } from '../lib/catalog';
 import { SOURCE_LABEL, STATUS_META, TASK_LABEL, optionText, splitOptions, taskLabelOf } from '../lib/format';
-import { diffText, formulaList, planRows } from '../lib/plan';
+import { quickConfirmation } from '../lib/confirmation';
 import type { ParseResponse, TaskId } from '../types';
 import { Badge, Callout, ClarifyInput, Disclosure, Spinner } from './ui';
 import { ScopeAdvice } from './ScopeAdvice';
@@ -55,10 +55,11 @@ export function PlanReview({ parsed, question, stale, confirming, busy = false, 
     cand.validation?.ok === true &&
     Boolean(parsed.candidate_digest && parsed.operation_id);
   const task = cand.plan?.task as TaskId | undefined;
-  const rows = planRows(cand.plan, cat, cand.explanation?.field_sources);
-  const defaults = cand.explanation?.defaults_used || [];
-  const formulas = formulaList(cand.explanation?.formulas, cat);
-  const diffs = (cand.diff || []).map((d) => diffText(d, cat));
+  const view = quickConfirmation(parsed, cat);
+  const rows = view.rows;
+  const defaults = view.warnings;
+  const formulas = view.formulas;
+  const diffs = view.differences;
   const opts = splitOptions(cand.clarification?.options);
   const advice = !executable && parsed.scope_advice && parsed.scope_advice.issues.length > 0 ? parsed.scope_advice : null;
 

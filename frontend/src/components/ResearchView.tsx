@@ -8,6 +8,7 @@ import { ResearchEvidence } from './ResearchEvidence';
 import { FilingEvidence } from './FilingEvidence';
 import { useEffect, useState, useRef } from 'react';
 import { useCatalog, useReadableSummary } from '../lib/catalog';
+import { researchConfirmation } from '../lib/confirmation';
 import { clsx, fmtDelta, fmtValue, optionText, splitOptions } from '../lib/format';
 import type { ReactNode } from 'react';
 import type { ContentBlock, FindingFormula, HypothesisEvidence, ResearchAction, ResearchConclusion, ResearchHypothesis, ResearchRecord, ResearchResult, ResearchStep, UpdateValue } from '../types';
@@ -868,6 +869,8 @@ export function ResearchView({ record, busy, onFollow, onParent, onUpdate, onCon
   const rsOpts = splitOptions(u.clarification?.options || record.actions[record.actions.length - 1]?.clarification?.options);
   const resultById = new Map(record.results.map((r) => [r.result_id, r]));
   const pending = record.pending;
+  const catalog = useCatalog();
+  const pendingView = researchConfirmation(record, catalog.metricName);
   const offset = record.steps.length;
   const ended = ['done', 'budget_exhausted'].includes(record.status);
   const openLimits = record.limitations.filter((l) => !l.addressed);
@@ -965,6 +968,14 @@ export function ResearchView({ record, busy, onFollow, onParent, onUpdate, onCon
 
       {pending && record.status === 'awaiting_confirmation' && (
         <div className="rs-plan">
+          {pendingView.scope && <p className="rs-plan-intent">{pendingView.scope}</p>}
+          {pendingView.differences.length > 0 && <div className="diff-box">
+            <div className="diff-title">和所选父成果相比，这次改了：</div>
+            {pendingView.differences.map(x => <div key={x} className="diff-row">{x}</div>)}
+          </div>}
+          {pendingView.warnings.length > 0 && <Callout tone="warn" title="确认前请注意">
+            <ul className="plain-list">{pendingView.warnings.map(x => <li key={x}>{human(x)}</li>)}</ul>
+          </Callout>}
           {pending.kind === 'plan' ? (
             <>
               <div className="rs-plan-head">
@@ -990,7 +1001,7 @@ export function ResearchView({ record, busy, onFollow, onParent, onUpdate, onCon
           )}
           <div className="rs-actions">
             <button type="button" className="btn btn-primary" onClick={onConfirm} disabled={busy}>
-              {busy ? <Spinner label="执行中…" /> : pending.kind === 'plan' ? '确认计划，开始计算' : '执行这些分析'}
+              {busy ? <Spinner label="执行中…" /> : pendingView.action}
             </button>
             {pending.kind === 'plan' && record.engine === 'model' && record.mode !== 'auto' && onConfirmAll && (
               <button

@@ -19,6 +19,7 @@ import { Sidebar } from './components/Sidebar';
 import { Welcome } from './components/Welcome';
 import { Callout, Spinner } from './components/ui';
 import { CatalogProvider } from './lib/catalog';
+import { sameConfirmation, type ConfirmationContext } from './lib/confirmation';
 import { setCurrency } from './lib/format';
 import { periodOf, sampleFull, sampleShort } from './lib/samples';
 import { IndustryImport } from './components/IndustryImport';
@@ -80,6 +81,7 @@ export default function App() {
     return Number.isInteger(saved) && saved >= 1 ? saved : 5;
   });
   const [parsed, setParsed] = useState<ParseResponse | null>(null);
+  const [confirmationContext, setConfirmationContext] = useState<ConfirmationContext | null>(null);
   const [parsedQuestion, setParsedQuestion] = useState('');
   const [stale, setStale] = useState<string | null>(null);
   const [exported, setExported] = useState<ExportResponse | null>(null);
@@ -533,12 +535,15 @@ export default function App() {
     const q = (text ?? question).trim();
     if (!q || parseInFlight.current) return;
     const epoch = switchId.current;
+    const ticket = ++ticketRef.current;
     parseInFlight.current = true;
     if (text !== undefined) setQuestion(text);
     const continueNew = Boolean(opts?.continueNew);
     const open = steps.length > 0 || Boolean(research);
     const asNew = !continueNew && !opts?.followup && open && Boolean(opts?.asNew || intent === 'new');
     const fresh0 = asNew || continueNew;
+    const context: ConfirmationContext = { question: q, sample, studyId: fresh0 ? null : studyId,
+      projectId: asNew ? null : activeProjectId, parentEntryId: asNew ? null : activeEntryId ?? pendingEntry };
     setParsing(true);
     setError(null);
     setStale(null);
@@ -549,7 +554,7 @@ export default function App() {
       const resp = await api.parse({ sample, question: q, mode: effectiveMode, study_id: fresh0 ? null : studyId,
         project_id: asNew ? null : activeProjectId,
         parent_entry_id: asNew ? null : activeEntryId ?? pendingEntry });
-      if (epoch !== switchId.current) return;
+      if (epoch !== switchId.current || ticket !== ticketRef.current) return;
       if (empty) {
         applyWorkspace(empty);
         blank();
@@ -558,6 +563,7 @@ export default function App() {
       if (resp.project_id) setActiveProjectId(resp.project_id);
       setPendingEntry(resp.entry_id || null);
       setParsed(resp);
+      setConfirmationContext(context);
       setParsedAsNew(fresh0);
       setParsedQuestion(q);
       scrollToId('plan');
@@ -574,6 +580,14 @@ export default function App() {
   const confirm = async () => {
     if (!parsed?.candidate_digest || !parsed.operation_id) return;
     if (confirming) return;  // G4-4：双击确认只生成一次结果（按钮 disabled + 入口防重）
+    const current: ConfirmationContext = { question: parsedQuestion, sample, studyId: parsedAsNew ? null : studyId,
+      projectId: activeProjectId, parentEntryId: pendingEntry ?? activeEntryId };
+    if (!sameConfirmation(confirmationContext, current)) {
+      setParsed(null);
+      setConfirmationContext(null);
+      setStale('问题、数据范围或比较基点已经变化。请重新生成方案后再确认。');
+      return;
+    }
     const epoch = switchId.current;
     setConfirming(true);
     setError(null);
@@ -601,6 +615,7 @@ export default function App() {
       if (resp.entry_id) setActiveEntryId(resp.entry_id);
       setPendingEntry(null);
       setParsed(null);
+      setConfirmationContext(null);
       setParsedAsNew(false);
       setIntent('followup');
       setQuestion('');
@@ -609,6 +624,7 @@ export default function App() {
       if (epoch !== switchId.current) return;
       if (e instanceof ApiError && e.status === 409) {
         setParsed(null);
+        setConfirmationContext(null);
         setStale(`${e.message}（生成方案之后研究又有了变化，为避免算错对象，请重新生成方案。）`);
         try {
           const ws = await api.workspace(sample, studyId);
@@ -798,7 +814,11 @@ export default function App() {
                   value={question}
                   onChange={(v) => {
                     setQuestion(v);
-                    if (parsed) setParsed(null);
+                    if (parsed) {
+                      setParsed(null);
+                      setConfirmationContext(null);
+                      setStale('问题已修改，请重新生成方案后再确认。');
+                    }
                   }}
                   onSubmit={submitQuestion}
                   depth={depth}
