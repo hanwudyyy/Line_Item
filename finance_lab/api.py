@@ -436,6 +436,10 @@ class _ProjectUpdateReq(BaseModel):
     archived: bool | None = None
 
 
+class _FromQuickReq(BaseModel):
+    entry_id: str | None = None  # 从哪一项研究里的成果继续；另存后同一结果会出现在多项研究中
+
+
 class _SaveAsReq(BaseModel):
     entry_id: str
 
@@ -1059,7 +1063,9 @@ def create_app(
         except Exception as exc:
             raise _research_error(exc) from exc
         st, detail = question_log.research_status(out)
-        _directory().update_run_status(session_id, run_id, st)
+        from .research_directory import research_index_metadata
+        named = research_index_metadata(out) if st == 'done' else {}
+        _directory().update_run_status(session_id, run_id, st, title=named.get('title', ''), subtitle=named.get('subtitle', ''))
         _qlog_update(_qlog_find(session_id, run_id=run_id), status=st, detail=detail)
         return _research_public(out, session_id)
 
@@ -1549,6 +1555,8 @@ def create_app(
     def research_projects(request: Request, response: Response, q: str = '', archived: bool = False,
                           limit: int = Query(default=30, ge=1, le=100), offset: int = Query(default=0, ge=0)) -> dict:
         session_id = _get_or_issue_session(request, response)
+        if offset == 0 and not q:
+            _directory().refresh_auto_titles(session_id)
         return _directory().list(session_id, query=q, archived=archived, limit=limit, offset=offset)
 
     @app.get('/api/v1/research-projects/{project_id}')
@@ -1556,6 +1564,7 @@ def create_app(
                                 history_limit: int = Query(default=50, ge=1, le=100),
                                 history_offset: int = Query(default=0, ge=0)) -> dict:
         try:
+            _directory().refresh_auto_titles(_require_session(request))  # 直接打开旧研究时，页眉与目录同名
             return _directory().get(_require_session(request), project_id, entry_id=entry_id,
                                     history_limit=history_limit, history_offset=history_offset)
         except Exception as exc:
@@ -1590,10 +1599,13 @@ def create_app(
         rows = records(_resolve_db_path(), _require_session(request), key=key, limit=1)
         if not rows:
             raise HTTPException(status_code=404, detail='这条记录不在当前会话中')
-        return rows[0]
+        item = rows[0]
+        entry = _directory().find_entry(_require_session(request), run_id=item.get('run_id'), result_id=item.get('result_id'),
+                                        study_id=item.get('study_id'))
+        return {**item, 'project_id': entry and entry['project_id'], 'entry_id': entry and entry['entry_id']}
 
     @app.post('/api/v1/records/{result_id}/research')
-    def from_quick(result_id: str, request: Request) -> dict:
+    def from_quick(result_id: str, request: Request, req: _FromQuickReq | None = None) -> dict:
         """已有快答作为已确认的研究起点。后续新增操作仍走研究确认流程。"""
         from .record_index import records
         from .ops.confirmed import read_entry
@@ -1608,6 +1620,11 @@ def create_app(
         if not rows or rows[0]['kind'] != 'quick' or rows[0]['result_id'] != result_id:
             raise HTTPException(status_code=404, detail='未找到当前会话的快答')
         item = rows[0]
+        parent = None
+        if req and req.entry_id:
+            parent = _directory().entry(session, req.entry_id)
+            if not parent or parent['result_id'] != result_id:
+                raise HTTPException(status_code=404, detail='这条成果不在当前研究中')
         try:
             source = _service().store.get_result_record(session, result_id=result_id)
             if source['study_id'] != item['study_id']:
@@ -1632,7 +1649,7 @@ def create_app(
             qid = _qlog_submit(session, mode='research', question=item['question'], sample=sample, engine='rule',
                                run_id=rec['run_id'], study_id=item['study_id'], result_id=result_id)
             _qlog_update(qid, status='done')
-            _index_research(session, rec)
+            _index_research(session, rec, project_id=parent and parent['project_id'], parent_entry_id=parent and parent['entry_id'])
             return _research_public(rec, session)
         except Exception as exc:
             raise _research_error(exc) from exc
@@ -1679,6 +1696,14 @@ def create_app(
         session_id = _get_or_issue_session(request, response)
         qid = _qlog_submit(session_id, mode='quick', question=req.question, engine=req.mode, sample=req.sample,
                            study_id=req.study_id)
+        base_result_id = None
+        if req.study_id and req.project_id and req.parent_entry_id:
+            try:
+                base = _directory().get(session_id, req.project_id, entry_id=req.parent_entry_id)['selected_entry']
+            except (KeyError, PermissionError) as exc:
+                raise _map_domain_error(exc) from exc
+            if base['study_id'] == req.study_id:
+                base_result_id = base['result_id']
         try:
             snap_id, dataset_key, ctx, _, _ = _build_sample_context(_resolve_db_path(), sample=req.sample, session_id=session_id)
             svc = _service()
@@ -1698,6 +1723,7 @@ def create_app(
                 mode=req.mode,
                 backend=backend,
                 study_id=req.study_id,
+                base_result_id=base_result_id,
             )
         except Exception as exc:
             err = _map_domain_error(exc)
@@ -1718,7 +1744,7 @@ def create_app(
                             question_id=qid, study_id=req.study_id or parsed.get('study_id'),
                             request_id='question:' + str(qid), summary=detail or '')
         return {**_sanitize_public_payload(parsed), 'question_id': qid, 'project_id': indexed['project']['project_id'],
-                'entry_id': indexed['entries'][0]['entry_id'], 'scope_advice': advice}
+                'entry_id': indexed['entry_id'], 'scope_advice': advice}
 
     @app.post('/api/v1/confirm')
     def confirm_and_execute(req: _ConfirmReq, request: Request) -> dict[str, Any]:
@@ -1758,12 +1784,15 @@ def create_app(
         if not project_id and question_id:
             existing = directory.find_entry(session_id, question_id=question_id)
             project_id = existing and existing['project_id']
-        indexed = directory.record(session_id, kind='quick', question=question, title=question[:40], sample=req.sample,
+        from .research_directory import quick_index_metadata
+        named = quick_index_metadata(out.get('execution') or {})
+        indexed = directory.record(session_id, kind='quick', question=question, title=named['title'] or question[:40],
+                            subtitle=named['subtitle'], sample=req.sample,
                             status='done', project_id=project_id, parent_entry_id=req.parent_entry_id,
                             question_id=question_id, study_id=out.get('study_id'), result_id=e1.get('result_id'),
                             request_id='result:' + str(e1.get('result_id')), summary=e1.get('summary_zh') or '')
         out['project_id'] = indexed['project']['project_id']
-        out['entry_id'] = indexed['entries'][0]['entry_id']
+        out['entry_id'] = indexed['entry_id']
         return _sanitize_public_payload(_annotate_executions(out))
 
     @app.post('/api/v1/mandatory-checks')
@@ -1972,7 +2001,7 @@ def create_app(
             target = (dist_root / full_path).resolve()
             if full_path and target.is_relative_to(dist_root) and target.is_file():
                 return FileResponse(target)
-            return FileResponse(dist_root / 'index.html')
+            return FileResponse(dist_root / 'index.html', headers={'Cache-Control': 'no-cache'})  # 升级后立即用新界面
 
     return app
 

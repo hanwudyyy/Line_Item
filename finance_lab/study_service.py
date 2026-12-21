@@ -1251,6 +1251,13 @@ class StudyService:
         )
         return self._hydrate_workspace(raw_ws)
 
+    @staticmethod
+    def _find_execution(ws: dict[str, Any], result_id: str | None) -> dict[str, Any] | None:
+        if not result_id:
+            return None
+        return next((e for e in ws.get('executions') or []
+                     if (e.get('e1') or {}).get('result_id') == result_id and e.get('mode') != 'tool'), None)
+
     def parse_question(
         self,
         session_id: str,
@@ -1262,6 +1269,7 @@ class StudyService:
         mode: str = 'rule',
         backend: Any | None = None,
         study_id: str | None = None,
+        base_result_id: str | None = None,
     ) -> dict[str, Any]:
         ws = self.open_workspace(
             session_id,
@@ -1269,7 +1277,9 @@ class StudyService:
             dataset_key=dataset_key,
             study_id=study_id,
         )
-        parent_exec = ws.get('parent_execution')
+        # 从较早的成果接着问：以该成果的方案为基础；没有指定时接最新一步
+        base_exec = self._find_execution(ws, base_result_id)
+        parent_exec = base_exec or ws.get('parent_execution')
         parent_plan = parent_exec['plan'] if parent_exec else None
         parent_plan_id = parent_exec['e1']['plan_id'] if (parent_exec and parent_exec.get('e1')) else None
         parent_result_id = ws.get('last_result_id')
@@ -1319,6 +1329,7 @@ class StudyService:
             'parent_result_id': parent_result_id,
             'snapshot_id': snapshot_id,
             'dataset_key': dataset_key,
+            **({'base_result_id': base_result_id} if base_exec else {}),
         }
         stored_pending = pending_record if candidate.get('status') in ('executable', 'executable_with_defaults') else None
         self.store.save_draft(
@@ -1420,7 +1431,7 @@ class StudyService:
             mode=mode,
         )
         candidate = deepcopy(pending_pre['candidate'])
-        parent_exec_pre = ws_pre.get('parent_execution')
+        parent_exec_pre = self._find_execution(ws_pre, pending_pre.get('base_result_id')) or ws_pre.get('parent_execution')
 
         # 3. Compute deterministic query result OUTSIDE write lock/transaction
         source = self.store.get_execution_source(snapshot_id)
@@ -1479,7 +1490,8 @@ class StudyService:
             rev_before = int(ws_inner['revision'])
             rev_after = rev_before + 1
             prev_execs = ws_inner['executions']
-            parent_plan_id = prev_execs[-1]['e1']['plan_id'] if prev_execs else None
+            base = self._find_execution(ws_inner, pending_inner.get('base_result_id'))
+            parent_plan_id = (base or prev_execs[-1])['e1']['plan_id'] if prev_execs else None
             study_question = str(pending_inner.get('question') or candidate.get('summary_zh') or '自然语言研究')
 
             committed = self.store.commit_execution_atomic(
