@@ -146,6 +146,62 @@ def test_r1_annual_sample_provenance_pages_and_verifications(tmp_path):
     assert verify_bundle(bundle_dir)['ok'] is True
 
 
+def test_r1_zero_gap_sensitivity_overlap_and_review_zone_without_legacy_agent(tmp_path):
+    rows = [
+        'code,name,industry,year,ar,revenue,assets,profit',
+        '701,甲一,制造业,2022,100,100,1000,100', '701,甲一,制造业,2023,120,110,1000,120', '701,甲一,制造业,2024,120,120,1000,90',
+        '702,乙二,制造业,2022,100,100,1000,100', '702,乙二,制造业,2023,120,110,1000,120', '702,乙二,制造业,2024,120,120,1000,80',
+        '703,丙三,制造业,2022,100,100,1000,100', '703,丙三,制造业,2023,113,110,1000,100', '703,丙三,制造业,2024,113,120,1000,130',
+        '704,丁四,制造业,2022,100,100,1000,100', '704,丁四,制造业,2023,120,110,1000,100', '704,丁四,制造业,2024,120,120,1000,140',
+        '705,戊五,制造业,2022,100,100,1000,100', '705,戊五,制造业,2023,105,110,1000,120', '705,戊五,制造业,2024,105,120,1000,85',
+        '706,己六,制造业,2022,100,100,1000,100', '706,己六,制造业,2023,105,110,1000,120', '706,己六,制造业,2024,105,120,1000,90',
+        '707,庚七,制造业,2022,100,100,1000,100', '707,庚七,制造业,2023,105,110,1000,100', '707,庚七,制造业,2024,105,120,1000,120',
+        '708,辛八,制造业,2022,100,100,1000,100', '708,辛八,制造业,2023,105,110,1000,100', '708,辛八,制造业,2024,105,120,1000,130',
+    ]
+    csv_blob = ('\n'.join(rows) + '\n').encode()
+    meta = {'kind': 'manual', 'source': '八家零差值测试样本', 'as_of': '2026-12-13', 'unit': '万元',
+            'scope': '合并', 'industry_version': '模拟制造业v1', 'license_scope': 'public',
+            'columns': {'ar': '应收账款', 'revenue': '营业收入', 'assets': '总资产', 'profit': '净利润'}}
+    db = tmp_path / 'zero_gap.duckdb'
+    sid = import_snapshot(db, csv_blob, meta)['snapshot_id']
+    ctx = get_snapshot_coverage(db, sid)
+    base_plan = {'task': 'compare', 'sample': sid, 'year': 2023, 'industry': '制造业',
+                 'group_by': {'metric': 'ar_minus_revenue_growth_pp', 'op': 'gt', 'threshold_pp': 0},
+                 'outcome': {'metric': 'roa', 'horizon': 1, 'event': 'decrease'}, 'summary': 'event_rate'}
+
+    def execute(plan, exclude=()):
+        return execute_confirmed_plan({'status': 'executable', 'plan': plan, 'validation': {'ok': True}, 'mode': 'tool'},
+                                      confirmed=True, context=ctx, db_path=db, snapshot_id=sid, session_id='sess_zero',
+                                      parent_execution=base if plan is not base_plan else None,
+                                      exclude_codes=set(exclude), ops_source=(csv_blob, meta))
+
+    base = execute(base_plan)
+    removed = execute(base_plan, {'703'})
+    changed = execute({**base_plan, 'group_by': {**base_plan['group_by'], 'threshold_pp': 5}})
+    study_id = create_study(db, session_id='sess_zero', question='零差值敏感性', snapshot_id=sid)
+    primary = register_execution(db, study_id=study_id, session_id='sess_zero', execution=base, is_primary=True, round_no=1)
+    register_execution(db, study_id=study_id, session_id='sess_zero', execution=removed,
+                       parent_plan_id=primary['plan_id'], is_primary=False, round_no=2)
+    register_execution(db, study_id=study_id, session_id='sess_zero', execution=changed,
+                       parent_plan_id=primary['plan_id'], is_primary=False, round_no=3)
+    session = {'run_mode': 'controlled', 'prompt_version': 'g6-4c-fixture', 'steps': [],
+               'run_metrics': {'executed_checks': 2, 'completed_comparisons': 2, 'rejected_requests': 0, 'skipped_requests': 0}}
+    rep = generate_study_report(db, study_id=study_id, session_id='sess_zero', output_dir=tmp_path / 'bundle_zero',
+                                research_session=session, narrative='推测未剔除样本也显著存在同样导致关系。',
+                                raw_csv_blob=csv_blob, raw_metadata=meta)
+    evidence = rep['evidence']['items']
+    assert len(evidence) == 2
+    assert all(e['sensitivity_flag'] == 'gap_emerged_from_zero' and not e['direction_reversed'] for e in evidence)
+    md = rep['report_md']
+    assert '对样本或门槛敏感（基准无差值，调整后出现非零差值）' in md
+    assert '**方向反转**' not in md
+    assert '重叠敏感性提示' in md and '703' in md
+    assert any(ov['code'] == '703' and ov['check_count'] >= 2 for ov in rep['sensitivity_summary']['overlapping_companies'])
+    assert '## 8. 人工审阅区：模型说明与待核实假设（未自动核验）' in md
+    assert '措辞告警' in md and '不能外推为长期模型成功率' in md
+    assert verify_bundle(tmp_path / 'bundle_zero')['ok'] is True
+
+
 def test_r1_claim_tampering_rejected_and_cross_session_blocked(tmp_path):
     db, sid, _, _, ctx = _setup_snapshot(tmp_path, 'demo', owner_session='sess_a')
     q1 = interpret_question('制造业里，应收账款比营收涨得快的公司，第二年盈利能力更容易下降吗？', ctx)
