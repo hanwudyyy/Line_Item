@@ -96,7 +96,9 @@ def test_cancel_during_operation_and_replay(tmp_path, monkeypatch):
                 release.set()
             r = future.result()
         assert r['status']=='cancelled' and len(r['steps'])==len(r['results'])==1
-        assert c.get(path).status_code == 404
+        recovered = c.get(path)
+        assert recovered.status_code == 200
+        assert recovered.json()['status'] == 'cancelled' and recovered.json()['run_id'] == r['run_id']
         restored = c.get(ROOT + '/' + r['run_id']).json()
         assert restored == r
         check_zip(c, restored)
