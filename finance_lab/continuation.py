@@ -34,6 +34,27 @@ def excluded_years(question: str) -> list[int]:
     return sorted(set(out))
 
 
+def normalize_legacy_quarter_context(args: dict) -> dict[str, Any]:
+    """把旧 quarter_series 的单步参数无损映射为当前期间与绝对差额变换。"""
+    year, quarter, mode = args.get('year'), str(args.get('quarter')), args.get('mode')
+    if type(year) is not int or mode not in ('level', 'ttm', 'yoy', 'qoq'):
+        raise ValueError('旧季度研究缺少年份或无法识别计算口径')
+    if quarter == 'all':
+        rng = {'type': 'span', 'start': f'{year}Q1', 'end': f'{year}Q4'}
+    elif quarter in ('1', '2', '3', '4'):
+        rng = {'type': 'list', 'periods': [f'{year}Q{quarter}']}
+    else:
+        raise ValueError('旧季度研究的季度参数无法识别')
+    stock = False
+    if args.get('metric'):
+        from .period_values import metric_kind
+        stock = metric_kind(args['metric'], 'quarter') == 'stock'
+    basis = 'reported' if stock else 'ttm' if mode == 'ttm' else 'single'
+    transform = {'type': 'difference', 'comparison': 'yoy' if mode == 'yoy' else 'previous'} \
+        if mode in ('yoy', 'qoq') else {'type': 'level'}
+    return {'period': {'frequency': 'quarter', 'basis': basis, 'range': rng}, 'transform': transform}
+
+
 def state_of(rec: dict) -> dict[str, Any] | None:
     """一项研究的上下文：已保存的直接取用；旧记录按计算步骤推出（公司取第一步，年份与指标取并集）。"""
     saved = (rec.get('continuation') or {}).get('state')
@@ -45,6 +66,11 @@ def state_of(rec: dict) -> dict[str, Any] | None:
     period = transform = None
     for s in rec.get('steps') or []:
         a = s.get('args') or {}
+        if s.get('op') == 'quarter_series':
+            legacy = normalize_legacy_quarter_context(a)
+            if period is not None and (period != legacy['period'] or transform != legacy['transform']):
+                raise ValueError('旧研究同时包含不同的季度口径，请明确要继续的期间和计算方式')
+            period, transform = legacy['period'], legacy['transform']
         if a.get('period') and period is None:
             period, transform = a['period'], a.get('transform') or {'type': 'level'}
         codes = a.get('companies') or [a.get('company') or a.get('target')]
