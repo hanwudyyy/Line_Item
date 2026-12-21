@@ -19,7 +19,7 @@ def test_transfer_refresh_followup_and_migrate(tmp_path, monkeypatch):
         assert c.get('/api/v1/records/'+key).json()['result_id'] == rid
     url = f'/api/v1/records/{rid}/research'
     stranger = TestClient(app)
-    stranger.get('/api/v1/records')
+    stranger.get('/api/v1/research-projects')
     assert stranger.post(url).status_code == 404
     with monkeypatch.context() as m:
         def fail(*args, **kwargs):
@@ -43,7 +43,7 @@ def test_transfer_refresh_followup_and_migrate(tmp_path, monkeypatch):
     assert nxt.status_code == 200, nxt.text
     assert nxt.json()['parent_run_id'] == run
     assert c.delete('/api/v1/questions/'+row['question_id']).status_code == 200
-    assert all(x['run_id'] != run for x in c.get('/api/v1/records').json()['questions'])
+    assert c.get('/api/v1/records/'+run).status_code == 404
     with _connect(db) as con:
         con.execute('DELETE FROM question_log WHERE result_id=?',[rid])
     a = migrate(db)

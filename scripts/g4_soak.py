@@ -76,17 +76,16 @@ def main() -> None:
         s = samples[-1]
         print(f'[soak] {label} loops={loops} current={s["current_rss_mb"]}MB peak={s["peak_rss_mb"]}MB uss={s["uss_mb"]}', flush=True)
 
-    def new_study(c) -> str:
+    def new_study(c) -> tuple[str, str]:
         c.post('/api/v1/workspace/reset', json={'sample': 'c15'})
         p = c.post('/api/v1/parse', json={'sample': 'c15', 'question': '2024年贵州茅台的资产负债率在同业中排第几', 'mode': 'rule'}).json()
         r = c.post('/api/v1/confirm', json={'sample': 'c15', 'candidate_digest': p['candidate_digest'],
                                             'operation_id': p['operation_id'], 'expected_revision': p['expected_revision']}).json()
-        return r['study_id']
+        return r['study_id'], r['execution']['e1']['result_id']
 
     with environment() as env:
         c = env.client
-        sid = new_study(c)
-        rid = c.get('/api/v1/records').json()['questions'][0]['result_id']
+        sid, rid = new_study(c)
         deadline = time.monotonic() + args.minutes * 60
         loops = 0
         snap('start', 0)
@@ -98,7 +97,7 @@ def main() -> None:
                 a = c.get(f'/api/v1/studies/{sid}/answer/{rid}', params={'sample': 'c15'})
                 _check_response(a)
                 assert '茅台' in json.dumps(a.json(), ensure_ascii=False), '结果归属错误：回答里没有目标公司'
-                _check_response(c.get('/api/v1/records'))
+                _check_response(c.get('/api/v1/research-projects'))
                 z = c.get(f'/api/v1/studies/{sid}/export.zip', params={'sample': 'c15'})
                 _check_response(z)
                 _check_zip(z.content)  # 同一研究重复导出：缓存命中路径，ZIP 内容逐项可读
@@ -114,7 +113,7 @@ def main() -> None:
         # 第二组负载：连续 N 个不同研究，观察缓存增长与淘汰
         for i in range(args.distinct):
             try:
-                new_sid = new_study(c)
+                new_sid, _ = new_study(c)
                 z = c.get(f'/api/v1/studies/{new_sid}/export.zip', params={'sample': 'c15'})
                 _check_response(z)
                 _check_zip(z.content)

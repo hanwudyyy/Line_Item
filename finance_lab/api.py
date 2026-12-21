@@ -972,8 +972,7 @@ def create_app(
             if existing.get('request_fingerprint') != request_fingerprint:
                 raise _research_error(ResearchConflict('请求编号已用于不同参数，请使用新的请求编号'))
             return _research_public(existing, session_id)
-        qid = _qlog_submit(session_id, mode='followup' if req.parent_run_id else 'research', question=req.question,
-                           engine=req.engine, sample=req.sample)
+        qid = None
         try:
             parent = store.load(session_id, req.parent_run_id) if req.parent_run_id else None
             if parent:
@@ -1001,6 +1000,8 @@ def create_app(
             # 创建即持久化；唯一请求键让并发重复提交复用同一条记录。
             saved = store.save(session_id, rec)
             if saved['run_id'] == rec['run_id']:
+                qid = _qlog_submit(session_id, mode='followup' if req.parent_run_id else 'research', question=req.question,
+                                   engine=req.engine, sample=req.sample)
                 if parent:
                     rec.update(parent_run_id=parent['run_id'], followup=req.question.strip())
 
@@ -1675,22 +1676,6 @@ def create_app(
             return _research_public(rec, session)
         except Exception as exc:
             raise _research_error(exc) from exc
-
-    @app.get('/api/v1/records')
-    @app.get('/api/v1/questions')
-    def questions_list(request: Request, response: Response, status: str | None = Query(default=None),
-                       sample: str | None = Query(default=None), limit: int = Query(default=200, ge=1, le=1000)) -> dict[str, Any]:
-        session_id = _get_or_issue_session(request, response)
-        try:  # 补上记录表出现之前的深入研究，侧栏才不会漏
-            question_log.backfill_research(_resolve_db_path(), session_id, _research_store().list(session_id, None, limit=200))
-        except Exception:  # noqa: BLE001
-            pass
-        titles = {x['key']: x['title'] for x in _all_samples()}
-        from .record_index import records
-        items = records(_resolve_db_path(), session_id, status=status, sample=sample, limit=limit)
-        for it in items:
-            it['sample_title'] = titles.get(it.get('sample') or '', it.get('sample'))
-        return {'questions': items, 'statuses': list(question_log.STATUSES)}
 
     @app.delete('/api/v1/questions/{question_id}')
     def questions_delete(question_id: str, request: Request) -> dict[str, Any]:

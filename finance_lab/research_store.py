@@ -46,6 +46,13 @@ CREATE TABLE IF NOT EXISTS research_request_links (
     PRIMARY KEY (session_id, request_id)
 )
 """
+_META_DDL = """
+CREATE TABLE IF NOT EXISTS research_store_migrations (
+    name VARCHAR PRIMARY KEY,
+    applied_at VARCHAR NOT NULL DEFAULT current_timestamp
+)
+"""
+_REQUEST_MIGRATION = 'request_links_v1'
 
 
 def _update_key(session_id: str, update: dict[str, Any]) -> str:
@@ -96,12 +103,16 @@ class ResearchStore:
             con.execute(_DDL)
             con.execute(_UPDATE_DDL)
             con.execute(_REQUEST_DDL)
-            rows = con.execute("SELECT session_id, json_extract_string(record_json, '$.request_id'), "
-                               "coalesce(json_extract_string(record_json, '$.request_fingerprint'), ''), run_id "
-                               "FROM research_runs WHERE json_extract_string(record_json, '$.request_id') IS NOT NULL "
-                               "ORDER BY created_at, run_id").fetchall()
-            if rows:
-                con.executemany('INSERT INTO research_request_links VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING', rows)
+            con.execute(_META_DDL)
+            migrated = con.execute('SELECT 1 FROM research_store_migrations WHERE name = ?', [_REQUEST_MIGRATION]).fetchone()
+            if not migrated:
+                rows = con.execute("SELECT session_id, json_extract_string(record_json, '$.request_id'), "
+                                   "coalesce(json_extract_string(record_json, '$.request_fingerprint'), ''), run_id "
+                                   "FROM research_runs WHERE json_extract_string(record_json, '$.request_id') IS NOT NULL "
+                                   "ORDER BY created_at, run_id").fetchall()
+                if rows:
+                    con.executemany('INSERT INTO research_request_links VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING', rows)
+                con.execute('INSERT INTO research_store_migrations (name) VALUES (?)', [_REQUEST_MIGRATION])
 
     def save(self, session_id: str, record: dict, *, expected_revision: int | None = None) -> dict:
         with _connect(self.db_path) as con:

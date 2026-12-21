@@ -17,7 +17,7 @@ import type { QuickAnswer,
   IndustryOption,
   ParseResponse,
   ResearchRecord,
-  ResearchRunItem, ResearchProgress, EvidenceDetail, ResearchProjectItem, ResearchProjectDetail,
+  ResearchProgress, EvidenceDetail, ResearchProjectItem, ResearchProjectDetail,
   SampleInfo, SecContactStatus,
   Workspace,
 } from './types';
@@ -149,18 +149,9 @@ export const api = {
   researchStart: (body: { token: string; parent_run_id?: string; project_id?: string | null; parent_entry_id?: string | null; sample: string; question: string; mode: 'confirm' | 'auto'; engine: 'auto' | 'rule'; budget?: { model_calls: number } }) =>
     post<ResearchRecord>('/api/v1/research/start', body),
 
-  questions: (p: { status?: string; sample?: string } = {}) => {
-    const qs = new URLSearchParams();
-    if (p.status) qs.set('status', p.status);
-    if (p.sample) qs.set('sample', p.sample);
-    return request<{ questions: QuestionLogItem[] }>(`/api/v1/records?${qs}`);
-  },
   deleteQuestion: (id: string) => request<{ ok: boolean }>(`/api/v1/questions/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   search: (q: string) => request<SearchResult>(`/api/v1/search?q=${encodeURIComponent(q)}`),
   scopeAdvice: (sample: string, question: string) => post<ScopeAdvice>('/api/v1/scope-advice', { sample, question }),
-
-  researchList: (sample: string) =>
-    request<{ runs: ResearchRunItem[] }>(`/api/v1/research?sample=${encodeURIComponent(sample)}`),
 
   researchGet: (runId: string) => request<ResearchRecord>(`/api/v1/research/${encodeURIComponent(runId)}`),
 

@@ -11,7 +11,7 @@ import { QuickResult } from './components/QuickResult';
 import { HelpDrawer } from './components/HelpDrawer';
 import { ModelSettingsModal } from './components/ModelSettingsModal';
 import { PlanReview } from './components/PlanReview';
-import { Q_STATUS } from './components/QuestionLog';
+import { Q_STATUS } from './lib/questionStatus';
 import { ScopeAdvice } from './components/ScopeAdvice';
 import { ResearchPending, ResearchView } from './components/ResearchView';
 import { followUps } from './components/results/ResultView';

@@ -14,10 +14,12 @@ def _make_quick(env):
     quick(env, 'c15', '2024年贵州茅台的资产负债率在同业中排第几', export=False)
 
 
+def _read_records(env):
+    return record_index.records(env.tmp / 'g3.duckdb', env.client.cookies.get('fl_session_id'))
+
+
 def _read_quick(env):
-    r = env.client.get('/api/v1/records')
-    assert r.status_code == 200
-    return [q for q in r.json()['questions'] if q.get('result_id')]
+    return [q for q in _read_records(env) if q.get('result_id')]
 
 
 def _quick(env):
@@ -66,8 +68,7 @@ def test_research_snapshot_kept_and_version_preserved():
         _make_quick(env)
         from tests.g3_baseline import research_chain
         research_chain(env, 'c15', ['五粮液2021到2024年净现比和资产负债率'], engine='rule', export=False)
-        qs = env.client.get('/api/v1/records').json()['questions']
-        research = [q for q in qs if q.get('run_id')]
+        research = [q for q in _read_records(env) if q.get('run_id')]
         # 原快照在磁盘保留：研究标记 snapshot_kept，并保留旧数据集版本标识
         assert research and all(q.get('input_state') == 'snapshot_kept' for q in research)
         assert all((q.get('dataset_version') or '').startswith('DV-') for q in research)

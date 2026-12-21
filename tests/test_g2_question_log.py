@@ -39,18 +39,6 @@ def test_sessions_are_isolated_and_delete(tmp_path: Path) -> None:
     assert question_log.list_questions(db, 'A') == []
 
 
-def test_backfill_research_is_idempotent(tmp_path: Path) -> None:
-    from datetime import datetime
-    db = tmp_path / 'q.duckdb'
-    question_log.submit(db, 'S', mode='research', question='新的', run_id='RR_new')
-    runs = [{'run_id': 'RR_old', 'sample': 'c15', 'question': '旧研究', 'status': 'done', 'updated_at': datetime(2026, 1, 1)},
-            {'run_id': 'RR_new', 'sample': 'c15', 'question': '新的', 'status': 'done', 'updated_at': datetime(2026, 1, 2)}]
-    assert question_log.backfill_research(db, 'S', runs) == 1
-    assert question_log.backfill_research(db, 'S', runs) == 0
-    rows = question_log.list_questions(db, 'S')
-    assert [(r['question'], r['status']) for r in rows] == [('新的', 'submitted'), ('旧研究', 'done')]
-
-
 def test_update_rejects_unknown_status(tmp_path: Path) -> None:
     db = tmp_path / 'q.duckdb'
     qid = question_log.submit(db, 'S', mode='quick', question='x')
@@ -123,19 +111,19 @@ def client(tmp_path: Path) -> TestClient:
 def test_api_logs_quick_flow(client: TestClient) -> None:
     p = client.post('/api/v1/parse', json={'sample': 'c15', 'question': '2024年贵州茅台的毛利率在同行业中排第几', 'mode': 'rule'}).json()
     assert p['question_id'].startswith('Q_') and p['scope_advice'] is None
-    rows = client.get('/api/v1/questions').json()['questions']
-    assert rows[0]['status'] == 'awaiting_confirmation' and rows[0]['sample_title']
+    row = client.get('/api/v1/records/' + p['question_id']).json()
+    assert row['status'] == 'awaiting_confirmation' and row['sample'] == 'c15'
     client.post('/api/v1/confirm', json={'sample': 'c15', 'candidate_digest': p['candidate_digest'],
                                          'operation_id': p['operation_id'], 'expected_revision': p['expected_revision']})
-    row = client.get('/api/v1/questions').json()['questions'][0]
+    row = client.get('/api/v1/records/' + p['question_id']).json()
     assert row['status'] == 'done' and row['study_id'] and row['result_id']
 
 
 def test_api_out_of_scope_parse_gets_advice(client: TestClient) -> None:
     p = client.post('/api/v1/parse', json={'sample': 'annual', 'question': 'Monster Beverage 2025年的毛利率是多少', 'mode': 'rule'}).json()
     assert p['scope_advice']['issues']
-    row = client.get('/api/v1/questions', params={'status': 'out_of_scope'}).json()['questions'][0]
-    assert 'Monster' in row['detail']
+    row = client.get('/api/v1/records/' + p['question_id']).json()
+    assert row['status'] == 'out_of_scope' and 'Monster' in row['detail']
 
 
 def test_api_research_logged_and_updated(client: TestClient) -> None:
@@ -145,7 +133,7 @@ def test_api_research_logged_and_updated(client: TestClient) -> None:
     assert r['status'] == 'awaiting_confirmation' and resp.headers['X-Question-Id'].startswith('Q_')
     assert 'scope_advice' not in r and 'question_id' not in r   # 与 GET /research/{id} 形状一致
     client.post(f"/api/v1/research/{r['run_id']}/confirm", json={'expected_revision': r['revision']})
-    row = client.get('/api/v1/questions').json()['questions'][0]
+    row = client.get('/api/v1/records/' + r['run_id']).json()
     assert (row['mode'], row['status'], row['run_id']) == ('research', 'done', r['run_id'])
 
 
@@ -153,12 +141,12 @@ def test_api_research_out_of_scope_carries_advice(client: TestClient) -> None:
     r = client.post('/api/v1/research/start', json={'sample': 'annual', 'question': '请分析 Monster Beverage 2025 年的毛利率',
                                                     'engine': 'rule', 'mode': 'auto'}).json()
     assert r['scope_advice']['issues']
-    assert client.get('/api/v1/questions').json()['questions'][0]['status'] == 'out_of_scope'
+    assert client.get('/api/v1/records/' + r['run_id']).json()['status'] == 'out_of_scope'
 
 
 def test_api_delete_and_scope_endpoint(client: TestClient) -> None:
-    client.post('/api/v1/parse', json={'sample': 'c15', 'question': '贵州茅台2024年ROA', 'mode': 'rule'})
-    qid = client.get('/api/v1/questions').json()['questions'][0]['question_id']
+    parsed = client.post('/api/v1/parse', json={'sample': 'c15', 'question': '贵州茅台2024年ROA', 'mode': 'rule'}).json()
+    qid = parsed['question_id']
     assert client.delete(f'/api/v1/questions/{qid}').status_code == 200
     assert client.delete(f'/api/v1/questions/{qid}').status_code == 404
     adv = client.post('/api/v1/scope-advice', json={'sample': 'c15', 'question': '特斯拉2024年毛利率'}).json()

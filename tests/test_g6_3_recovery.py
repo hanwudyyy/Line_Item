@@ -1,6 +1,7 @@
 from fastapi.testclient import TestClient
 
 from finance_lab.api import create_app
+from finance_lab.storage import _connect
 
 
 def test_completed_request_can_be_recovered_by_token_without_replay(tmp_path):
@@ -66,3 +67,7 @@ def test_concurrent_starts_share_one_persistent_request(tmp_path, monkeypatch):
         assert [r.status_code for r in responses] == [200] * 4
         assert len({r.json()['run_id'] for r in responses}) == 1
         assert len(client.get('/api/v1/research').json()['runs']) == 1
+    with _connect(tmp_path / 'concurrent.duckdb', read_only=True) as con:
+        for table in ('research_runs', 'research_projects', 'research_entries', 'question_log'):
+            assert con.execute(f'SELECT count(*) FROM {table}').fetchone()[0] == 1, table
+        assert con.execute('SELECT status FROM question_log').fetchone()[0] == 'awaiting_confirmation'

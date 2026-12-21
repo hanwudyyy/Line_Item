@@ -134,37 +134,6 @@ def delete(db_path: Path | str, session_id: str, question_id: str) -> bool:
     return bool(n)
 
 
-def backfill_research(db_path: Path | str, session_id: str, runs: list[dict[str, Any]]) -> int:
-    """把提问记录表出现之前的深入研究补进来（按 run_id 去重，可重复调用）。"""
-    if not runs:
-        return 0
-    with _connect(db_path) as con:
-        con.execute(_DDL)
-        have = {r[0] for r in con.execute('SELECT run_id FROM question_log WHERE session_id = ? AND run_id IS NOT NULL',
-                                          [session_id]).fetchall()}
-        con.execute(HIDDEN)
-        have.update(r[0] for r in con.execute('SELECT target FROM hidden_questions WHERE session_id=?', [session_id]).fetchall())
-        n = 0
-        for run in runs:
-            if not run.get('run_id') or run['run_id'] in have:
-                continue
-            st, _ = research_status({'status': run.get('status')})
-            at = run.get('created_at') or run.get('updated_at')
-            if isinstance(at, str):
-                try:
-                    at = datetime.fromisoformat(at.replace('Z', '+00:00')).astimezone(timezone.utc).replace(tzinfo=None)
-                except ValueError:
-                    at = None
-            at = at or _now()
-            con.execute(f'INSERT INTO question_log ({", ".join(_COLS)}) VALUES ({", ".join("?" * len(_COLS))})',
-                        [f'Q_{uuid.uuid4().hex[:12]}', session_id, at, run.get('updated_at') if isinstance(run.get('updated_at'), datetime) else at,
-                         'research', None, run.get('sample'), (run.get('question') or '')[:2000], st, None,
-                         None, None, run['run_id'], None])
-            have.add(run['run_id'])
-            n += 1
-    return n
-
-
 # ---------------- 各条路径的状态映射 ----------------
 
 def quick_parse_status(parsed: dict) -> tuple[str, str | None]:
