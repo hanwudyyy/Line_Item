@@ -3,6 +3,7 @@ import { useCatalog } from '../../lib/catalog';
 import { OP_ZH, fmtNum, fmtValue, unitSuffix } from '../../lib/format';
 import type { Dict, Execution } from '../../types';
 import { Disclosure } from '../ui';
+import { shortName } from './opViews';
 import { Headline, TableWrap } from './common';
 
 type P = { ex: Execution };
@@ -80,7 +81,7 @@ export function ScreenFunnel({ ex }: P) {
                   <span className="muted small">贴近门槛：</span>
                   {s.boundary_companies.map((b: Dict) => (
                     <span key={b.code} className={`chip ${b.passed ? 'chip-pass' : 'chip-fail'}`} title={`距门槛 ${fmtNum(b.distance)}`}>
-                      {b.name} {fmtNum(b.value, 1)}
+                      {shortName(b.name)} {fmtNum(b.value, 1)}
                       {unitSuffix(unit)}
                     </span>
                   ))}

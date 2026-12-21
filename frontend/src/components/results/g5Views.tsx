@@ -1,27 +1,35 @@
 /**
- * G5-2R3 第一批视图：FactorTree、Dumbbell、PeriodHeatmap、QuantileBand、RankPath、SmallMultiples。
- *
- * 全部为纯展示组件：输入为后端已计算结果（分位数、贡献、排名均由可信计算层生成），
- * 声明输入形状/单位/期间/最小样本量；含单位、图例、悬浮明细（title）与数据出处。
+ * G5-2R3 新增视图：全部为纯展示组件，输入为后端已算好的结果（分位数、贡献、排名、指数都不在前端计算）。
+ * 与基础图表同一套画法：双线轴、衬线 I 表示目标公司、增加实心减少虚线框、数字用衬线体。
  */
-import React from 'react';
+import { Fragment, useState, type ReactNode } from 'react';
+import { fmtNum } from '../../lib/format';
 import type { Dict } from '../../types';
+import { AxisLabel, Canvas, LetterI, MultiLine, Rails, textW } from '../charts';
 
-const W = 720;
-const H = 240;
-const fmt = (v: number, digits = 2) => (Number.isFinite(v) ? Number(v.toFixed(digits)).toString() : '缺失');
+const fmt = (v: number, digits = 2) => (Number.isFinite(v) ? fmtNum(v, digits) : '缺失');
+const signed = (v: number, digits = 2) => `${v >= 0 ? '+' : '−'}${fmt(Math.abs(v), digits)}`;
 
-function Frame({ title, note, children, table }: { title: string; note?: string; children: React.ReactNode; table?: React.ReactNode }) {
+export function Frame({ title, note, children, table }: { title: string; note?: ReactNode; children: ReactNode; table?: ReactNode }) {
   return (
-    <figure className="chart chart-wide">
-      <figcaption className="chart-title">{title}{note && <span className="muted small"> · {note}</span>}</figcaption>
+    <div className="rs-chart">
+      <div className="rs-chart-title"><b>{title}</b>{note && <span className="muted">{note}</span>}</div>
       {children}
-      {table && <details className="chart-table"><summary>等价数据表</summary>{table}</details>}
-    </figure>
+      {table && <details className="chart-table"><summary>查看数值</summary><div className="table-wrap"><table className="dtable">{table}</table></div></details>}
+    </div>
   );
 }
 
-/* ---------- 1. Factor Tree 因子分解树 ---------- */
+function Table({ head, rows }: { head: string[]; rows: Array<Array<string | number>> }) {
+  return (
+    <>
+      <thead><tr>{head.map((h, i) => <th key={h} className={i ? 'num' : undefined}>{h}</th>)}</tr></thead>
+      <tbody>{rows.map((r, k) => <tr key={k}>{r.map((c, i) => (i ? <td key={i} className="num">{c}</td> : <th key={i} scope="row">{c}</th>))}</tr>)}</tbody>
+    </>
+  );
+}
+
+/* ---------- 1. 因子分解树：算式写成一张对齐的表 ---------- */
 export interface FactorNode {
   id: string;
   label: string;
@@ -34,49 +42,53 @@ export interface FactorNode {
   children?: FactorNode[];
 }
 
-/** 因子树：多层公式；节点列基期/本期/贡献；乘法与加减关系明确标注；支持展开折叠。 */
+const OP: Record<string, [string, string]> = { mul: ['×', '相乘'], add: ['+', '相加'], sub: ['−', '相减'] };
+
 export function FactorTreeView({ root, unit = '', title }: { root: FactorNode; unit?: string; title: string }) {
-  const [collapsed, setCollapsed] = React.useState<Record<string, boolean>>({});
-  const flatten = (node: FactorNode): FactorNode[] => [node, ...(node.children || []).flatMap(flatten)];
-  const renderNode = (n: FactorNode, depth: number): React.ReactNode => {
+  const [closed, setClosed] = useState<Record<string, boolean>>({});
+  const flat = (n: FactorNode): FactorNode[] => [n, ...(n.children || []).flatMap(flat)];
+  const most = Math.max(...flat(root).slice(1).map((n) => Math.abs(n.contribution ?? 0)), 1e-9);
+  const row = (n: FactorNode, depth: number, i: number): ReactNode => {
     const kids = n.children || [];
-    const isCollapsed = collapsed[n.id];
+    const shut = closed[n.id];
+    const c = n.contribution;
     return (
-      <li key={n.id} className="ft-node">
-        <div className="ft-row" style={{ paddingLeft: depth * 22 }}>
-          {kids.length > 0 && (
-            <button type="button" className="link-btn small" aria-expanded={!isCollapsed}
-                    aria-label={isCollapsed ? `展开${n.label}` : `折叠${n.label}`}
-                    onClick={() => setCollapsed((c) => ({ ...c, [n.id]: !c[n.id] }))}>
-              {isCollapsed ? '▸' : '▾'}
-            </button>
-          )}
-          <span className="ft-label" title={n.op === 'mul' ? '乘法关系' : n.op === 'add' ? '加法关系' : n.op === 'sub' ? '减法关系（负向贡献）' : ''}>
-            {n.label}{n.op && <span className="muted small">（{n.op === 'mul' ? '×' : n.op === 'sub' ? '−' : '+'}）</span>}
-          </span>
-          <span className="ft-vals muted small">
-            {n.base != null && <>基期 {fmt(n.base)}{n.valueUnit ?? unit} </>}
-            {n.curr != null && <>本期 {fmt(n.curr)}{n.valueUnit ?? unit} </>}
-            {n.contribution != null && <b title="对总变化的贡献">贡献 {n.contribution >= 0 ? '+' : '−'}{fmt(Math.abs(n.contribution))}{n.contributionUnit ?? unit}</b>}
-          </span>
-        </div>
-        {!isCollapsed && kids.length > 0 && <ul className="ft-children">{kids.map((k) => renderNode(k, depth + 1))}</ul>}
-      </li>
+      <Fragment key={n.id}>
+        <tr className={depth === 0 ? 'ft-root' : undefined}>
+          <th scope="row">
+            <span className="ft-name" style={{ paddingLeft: Math.max(0, depth - 1) * 22 }}>
+              {depth > 0 && <i className="ft-op" title={n.op ? OP[n.op][1] : undefined}>{i > 0 || n.op === 'sub' ? OP[n.op || 'add'][0] : '='}</i>}
+              {n.label}
+              {depth > 0 && kids.length > 0 && (
+                <button type="button" className="ft-toggle" aria-expanded={!shut} aria-label={`${shut ? '展开' : '收起'}${n.label}`}
+                  onClick={() => setClosed((s) => ({ ...s, [n.id]: !s[n.id] }))}>{shut ? '展开' : '收起'}</button>
+              )}
+            </span>
+          </th>
+          <td className="num dim">{n.base != null ? `${fmt(n.base)}${n.valueUnit ?? unit}` : '—'}</td>
+          <td className="num">{n.curr != null ? `${fmt(n.curr)}${n.valueUnit ?? unit}` : '—'}</td>
+          <td className="ft-bar" aria-hidden>
+            {c != null && depth > 0 && <i className={c >= 0 ? 'plus' : 'minus'} style={{ width: `${Math.max(2, (Math.abs(c) / most) * 50)}%` }} />}
+          </td>
+          <td className="num ft-c">{c != null ? `${signed(c)}${n.contributionUnit ?? unit}` : '—'}</td>
+        </tr>
+        {!shut && kids.map((k, j) => row(k, depth + 1, j))}
+      </Fragment>
     );
   };
   return (
-    <Frame title={title} note="展开/折叠查看公式层级；原值与贡献单位分别标明" table={
-      <table><thead><tr><th>因子</th><th>关系</th><th>基期</th><th>本期</th><th>贡献</th></tr></thead>
-        <tbody>{flatten(root).map((n) => <tr key={n.id}><td>{n.label}</td><td>{n.op === 'mul' ? '乘法 ×' : n.op === 'sub' ? '减法 −' : '加法 +'}</td>
-          <td>{n.base != null ? `${fmt(n.base)}${n.valueUnit ?? unit}` : '—'}</td><td>{n.curr != null ? `${fmt(n.curr)}${n.valueUnit ?? unit}` : '—'}</td>
-          <td>{n.contribution != null ? `${n.contribution >= 0 ? '+' : '−'}${fmt(Math.abs(n.contribution))}${n.contributionUnit ?? unit}` : '—'}</td></tr>)}</tbody></table>
-    }>
-      <ul className="factor-tree" role="tree">{renderNode(root, 0)}</ul>
+    <Frame title={title}>
+      <div className="table-wrap plain">
+        <table className="factor-tree">
+          <thead><tr><th>算式</th><th className="num">基期</th><th className="num">本期</th><th aria-hidden /><th className="num">对变化的贡献</th></tr></thead>
+          <tbody>{row(root, 0, 0)}</tbody>
+        </table>
+      </div>
     </Frame>
   );
 }
 
-/* ---------- 2. Dumbbell 哑铃图 ---------- */
+/* ---------- 2. 哑铃图：空心点是对照公司，I 是目标公司 ---------- */
 export interface DumbbellRow {
   label: string;
   from: number;
@@ -84,45 +96,53 @@ export interface DumbbellRow {
   difference: number;
   unit?: string;
   differenceUnit?: string;
-  fromLabel?: string;
-  toLabel?: string;
 }
 
-/** 哑铃图：两家公司多指标或同公司两期差异；标注基准端/目标端与带方向差额；异单位分面由调用方拆分。 */
-export function DumbbellChart({ rows, unit = '', title, fromLabel = '基准', toLabel = '目标' }: {
-  rows: DumbbellRow[]; unit?: string; title: string; fromLabel?: string; toLabel?: string;
+export function DumbbellChart({ rows, unit = '', title, fromLabel = '基准', toLabel = '目标', note }: {
+  rows: DumbbellRow[]; unit?: string; title: string; fromLabel?: string; toLabel?: string; note?: string;
 }) {
-  const lo = Math.min(...rows.flatMap((r) => [r.from, r.to]));
+  const lo = Math.min(0, ...rows.flatMap((r) => [r.from, r.to]));
   const hi = Math.max(...rows.flatMap((r) => [r.from, r.to]));
-  const span = hi - lo || 1;
-  const x = (v: number) => 70 + ((v - lo) / span) * (W - 160);
+  const v = (x: number) => `${fmt(x)}${unit}`;
   return (
-    <Frame title={title} note={`${fromLabel} → ${toLabel}；差额保留方向`} table={
-      <table><thead><tr><th>项目</th><th>{fromLabel}</th><th>{toLabel}</th><th>差额</th></tr></thead>
-        <tbody>{rows.map((r) => <tr key={r.label}><td>{r.label}</td><td>{fmt(r.from)}{r.unit ?? unit}</td><td>{fmt(r.to)}{r.unit ?? unit}</td><td>{r.difference >= 0 ? '+' : '−'}{fmt(Math.abs(r.difference))}{r.differenceUnit ?? r.unit ?? unit}</td></tr>)}</tbody></table>
+    <Frame title={title} note={note} table={
+      <Table head={['指标', fromLabel, toLabel, '差额']} rows={rows.map((r) => [r.label, v(r.from), v(r.to), `${signed(r.difference)}${r.differenceUnit ?? unit}`])} />
     }>
-      <svg viewBox={`0 0 ${W} ${rows.length * 44 + 30}`} role="img" aria-label={title}>
-        {rows.map((r, i) => {
-          const y = i * 44 + 30;
-          const diff = r.difference;
-          return (
-            <g key={r.label}>
-              <text x={64} y={y + 4} textAnchor="end" className="c-label">{r.label}</text>
-              <line x1={x(r.from)} x2={x(r.to)} y1={y} y2={y} className="c-connector" />
-              <circle cx={x(r.from)} cy={y} r={6} className="c-wf-total"><title>{`${r.label} ${fromLabel}：${fmt(r.from)}${unit}`}</title></circle>
-              <circle cx={x(r.to)} cy={y} r={6} className={diff >= 0 ? 'c-wf-up' : 'c-wf-down'}>
-                <title>{`${r.label} ${toLabel}：${fmt(r.to)}${r.unit ?? unit}（差额 ${diff >= 0 ? '+' : '−'}${fmt(Math.abs(diff))}${r.differenceUnit ?? r.unit ?? unit}）`}</title>
-              </circle>
-              <text x={x(r.to) + 10} y={y + 4} className="c-val">{diff >= 0 ? '+' : '−'}{fmt(Math.abs(diff))}{r.differenceUnit ?? r.unit ?? unit}</text>
-            </g>
-          );
-        })}
-      </svg>
+      <Canvas label={title}
+        note={<span className="legend"><i className="lg-dot" />{fromLabel}<svg width="9" height="14" aria-hidden><LetterI x={4.5} y1={1} y2={13} w={8} /></svg>{toLabel}</span>}
+        draw={(w, tip) => {
+          const rowH = 62;
+          const numW = Math.max(...rows.flatMap((r) => [textW(v(r.from), 14), textW(v(r.to), 15)]));
+          const x0 = numW + 14;
+          const x = (n: number) => x0 + ((n - lo) / (hi - lo || 1)) * (w - x0 * 2);
+          return {
+            h: rows.length * rowH + 6,
+            body: rows.map((r, i) => {
+              const y = i * rowH + 38;
+              const close = Math.abs(x(r.from) - x(r.to)) < numW + 8;
+              return (
+                <g key={r.label} {...tip(x(r.to), y - 22, <><b>{r.label}</b><span className="tip-row"><i />{fromLabel}<em>{v(r.from)}</em></span><span className="tip-row"><i />{toLabel}<em>{v(r.to)}</em></span></>)}>
+                  <rect x={0} y={i * rowH} width={w} height={rowH} fill="transparent" />
+                  <text x={0} y={y - 22} className="c-label">{r.label}</text>
+                  <text x={w} y={y - 22} className="c-num" textAnchor="end">{signed(r.difference)}{r.differenceUnit ?? unit}</text>
+                  <line x1={0} x2={w} y1={y} y2={y} className="c-grid" />
+                  <Rails x1={Math.min(x(r.from), x(r.to))} x2={Math.max(x(r.from), x(r.to))} y={y - 2} gap={4} className="c-rail thin" />
+                  <circle cx={x(r.from)} cy={y} r={5.5} className="c-peer" />
+                  <LetterI x={x(r.to)} y1={y - 11} y2={y + 11} w={12} />
+                  {close // 两点太近：对照值写到另一侧，不压目标公司的数
+                    ? <text x={x(r.from) + (r.from <= r.to ? -11 : 11)} y={y + 5} className="c-num dim halo-t" textAnchor={r.from <= r.to ? 'end' : 'start'}>{v(r.from)}</text>
+                    : <text x={x(r.from)} y={y + 20} className="c-num dim" textAnchor="middle">{v(r.from)}</text>}
+                  <text x={x(r.to)} y={y + 24} className="c-num hi" textAnchor="middle">{v(r.to)}</text>
+                </g>
+              );
+            }),
+          };
+        }} />
     </Frame>
   );
 }
 
-/* ---------- 3. Period Heatmap 季度热力图 ---------- */
+/* ---------- 3. 季度热力图：正值鸢尾紫、负值赭色，缺失用斜纹 ---------- */
 export interface PeriodCell {
   year: number;
   quarter: number;
@@ -130,54 +150,43 @@ export interface PeriodCell {
   reason?: string;
 }
 
-/** 季度热力图：年 × 财季矩阵；缺失用独立纹理（斜线）而非零；变化量色阶以零居中；保留数值表。 */
-export function PeriodHeatmap({ cells, unit = '', title, fiscal = true }: {
-  cells: PeriodCell[]; unit?: string; title: string; fiscal?: boolean;
+export function PeriodHeatmap({ cells, unit = '', title, note, fiscal = true }: {
+  cells: PeriodCell[]; unit?: string; title: string; note?: string; fiscal?: boolean;
 }) {
   const years = [...new Set(cells.map((c) => c.year))].sort();
   const vals = cells.map((c) => c.value).filter((v): v is number => v != null);
   const maxAbs = Math.max(...vals.map(Math.abs), 1e-9);
+  const minAbs = Math.min(...vals.map(Math.abs), maxAbs);
+  const mixed = vals.some((v) => v < 0);
   const get = (y: number, q: number) => cells.find((c) => c.year === y && c.quarter === q);
+  const missing = years.some((y) => [1, 2, 3, 4].some((q) => get(y, q)?.value == null));
   return (
-    <Frame title={title} note={`${fiscal ? '财季' : '自然季'}；斜线为缺失（不按零计）`} table={
-      <table><thead><tr><th>年份</th>{[1, 2, 3, 4].map((q) => <th key={q}>Q{q}</th>)}</tr></thead>
-        <tbody>{years.map((y) => <tr key={y}><td>{y}</td>{[1, 2, 3, 4].map((q) => <td key={q}>{get(y, q)?.value != null ? fmt(get(y, q)!.value!) : '缺失'}</td>)}</tr>)}</tbody></table>
-    }>
-      <svg viewBox={`0 0 ${W} ${years.length * 40 + 40}`} role="img" aria-label={title}>
-        <defs>
-          <pattern id="g5-missing" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-            <rect width="6" height="6" fill="var(--bg-card, #fff)" />
-            <line x1="0" y1="0" x2="0" y2="6" stroke="var(--line, #ccc)" strokeWidth="2" />
-          </pattern>
-        </defs>
-        {[1, 2, 3, 4].map((q) => <text key={q} x={70 + (q - 1) * 150 + 60} y={18} className="c-label">Q{q}</text>)}
-        {years.map((y, yi) => (
-          <g key={y}>
-            <text x={60} y={yi * 40 + 52} textAnchor="end" className="c-label">{y}</text>
+    <Frame title={title} note={note}>
+      <div className="heat" role="table" aria-label={title}>
+        <div role="row" className="heat-row head"><span role="columnheader" />{[1, 2, 3, 4].map((q) => <span key={q} role="columnheader">{fiscal ? '财季' : ''} Q{q}</span>)}</div>
+        {years.map((y) => (
+          <div role="row" className="heat-row" key={y}>
+            <span role="rowheader">{y}</span>
             {[1, 2, 3, 4].map((q) => {
               const c = get(y, q);
               const v = c?.value;
-              const intensity = v == null ? 0 : Math.min(Math.abs(v) / maxAbs, 1);
-              const fill = v == null ? 'url(#g5-missing)' : v >= 0 ? `rgba(70, 90, 200, ${0.12 + intensity * 0.75})` : `rgba(190, 70, 60, ${0.12 + intensity * 0.75})`;
-              return (
-                <g key={q}>
-                  <rect x={70 + (q - 1) * 150} y={yi * 40 + 28} width={140} height={32} rx={4} fill={fill} stroke="var(--line, #ddd)">
-                    <title>{c ? `${y} Q${q}：${v != null ? fmt(v) + unit : `缺失（${c.reason || '未披露'}）`}` : `${y} Q${q}：缺失`}</title>
-                  </rect>
-                  <text x={70 + (q - 1) * 150 + 70} y={yi * 40 + 49} textAnchor="middle" className="c-val">
-                    {v != null ? fmt(v) : '—'}
-                  </text>
-                </g>
-              );
+              // 都为正时按最小到最大拉开深浅；有正有负时以零为中点
+              const t = v == null ? 0 : mixed ? Math.abs(v) / maxAbs : maxAbs === minAbs ? 0.5 : (v - minAbs) / (maxAbs - minAbs);
+              const pct = Math.round(10 + t * 78);
+              return v == null
+                ? <span key={q} role="cell" className="miss" title={`${y} Q${q}：缺失（${c?.reason || '未披露'}）`}>缺失</span>
+                : <span key={q} role="cell" className={pct > 52 ? 'deep' : undefined} title={`${y} Q${q}：${fmt(v)}${unit}`}
+                    style={{ background: `color-mix(in srgb, var(${v < 0 ? '--chart-4' : '--chart-1'}) ${pct}%, var(--surface))` }}>{fmt(v)}</span>;
             })}
-          </g>
+          </div>
         ))}
-      </svg>
+      </div>
+      <p className="chart-foot">颜色越深数值越{mixed ? '远离零，赭色为负' : '大'}{missing && '；斜纹为缺失，不按零计'}</p>
     </Frame>
   );
 }
 
-/* ---------- 4. Quantile Band 同业分位带 ---------- */
+/* ---------- 4. 同业分位带 ---------- */
 export interface BandPoint {
   period: string;
   median: number | null;
@@ -188,142 +197,147 @@ export interface BandPoint {
   sampleNote?: string;
 }
 
-/** 同业分位带：行业中位数与 25%–75% 区间带，目标公司走势叠加；每期标有效样本量与样本口径。 */
-export function QuantileBand({ points, unit = '', title }: { points: BandPoint[]; unit?: string; title: string }) {
+export function QuantileBand({ points, unit = '', title, name, note }: { points: BandPoint[]; unit?: string; title: string; name: string; note?: string }) {
   const valid = points.filter((p) => p.median != null && p.q25 != null && p.q75 != null);
   if (!valid.length) return null;
-  const all = valid.flatMap((p) => [p.q25!, p.q75!, p.median!, ...(p.target != null ? [p.target] : [])]);
-  const lo = Math.min(...all);
-  const hi = Math.max(...all);
-  const span = hi - lo || 1;
-  const x = (i: number) => 60 + (i / Math.max(valid.length - 1, 1)) * (W - 120);
-  const y = (v: number) => H - 30 - ((v - lo) / span) * (H - 60);
-  const area = valid.map((p, i) => `${i === 0 ? 'M' : 'L'}${x(i)},${y(p.q75!)}`).join(' ') +
-    valid.slice().reverse().map((p, i) => `L${x(valid.length - 1 - i)},${y(p.q25!)}`).join(' ') + ' Z';
-  const medianLine = valid.map((p, i) => `${i === 0 ? 'M' : 'L'}${x(i)},${y(p.median!)}`).join(' ');
-  const targetLine = valid.filter((p) => p.target != null).map((p) => `${valid.indexOf(p) === 0 ? 'M' : 'L'}${x(valid.indexOf(p))},${y(p.target!)}`).join(' ');
+  const years = valid.map((_, i) => i);
   return (
-    <Frame title={title} note="阴影为 25%–75% 区间，中线为中位数，点线为目标公司" table={
-      <table><thead><tr><th>期间</th><th>中位数</th><th>Q25</th><th>Q75</th><th>目标公司</th><th>有效样本</th></tr></thead>
-        <tbody>{points.map((p) => <tr key={p.period}><td>{p.period}</td><td>{p.median != null ? fmt(p.median) : '缺失'}</td><td>{p.q25 != null ? fmt(p.q25) : '—'}</td><td>{p.q75 != null ? fmt(p.q75) : '—'}</td><td>{p.target != null ? fmt(p.target) : '—'}</td><td>{p.n}</td></tr>)}</tbody></table>
+    <Frame title={title} note={note} table={
+      <Table head={['期间', name, '中位数', '25% 分位', '75% 分位', '有效家数']}
+        rows={points.map((p) => [p.period, ...[p.target, p.median, p.q25, p.q75].map((v) => (v != null ? `${fmt(v)}${unit}` : '缺失')), p.n])} />
     }>
-      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={title}>
-        <path d={area} className="c-band" fill="rgba(100,100,180,0.15)" />
-        <path d={medianLine} fill="none" stroke="var(--fg, #333)" strokeWidth={2} />
-        {targetLine && <path d={targetLine} fill="none" stroke="var(--accent, #46a)" strokeWidth={2} strokeDasharray="4 3" />}
-        {valid.map((p, i) => (
-          <text key={p.period} x={x(i)} y={H - 8} textAnchor="middle" className="c-tick">
-            {p.period}
-            <title>{`${p.period}：中位数 ${fmt(p.median!)}${unit}，区间 ${fmt(p.q25!)}–${fmt(p.q75!)}${unit}，有效样本 ${p.n} 家${p.sampleNote ? `（${p.sampleNote}）` : ''}`}</title>
-          </text>
-        ))}
-      </svg>
+      <MultiLine label={title} unit={unit} years={years} tickLabels={Object.fromEntries(valid.map((p, i) => [i, p.period]))}
+        area={{ name: '同业中间 50%', points: valid.map((p, i) => ({ year: i, lo: p.q25!, hi: p.q75! })) }}
+        series={[
+          { key: 'target', name, highlight: true, points: valid.map((p, i) => ({ year: i, value: p.target })) },
+          { key: 'median', name: '同业中位数', points: valid.map((p, i) => ({ year: i, value: p.median })) },
+        ]} />
     </Frame>
   );
 }
 
-/* ---------- 5. Rank Path 排名轨迹 ---------- */
+/* ---------- 5. 排名轨迹：名次写在线上的圆里 ---------- */
 export interface RankSeries {
   label: string;
   points: { period: string; rank: number | null; n: number; tied?: boolean }[];
 }
 
-/** 排名轨迹：多家公司历年排名（排名越低越靠前由调用方统一为名次数值）；并列标注、样本量变化、缺失断线。 */
 export function RankPath({ series, title }: { series: RankSeries[]; title: string }) {
   const all = series.flatMap((s) => s.points);
-  const maxRank = Math.max(...all.map((p) => p.rank ?? 1), 1);
-  const maxN = Math.max(...all.map((p) => p.n), 1);
+  const ranks = all.map((p) => p.rank).filter((r): r is number => r != null);
+  if (!ranks.length) return null;
+  const lo = Math.min(...ranks);
+  const hi = Math.max(...ranks);
   const periods = [...new Set(all.map((p) => p.period))].sort();
-  const x = (p: string) => 70 + (periods.indexOf(p) / Math.max(periods.length - 1, 1)) * (W - 140);
-  const y = (r: number) => 24 + ((r - 1) / Math.max(maxRank - 1, 1)) * (H - 70);
-  const colors = ['#46a', '#a64', '#4a6', '#a4a', '#68a'];
+  const cell = (s: RankSeries, p: string) => {
+    const pt = s.points.find((q) => q.period === p);
+    return pt?.rank != null ? `${pt.rank} / ${pt.n}${pt.tied ? '（并列）' : ''}` : '缺失';
+  };
   return (
-    <Frame title={title} note="名次 1 为最前；断线为缺失期间；悬停看名次/样本量/并列" table={
-      <table><thead><tr><th>公司</th>{periods.map((p) => <th key={p}>{p}</th>)}</tr></thead>
-        <tbody>{series.map((s) => <tr key={s.label}><td>{s.label}</td>{periods.map((p) => {
-          const pt = s.points.find((q) => q.period === p);
-          return <td key={p}>{pt?.rank != null ? `${pt.rank}/${pt.n}${pt.tied ? '（并列）' : ''}` : '缺失'}</td>;
-        })}</tr>)}</tbody></table>
-    }>
-      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={title}>
-        {series.map((s, si) => {
-          const pts = s.points.filter((p) => p.rank != null);
-          // 缺失期间断线：按连续段分别连线
-          const segments: typeof pts[] = [];
-          let cur: typeof pts = [];
-          for (const p of s.points) {
-            if (p.rank != null) cur.push(p);
-            else if (cur.length) { segments.push(cur); cur = []; }
-          }
-          if (cur.length) segments.push(cur);
-          return (
-            <g key={s.label}>
-              {segments.map((seg, gi) => (
-                <path key={gi} fill="none" stroke={colors[si % colors.length]} strokeWidth={2}
-                      d={seg.map((p, i) => `${i === 0 ? 'M' : 'L'}${x(p.period)},${y(p.rank!)}`).join(' ')} />
-              ))}
-              {pts.map((p) => (
-                <circle key={p.period} cx={x(p.period)} cy={y(p.rank!)} r={4} fill={colors[si % colors.length]}>
-                  <title>{`${s.label} ${p.period}：第 ${p.rank} 名 / ${p.n} 家${p.tied ? '（并列）' : ''}`}</title>
-                </circle>
-              ))}
-              <text x={W - 60} y={y(pts[pts.length - 1]?.rank ?? 1)} className="c-label">{s.label}</text>
-            </g>
-          );
-        })}
-        {periods.map((p) => <text key={p} x={x(p)} y={H - 12} textAnchor="middle" className="c-tick">{p}</text>)}
-      </svg>
+    <Frame title={title} note="圆里是名次，越靠上越靠前" table={<Table head={['公司', ...periods]} rows={series.map((s) => [s.label, ...periods.map((p) => cell(s, p))])} />}>
+      <Canvas label={title} draw={(w, tip) => {
+        const pad = Math.min(w * 0.3, Math.max(...series.map((s) => textW(s.label, 12.5))) + 26);
+        const H = Math.min(320, Math.max(180, (hi - lo + 1) * 30 + 60));
+        const axis = H - 32;
+        const right = w - pad;
+        const slot = (right - 18) / Math.max(periods.length - 1, 1);
+        const x = (p: string) => 18 + periods.indexOf(p) * slot;
+        const y = (r: number) => 20 + ((r - lo) / Math.max(hi - lo, 1)) * (axis - 54);
+        const r = Math.min(12, Math.max(8, slot * 0.3));
+        const ends = series.map((s) => [...s.points].reverse().find((p) => p.rank != null)).map((p, i) => ({ i, y: p ? y(p.rank!) : 0 })).sort((a, b) => a.y - b.y);
+        for (let k = 1; k < ends.length; k++) ends[k].y = Math.max(ends[k].y, ends[k - 1].y + 17);
+        return {
+          h: H,
+          body: (
+            <>
+              <Rails x1={2} x2={right + 12} y={axis} />
+              {[...series.entries()].reverse().map(([si, s]) => {
+                const segs: Array<typeof s.points> = [];
+                let cur: typeof s.points = [];
+                for (const p of s.points) {
+                  if (p.rank != null) cur.push(p);
+                  else if (cur.length) { segs.push(cur); cur = []; } // 缺失期间断线
+                }
+                if (cur.length) segs.push(cur);
+                return (
+                  <g key={s.label} className={`c-s${(si % 5) + 1}${si === 0 ? ' c-s-hi' : ''}`}>
+                    {segs.map((seg, k) => <polyline key={k} className="c-mline" points={seg.map((p) => `${x(p.period)},${y(p.rank!)}`).join(' ')} />)}
+                    {s.points.filter((p) => p.rank != null).map((p) => (
+                      <g key={p.period} {...tip(x(p.period), y(p.rank!) - r - 4, <><b>{s.label}</b> {p.period}：第 {p.rank} 名，共 {p.n} 家{p.tied ? '（并列）' : ''}</>)}>
+                        <circle cx={x(p.period)} cy={y(p.rank!)} r={r} className={si === 0 ? 'c-node on' : 'c-node'} />
+                        <text x={x(p.period)} y={y(p.rank!) + 4.5} textAnchor="middle" className={`c-num${si === 0 ? ' inv' : ''}`}>{p.rank}</text>
+                      </g>
+                    ))}
+                  </g>
+                );
+              })}
+              {ends.map((e) => <text key={e.i} x={right + r + 8} y={e.y + 4} className={`c-label${e.i === 0 ? ' hi' : ''}`}>{series[e.i].label}</text>)}
+              {periods.map((p) => <text key={p} x={x(p)} y={H - 6} textAnchor="middle" className="c-tick">{slot < 34 ? p.slice(2) : p}</text>)}
+            </>
+          ),
+        };
+      }} />
     </Frame>
   );
 }
 
-/* ---------- 6. Small Multiples 分面小图 ---------- */
+/* ---------- 6. 分面小图：同一刻度，其余公司作浅色背景 ---------- */
 export interface SmallSeries {
   label: string;
   points: { period: string; value: number | null }[];
 }
 
-/** 分面小图：多公司同指标或多指标长期趋势；同单位共享刻度，异单位由调用方分面并标明独立刻度。 */
-export function SmallMultiples({ series, unit = '', title, sharedScale = true }: {
-  series: SmallSeries[]; unit?: string; title: string; sharedScale?: boolean;
+export function SmallMultiples({ series, unit = '', title, note, sharedScale = true }: {
+  series: SmallSeries[]; unit?: string; title: string; note?: string; sharedScale?: boolean;
 }) {
   const periods = [...new Set(series.flatMap((s) => s.points.map((p) => p.period)))].sort();
-  const globalVals = series.flatMap((s) => s.points.map((p) => p.value)).filter((v): v is number => v != null);
-  const gLo = Math.min(...globalVals, 0);
-  const gHi = Math.max(...globalVals, 1e-9);
-  const perRow = 2;
-  const cw = (W - 40) / perRow;
-  const ch = 130;
+  const values = (list: SmallSeries[]) => list.flatMap((s) => s.points.map((p) => p.value)).filter((v): v is number => v != null);
+  const line = (s: SmallSeries, x: (p: string) => number, y: (v: number) => number) => {
+    const segs: string[][] = [[]];
+    s.points.forEach((p) => (p.value == null ? segs.push([]) : segs[segs.length - 1].push(`${x(p.period)},${y(p.value)}`)));
+    return segs.filter((g) => g.length > 1).map((g) => g.join(' '));
+  };
   return (
-    <Frame title={title} note={sharedScale ? '各小图共享同一刻度' : '各小图独立刻度（异单位）'}>
-      <svg viewBox={`0 0 ${W} ${Math.ceil(series.length / perRow) * (ch + 30)}`} role="img" aria-label={title}>
-        {series.map((s, si) => {
-          const ox = 20 + (si % perRow) * cw;
-          const oy = Math.floor(si / perRow) * (ch + 30);
-          const vals = s.points.map((p) => p.value).filter((v): v is number => v != null);
-          const lo = sharedScale ? gLo : Math.min(...vals, 0);
-          const hi = sharedScale ? gHi : Math.max(...vals, 1e-9);
-          const x = (p: string) => ox + 10 + (periods.indexOf(p) / Math.max(periods.length - 1, 1)) * (cw - 40);
-          const y = (v: number) => oy + ch - 20 - ((v - lo) / (hi - lo || 1)) * (ch - 40);
+    <Frame title={title} note={[note, sharedScale ? '同一刻度，浅线为其他公司' : '各图刻度不同'].filter(Boolean).join(' · ')}
+      table={<Table head={['公司', ...periods]} rows={series.map((s) => [s.label, ...periods.map((p) => { const v = s.points.find((q) => q.period === p)?.value; return v != null ? fmt(v) : '缺失'; })])} />}>
+      <div className="small-grid">
+        {series.map((s) => {
+          const vs = values(sharedScale ? series : [s]);
+          const lo = Math.min(...vs);
+          const hi = Math.max(...vs);
+          const last = [...s.points].reverse().find((p) => p.value != null);
           return (
-            <g key={s.label}>
-              <text x={ox + 10} y={oy + 14} className="c-label">{s.label}{unit}</text>
-              <rect x={ox} y={oy + 20} width={cw - 20} height={ch - 30} fill="none" stroke="var(--line, #eee)" />
-              {s.points.filter((p) => p.value != null).map((p, i, arr) => (
-                i > 0 && arr[i - 1] && (
-                  <line key={p.period} x1={x(arr[i - 1].period)} y1={y(arr[i - 1].value!)} x2={x(p.period)} y2={y(p.value!)}
-                        stroke="#46a" strokeWidth={1.5}><title>{`${s.label} ${p.period}：${fmt(p.value!)}${unit}`}</title></line>
-                )
-              ))}
-            </g>
+            <div key={s.label}>
+              <p><span>{s.label}</span><b>{last ? `${fmt(last.value!)}${unit}` : '缺失'}</b></p>
+              <Canvas label={`${s.label}走势`} draw={(w, tip) => {
+                const x = (p: string) => 6 + (periods.indexOf(p) / Math.max(periods.length - 1, 1)) * (w - 12);
+                const y = (v: number) => 78 - ((v - lo) / (hi - lo || 1)) * 68;
+                const slot = w / Math.max(periods.length - 1, 1);
+                return {
+                  h: 112,
+                  body: (
+                    <>
+                      {sharedScale && series.filter((o) => o !== s).flatMap((o) => line(o, x, y)).map((pts) => <polyline key={pts} points={pts} className="c-ghost" />)}
+                      {line(s, x, y).map((pts) => <polyline key={pts} points={pts} className="c-line" />)}
+                      {last && <circle cx={x(last.period)} cy={y(last.value!)} r={4.5} className="c-pt on" />}
+                      <Rails x1={0} x2={w} y={90} gap={4} />
+                      <text x={0} y={110} className="c-tick">{periods[0]}</text>
+                      <text x={w} y={110} className="c-tick" textAnchor="end">{periods[periods.length - 1]}</text>
+                      {s.points.map((p) => <rect key={p.period} x={x(p.period) - slot / 2} y={0} width={slot} height={92} fill="transparent"
+                        {...tip(x(p.period), p.value != null ? y(p.value) - 8 : 60, <><b>{p.period}</b> {p.value != null ? `${fmt(p.value)}${unit}` : '缺失'}</>)} />)}
+                    </>
+                  ),
+                };
+              }} />
+            </div>
           );
         })}
-      </svg>
+      </div>
     </Frame>
   );
 }
 
-/* ---------- 7. Box Plot 箱线图 ---------- */
+/* ---------- 7. 箱线分布：五个数写在滑轨上 ---------- */
 export interface BoxRow {
   label: string;
   min: number;
@@ -334,216 +348,198 @@ export interface BoxRow {
   n: number;
 }
 
-/** 箱线图：五数概括 + 有效样本量；离群值单独点出（由后端提供，前端不自行计算）。 */
-export function BoxPlot({ rows, unit = '', title, outliers = {} }: {
-  rows: BoxRow[]; unit?: string; title: string; outliers?: Record<string, number[]>;
-}) {
-  const all = rows.flatMap((r) => [r.min, r.max]);
-  const lo = Math.min(...all);
-  const hi = Math.max(...all);
-  const y = (v: number) => H - 30 - ((v - lo) / (hi - lo || 1)) * (H - 60);
-  const slot = (W - 80) / rows.length;
+export function BoxPlot({ rows, unit = '', title, note }: { rows: BoxRow[]; unit?: string; title: string; note?: string }) {
+  // 两端离中间 50% 太远时截短坐标，端点写明“轴外”，箱体才看得清
+  const lo = Math.min(...rows.map((r) => Math.max(r.min, r.q25 - 3 * (r.q75 - r.q25))));
+  const hi = Math.max(...rows.map((r) => Math.min(r.max, r.q75 + 3 * (r.q75 - r.q25))));
   return (
-    <Frame title={title} note="箱体为 25%–75%，中线为中位数，须线为极值；悬停看五数与样本量" table={
-      <table><thead><tr><th>组</th><th>最小</th><th>Q25</th><th>中位数</th><th>Q75</th><th>最大</th><th>样本</th></tr></thead>
-        <tbody>{rows.map((r) => <tr key={r.label}><td>{r.label}</td><td>{fmt(r.min)}</td><td>{fmt(r.q25)}</td><td>{fmt(r.median)}</td><td>{fmt(r.q75)}</td><td>{fmt(r.max)}</td><td>{r.n}</td></tr>)}</tbody></table>
+    <Frame title={title} note={note} table={
+      <Table head={['分组', '最小', '25% 分位', '中位数', '75% 分位', '最大', '家数']}
+        rows={rows.map((r) => [r.label, ...[r.min, r.q25, r.median, r.q75, r.max].map((v) => `${fmt(v)}${unit}`), r.n])} />
     }>
-      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={title}>
-        {rows.map((r, i) => {
-          const cx = 60 + slot * i + slot / 2;
-          const bw = Math.min(60, slot * 0.5);
-          return (
-            <g key={r.label}>
-              <line x1={cx} x2={cx} y1={y(r.min)} y2={y(r.max)} stroke="var(--fg, #333)" />
-              <rect x={cx - bw / 2} y={y(r.q75)} width={bw} height={Math.max(2, y(r.q25) - y(r.q75))}
-                    fill="rgba(100,100,180,0.2)" stroke="var(--fg, #333)">
-                <title>{`${r.label}：Q25 ${fmt(r.q25)} / 中位 ${fmt(r.median)} / Q75 ${fmt(r.q75)}${unit}，样本 ${r.n}`}</title>
-              </rect>
-              <line x1={cx - bw / 2} x2={cx + bw / 2} y1={y(r.median)} y2={y(r.median)} stroke="var(--fg, #333)" strokeWidth={2} />
-              {(outliers[r.label] || []).map((v, j) => <circle key={j} cx={cx} cy={y(v)} r={3} fill="#a64"><title>离群值 {fmt(v)}{unit}</title></circle>)}
-              <text x={cx} y={H - 10} textAnchor="middle" className="c-tick">{r.label}</text>
-            </g>
-          );
-        })}
-      </svg>
+      <Canvas label={title} note={<span className="legend"><i className="lg-band" />中间 50% 的公司　两端为最低和最高</span>}
+        draw={(w) => {
+          const rowH = 126;
+          const x = (v: number) => 10 + ((v - lo) / (hi - lo || 1)) * (w - 20);
+          const clip = (v: number) => Math.min(Math.max(v, lo), hi);
+          return {
+            h: rows.length * rowH,
+            body: rows.map((r, i) => {
+              const y = i * rowH + 54;
+              const t = (v: number) => `${fmt(v)}${unit}${v < lo || v > hi ? '（轴外）' : ''}`;
+              const put = (v: number, extra = 0) => Math.min(Math.max(x(clip(v)), (textW(t(v), 14) + extra) / 2), w - (textW(t(v), 14) + extra) / 2);
+              // 四个下方数字排开，太近时下移一行
+              const lower = [r.min, r.q25, r.q75, r.max].map((v) => ({ v, px: put(v), row: 0 }));
+              const ends = [-Infinity, -Infinity, -Infinity];
+              lower.forEach((p) => {
+                const half = textW(t(p.v), 14) / 2;
+                p.row = Math.max(0, ends.findIndex((e) => p.px - half > e + 8));
+                ends[p.row] = p.px + half;
+              });
+              return (
+                <g key={r.label}>
+                  {rows.length > 1 && <text x={0} y={y - 40} className="c-label">{r.label}</text>}
+                  <line x1={x(clip(r.min))} x2={x(clip(r.max))} y1={y} y2={y} className="c-stem" strokeDasharray={r.max > hi || r.min < lo ? '5 4' : undefined} />
+                  <line x1={x(clip(r.min))} x2={x(clip(r.min))} y1={y - 7} y2={y + 7} className="c-stem" />
+                  <line x1={x(clip(r.max))} x2={x(clip(r.max))} y1={y - 7} y2={y + 7} className="c-stem" />
+                  <rect x={x(r.q25)} y={y - 13} width={Math.max(3, x(r.q75) - x(r.q25))} height={26} className="c-box" />
+                  <line x1={x(r.median)} x2={x(r.median)} y1={y - 19} y2={y + 19} className="c-stem strong" />
+                  <text x={put(r.median, 66)} y={y - 27} className="c-big" textAnchor="middle"><tspan className="c-name">中位数</tspan> {t(r.median)}</text>
+                  {lower.map((p, k) => <text key={k} x={p.px} y={y + 34 + p.row * 17} className="c-num dim" textAnchor="middle">{t(p.v)}</text>)}
+                </g>
+              );
+            }),
+          };
+        }} />
     </Frame>
   );
 }
 
-/* ---------- 8. Diverging Bar 正负贡献条形图 ---------- */
+/* ---------- 8. 正负贡献 ---------- */
 export interface DivergingRow {
   label: string;
   value: number;
   note?: string;
 }
 
-/** 正负贡献条形图：以零为中心，正负分色；总差额为零时各项抵消关系一眼可见。 */
 export function DivergingBar({ rows, unit = '', title }: { rows: DivergingRow[]; unit?: string; title: string }) {
-  const maxAbs = Math.max(...rows.map((r) => Math.abs(r.value)), 1e-9);
-  const zeroX = W / 2;
-  const scale = (W / 2 - 100) / maxAbs;
   const sorted = [...rows].sort((a, b) => Math.abs(b.value) - Math.abs(a.value));
+  const neg = Math.max(0, ...rows.map((r) => -r.value));
+  const pos = Math.max(0, ...rows.map((r) => r.value));
   return (
-    <Frame title={title} note="零线居中；左负右正；按绝对贡献排序" table={
-      <table><thead><tr><th>因素</th><th>贡献</th></tr></thead>
-        <tbody>{sorted.map((r) => <tr key={r.label}><td>{r.label}</td><td>{r.value >= 0 ? '+' : '−'}{fmt(Math.abs(r.value))}{unit}</td></tr>)}</tbody></table>
-    }>
-      <svg viewBox={`0 0 ${W} ${sorted.length * 34 + 20}`} role="img" aria-label={title}>
-        <line x1={zeroX} x2={zeroX} y1={10} y2={sorted.length * 34 + 10} stroke="var(--fg, #333)" />
-        {sorted.map((r, i) => {
-          const y = i * 34 + 20;
-          const w = Math.abs(r.value) * scale;
-          const x = r.value >= 0 ? zeroX : zeroX - w;
-          return (
-            <g key={r.label}>
-              <text x={zeroX - 100} y={y + 10} textAnchor="end" className="c-label">{r.label}</text>
-              <rect x={x} y={y} width={Math.max(w, 2)} height={20} rx={3} className={r.value >= 0 ? 'c-wf-up' : 'c-wf-down'}>
-                <title>{`${r.label}：${r.value >= 0 ? '+' : '−'}${fmt(Math.abs(r.value))}${unit}${r.note ? `（${r.note}）` : ''}`}</title>
-              </rect>
-              <text x={r.value >= 0 ? x + w + 8 : x - 8} y={y + 14} textAnchor={r.value >= 0 ? 'start' : 'end'} className="c-val">
-                {r.value >= 0 ? '+' : '−'}{fmt(Math.abs(r.value))}{unit}
-              </text>
-            </g>
-          );
-        })}
-      </svg>
+    <Frame title={title} note="按影响大小排列；实心为增加，虚线框为减少">
+      <Canvas label={title} draw={(w, tip) => {
+        const labelW = Math.min(w * 0.34, Math.max(...rows.map((r) => textW(r.label, 13))) + 14);
+        const numW = Math.max(...rows.map((r) => textW(`${signed(r.value)}${unit}`, 15))) + 12;
+        const plot = w - labelW - numW * ((neg ? 1 : 0) + (pos ? 1 : 0));
+        const k = plot / (neg + pos || 1);
+        const zero = labelW + (neg ? numW + neg * k : 0);
+        const rowH = 42;
+        return {
+          h: sorted.length * rowH + 4,
+          body: (
+            <>
+              {sorted.map((r, i) => {
+                const y = i * rowH + 21;
+                const len = Math.max(Math.abs(r.value) * k, 2);
+                const plus = r.value >= 0;
+                return (
+                  <g key={r.label} {...tip(zero + (plus ? len / 2 : -len / 2), y - 12, <><b>{r.label}</b> {signed(r.value)}{unit}{r.note && `（${r.note}）`}</>)}>
+                    <rect x={0} y={y - 21} width={w} height={rowH} fill="transparent" />
+                    {i > 0 && <line x1={0} x2={w} y1={y - 21} y2={y - 21} className="c-grid" />}
+                    <text x={0} y={y + 5} className="c-label">{r.label}</text>
+                    <rect x={plus ? zero : zero - len} y={y - 8} width={len} height={16} className={plus ? 'c-plus' : 'c-minus'} />
+                    <text x={plus ? zero + len + 9 : zero - len - 9} y={y + 5} textAnchor={plus ? 'start' : 'end'} className="c-num strong">{signed(r.value)}{unit}</text>
+                  </g>
+                );
+              })}
+              <line x1={zero} x2={zero} y1={0} y2={sorted.length * rowH + 4} className="c-stem" />
+            </>
+          ),
+        };
+      }} />
     </Frame>
   );
 }
 
-/* ---------- 9. Stacked Bar 堆叠结构图 ---------- */
+/* ---------- 9. 内部构成：一条横条加一张对照清单 ---------- */
 export interface StackRow {
   label: string;
   parts: { name: string; value: number | null }[];
 }
 
-/** 堆叠结构图：构成占比；缺失分项用独立纹理且不当作零；负值分项单独列示不堆叠。 */
 export function StackedBar({ rows, unit = '', title }: { rows: StackRow[]; unit?: string; title: string }) {
-  const names = [...new Set(rows.flatMap((r) => r.parts.map((p) => p.name)))];
-  const colors = ['#46a', '#a64', '#4a6', '#a4a', '#68a', '#a86'];
-  const slot = (W - 80) / rows.length;
-  const positive = Math.max(...rows.map((r) => r.parts.reduce((s, p) => s + Math.max(p.value ?? 0, 0), 0)), 1);
-  const negative = Math.max(...rows.map((r) => r.parts.reduce((s, p) => s + Math.abs(Math.min(p.value ?? 0, 0)), 0)), 0);
-  const scale = (H - 90) / (positive + negative || 1);
-  const zeroY = 30 + positive * scale;
   return (
-    <Frame title={title} note="数值为后端计算的内部构成比例；负项从同一零线向下，缺失不按零" table={
-      <table><thead><tr><th>组</th>{names.map((n) => <th key={n}>{n}</th>)}</tr></thead>
-        <tbody>{rows.map((r) => <tr key={r.label}><td>{r.label}</td>{names.map((n) => <td key={n}>{r.parts.find((p) => p.name === n)?.value != null ? `${fmt(r.parts.find((p) => p.name === n)!.value!)}${unit}` : '缺失'}</td>)}</tr>)}</tbody></table>
-    }>
-      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={title}>
-        <line x1={50} x2={W - 20} y1={zeroY} y2={zeroY} stroke="var(--fg, #333)" />
-        {rows.map((r, i) => {
-          const x = 60 + slot * i + slot * 0.2;
-          const bw = slot * 0.6;
-          let above = 0, below = 0;
-          return (
-            <g key={r.label}>
-              {r.parts.map((p) => {
-                if (p.value == null) return null;
-                const h = Math.abs(p.value) * scale;
-                const yy = p.value >= 0 ? zeroY - above - h : zeroY + below;
-                if (p.value >= 0) above += h; else below += h;
-                const ci = names.indexOf(p.name);
-                return (
-                  <rect key={p.name} x={x} y={yy} width={bw} height={Math.max(h, 1)} fill={colors[ci % colors.length]} opacity={0.85}>
-                    <title>{`${r.label} ${p.name}：${fmt(p.value)}${unit}（已披露期间费用内部构成）`}</title>
-                  </rect>
-                );
-              })}
-              {r.parts.some((p) => p.value == null) && (
-                <text x={x + bw / 2} y={H - 36} textAnchor="middle" className="c-note">含缺失分项</text>
-              )}
-              <text x={x + bw / 2} y={H - 10} textAnchor="middle" className="c-tick">{r.label}</text>
-            </g>
-          );
-        })}
-        {names.map((n, i) => (
-          <g key={n}>
-            <rect x={60 + i * 110} y={6} width={10} height={10} fill={colors[i % colors.length]} />
-            <text x={74 + i * 110} y={15} className="c-tick">{n}</text>
-          </g>
-        ))}
-      </svg>
+    <Frame title={title}>
+      {rows.map((r) => {
+        const shown = r.parts.filter((p) => p.value != null && p.value > 0);
+        const other = r.parts.filter((p) => p.value == null || p.value <= 0);
+        const total = shown.reduce((s, p) => s + p.value!, 0) || 1;
+        return (
+          <div key={r.label} className="mix">
+            {rows.length > 1 && <p className="mix-name">{r.label}</p>}
+            <div className="mix-bar" role="img" aria-label={`${r.label}：${shown.map((p) => `${p.name} ${fmt(p.value!)}${unit}`).join('，')}`}>
+              {shown.map((p, i) => <i key={p.name} className={`mix-${(i % 6) + 1}`} style={{ flexGrow: p.value! / total }} title={`${p.name} ${fmt(p.value!)}${unit}`} />)}
+            </div>
+            <ul>
+              {shown.map((p, i) => <li key={p.name}><i className={`mix-${(i % 6) + 1}`} />{p.name}<b>{fmt(p.value!)}{unit}</b></li>)}
+              {other.map((p) => <li key={p.name} className="off"><i />{p.name}<b>{p.value == null ? '缺失' : `${fmt(p.value)}${unit}`}</b></li>)}
+            </ul>
+            {other.length > 0 && <p className="chart-foot">缺失或不大于零的项目只列出，不画进横条。</p>}
+          </div>
+        );
+      })}
     </Frame>
   );
 }
 
-/* ---------- 10. Indexed Trend 基期标准化走势 ---------- */
+/* ---------- 10. 基期指数走势 ---------- */
 export interface IndexedSeries {
   label: string;
   points: { period: string; value: number | null }[];
 }
 
-/** 基期标准化走势：后端按共同有效基期计算指数；基期缺失或非正的公司不进入图中。 */
-export function IndexedTrend({ series, title }: { series: IndexedSeries[]; title: string }) {
+export function IndexedTrend({ series, title, base }: { series: IndexedSeries[]; title: string; base?: string | number }) {
   const periods = [...new Set(series.flatMap((s) => s.points.map((p) => p.period)))].sort();
-  const normalized = series.map((s) => ({ label: s.label, points: s.points.map((p) => ({ ...p, iv: p.value })) }));
-  const all = normalized.flatMap((s) => s.points.map((p) => p.iv)).filter((v): v is number => v != null);
-  const lo = Math.min(...all, 100);
-  const hi = Math.max(...all, 100);
-  const x = (p: string) => 60 + (periods.indexOf(p) / Math.max(periods.length - 1, 1)) * (W - 120);
-  const y = (v: number) => H - 30 - ((v - lo) / (hi - lo || 1)) * (H - 60);
-  const colors = ['#46a', '#a64', '#4a6', '#a4a', '#68a'];
   return (
-    <Frame title={title} note="共同基期 = 100（后端计算）；比较相对变化而非绝对规模" table={
-      <table><thead><tr><th>公司</th>{periods.map((p) => <th key={p}>{p}</th>)}</tr></thead>
-        <tbody>{normalized.map((s) => <tr key={s.label}><td>{s.label}</td>{periods.map((p) => <td key={p}>{s.points.find((q) => q.period === p)?.iv != null ? fmt(s.points.find((q) => q.period === p)!.iv!, 1) : '缺失'}</td>)}</tr>)}</tbody></table>
-    }>
-      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={title}>
-        <line x1={60} x2={W - 60} y1={y(100)} y2={y(100)} stroke="var(--line, #ccc)" strokeDasharray="4 3" />
-        {normalized.map((s, si) => {
-          const pts = s.points.filter((p) => p.iv != null);
-          return (
-            <g key={s.label}>
-              <path fill="none" stroke={colors[si % colors.length]} strokeWidth={2}
-                    d={pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${x(p.period)},${y(p.iv!)}`).join(' ')} />
-              {pts.map((p) => <circle key={p.period} cx={x(p.period)} cy={y(p.iv!)} r={3} fill={colors[si % colors.length]}>
-                <title>{`${s.label} ${p.period}：指数 ${fmt(p.iv!, 1)}（基期 100）`}</title></circle>)}
-              <text x={W - 55} y={y(pts[pts.length - 1]?.iv ?? 100)} className="c-label">{s.label}</text>
-            </g>
-          );
-        })}
-        {periods.map((p) => <text key={p} x={x(p)} y={H - 8} textAnchor="middle" className="c-tick">{p}</text>)}
-      </svg>
+    <Frame title={title} note={`${base ? `${base} 年` : '基期'} = 100，只比相对变化`}
+      table={<Table head={['公司', ...periods]} rows={series.map((s) => [s.label, ...periods.map((p) => { const v = s.points.find((q) => q.period === p)?.value; return v != null ? fmt(v, 1) : '缺失'; })])} />}>
+      <MultiLine label={title} years={periods.map((_, i) => i)} tickLabels={Object.fromEntries(periods.map((p, i) => [i, p]))}
+        refLine={{ value: 100, label: '100' }}
+        series={series.map((s) => ({ key: s.label, name: s.label, points: periods.map((p, i) => ({ year: i, value: s.points.find((q) => q.period === p)?.value ?? null })) }))} />
     </Frame>
   );
 }
 
-/* ---------- 11. Histogram 直方分布图 ---------- */
+/* ---------- 11. 直方分布 ---------- */
 export interface HistBin {
   lo: number;
   hi: number;
   count: number;
 }
 
-/** 直方分布图：分箱与频数由后端计算；标注分箱边界与有效样本量。 */
-export function Histogram({ bins, unit = '', title, n }: { bins: HistBin[]; unit?: string; title: string; n: number }) {
-  const maxC = Math.max(...bins.map((b) => b.count), 1);
-  const slot = (W - 80) / bins.length;
+export function Histogram({ bins, unit = '', title, n, target, note }: {
+  bins: HistBin[]; unit?: string; title: string; n: number; target?: { name: string; value: number } | null; note?: string;
+}) {
+  const most = Math.max(...bins.map((b) => b.count), 1);
+  const at = target ? bins.findIndex((b, i) => target.value >= b.lo && (target.value < b.hi || i === bins.length - 1)) : -1;
   return (
-    <Frame title={title} note={`有效样本 ${n} 家；分箱与频数由后端计算`} table={
-      <table><thead><tr><th>区间</th><th>频数</th></tr></thead>
-        <tbody>{bins.map((b, i) => <tr key={i}><td>{fmt(b.lo, 1)} – {fmt(b.hi, 1)}{unit}</td><td>{b.count}</td></tr>)}</tbody></table>
-    }>
-      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={title}>
-        {bins.map((b, i) => {
-          const h = (b.count / maxC) * (H - 70);
-          return (
-            <g key={i}>
-              <rect x={60 + i * slot + 2} y={H - 30 - h} width={slot - 4} height={h} className="c-wf-total">
-                <title>{`${fmt(b.lo, 1)}–${fmt(b.hi, 1)}${unit}：${b.count} 家`}</title>
-              </rect>
-              <text x={60 + i * slot + slot / 2} y={H - 10} textAnchor="middle" className="c-tick">{fmt(b.lo, 1)}</text>
-            </g>
-          );
-        })}
-      </svg>
+    <Frame title={title} note={[note, `${n} 家`].filter(Boolean).join(' · ')}
+      table={<Table head={['区间', '家数']} rows={bins.map((b) => [`${fmt(b.lo, 1)} 至 ${fmt(b.hi, 1)}${unit}`, b.count])} />}>
+      <Canvas label={title} note={at >= 0 ? <span className="legend"><i className="lg-fill" />{target!.name}所在的一段</span> : undefined}
+        draw={(w, tip) => {
+          const slot = (w - 40) / bins.length;
+          const base = 168;
+          const every = Math.max(1, Math.ceil(46 / slot));
+          return {
+            h: 204,
+            body: (
+              <>
+                {bins.map((b, i) => {
+                  const h = (b.count / most) * 130;
+                  const x = 20 + i * slot;
+                  return (
+                    <g key={i} {...tip(x + slot / 2, base - h - 8, <><b>{b.count} 家</b> {fmt(b.lo, 1)} 至 {fmt(b.hi, 1)}{unit}</>)}>
+                      <rect x={x} y={0} width={slot} height={base} fill="transparent" />
+                      {b.count > 0 && <rect x={x + 1} y={base - h} width={Math.max(slot - 2, 2)} height={h} className={i === at ? 'c-plus' : 'c-soft'} />}
+                      {b.count > 0 && <text x={x + slot / 2} y={base - h - 8} textAnchor="middle" className={`c-num${i === at ? ' hi' : ''}`}>{b.count}</text>}
+                    </g>
+                  );
+                })}
+                <Rails x1={18} x2={w - 18} y={base + 2} gap={4} />
+                {[...bins.map((b) => b.lo), bins[bins.length - 1].hi].map((v, i) => (i % every === 0 || i === bins.length ? (
+                  i !== bins.length && bins.length - i < every ? null
+                    : <text key={i} x={20 + i * slot} y={base + 26} textAnchor="middle" className="c-tick">{fmt(v, Math.abs(bins[0].hi - bins[0].lo) >= 3 ? 0 : 1)}</text>
+                ) : null))}
+              </>
+            ),
+          };
+        }} />
     </Frame>
   );
 }
 
-/* ---------- 12. Slope Chart 斜率图 ---------- */
+/* ---------- 12. 斜率图 ---------- */
 export interface SlopeRow {
   label: string;
   from: number;
@@ -552,35 +548,57 @@ export interface SlopeRow {
   changeUnit?: string;
 }
 
-/** 斜率图：两期/两组间的排名或数值变化；交叉线条显示反转；标注起终值与方向。 */
-export function SlopeChart({ rows, unit = '', title, fromLabel, toLabel }: {
-  rows: SlopeRow[]; unit?: string; title: string; fromLabel: string; toLabel: string;
+export function SlopeChart({ rows, unit = '', title, note, fromLabel, toLabel }: {
+  rows: SlopeRow[]; unit?: string; title: string; note?: string; fromLabel: string; toLabel: string;
 }) {
   const all = rows.flatMap((r) => [r.from, r.to]);
   const lo = Math.min(...all);
   const hi = Math.max(...all);
-  const y = (v: number) => H - 30 - ((v - lo) / (hi - lo || 1)) * (H - 60);
+  const v = (n: number) => `${fmt(n)}${unit}`;
   return (
-    <Frame title={title} note={`${fromLabel} → ${toLabel}；交叉表示反转`} table={
-      <table><thead><tr><th>项目</th><th>{fromLabel}</th><th>{toLabel}</th><th>变化</th></tr></thead>
-        <tbody>{rows.map((r) => <tr key={r.label}><td>{r.label}</td><td>{fmt(r.from)}</td><td>{fmt(r.to)}</td><td>{r.change >= 0 ? '+' : '−'}{fmt(Math.abs(r.change))}{r.changeUnit ?? unit}</td></tr>)}</tbody></table>
+    <Frame title={title} note={note} table={
+      <Table head={['公司', fromLabel, toLabel, '变化']} rows={rows.map((r) => [r.label, v(r.from), v(r.to), `${signed(r.change)}${r.changeUnit ?? unit}`])} />
     }>
-      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={title}>
-        {rows.map((r) => {
-          const diff = r.change;
-          return (
-            <g key={r.label}>
-              <line x1={180} y1={y(r.from)} x2={W - 180} y2={y(r.to)} stroke={diff >= 0 ? '#46a' : '#a64'} strokeWidth={2}>
-                <title>{`${r.label}：${fmt(r.from)} → ${fmt(r.to)}${unit}（${diff >= 0 ? '+' : '−'}${fmt(Math.abs(diff))}${r.changeUnit ?? unit}）`}</title>
-              </line>
-              <text x={176} y={y(r.from) + 4} textAnchor="end" className="c-label">{r.label} {fmt(r.from)}</text>
-              <text x={W - 172} y={y(r.to) + 4} className="c-label">{fmt(r.to)}</text>
-            </g>
-          );
-        })}
-        <text x={180} y={H - 4} textAnchor="middle" className="c-tick">{fromLabel}</text>
-        <text x={W - 180} y={H - 4} textAnchor="middle" className="c-tick">{toLabel}</text>
-      </svg>
+      <Canvas label={title} draw={(w, tip) => {
+        const H = Math.max(210, rows.length * 38 + 60);
+        const y = (n: number) => H - 54 - ((n - lo) / (hi - lo || 1)) * (H - 80);
+        const L = Math.max(...rows.map((r) => textW(v(r.from), 15))) + 14;
+        const R = w - Math.min(w * 0.45, Math.max(...rows.map((r) => Math.max(textW(v(r.to), 17), textW(`${r.label} ${signed(r.change)}${r.changeUnit ?? unit}`, 12)))) + 18);
+        const spread = (key: 'from' | 'to', gap: number) => {
+          const list = rows.map((r, i) => ({ i, y: y(r[key]) })).sort((a, b) => a.y - b.y);
+          for (let k = 1; k < list.length; k++) list[k].y = Math.max(list[k].y, list[k - 1].y + gap);
+          const over = list[list.length - 1].y - (H - 50);
+          if (over > 0) for (let k = list.length - 1; k >= 0; k--) list[k].y = Math.min(list[k].y, k === list.length - 1 ? H - 50 : list[k + 1].y - gap);
+          return new Map(list.map((l) => [l.i, l.y]));
+        };
+        const a = spread('from', 17);
+        const b = spread('to', 35);
+        return {
+          h: H,
+          body: (
+            <>
+              <line x1={L} x2={L} y1={8} y2={H - 28} className="c-hair" />
+              <line x1={R} x2={R} y1={8} y2={H - 28} className="c-hair" />
+              {rows.map((r, i) => (
+                <g key={r.label} className={`c-s${(i % 5) + 1}${i === 0 ? ' c-s-hi' : ''}`}
+                  {...tip((L + R) / 2, (y(r.from) + y(r.to)) / 2 - 10, <><b>{r.label}</b> {signed(r.change)}{r.changeUnit ?? unit}</>)}>
+                  <line x1={L} y1={y(r.from)} x2={R} y2={y(r.to)} stroke="transparent" strokeWidth={14} />
+                  <line x1={L} y1={y(r.from)} x2={R} y2={y(r.to)} className="c-mline" />
+                  <circle cx={L} cy={y(r.from)} r={4} className="c-mdot open" />
+                  <circle cx={R} cy={y(r.to)} r={4.5} className="c-mdot" />
+                  <text x={L - 11} y={a.get(i)! + 5} textAnchor="end" className="c-num">{v(r.from)}</text>
+                  <text x={R + 12} y={b.get(i)! + 3} className="c-big ser">{v(r.to)}</text>
+                  <text x={R + 12} y={b.get(i)! + 18} className="c-note">{r.label} {signed(r.change)}{r.changeUnit ?? unit}</text>
+                </g>
+              ))}
+              <AxisLabel x={L} y={H - 8} text={fromLabel} width={80} className="c-tick" />
+              <AxisLabel x={R} y={H - 8} text={toLabel} width={80} className="c-tick" />
+            </>
+          ),
+        };
+      }} />
     </Frame>
   );
 }
+
+export type { Dict };

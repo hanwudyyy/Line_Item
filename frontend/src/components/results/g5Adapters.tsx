@@ -2,7 +2,8 @@
  * G5-2R3：视图适配器。从各操作的真实结果组装新视图输入，不重新计算任何统计量。
  * 结构不符或数据不足时返回 null（回退既有视图，不静默丢结果）。
  */
-import React from 'react';
+import { isMoneyUnit, unitSuffix } from '../../lib/format';
+import { useCatalog } from '../../lib/catalog';
 import type { Dict } from '../../types';
 import {
   BoxPlot, DivergingBar, DumbbellChart, FactorTreeView, Histogram, IndexedTrend,
@@ -10,6 +11,7 @@ import {
   type FactorNode,
   type DumbbellRow,
 } from './g5Views';
+import { moneyScale } from './LookupResult';
 
 const n = (v: unknown): number | null => {
   if (v == null) return null;
@@ -29,22 +31,39 @@ const n = (v: unknown): number | null => {
   }
   return null;
 };
-const num = (v: unknown, digits = 2) => {
-  const x = n(v);
-  return x == null ? null : Number(x.toFixed(digits));
-};
+/** 图上用的公司名：去掉英文括注。 */
+const short = (name: unknown) => String(name ?? '').replace(/（[^（）]*）$/, '') || String(name ?? '');
+/** 金额换到亿/万；其余单位写成后缀。 */
+function scaleOf(values: Array<number | null | undefined>, unit?: string) {
+  const vs = values.filter((v): v is number => v != null);
+  if (isMoneyUnit(unit)) {
+    const sc = moneyScale(vs, unit || '元');
+    return { div: sc.div, suffix: '', note: `单位：${sc.label}` };
+  }
+  return { div: 1, suffix: unitSuffix(unit), note: '' };
+}
 
 /* ---------- 1. Factor Tree（decompose 全系方法） ---------- */
 export function FactorTreeOp({ out }: { out: Dict }) {
   if (!out?.available || !out.factor_tree) return null;
+  // 金额节点统一换到亿/万，比例节点保持原单位
+  const money: Array<number | null> = [];
+  let moneyUnit = '';
+  const walk = (x: Dict) => {
+    if (isMoneyUnit(x.value_unit)) { moneyUnit = x.value_unit; money.push(n(x.base), n(x.curr)); }
+    (x.children || []).forEach(walk);
+  };
+  walk(out.factor_tree);
+  const sc = scaleOf(money, moneyUnit || undefined);
+  const size = (v: unknown, unit?: string) => { const x = n(v); return x != null && isMoneyUnit(unit) ? x / sc.div : x; };
+  const suffix = (unit?: string) => (unit === 'percentage_point' ? ' 个百分点' : isMoneyUnit(unit) ? '' : unitSuffix(unit));
   const adapt = (node: Dict): FactorNode => ({
     id: node.id, label: node.label, op: node.op,
-    base: n(node.base), curr: n(node.curr), contribution: n(node.contribution),
-    valueUnit: node.value_unit === 'percentage_point' ? 'pp' : node.value_unit || '',
-    contributionUnit: node.contribution_unit === 'percentage_point' ? 'pp' : node.contribution_unit || '',
+    base: size(node.base, node.value_unit), curr: size(node.curr, node.value_unit), contribution: size(node.contribution, node.contribution_unit),
+    valueUnit: suffix(node.value_unit), contributionUnit: suffix(node.contribution_unit),
     children: (node.children || []).map(adapt),
   });
-  return <FactorTreeView root={adapt(out.factor_tree)} title={`${out.name} · 因子分解树`} />;
+  return <FactorTreeView root={adapt(out.factor_tree)} title={`${short(out.name)} · 因子分解${sc.note ? `（${sc.note}）` : ''}`} />;
 }
 
 /* ---------- 2. Dumbbell（company_compare：两公司多指标最新年） ---------- */
@@ -65,10 +84,13 @@ export function DumbbellOp({ out }: { out: Dict }) {
     }]);
   }
   if (!groups.size) return null;
-  return <>{[...groups.entries()].map(([unit, rows]) => (
-    <DumbbellChart key={unit} rows={rows} unit={unit} title={`${companies[0].name} vs ${companies[1].name} · 最新年对比`}
-                   fromLabel={companies[0].name} toLabel={companies[1].name} />
-  ))}</>;
+  const [a, b] = companies.map((c: Dict) => short(c.name));
+  return <>{[...groups.entries()].map(([unit, rows]) => {
+    const sc = scaleOf(rows.flatMap((r) => [r.from, r.to]), unit);
+    return <DumbbellChart key={unit} unit={sc.suffix} note={sc.note} title={`${a}与${b} · 最新一年`} fromLabel={a} toLabel={b}
+      rows={rows.map((r) => ({ ...r, from: r.from / sc.div, to: r.to / sc.div, difference: r.difference / (sc.div === 1 ? 1 : sc.div),
+        differenceUnit: sc.div === 1 && r.differenceUnit === '个百分点' ? ' 个百分点' : sc.suffix }))} />;
+  })}</>;
 }
 
 /* ---------- 3. Period Heatmap（quarter_series / period 逐季值） ---------- */
@@ -84,8 +106,9 @@ export function PeriodHeatmapOp({ out, spec }: { out: Dict; spec?: Dict }) {
     }))
     .filter((c) => Number.isInteger(c.year) && Number.isInteger(c.quarter) && c.quarter >= 1 && c.quarter <= 4);
   if (!cells.length) return null;
-  return <PeriodHeatmap cells={cells} title={`${out.name || ''} · ${metric?.zh_name || ''}季度热力图`}
-                        unit={metric?.unit || out.unit || ''} fiscal={out.period?.alignment !== 'calendar'} />;
+  const sc = scaleOf(cells.map((c) => c.value), metric?.unit || out.unit);
+  return <PeriodHeatmap cells={cells.map((c) => ({ ...c, value: c.value == null ? null : c.value / sc.div }))}
+                        title={`${short(out.name)} · ${metric?.zh_name || ''}各季`} note={sc.note} unit={sc.suffix} fiscal={out.period?.alignment !== 'calendar'} />;
 }
 
 /* ---------- 4. Quantile Band（company_compare 逐年分位带 + 目标公司） ---------- */
@@ -104,7 +127,11 @@ export function QuantileBandOp({ out, spec }: { out: Dict; spec?: Dict }) {
   }).filter((p: Dict) => p.median != null && p.q25 != null && p.q75 != null);
   if (points.length < 2) return null;
   const scope = m.by_year?.[0]?.reference?.label || '行业全体';
-  return <QuantileBand points={points} unit={m.unit} title={`${target?.name || '目标公司'} · ${m.zh_name}分位带（${scope}）`} />;
+  const sc = scaleOf(points.flatMap((p: Dict) => [p.q25, p.q75, p.target]), m.unit);
+  const d = (v: number | null) => (v == null ? null : v / sc.div);
+  return <QuantileBand unit={sc.suffix} note={[sc.note, `对照：${scope}`].filter(Boolean).join(' · ')} name={short(target?.name) || '目标公司'}
+    title={`${m.zh_name}在同业中的位置`}
+    points={points.map((p: Dict) => ({ ...p, median: d(p.median), q25: d(p.q25), q75: d(p.q75), target: d(p.target) }))} />;
 }
 
 /* ---------- 5. Rank Path（company_compare 逐年排名） ---------- */
@@ -113,7 +140,7 @@ export function RankPathOp({ out, spec }: { out: Dict; spec?: Dict }) {
   const m = metrics.find((x: Dict) => x.metric_id === spec?.metric) || metrics[0];
   if (!m) return null;
   const series = (out.companies || []).map((c: Dict) => ({
-    label: c.name,
+    label: short(c.name),
     points: (m.by_year || []).map((y: Dict) => {
       const r = (y.rows || []).find((r: Dict) => r.code === c.code);
       return { period: String(y.year), rank: r?.industry_rank ?? null, n: r?.industry_n ?? 0,
@@ -130,35 +157,47 @@ export function SmallMultiplesOp({ out, spec }: { out: Dict; spec?: Dict }) {
   const m = metrics.find((x: Dict) => x.metric_id === spec?.metric) || metrics[0];
   if (!m) return null;
   const series = (out.companies || []).map((c: Dict) => ({
-    label: c.name,
+    label: short(c.name),
     points: (m.by_year || []).map((y: Dict) => ({
-      period: String(y.year), value: num((y.rows || []).find((r: Dict) => r.code === c.code)?.value),
+      period: String(y.year), value: n((y.rows || []).find((r: Dict) => r.code === c.code)?.value),
     })),
   }));
   if (series.length < 2) return null;
-  return <SmallMultiples series={series} unit={m.unit} title={`${m.zh_name} · 分公司小图`} />;
+  const sc = scaleOf(series.flatMap((s: Dict) => s.points.map((p: Dict) => p.value)), m.unit);
+  return <SmallMultiples unit={sc.suffix} note={sc.note} title={`${m.zh_name} · 逐家走势`}
+    series={series.map((s: Dict) => ({ label: s.label, points: s.points.map((p: Dict) => ({ ...p, value: p.value == null ? null : p.value / sc.div })) }))} />;
+}
+
+/** 箱线图统一换算金额单位。 */
+function Box({ row, unit, title }: { row: Record<'min' | 'q25' | 'median' | 'q75' | 'max' | 'n', number> & { label: string }; unit?: string; title: string }) {
+  const sc = scaleOf([row.min, row.max], unit);
+  return <BoxPlot unit={sc.suffix} title={title} note={[sc.note, `${row.n} 家`].filter(Boolean).join(' · ')}
+    rows={[{ ...row, min: row.min / sc.div, q25: row.q25 / sc.div, median: row.median / sc.div, q75: row.q75 / sc.div, max: row.max / sc.div }]} />;
 }
 
 /* ---------- 7. Box Plot（cross_section 五数概括） ---------- */
 export function BoxPlotOp({ out }: { out: Dict }) {
   const s = out?.stats;
   if (!s || s.q1 == null || s.median == null || s.q3 == null) return null;
-  const row = { label: `${out.year} 年 ${out.zh_name}`, min: num(s.min)!, q25: num(s.q1)!,
-                median: num(s.median)!, q75: num(s.q3)!, max: num(s.max)!, n: out.n ?? 0 };
+  const row = { label: `${out.year} 年 ${out.zh_name}`, min: n(s.min)!, q25: n(s.q1)!,
+                median: n(s.median)!, q75: n(s.q3)!, max: n(s.max)!, n: out.n ?? 0 };
   if ([row.min, row.q25, row.median, row.q75, row.max].some((v) => v == null)) return null;
-  return <BoxPlot rows={[row]} unit={out.unit} title={`${out.year} 年 ${out.zh_name} · 同业箱线分布`} />;
+  return <Box row={row} unit={out.unit} title={`${out.zh_name}的同业分布`} />;
 }
 
 /* ---------- 8. Diverging Bar（decompose 正负贡献） ---------- */
 export function DivergingBarOp({ out }: { out: Dict }) {
+  const cat = useCatalog();
   if (!out?.available) return null;
   const labels: Dict = out.labels || {};
   const c = out.contributions || out.contributions_fraction || {};
-  const rows = Object.keys(c).map((k) => ({ label: labels[k] || k, value: n(c[k]) ?? 0 }))
+  const rows = Object.keys(c).map((k) => ({ label: labels[k] || cat.metricName(k), value: n(c[k]) ?? 0 }))
     .filter((r) => r.value !== 0);
   if (!rows.length) return null;
-  return <DivergingBar rows={rows} unit={out.unit === 'percentage_point' ? 'pp' : out.unit || ''}
-                       title={`${out.name} · 各项贡献（正负）`} />;
+  const sc = scaleOf(rows.map((r) => r.value), out.unit === 'percentage_point' ? undefined : out.unit);
+  return <DivergingBar rows={rows.map((r) => ({ ...r, value: r.value / sc.div }))}
+                       unit={out.unit === 'percentage_point' || out.kind === 'dupont' ? ' 个百分点' : sc.suffix}
+                       title={`${short(out.name)} · 各项影响${sc.note ? `（${sc.note}）` : ''}`} />;
 }
 
 /* ---------- 9. Stacked Bar（expense_structure 费用构成） ---------- */
@@ -169,7 +208,7 @@ export function StackedBarOp({ out }: { out: Dict }) {
   const rows = [{ label: `${out.year} 年`, parts: items.map((i: Dict) => ({
     name: i.zh_name, value: n(i.share_of_disclosed_expenses_pct),
   })) }];
-  return <StackedBar rows={rows} unit="%" title={`${out.name} · 已披露期间费用内部构成`} />;
+  return <StackedBar rows={rows} unit="%" title={`${short(out.name)} · 期间费用构成`} />;
 }
 
 /* ---------- 10. Indexed Trend（company_compare 基期标准化） ---------- */
@@ -178,19 +217,23 @@ export function IndexedTrendOp({ out, spec }: { out: Dict; spec?: Dict }) {
   const m = metrics.find((x: Dict) => x.metric_id === spec?.metric) || metrics[0];
   if (!m) return null;
   const series = (m.indexed_series || []).filter((s: Dict) => s.available).map((s: Dict) => ({
-    label: (out.companies || []).find((c: Dict) => c.code === s.code)?.name || s.code,
+    label: short((out.companies || []).find((c: Dict) => c.code === s.code)?.name || s.code),
     points: (s.points || []).map((p: Dict) => ({ period: String(p.year), value: n(p.value) })),
   }));
   if (series.length < 2) return null;
   const baseYear = m.indexed_series[0]?.base_year;
-  return <IndexedTrend series={series} title={`${m.zh_name} · 基期标准化走势（${baseYear}=100）`} />;
+  return <IndexedTrend series={series} base={baseYear} title={`${m.zh_name} · 相对基期的变化`} />;
 }
 
 /* ---------- 11. Histogram（cross_section 分箱频数，后端计算） ---------- */
 export function HistogramOp({ out }: { out: Dict }) {
   const bins = out?.stats?.histogram || [];
   if (!bins.length) return null;
-  return <Histogram bins={bins} unit={out.unit} n={out.n ?? 0} title={`${out.year} 年 ${out.zh_name} · 同业分布`} />;
+  const sc = scaleOf(bins.flatMap((b: Dict) => [n(b.lo), n(b.hi)]), out.unit);
+  const tv = n((out.members || []).find((x: Dict) => x.code === out.target?.code)?.value);
+  return <Histogram n={out.n ?? 0} unit={sc.suffix} note={sc.note} title={`${out.zh_name}的公司分布`}
+    bins={bins.map((b: Dict) => ({ lo: n(b.lo)! / sc.div, hi: n(b.hi)! / sc.div, count: b.count }))}
+    target={tv != null ? { name: short(out.target?.name), value: tv / sc.div } : null} />;
 }
 
 /* ---------- 12. Slope Chart（company_compare 首末两年变化） ---------- */
@@ -201,11 +244,13 @@ export function SlopeChartOp({ out, spec }: { out: Dict; spec?: Dict }) {
   if (!changes.length) return null;
   const firstYear = changes[0].from_year, lastYear = changes[0].to_year;
   const rows = changes.map((s: Dict) => ({
-    label: (out.companies || []).find((c: Dict) => c.code === s.code)?.name || s.code,
+    label: short((out.companies || []).find((c: Dict) => c.code === s.code)?.name || s.code),
     from: n(s.from)!, to: n(s.to)!, change: n(s.change)!,
-    changeUnit: s.change_unit === 'pp' ? '个百分点' : s.change_unit || m.unit,
+    changeUnit: s.change_unit === 'pp' ? ' 个百分点' : undefined,
   }));
-  return <SlopeChart rows={rows} unit={m.unit} title={`${m.zh_name} · ${firstYear}→${lastYear} 变化`}
+  const sc = scaleOf(rows.flatMap((r: Dict) => [r.from, r.to]), m.unit);
+  return <SlopeChart unit={sc.suffix} note={sc.note} title={`${m.zh_name} · ${firstYear} 与 ${lastYear} 年`}
+                     rows={rows.map((r: Dict) => ({ label: r.label, from: r.from / sc.div, to: r.to / sc.div, change: r.change / sc.div, changeUnit: r.changeUnit }))}
                      fromLabel={String(firstYear)} toLabel={String(lastYear)} />;
 }
 
@@ -221,7 +266,7 @@ export function BoxPlotQuickOp({ ex }: { ex: Dict }) {
     label: `${g.zh_name || ''}`, min: n(stats.min)!, q25: n(g.q1)!, median: n(g.median)!,
     q75: n(g.q3)!, max: n(stats.max)!, n: g.n ?? records.length,
   };
-  return <BoxPlot rows={[row]} unit={g.unit} title={`同业箱线分布（${g.zh_name || ''}）`} />;
+  return <Box row={row} unit={g.unit} title={`${g.zh_name || ''}的同业分布`} />;
 }
 
 export function FactorTreeQuickOp({ ex }: { ex: Dict }) {

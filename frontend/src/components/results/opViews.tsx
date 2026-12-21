@@ -2,11 +2,12 @@ import { AnnualSeries, RankingTable, DupontBridge, ComparisonBars, numeric as n 
 import { useEffect, useState, type ReactNode } from 'react';
 import { useCatalog } from '../../lib/catalog';
 import { EVENT_ZH, OP_ZH, fmtNum, fmtPct, fmtSigned, isMoneyUnit, isNum, unitSuffix } from '../../lib/format';
-import { VIEW_LABEL, type ViewId, type ViewSpec } from '../../lib/views';
+import { DECOMPOSE_LABEL, VIEW_LABEL, type ViewId, type ViewSpec } from '../../lib/views';
 import type { Dict, ResearchConclusion, ResearchResult } from '../../types';
-import { GroupBars, LineChart, MultiLine, PairedBars, RankStrip, Scatter, Waterfall } from '../charts';
+import { GapLetters, GroupBars, LineChart, MultiLine, PairedBars, RankStrip, Scatter, Waterfall } from '../charts';
 import { Disclosure } from '../ui';
 import * as G5 from './g5Adapters';
+import { Frame } from './g5Views';
 import { moneyScale, unitLabel } from './LookupResult';
 
 /*
@@ -28,15 +29,7 @@ function scaleFor(values: number[], unit?: string) {
 }
 
 function Titled({ title, note, children }: { title: string; note?: string; children: ReactNode }) {
-  return (
-    <div className="rs-chart">
-      <div className="rs-chart-title">
-        <b>{title}</b>
-        {note && <span className="muted small">{note}</span>}
-      </div>
-      {children}
-    </div>
-  );
+  return <Frame title={title} note={note}>{children}</Frame>;
 }
 
 /** 图上用的短名：去掉美股公司名后的英文括注（“福特汽车（Ford Motor）”→“福特汽车”），避免末端标签被截断。 */
@@ -230,7 +223,7 @@ function SeriesLine({ out, spec }: OpProps) {
   const pts = (m.points || []).map((p: Dict) => ({ year: p.year, value: n(p.value) }));
   const sc = scaleFor(pts.map((p: Dict) => p.value).filter(isNum), m.unit);
   return (
-    <Titled title={`${out.name} · ${m.zh_name}`} note={sc.label}>
+    <Titled title={`${shortName(out.name)} · ${m.zh_name}`} note={sc.label}>
       <AnnualSeries
         label={`${out.name}${m.zh_name}逐年走势`}
         mark={spec.mark}
@@ -247,7 +240,7 @@ function TrendLine({ out, spec }: OpProps) {
   const sc = scaleFor(pts.map((p: Dict) => p.value).filter(isNum), out.unit);
   const rate = n(out.change_rate_pct);
   return (
-    <Titled title={`${out.name} · ${out.zh_name}`} note={`${sc.label}${isNum(rate) ? ` · 区间变化 ${fmtSigned(rate)}%` : ''}`}>
+    <Titled title={`${shortName(out.name)} · ${out.zh_name}`} note={`${sc.label}${isNum(rate) ? ` · 区间变化 ${fmtSigned(rate)}%` : ''}`}>
       <AnnualSeries
         label={`${out.name}${out.zh_name}${out.start_year}–${out.end_year}年走势`}
         mark={spec.mark}
@@ -301,7 +294,7 @@ function DecomposeWaterfall({ out }: OpProps) {
     const order: string[] = out.chain_order || [];
     const c: Dict = out.contributions_fraction || {};
     return (
-      <Titled title={`${out.name} · ROE 变化分解`} note={`${out.base_year}→${out.year} 年 · 单位：个百分点`}>
+      <Titled title={`${shortName(out.name)} · ROE 变化分解`} note={`${out.base_year}→${out.year} 年 · 单位：个百分点`}>
         <DupontBridge data={out} order={order} contributions={c} />
       </Titled>
     );
@@ -312,7 +305,7 @@ function DecomposeWaterfall({ out }: OpProps) {
     const sc = scaleFor(vals as number[], '元');
     const [b, re, me, c] = (vals as number[]).map((v) => v / sc.div);
     return (
-      <Titled title={`${out.name} · 净利润变化分解`} note={`${out.base_year}→${out.year} 年 · ${sc.label}`}>
+      <Titled title={`${shortName(out.name)} · 净利润变化分解`} note={`${out.base_year}→${out.year} 年 · ${sc.label}`}>
         <Waterfall
           label="净利润变化分解瀑布图"
           unit=""
@@ -332,7 +325,7 @@ function DecomposeWaterfall({ out }: OpProps) {
     if (vals.some((v) => !isNum(v))) return null;
     const [b, ar, inv, ap, cur] = vals as number[];
     return (
-      <Titled title={`${out.name} · 现金转换周期变化分解`} note={`${out.base_year}→${out.year} 年 · 单位：天（应付天数上升为负贡献）`}>
+      <Titled title={`${shortName(out.name)} · 现金转换周期变化分解`} note={`${out.base_year}→${out.year} 年 · 单位：天（应付天数上升为负贡献）`}>
         <Waterfall
           label="现金转换周期变化瀑布图"
           unit=" 天"
@@ -354,8 +347,8 @@ function DecomposeWaterfall({ out }: OpProps) {
     const vals = [n(out.start), ...contributions.map((c) => c.value), unexplained, n(out.end)].filter(isNum);
     const sc = scaleFor(vals, out.unit);
     return (
-      <Titled title={`${out.name} · ${out.kind}变化分解`} note={`${out.base_year}→${out.year} 年 · ${sc.label}${out.analysis_status === 'partial' ? ' · 部分可计算，缺项不作经营解释' : ''}`}>
-        <Waterfall label={`${out.kind}变化分解瀑布图`} unit={sc.suffix} steps={[
+      <Titled title={`${shortName(out.name)} · ${DECOMPOSE_LABEL[out.kind] || out.zh_name || '变化拆解'}`} note={`${out.base_year}→${out.year} 年 · ${sc.label}${out.analysis_status === 'partial' ? ' · 部分可计算，缺项不作经营解释' : ''}`}>
+        <Waterfall label={`${DECOMPOSE_LABEL[out.kind] || '变化'}瀑布图`} unit={sc.suffix} steps={[
           { label: `${out.base_year} 起点`, value: (n(out.start) as number) / sc.div, kind: 'total' },
           ...contributions.map((c) => ({ label: labels[c.key] || c.key, value: (c.value as number) / sc.div, kind: 'delta' as const })),
           ...(unexplained != null && unexplained !== 0 ? [{ label: '未解释剩余项', value: unexplained / sc.div, kind: 'delta' as const }] : []),
@@ -373,7 +366,7 @@ function ExpenseShares({ out }: OpProps) {
   if (!items.length) return null;
   const max = Math.max(...items.map((it) => n(it.share_of_revenue_pct) as number), 1);
   return (
-    <Titled title={`${out.name} · 成本费用占营收比例`} note={`${out.year} 年`}>
+    <Titled title={`${shortName(out.name)} · 成本费用占营收比例`} note={`${out.year} 年`}>
       <GroupBars
         max={max}
         format={(v) => `${v.toFixed(1)}%`}
@@ -497,8 +490,8 @@ function CashVsProfit({ out }: OpProps) {
   const dv: number[] = out.divergence_years || [];
   return (
     <Titled
-      title={`${out.name} · 净利润与经营现金流`}
-      note={`${sc.label}${dv.length ? ` · 灰底：现金流与利润背离的年份` : ''}`}
+      title={`${shortName(out.name)} · 净利润与经营现金流`}
+      note={`${sc.label}${dv.length ? `` : ''}`}
     >
       <PairedBars
         label="净利润与经营现金流逐年对照"
@@ -525,17 +518,21 @@ function PeerGap({ out }: OpProps) {
   const sc = scaleFor([...t, ...med].filter(isNum), out.unit);
   const div = (v: number | null) => (isNum(v) ? v / sc.div : null);
   return (
-    <Titled title={`${out.name}与同行中位数 · ${out.zh_name}`} note={[sc.label, DIR_NOTE[out.direction], '同行不含目标公司'].filter(Boolean).join(' · ')}>
-      <MultiLine
-        label={`${out.name}${out.zh_name}与同行中位数逐年对比`}
-        unit={sc.suffix}
-        years={years}
-        band={{ from: 'target', to: 'median' }}
-        series={[
-          { key: 'target', name: shortName(out.name), highlight: true, points: years.map((y, i) => ({ year: y, value: div(t[i]) })) },
-          { key: 'median', name: '同行中位数', points: years.map((y, i) => ({ year: y, value: div(med[i]) })) },
-        ]}
-      />
+    <Titled title={`${shortName(out.name)}与同行中位数 · ${out.zh_name}`} note={[sc.label, DIR_NOTE[out.direction], '同行不含目标公司'].filter(Boolean).join(' · ')}>
+      {years.length <= 7 ? (
+        <GapLetters label={`${out.name}${out.zh_name}与同行中位数逐年对比`} unit={sc.suffix} name={shortName(out.name)}
+          rows={years.map((y, i) => ({ year: y, target: div(t[i]), median: div(med[i]) }))} />
+      ) : (
+        <MultiLine
+          label={`${out.name}${out.zh_name}与同行中位数逐年对比`}
+          unit={sc.suffix}
+          years={years}
+          series={[
+            { key: 'target', name: shortName(out.name), highlight: true, points: years.map((y, i) => ({ year: y, value: div(t[i]) })) },
+            { key: 'median', name: '同行中位数', points: years.map((y, i) => ({ year: y, value: div(med[i]) })) },
+          ]}
+        />
+      )}
     </Titled>
   );
 }
@@ -911,20 +908,16 @@ export function resolveFigure(
   return { result: byId.get(spec.result)!, view: spec.mark ? { ...view, mark: spec.mark } : view };
 }
 
-/** 结论里的一张关键图，注明来自第几步。 */
+/** 结论里的一张关键图；依据按钮打开它所用的计算结果。 */
 export function FeaturedChart({ f, onSource }: { f: Featured; onSource?: () => void }) {
   return (
     <figure className="rs-figure">
       <OpCharts result={f.result} views={[f.view]} />
-      <figcaption className="rs-figure-src">
-        图：来自第 {f.result.result_id.replace(/^R/, '')} 步分析
-        {chartCount(f.result) > 1 ? `（可在上方切换另外 ${chartCount(f.result) - 1} 种兼容视图）` : ''}
-        {onSource && (
-          <button type="button" className="rs-ref" onClick={onSource}>
-            依据
-          </button>
-        )}
-      </figcaption>
+      {onSource && (
+        <figcaption className="rs-figure-src">
+          <button type="button" className="rs-ref" onClick={onSource}>计算依据</button>
+        </figcaption>
+      )}
     </figure>
   );
 }
@@ -945,6 +938,15 @@ export function OpCharts({ result, views }: { result: ResearchResult; views?: Vi
   const options = flatViews(defaultOpViews(result));
   const requested = views?.[0];
   const requestedIndex = Math.max(0, options.findIndex((v) => v.component === requested?.component && (v.metric || '') === (requested?.metric || '')));
+  const cat = useCatalog();
+  const metricZh = (id: string) => {
+    const hit = ((result.output || {}) as Dict).metrics?.find?.((m: Dict) => m.metric_id === id);
+    return hit?.zh_name || cat.metricName(id);
+  };
+  const optionName = (o: ViewSpec) => {
+    const several = new Set(options.map((x) => x.metric).filter(Boolean)).size > 1;
+    return `${VIEW_LABEL[o.component] || '图表'}${o.metric && several ? ` · ${metricZh(o.metric)}` : ''}`;
+  };
   const [selected, setSelected] = useState(requestedIndex);
   useEffect(() => setSelected(requestedIndex), [result.result_id, requestedIndex]);
   if (!options.length) return null;
@@ -956,14 +958,11 @@ export function OpCharts({ result, views }: { result: ResearchResult; views?: Vi
     <div className="rs-charts">
       {options.length > 1 && (
         <div className="rs-view-picker">
-          <label htmlFor={`view-${result.result_id}`}>切换图表</label>
-          <select id={`view-${result.result_id}`} aria-label={`切换 ${result.result_id} 图表`} value={Math.min(selected, options.length - 1)}
+          <label htmlFor={`view-${result.result_id}`}>图表</label>
+          <select id={`view-${result.result_id}`} value={Math.min(selected, options.length - 1)}
                   onChange={(e) => setSelected(Number(e.target.value))}>
-            {options.map((option, i) => <option key={`${option.component}-${option.metric || ''}`} value={i}>
-              {VIEW_LABEL[option.component] || option.component}{option.metric ? ` · ${option.metric}` : ''}
-            </option>)}
+            {options.map((option, i) => <option key={`${option.component}-${option.metric || ''}`} value={i}>{optionName(option)}</option>)}
           </select>
-          <span className="muted small">同一计算结果，不重新运行研究</span>
         </div>
       )}
       <C key={`${spec.component}-${spec.metric || ''}`} out={out} spec={spec} />

@@ -92,7 +92,7 @@ export function PlanReview({ parsed, question, stale, confirming, busy = false, 
 
           {diffs.length > 0 && (
             <div className="diff-box">
-              <div className="diff-title">相对上一步，这次只改了：</div>
+              <div className="diff-title">和刚才的结果相比，这次只改了：</div>
               {diffs.map((d) => (
                 <div key={d.field} className="diff-row">
                   <span className="diff-field">{d.field}</span>
@@ -247,7 +247,7 @@ export function PlanReview({ parsed, question, stale, confirming, busy = false, 
             </button>
           }
         >
-          刚才是按“修改上一步”来理解的。如果你想做另一类分析（比如从分组比较换成同业排名），请作为新问题提问。
+          刚才是按“接着上一个问题改”来理解的。如果你想做另一类分析（比如从分组比较换成同业排名），请作为新问题提问。
         </Callout>
       )}
 

@@ -1,14 +1,107 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { fmtNum, isNum } from '../lib/format';
 
-/* Hand-rolled SVG charts: no chart dependency, colors come from CSS variables. */
+/*
+ * 图表绘制：不依赖图表库，颜色全部取自 CSS 变量。
+ * 造型来自标志：双横线是坐标轴与合计线，衬线字母 I 是“你关心的那家公司”；数字用标题同款衬线体。
+ * 画布按容器的实际宽度绘制，窄屏不整体缩小，文字始终是原字号。
+ */
 
-const W = 720;
+/* ---------- 共用件 ---------- */
 
-function niceExtent(values: number[], padRatio = 0.08): [number, number] {
+export function useWidth<T extends HTMLElement>(initial = 720): [RefObject<T | null>, number] {
+  const ref = useRef<T>(null);
+  const [w, setW] = useState(initial);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const read = () => { if (el.clientWidth > 0) setW(Math.max(260, Math.round(el.clientWidth))); };
+    read();
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  return [ref, w];
+}
+
+interface TipState { x: number; y: number; body: ReactNode }
+
+/** 画布：draw 收到真实宽度和悬停提示的登记函数。 */
+export function Canvas({ label, draw, note }: {
+  label: string;
+  draw: (w: number, tip: (x: number, y: number, body: ReactNode) => { onPointerEnter: () => void; onPointerLeave: () => void }) => { h: number; body: ReactNode } | null;
+  note?: ReactNode;
+}) {
+  const [ref, w] = useWidth<HTMLElement>();
+  const [tip, setTip] = useState<TipState | null>(null);
+  const out = draw(w, (x, y, body) => ({ onPointerEnter: () => setTip({ x, y, body }), onPointerLeave: () => setTip(null) }));
+  if (!out) return null;
+  return (
+    <figure className="chart" ref={ref}>
+      <svg viewBox={`0 0 ${w} ${out.h}`} width={w} height={out.h} role="img" aria-label={label}>{out.body}</svg>
+      {tip && <div className="c-tip" style={{ left: Math.min(Math.max(tip.x, 70), w - 70), top: tip.y }}>{tip.body}</div>}
+      {note && <figcaption>{note}</figcaption>}
+    </figure>
+  );
+}
+
+/** 双横线：坐标轴与合计线。 */
+export function Rails({ x1, x2, y, gap = 5, className = 'c-rail' }: { x1: number; x2: number; y: number; gap?: number; className?: string }) {
+  return (
+    <g className={className} aria-hidden>
+      <line x1={x1} x2={x2} y1={y} y2={y} />
+      <line x1={x1} x2={x2} y1={y + gap} y2={y + gap} />
+    </g>
+  );
+}
+
+/** 标志里的衬线 I，拉到任意高度时衬线不变形。 */
+export function LetterI({ x, y1, y2, w = 16, className = 'c-i' }: { x: number; y1: number; y2: number; w?: number; className?: string }) {
+  const h = Math.max(y2 - y1, 4);
+  const s = Math.min(h / 2, w * 0.42); // 衬线高度
+  const a = w / 2;
+  const b = w * 0.2;
+  const cap = Math.min(1.6, s / 2);
+  return (
+    <path className={className} d={
+      `M${x - a} ${y1}H${x + a}V${y1 + cap}C${x + b * 1.6} ${y1 + cap + 0.6} ${x + b} ${y1 + s * 0.5} ${x + b} ${y1 + s}V${y2 - s}`
+      + `C${x + b} ${y2 - s * 0.5} ${x + b * 1.6} ${y2 - cap - 0.6} ${x + a} ${y2 - cap}V${y2}H${x - a}V${y2 - cap}`
+      + `C${x - b * 1.6} ${y2 - cap - 0.6} ${x - b} ${y2 - s * 0.5} ${x - b} ${y2 - s}V${y1 + s}`
+      + `C${x - b} ${y1 + s * 0.5} ${x - b * 1.6} ${y1 + cap + 0.6} ${x - a} ${y1 + cap}Z`} />
+  );
+}
+
+/** 估算文字宽度：中日韩字符按 1 个字宽，其余按 0.56。 */
+export const textW = (s: string, size = 12) => [...s].reduce((n, c) => n + (c.charCodeAt(0) > 0x2e7f ? 1 : 0.56), 0) * size;
+
+function wrap(s: string, width: number, size = 12, max = 2): string[] {
+  const lines: string[] = [];
+  let cur = '';
+  // 英文按词换行，中文按字换行
+  for (const c of s.match(/[\x20-\x7e]+?(?:\s|$)|[^\x20-\x7e]|[\x21-\x7e]+/g) || []) {
+    if (cur && textW(cur + c, size) > width) { lines.push(cur.trim()); cur = c; } else cur += c;
+  }
+  if (cur.trim()) lines.push(cur.trim());
+  if (lines.length <= max) return lines;
+  const kept = lines.slice(0, max);
+  kept[max - 1] = `${kept[max - 1].slice(0, -1)}…`;
+  return kept;
+}
+
+/** 横轴下方的标签，放不下时折成两行。 */
+export function AxisLabel({ x, y, text, width, className = 'c-label' }: { x: number; y: number; text: string; width: number; className?: string }) {
+  return (
+    <text x={x} y={y} className={className} textAnchor="middle">
+      <title>{text}</title>
+      {wrap(text, width).map((l, i) => <tspan key={i} x={x} dy={i ? 15 : 0}>{l}</tspan>)}
+    </text>
+  );
+}
+
+export function niceExtent(values: number[], padRatio = 0.08): [number, number] {
   let lo = Math.min(...values);
   let hi = Math.max(...values);
-  // 数值几乎不变时，按数值量级留出余量，避免 100 亿量级的数据按 1 元分格。
+  // 数值几乎不变时，按数值量级留出余量，避免把微小波动画成大起大落。
   const minSpan = Math.max(Math.abs(hi), Math.abs(lo)) * 0.1 || 2;
   if (hi - lo < minSpan) {
     const mid = (hi + lo) / 2;
@@ -22,9 +115,7 @@ function niceExtent(values: number[], padRatio = 0.08): [number, number] {
 /** 刻度小数位：跨度越大位数越少，大数取整。 */
 function tickDigits(lo: number, hi: number): number {
   const span = Math.abs(hi - lo);
-  if (span >= 30) return 0;
-  if (span >= 3) return 1;
-  return 2;
+  return span >= 30 ? 0 : span >= 3 ? 1 : 2;
 }
 
 function ticks(lo: number, hi: number, count = 5): number[] {
@@ -37,7 +128,15 @@ function ticks(lo: number, hi: number, count = 5): number[] {
   return out;
 }
 
-/* ---------- Rank strip: every peer as a dot, target highlighted ---------- */
+const signed = (v: number, d = 2) => `${v >= 0 ? '+' : '−'}${fmtNum(Math.abs(v), d)}`;
+/** 期数多时只标部分横轴标签，末期始终标出。 */
+const showTick = (i: number, n: number, slot: number, need = 40) => {
+  const every = Math.max(1, Math.ceil(need / slot));
+  return (n - 1 - i) % every === 0;
+};
+const ZERO_NOTE = '纵轴未从 0 开始';
+
+/* ---------- 同业位置：双线滑轨，空心点是同行，I 是目标公司 ---------- */
 
 export interface StripPoint {
   code: string;
@@ -46,14 +145,7 @@ export interface StripPoint {
   highlight?: boolean;
 }
 
-export function RankStrip({
-  points,
-  q1,
-  median,
-  q3,
-  unit = '',
-  label,
-}: {
+export function RankStrip({ points, q1, median, q3, unit = '', label }: {
   points: StripPoint[];
   q1?: number | null;
   median?: number | null;
@@ -61,114 +153,106 @@ export function RankStrip({
   unit?: string;
   label: string;
 }) {
-  const [hover, setHover] = useState<StripPoint | null>(null);
   if (!points.length) return null;
-  // 极端值离群太远时（超出四分位区间 3 倍），坐标轴只覆盖主体，离群点贴在两端并注明家数，
-  // 避免主体被压成一根柱子。
+  // 极端值离群太远时（超出四分位区间 3 倍），坐标轴只覆盖主体，离群点贴在两端并注明。
   const iqr = isNum(q1) && isNum(q3) ? q3 - q1 : 0;
   const fenceLo = iqr > 0 ? (q1 as number) - 3 * iqr : -Infinity;
   const fenceHi = iqr > 0 ? (q3 as number) + 3 * iqr : Infinity;
   const inside = points.filter((p) => (p.value >= fenceLo && p.value <= fenceHi) || p.highlight).map((p) => p.value);
-  const [lo, hi] = niceExtent(inside.length ? inside : points.map((p) => p.value));
-  const nLow = points.filter((p) => p.value < lo).length;
-  const nHigh = points.filter((p) => p.value > hi).length;
-  const left = 24;
-  const right = W - 24;
-  const x = (v: number) => left + ((Math.min(Math.max(v, lo), hi) - lo) / (hi - lo)) * (right - left);
-  const R = 6;
-  const lanes: number[][] = [];
-  const placed = [...points]
-    .sort((a, b) => a.value - b.value)
-    .map((p) => {
-      const px = x(p.value);
-      let lane = lanes.findIndex((xs) => xs.every((o) => Math.abs(o - px) > R * 2 + 1));
-      if (lane === -1) {
-        lanes.push([]);
-        lane = lanes.length - 1;
-      }
-      lanes[lane].push(px);
-      return { ...p, px, lane };
-    });
-  const laneH = R * 2 + 2;
-  const top = 34;
-  const baseY = top + lanes.length * laneH + 8;
-  // 轴下方固定留出刻度文字的高度，避免负数刻度被裁掉
-  const H = Math.max(top + 3 * laneH + 40, baseY + 36);
-  const target = placed.find((p) => p.highlight);
-  const shown = hover || target;
-
+  const [lo, hi] = niceExtent(inside.length ? inside : points.map((p) => p.value), 0.04);
+  const low = points.filter((p) => p.value < lo);
+  const high = points.filter((p) => p.value > hi);
+  const val = (v: number) => `${fmtNum(v)}${unit}`;
+  const target = points.find((p) => p.highlight);
+  const peers = points.filter((p) => !p.highlight);
   return (
-    <figure className="chart chart-wide">
-      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label}>
-        {isNum(q1) && isNum(q3) && (
-          <rect x={x(q1)} y={top - 8} width={Math.max(2, x(q3) - x(q1))} height={baseY - top + 8} className="c-band" rx={4} />
-        )}
-        {isNum(median) && (
-          <>
-            <line x1={x(median)} x2={x(median)} y1={top - 14} y2={baseY} className="c-median" />
-            <text x={x(median)} y={top - 18} className="c-note" textAnchor="middle">
-              中位数 {fmtNum(median)}
-              {unit}
-            </text>
-          </>
-        )}
-        <line x1={left} x2={right} y1={baseY} y2={baseY} className="c-axis" />
-        {nLow > 0 && (
-          <text x={left} y={top - 18} className="c-note" textAnchor="start">
-            ◂ 另有 {nLow} 家低于 {fmtNum(lo)}
-            {unit}
-          </text>
-        )}
-        {nHigh > 0 && (
-          <text x={right} y={top - 18} className="c-note" textAnchor="end">
-            另有 {nHigh} 家高于 {fmtNum(hi)}
-            {unit} ▸
-          </text>
-        )}
-        {ticks(lo, hi).map((t) => (
-          <g key={t}>
-            <line x1={x(t)} x2={x(t)} y1={baseY} y2={baseY + 4} className="c-axis" />
-            <text x={x(t)} y={baseY + 18} className="c-tick" textAnchor="middle">
-              {fmtNum(t, Math.abs(hi - lo) < 5 ? 2 : 0)}
-            </text>
-          </g>
-        ))}
-        {placed.map((p) => (
-          <circle
-            key={p.code}
-            cx={p.px}
-            cy={baseY - 8 - p.lane * laneH}
-            r={p.highlight ? R + 1.5 : R}
-            className={p.highlight ? 'c-dot-hi' : hover?.code === p.code ? 'c-dot-hover' : 'c-dot'}
-            onMouseEnter={() => setHover(p)}
-            onMouseLeave={() => setHover(null)}
-          >
-            <title>{`${p.name}：${fmtNum(p.value)}${unit}`}</title>
-          </circle>
-        ))}
-      </svg>
-      <figcaption>
-        {shown ? (
-          <span>
-            <b className={shown.highlight ? 'txt-accent' : ''}>{shown.name}</b> {fmtNum(shown.value)}
-            {unit}
-          </span>
-        ) : null}
+    <Canvas
+      label={label}
+      note={
         <span className="legend">
-          <i className="lg-dot hi" />目标公司 <i className="lg-dot" />同业公司 <i className="lg-band" />中间 50%（四分位区间）
+          {target && <><svg width="9" height="14" aria-hidden><LetterI x={4.5} y1={1} y2={13} w={8} /></svg>{target.name}</>}
+          <i className="lg-dot" />同行
+          {isNum(q1) && isNum(q3) && <><i className="lg-band" />中间 50%：{fmtNum(q1)}–{val(q3)}</>}
         </span>
-      </figcaption>
-    </figure>
+      }
+      draw={(w, tip) => {
+        const left = 14;
+        const right = w - 14;
+        const x = (v: number) => left + ((Math.min(Math.max(v, lo), hi) - lo) / (hi - lo)) * (right - left);
+        const R = points.length > 24 ? 4.5 : 6;
+        // 互相遮住的点错到滑轨上下
+        const lanes: number[][] = [];
+        const placed = [...peers].sort((a, b) => a.value - b.value).map((p) => {
+          const px = x(p.value);
+          let lane = lanes.findIndex((xs) => xs.every((o) => Math.abs(o - px) > R * 1.5));
+          if (lane === -1) { lanes.push([]); lane = lanes.length - 1; }
+          lanes[lane].push(px);
+          return { ...p, px, off: (lane % 2 ? -1 : 1) * Math.ceil(lane / 2) * (R * 2 + 1.5) };
+        });
+        const spread = Math.ceil(Math.max(0, lanes.length - 1) / 2) * (R * 2 + 1.5);
+        const half = Math.max(24, spread + 12);
+        const y = 44 + half;
+        const clampX = (px: number, text: string, size: number) => {
+          const tw = textW(text, size) / 2;
+          return Math.min(Math.max(px, tw + 2), w - tw - 2);
+        };
+        const tText = target ? `${target.name} ${val(target.value)}` : '';
+        const mText = isNum(median) ? `中位数 ${val(median)}` : '';
+        const tx = target ? clampX(x(target.value), tText, 16) : 0;
+        const mx = isNum(median) ? clampX(x(median), mText, 12.5) : 0;
+        const near = Boolean(target && isNum(median) && Math.abs(tx - mx) < (textW(tText, 16) + textW(mText, 12.5)) / 2 + 12);
+        // 两个标签挤在一起时，先试着向两侧分开；放不下再把中位数写到下方
+        const tw = textW(tText, 16);
+        const mw = textW(mText, 12.5);
+        const toLeft = near && x((target as StripPoint).value) <= x(median as number);
+        const split = near ? (toLeft
+          ? { t: x(target!.value) + 10 - tw / 2, m: Math.max(x(median as number) - 4, x(target!.value) + 26) + mw / 2 }
+          : { t: x(target!.value) - 10 + tw / 2, m: Math.min(x(median as number) + 4, x(target!.value) - 26) - mw / 2 }) : null;
+        const apart = Boolean(split && split.t - tw / 2 > 0 && split.t + tw / 2 < w && split.m - mw / 2 > 0 && split.m + mw / 2 < w);
+        const clash = near && !apart;
+        // 两端各写一家：轴外的写明在轴外，否则写最低、最高的同行
+        const lowText = low.length === 1 ? `${low[0].name} ${val(low[0].value)}（轴外）` : low.length ? `另有 ${low.length} 家低于 ${val(lo)}` : peers.length ? `${placed[0].name} ${val(placed[0].value)}` : '';
+        const top = placed[placed.length - 1];
+        const highText = high.length === 1 ? `${high[0].name} ${val(high[0].value)}（轴外）` : high.length ? `另有 ${high.length} 家高于 ${val(hi)}` : top ? `${top.name} ${val(top.value)}` : '';
+        const lx = low.length || !placed.length ? left - 8 : Math.max(2, placed[0].px - R);
+        const hx = high.length || !top ? right + 8 : Math.min(w - 2, top.px + R);
+        const bottomClash = lx + textW(lowText, 12.5) + textW(highText, 12.5) + 12 > hx;
+        const by = y + half + 18;
+        const h = by + (bottomClash ? 20 : 4) + (clash ? 20 : 0);
+        return {
+          h,
+          body: (
+            <>
+              {isNum(q1) && isNum(q3) && <rect x={x(q1)} y={y - 3.5} width={Math.max(2, x(q3) - x(q1))} height={7} className="c-mid" />}
+              <Rails x1={left} x2={right} y={y - 3.5} gap={7} className="c-rail thin" />
+              {isNum(median) && <line x1={x(median)} x2={x(median)} y1={y - (clash ? 8 : half - 4)} y2={y + (clash ? half - 2 : 8)} className="c-hair" />}
+              {placed.map((p) => (
+                <g key={p.code} className="c-hit" {...tip(p.px, y + p.off - 10, <><b>{p.name}</b> {val(p.value)}</>)}>
+                  <circle cx={p.px} cy={y + p.off} r={Math.max(R + 4, 10)} fill="transparent" />
+                  <circle cx={p.px} cy={y + p.off} r={R} className="c-peer" />
+                </g>
+              ))}
+              {target && (
+                <g className="c-hit" {...tip(x(target.value), y - 24, <><b>{target.name}</b> {val(target.value)}</>)}>
+                  <LetterI x={x(target.value)} y1={y - 20} y2={y + 20} w={18} className="c-i halo" />
+                  <LetterI x={x(target.value)} y1={y - 20} y2={y + 20} w={18} />
+                </g>
+              )}
+              {target && <text x={apart ? split!.t : tx} y={20} className="c-big hi" textAnchor="middle"><tspan className="c-name">{target.name}</tspan> {val(target.value)}</text>}
+              {mText && <text x={apart ? split!.m : mx} y={clash ? h - 4 : 20} className="c-note" textAnchor="middle">{mText}</text>}
+              {lowText && lowText !== highText && <text x={lx} y={by} className="c-note">{lowText}</text>}
+              {highText && <text x={hx} y={by + (bottomClash ? 17 : 0)} className="c-note" textAnchor="end">{highText}</text>}
+            </>
+          ),
+        };
+      }}
+    />
   );
 }
 
-/* ---------- Group comparison bars ---------- */
+/* ---------- 横条：对照用双线，主角用实心 ---------- */
 
-export function GroupBars({
-  rows,
-  max = 1,
-  format,
-}: {
+export function GroupBars({ rows, max = 1, format }: {
   rows: Array<{ label: string; sub: string; value: number | null; tone: 'accent' | 'muted' }>;
   max?: number;
   format: (v: number) => string;
@@ -179,14 +263,11 @@ export function GroupBars({
         <div key={r.label} className="gbar-row">
           <div className="gbar-label">
             <b>{r.label}</b>
-            <span>{r.sub}</span>
+            {r.sub && <span>{r.sub}</span>}
           </div>
           <div className="gbar-track">
             {isNum(r.value) && (
-              <div
-                className={`gbar-fill ${r.tone}`}
-                style={{ width: `${Math.max(1.5, (Math.abs(r.value) / (max || 1)) * 100)}%` }}
-              />
+              <div className={`gbar-fill ${r.tone}`} style={{ width: `${Math.max(1, (Math.abs(r.value) / (max || 1)) * 100)}%` }} />
             )}
           </div>
           <div className="gbar-value">{isNum(r.value) ? format(r.value) : '无样本'}</div>
@@ -196,7 +277,7 @@ export function GroupBars({
   );
 }
 
-/* ---------- Waterfall (DuPont) ---------- */
+/* ---------- 瀑布图：起止用墨色并以双线收尾，增加实心、减少虚线框 ---------- */
 
 export interface WaterfallStep {
   label: string;
@@ -208,174 +289,136 @@ export function Waterfall({ steps, unit = '%', label }: { steps: WaterfallStep[]
   const bars: Array<WaterfallStep & { from: number; to: number }> = [];
   let run = 0;
   for (const s of steps) {
-    if (s.kind === 'total') {
-      bars.push({ ...s, from: 0, to: s.value });
-      run = s.value;
-    } else {
-      bars.push({ ...s, from: run, to: run + s.value });
-      run += s.value;
-    }
+    const from = s.kind === 'total' ? 0 : run;
+    run = s.kind === 'total' ? s.value : run + s.value;
+    bars.push({ ...s, from, to: run });
   }
-  // Zoom the axis around the levels (not 0) so small factor contributions stay visible.
   const levels = bars.flatMap((b) => (b.kind === 'total' ? [b.to] : [b.from, b.to]));
   const rawLo = Math.min(...levels);
   const rawHi = Math.max(...levels);
-  const span = Math.max(rawHi - rawLo, Math.abs(rawHi) * 0.02, 0.01);
-  let lo = rawLo - span * 1.2;
-  const hi = rawHi + span * 0.25;
-  if (rawLo >= 0 && lo < 0) lo = 0;
-  if (rawLo < 0 && rawHi > 0) lo = Math.min(lo, 0);
-  const H = 260;
-  const top = 26;
-  const bottom = H - 46;
-  const y = (v: number) => bottom - ((v - lo) / (hi - lo || 1)) * (bottom - top);
-  const left = 54;
-  const slot = (W - left - 16) / bars.length;
-  const bw = Math.min(86, slot * 0.56);
+  // 默认从 0 画起；各项变化相对总量太小看不清时才截断，并画出断口
+  const cut = rawLo > 0 && rawHi - rawLo < rawHi * 0.22;
+  const lo = cut ? rawLo - Math.max((rawHi - rawLo) * 1.1, rawHi * 0.02) : Math.min(0, rawLo);
+  const hi = cut ? rawHi : Math.max(0, rawHi);
   return (
-    <figure className="chart chart-wide">
-      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label}>
-        {ticks(lo, hi, 4).map((t) => (
-          <g key={t}>
-            <line x1={left} x2={W - 16} y1={y(t)} y2={y(t)} className="c-grid" />
-            <text x={left - 8} y={y(t) + 4} className="c-tick" textAnchor="end">
-              {fmtNum(t, 1)}
-            </text>
-          </g>
-        ))}
-        {lo > 0 && (
-          <text x={W - 16} y={top - 10} className="c-note" textAnchor="end">
-            注意：纵轴未从 0 开始，以便看清各因子的贡献
-          </text>
-        )}
-        {bars.map((b, i) => {
-          const cx = left + slot * i + slot / 2;
-          const from = b.kind === 'total' ? Math.max(lo, Math.min(0, b.to)) : b.from;
-          const y1 = y(Math.max(from, b.to));
-          const y2 = y(Math.min(from, b.to));
-          const cls = b.kind === 'total' ? 'c-wf-total' : b.value >= 0 ? 'c-wf-up' : 'c-wf-down';
-          const next = bars[i + 1];
-          return (
-            <g key={b.label}>
-              <rect x={cx - bw / 2} y={y1} width={bw} height={Math.max(2, y2 - y1)} className={cls} rx={3} />
-              {next && (
-                <line x1={cx + bw / 2} x2={cx + slot - bw / 2} y1={y(b.to)} y2={y(b.to)} className="c-connector" />
-              )}
-              <text x={cx} y={y1 - 7} className="c-val" textAnchor="middle">
-                {b.kind === 'total' ? `${fmtNum(b.value)}${unit}` : `${b.value >= 0 ? '+' : '−'}${fmtNum(Math.abs(b.value))}`}
-              </text>
-              <text x={cx} y={bottom + 20} className="c-label" textAnchor="middle">
-                {b.label}
-              </text>
-            </g>
-          );
-        })}
-      </svg>
-    </figure>
+    <Canvas label={label} note={cut ? <span className="c-axis-note">起止两柱已截短，以便看清各项变化</span> : undefined}
+      draw={(w, tip) => {
+        const slot = w / bars.length;
+        const bw = Math.min(64, slot * 0.56);
+        const top = 34;
+        const bottom = 226;
+        const y = (v: number) => bottom - ((v - lo) / (hi - lo || 1)) * (bottom - top);
+        const small = slot < 78;
+        return {
+          h: bottom + 50,
+          body: bars.map((b, i) => {
+            const cx = slot * i + slot / 2;
+            const from = b.kind === 'total' ? (cut ? lo : 0) : b.from;
+            const y1 = y(Math.max(from, b.to));
+            const y2 = Math.max(y(Math.min(from, b.to)), y1 + 2);
+            const next = bars[i + 1];
+            const cls = b.kind === 'total' ? 'c-total' : b.value >= 0 ? 'c-plus' : 'c-minus';
+            const text = b.kind === 'total' ? `${fmtNum(b.value)}${unit}` : signed(b.value);
+            const base = y(cut ? lo : 0);
+            const down = b.kind === 'total' && !cut && b.to < 0; // 负的合计从零线向下画，双线放在零线上方
+            return (
+              <g key={`${b.label}${i}`} {...tip(cx, y1 - 8, <><b>{b.label}</b> {text}{b.kind === 'delta' ? unit : ''}</>)}>
+                <rect x={cx - slot / 2} y={0} width={slot} height={bottom + 40} fill="transparent" />
+                <rect x={cx - bw / 2} y={y1} width={bw} height={y2 - y1} className={cls} />
+                {b.kind === 'total' && <Rails x1={cx - bw / 2 - 5} x2={cx + bw / 2 + 5} y={down ? base - 8 : base + 4} gap={4} />}
+                {b.kind === 'total' && cut && (
+                  <path d={`M${cx - bw / 2 - 2} ${base - 15}l${bw / 4 + 1} -6l${bw / 4} 6l${bw / 4} -6l${bw / 4 + 3} 6`} className="c-break" />
+                )}
+                {next && <line x1={cx + bw / 2} x2={cx + slot - bw / 2} y1={y(b.to)} y2={y(b.to)} className="c-hair" />}
+                <text x={cx} y={down ? y1 - 17 : y1 - 9} className={`${small ? 'c-num' : 'c-big'}`} textAnchor="middle">{text}</text>
+                <AxisLabel x={cx} y={bottom + 28} text={b.label} width={slot - 6} />
+              </g>
+            );
+          }),
+        };
+      }} />
   );
 }
 
-/* ---------- Line chart with gaps for missing years ---------- */
+/* ---------- 单条走势 ---------- */
 
-/** 折线图上的年份标记：一条竖向虚线，顶端写标注（如“高点”）。 */
-function YearMarks({ years, label, x, top, bottom }: { years: number[]; label?: string; x: (yr: number) => number; top: number; bottom: number }) {
-  if (!years.length) return null;
-  return (
-    <g className="c-yearmark" aria-label={`${years.join('、')} 年${label || ''}`}>
-      {years.map((yr) => (
-        <line key={yr} x1={x(yr)} x2={x(yr)} y1={top - 6} y2={bottom} className="c-yearmark-line" />
-      ))}
-      {label && (
-        <text x={(x(years[0]) + x(years[years.length - 1])) / 2} y={top - 10} className="c-yearmark-note" textAnchor="middle">
-          {label}
-        </text>
-      )}
-    </g>
-  );
-}
-
-export function LineChart({
-  points,
-  unit = '',
-  label,
-  width = W,
-  mark,
-}: {
+/** 期数不多时逐点标数，否则只标首尾和高低点；其余悬停查看。 */
+export function LineChart({ points, unit = '', label, mark }: {
   points: Array<{ year: number; value: number | null; tick?: string }>;
   unit?: string;
   label: string;
+  /** 沿用旧调用；画布宽度现在由容器决定。 */
   width?: number;
-  /** 标出的年份（如拐点），画竖线并加标注。 */
+  /** 标出的年份（如拐点）及其标注。 */
   mark?: { years: number[]; label?: string };
 }) {
-  const valid = points.filter((p) => isNum(p.value)) as Array<{ year: number; value: number }>;
-  const H = 190;
-  const left = width < W ? 44 : 56;
-  const right = width - 28;
-  const top = 28;
-  const bottom = H - 34;
+  const valid = points.filter((p) => isNum(p.value)) as Array<{ year: number; value: number; tick?: string }>;
   if (!valid.length) return <div className="empty-chart">所选年份均无可用数据</div>;
-  const [lo, hi] = niceExtent(valid.map((p) => p.value), 0.25);
-  const xs = points.map((p) => p.year);
-  // 首尾点与坐标轴留出间距，数值标签不会压到纵轴刻度
-  const inset = 30;
-  const x = (yr: number) =>
-    xs.length === 1
-      ? (left + right) / 2
-      : left + inset + ((yr - xs[0]) / (xs[xs.length - 1] - xs[0])) * (right - left - inset * 2);
-  const y = (v: number) => bottom - ((v - lo) / (hi - lo)) * (bottom - top);
-  const segs: string[] = [];
-  let cur: string[] = [];
-  for (const p of points) {
-    if (isNum(p.value)) cur.push(`${x(p.year)},${y(p.value)}`);
-    else if (cur.length) {
-      segs.push(cur.join(' '));
-      cur = [];
-    }
-  }
-  if (cur.length) segs.push(cur.join(' '));
+  const [lo, hi] = niceExtent(valid.map((p) => p.value), 0.1);
+  const vs = valid.map((p) => p.value);
+  const last = valid[valid.length - 1];
+  const extreme = new Set([valid[0], last, valid[vs.indexOf(Math.max(...vs))], valid[vs.indexOf(Math.min(...vs))]]);
   return (
-    <figure className="chart">
-      <svg viewBox={`0 0 ${width} ${H}`} role="img" aria-label={label}>
-        {ticks(lo, hi, 3).map((t) => (
-          <g key={t}>
-            <line x1={left} x2={right} y1={y(t)} y2={y(t)} className="c-grid" />
-            <text x={left - 8} y={y(t) + 4} className="c-tick" textAnchor="end">
-              {fmtNum(t, tickDigits(lo, hi))}
-            </text>
-          </g>
-        ))}
-        <YearMarks years={(mark?.years || []).filter((yr) => xs.includes(yr))} label={mark?.label} x={x} top={top} bottom={bottom} />
-        {segs.map((s) => (
-          <polyline key={s} points={s} className="c-line" />
-        ))}
-        {points.map((p) => (
-          <g key={p.year}>
-            <text x={x(p.year)} y={H - 10} className="c-label" textAnchor="middle">
-              {p.tick ?? p.year}
-            </text>
-            {isNum(p.value) ? (
-              <>
-                <circle cx={x(p.year)} cy={y(p.value)} r={5} className="c-dot-hi" />
-                <text x={x(p.year)} y={y(p.value) - 11 < top - 6 ? y(p.value) + 20 : y(p.value) - 11} className="c-val c-val-bg" textAnchor="middle">
-                  {fmtNum(p.value)}
-                  {unit}
-                </text>
-              </>
-            ) : (
-              <text x={x(p.year)} y={(top + bottom) / 2} className="c-note" textAnchor="middle">
-                缺失
-              </text>
-            )}
-          </g>
-        ))}
-      </svg>
-      {(lo > 0 || hi < 0) && <figcaption className="c-axis-note">纵轴未从 0 开始</figcaption>}
-    </figure>
+    <Canvas label={label} note={lo > 0 || hi < 0 ? <span className="c-axis-note">{ZERO_NOTE}</span> : undefined}
+      draw={(w, tip) => {
+        const H = w < 460 ? 214 : 250;
+        const top = 46;
+        const axis = H - 34;
+        const bottom = axis - 26;
+        const inset = Math.max(Math.min(46, w * 0.1), textW(`${fmtNum(Math.max(...vs.map(Math.abs)))}${unit}`, 17) / 2 + 2);
+        const slot = points.length > 1 ? (w - inset * 2) / (points.length - 1) : w;
+        const x = (i: number) => (points.length === 1 ? w / 2 : inset + i * slot);
+        const y = (v: number) => bottom - ((v - lo) / (hi - lo)) * (bottom - top);
+        const all = slot > textW(fmtNum(Math.max(...vs.map(Math.abs))), 13) + 14;
+        const segs: string[] = [];
+        let cur: string[] = [];
+        points.forEach((p, i) => {
+          if (isNum(p.value)) cur.push(`${x(i)},${y(p.value)}`);
+          else if (cur.length) { segs.push(cur.join(' ')); cur = []; }
+        });
+        if (cur.length) segs.push(cur.join(' '));
+        return {
+          h: H,
+          body: (
+            <>
+              <Rails x1={2} x2={w - 2} y={axis} />
+              {segs.map((s) => <polyline key={s} points={s} className="c-line" />)}
+              {points.map((p, i) => {
+                const name = p.tick ?? String(p.year);
+                const marked = Boolean(mark?.years.includes(p.year));
+                const key = marked || p === last;
+                const v = p.value;
+                const prev = points[i - 1]?.value;
+                const next = points[i + 1]?.value;
+                // 谷底的数字写在线下方，避免压线
+                const below = isNum(v) && !marked && points.length > 1 && (i === 0 || (isNum(prev) && prev > v)) && (!isNum(next) || next > v);
+                const showNum = isNum(v) && (all || extreme.has(p as typeof last) || marked);
+                return (
+                  <g key={p.year} {...tip(x(i), isNum(v) ? y(v) - 14 : axis - 14, <><b>{name}</b> {isNum(v) ? `${fmtNum(v)}${unit}` : '缺失'}</>)}>
+                    <rect x={x(i) - slot / 2} y={0} width={slot} height={H} fill="transparent" />
+                    {showTick(i, points.length, slot) && <text x={x(i)} y={H - 8} className="c-tick" textAnchor="middle">{name}</text>}
+                    {isNum(v) ? (
+                      <>
+                        <circle cx={x(i)} cy={y(v)} r={key ? 5.5 : 4} className={key ? 'c-pt on' : 'c-pt'} />
+                        {showNum && (
+                          <text x={x(i)} y={below ? y(v) + 23 : y(v) - 13} className={`${key ? 'c-big' : 'c-num'} halo-t`} textAnchor="middle">
+                            {fmtNum(v)}{unit}
+                          </text>
+                        )}
+                        {marked && mark?.label && p.year === mark.years[0] && <text x={x(i)} y={y(v) - 33} className="c-mark-t" textAnchor="middle">{mark.label}</text>}
+                      </>
+                    ) : <text x={x(i)} y={axis - 10} className="c-note" textAnchor="middle">缺失</text>}
+                  </g>
+                );
+              })}
+            </>
+          ),
+        };
+      }} />
   );
 }
 
-/* ---------- Multi-series line chart: names at line ends, no legend lookup ---------- */
+/* ---------- 多条走势：名称与末值写在线的末端 ---------- */
 
 export interface LineSeries {
   key: string;
@@ -384,240 +427,247 @@ export interface LineSeries {
   highlight?: boolean;
 }
 
-export function MultiLine({
-  series,
-  unit = '',
-  label,
-  years,
-  band,
-  mark,
-  tickLabels,
-}: {
+export function MultiLine({ series, unit = '', label, years, area, mark, tickLabels, refLine }: {
   series: LineSeries[];
   unit?: string;
   label: string;
   years: number[];
   /** 横轴标签（期间结果用序号作横坐标，标签写 24Q1 等）。 */
   tickLabels?: Record<number, string>;
-  /** 在两条序列之间画浅色差距带（两者都有值的年份）。 */
-  band?: { from: string; to: string };
-  /** 标出的年份（如拐点），画竖线并加标注。 */
+  /** 浅色区间（如同业中间 50%），逐年给上下界。 */
+  area?: { name: string; points: Array<{ year: number; lo: number; hi: number }> };
+  /** 标出的年份（如拐点）及其标注。 */
   mark?: { years: number[]; label?: string };
+  /** 参考线，例如指数的基期 100。 */
+  refLine?: { value: number; label: string };
 }) {
-  const all = series.flatMap((s) => s.points.map((p) => p.value)).filter(isNum) as number[];
-  if (!all.length) return <div className="empty-chart">所选年份均无可用数据</div>;
-  const H = 230;
-  const left = 56;
-  const right = W - 150;
-  const top = 24;
-  const bottom = H - 34;
-  const [lo, hi] = niceExtent(all, 0.15);
-  const inset = 24;
-  const x = (yr: number) =>
-    years.length === 1 ? (left + right) / 2 : left + inset + ((yr - years[0]) / (years[years.length - 1] - years[0])) * (right - left - inset * 2);
-  const y = (v: number) => bottom - ((v - lo) / (hi - lo)) * (bottom - top);
-  // 线尾标签：按纵坐标排序后至少间隔 15px，避免重叠
-  const ends = series
-    .map((s, i) => {
-      const last = [...s.points].reverse().find((p) => isNum(p.value));
-      return last ? { i, s, yr: last.year, v: last.value as number, ly: y(last.value as number) } : null;
-    })
-    .filter(Boolean) as Array<{ i: number; s: LineSeries; yr: number; v: number; ly: number }>;
-  ends.sort((a, b) => a.ly - b.ly);
-  // 差距带：只连续画两条序列都有值的年份
-  let bandPath = '';
-  if (band) {
-    const A = series.find((s) => s.key === band.from);
-    const B = series.find((s) => s.key === band.to);
-    if (A && B) {
-      const both = years
-        .map((yr) => ({ yr, a: A.points.find((p) => p.year === yr)?.value, b: B.points.find((p) => p.year === yr)?.value }))
-        .filter((r) => isNum(r.a) && isNum(r.b)) as Array<{ yr: number; a: number; b: number }>;
-      if (both.length > 1) {
-        const top = both.map((r) => `${x(r.yr)},${y(r.a)}`);
-        const bot = [...both].reverse().map((r) => `${x(r.yr)},${y(r.b)}`);
-        bandPath = `M${top.join('L')}L${bot.join('L')}Z`;
-      }
-    }
-  }
-  for (let k = 1; k < ends.length; k++) ends[k].ly = Math.max(ends[k].ly, ends[k - 1].ly + 15);
+  const all = [...series.flatMap((s) => s.points.map((p) => p.value)).filter(isNum), ...(area?.points || []).flatMap((p) => [p.lo, p.hi]), ...(refLine ? [refLine.value] : [])] as number[];
+  if (!series.some((s) => s.points.some((p) => isNum(p.value)))) return <div className="empty-chart">所选年份均无可用数据</div>;
+  const [lo, hi] = niceExtent(all, 0.06);
   return (
-    <figure className="chart chart-wide">
-      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label}>
-        {bandPath && <path d={bandPath} className="c-gap" />}
-        <YearMarks years={(mark?.years || []).filter((yr) => years.includes(yr))} label={mark?.label} x={x} top={top} bottom={bottom} />
-        {ticks(lo, hi, 4).map((t) => (
-          <g key={t}>
-            <line x1={left} x2={right} y1={y(t)} y2={y(t)} className="c-grid" />
-            <text x={left - 8} y={y(t) + 4} className="c-tick" textAnchor="end">
-              {fmtNum(t, tickDigits(lo, hi))}
-            </text>
-          </g>
-        ))}
-        {years.map((yr) => (
-          <text key={yr} x={x(yr)} y={H - 10} className="c-label" textAnchor="middle">
-            {tickLabels?.[yr] ?? yr}
-          </text>
-        ))}
-        {series.map((s, i) => {
-          const segs: string[] = [];
-          let cur: string[] = [];
-          for (const p of s.points) {
-            if (isNum(p.value)) cur.push(`${x(p.year)},${y(p.value)}`);
-            else if (cur.length) {
-              segs.push(cur.join(' '));
-              cur = [];
-            }
-          }
-          if (cur.length) segs.push(cur.join(' '));
-          const cls = `c-s${(i % 5) + 1}${s.highlight ? ' c-s-hi' : ''}`;
-          return (
-            <g key={s.key} className={cls}>
-              {segs.map((sg) => (
-                <polyline key={sg} points={sg} className="c-mline" />
+    <Canvas label={label}
+      note={(area || lo > 0 || hi < 0) && (
+        <span className="legend">
+          {area && <><i className="lg-band" />{area.name}</>}
+          {(lo > 0 || hi < 0) && <span className="c-axis-note">{ZERO_NOTE}</span>}
+        </span>
+      )}
+      draw={(w, tip) => {
+        const narrow = w < 520;
+        const ends = series.map((s, i) => {
+          const last = [...s.points].reverse().find((p) => isNum(p.value));
+          return last ? { i, s, v: last.value as number, yr: last.year, ly: 0 } : null;
+        }).filter(Boolean) as Array<{ i: number; s: LineSeries; v: number; yr: number; ly: number }>;
+        const numW = Math.max(...ends.map((e) => textW(`${fmtNum(e.v)}${unit}`, 16)));
+        const nameW = Math.min(narrow ? 92 : 128, Math.max(...ends.map((e) => textW(e.s.name, 12.5))));
+        const pad = narrow ? Math.max(numW, nameW) + 14 : numW + nameW + 24;
+        const gap = narrow ? 34 : 21;
+        const H = Math.max(narrow ? 230 : 260, ends.length * gap + 70);
+        const top = 28;
+        const axis = H - 34;
+        const bottom = axis - 16;
+        const left = 20;
+        const right = w - pad - 6;
+        const slot = years.length > 1 ? (right - left) / (years.length - 1) : right - left;
+        const x = (yr: number) => (years.length === 1 ? (left + right) / 2 : left + years.indexOf(yr) * slot);
+        const y = (v: number) => bottom - ((v - lo) / (hi - lo)) * (bottom - top);
+        ends.forEach((e) => { e.ly = y(e.v); });
+        ends.sort((a, b) => a.ly - b.ly);
+        for (let k = 1; k < ends.length; k++) ends[k].ly = Math.max(ends[k].ly, ends[k - 1].ly + gap);
+        const over = ends.length ? ends[ends.length - 1].ly - (axis - (narrow ? 18 : 6)) : 0;
+        if (over > 0) for (let k = ends.length - 1; k >= 0; k--) ends[k].ly = Math.min(ends[k].ly, (k === ends.length - 1 ? axis - (narrow ? 18 : 6) : ends[k + 1].ly - gap));
+        const ap = area?.points || [];
+        return {
+          h: H,
+          body: (
+            <>
+              {ap.length > 1 && <path className="c-mid" d={`M${ap.map((p) => `${x(p.year)},${y(p.hi)}`).join('L')}L${[...ap].reverse().map((p) => `${x(p.year)},${y(p.lo)}`).join('L')}Z`} />}
+              {refLine && <><line x1={2} x2={right + 6} y1={y(refLine.value)} y2={y(refLine.value)} className="c-ref" /><text x={2} y={y(refLine.value) - 6} className="c-note halo-t">{refLine.label}</text></>}
+              <Rails x1={2} x2={right + 12} y={axis} />
+              {(mark?.years || []).filter((yr) => years.includes(yr)).map((yr, k) => (
+                <g key={yr}><line x1={x(yr)} x2={x(yr)} y1={top - 4} y2={axis} className="c-hair" />
+                  {k === 0 && mark?.label && <text x={x(yr)} y={top - 10} className="c-mark-t" textAnchor="middle">{mark.label}</text>}</g>
               ))}
-              {s.points.filter((p) => isNum(p.value)).map((p) => (
-                <circle key={p.year} cx={x(p.year)} cy={y(p.value as number)} r={s.highlight ? 4.5 : 3.5} className="c-mdot" />
+              {series.map((s, i) => {
+                const segs: string[] = [];
+                let cur: string[] = [];
+                for (const p of s.points) {
+                  if (isNum(p.value)) cur.push(`${x(p.year)},${y(p.value)}`);
+                  else if (cur.length) { segs.push(cur.join(' ')); cur = []; }
+                }
+                if (cur.length) segs.push(cur.join(' '));
+                const e = ends.find((q) => q.s === s);
+                return (
+                  <g key={s.key} className={`c-s${(i % 5) + 1}${s.highlight ? ' c-s-hi' : ''}`}>
+                    {segs.map((sg) => (sg.includes(' ') ? <polyline key={sg} points={sg} className="c-mline" />
+                      : <circle key={sg} cx={sg.split(',')[0]} cy={sg.split(',')[1]} r={3} className="c-mdot" />))}
+                    {e && <circle cx={x(e.yr)} cy={y(e.v)} r={4.5} className="c-mdot" />}
+                    {e && Math.abs(e.ly - y(e.v)) > 5 && <line x1={x(e.yr) + 5} y1={y(e.v)} x2={right + 10} y2={e.ly} className="c-hair" />}
+                  </g>
+                );
+              })}
+              {ends.map((e) => (
+                <g key={e.s.key} className={`c-s${(e.i % 5) + 1}`}>
+                  <text x={right + 14} y={e.ly + 5} className="c-big ser">{fmtNum(e.v)}{unit}</text>
+                  <text x={narrow ? right + 14 : right + 22 + numW} y={e.ly + (narrow ? 19 : 5)} className="c-note">
+                    <title>{e.s.name}</title>{textW(e.s.name, 12.5) > nameW + 2 ? wrap(e.s.name, nameW - 8, 12.5, 1)[0] : e.s.name}
+                  </text>
+                </g>
               ))}
-            </g>
-          );
-        })}
-        {ends.map((e) => (
-          <g key={e.s.key} className={`c-s${(e.i % 5) + 1}`}>
-            <line x1={right + 8} x2={right + 22} y1={e.ly} y2={e.ly} className="c-end-sw" />
-            <text x={right + 28} y={e.ly + 4} className={`c-end${e.s.highlight || series.length === 1 ? ' hi' : ''}`}>
-              <tspan className="c-end-name">{e.s.name}</tspan> {fmtNum(e.v)}
-              {unit}
-            </text>
-          </g>
-        ))}
-      </svg>
-      {(lo > 0 || hi < 0) && <figcaption className="c-axis-note">纵轴未从 0 开始</figcaption>}
-    </figure>
+              {years.map((yr, i) => {
+                const name = tickLabels?.[yr] ?? String(yr);
+                const rows = series.map((s, k) => ({ s, k, v: s.points.find((p) => p.year === yr)?.value }));
+                const band = ap.find((p) => p.year === yr);
+                return (
+                  <g key={yr} className="c-col" {...tip(x(yr), top + 4, (
+                    <><b>{name}</b>{rows.map((r) => <span key={r.s.key} className={`tip-row c-s${(r.k % 5) + 1}`}><i />{r.s.name}<em>{isNum(r.v) ? `${fmtNum(r.v)}${unit}` : '缺失'}</em></span>)}
+                      {band && <span className="tip-row"><i />{area!.name}<em>{fmtNum(band.lo)}–{fmtNum(band.hi)}{unit}</em></span>}</>
+                  ))}>
+                    <rect x={x(yr) - slot / 2} y={0} width={Math.max(slot, 10)} height={H} fill="transparent" />
+                    <line x1={x(yr)} x2={x(yr)} y1={top} y2={axis} className="c-cross" />
+                    {showTick(i, years.length, slot) && <text x={x(yr)} y={H - 8} className="c-tick" textAnchor="middle">{name}</text>}
+                  </g>
+                );
+              })}
+            </>
+          ),
+        };
+      }} />
   );
 }
 
-/* ---------- Grouped bars: axis always includes 0, missing shown as 缺失 ---------- */
+/* ---------- 与同行的差距：I 的一端是目标公司，另一端是同行中位数 ---------- */
 
-export function PairedBars({
-  categories,
-  series,
-  unit = '',
-  label,
-  mark,
-  markLabel,
-}: {
+export function GapLetters({ rows, unit = '', label, name, refName = '同行中位数' }: {
+  rows: Array<{ year: number; target: number | null; median: number | null }>;
+  unit?: string;
+  label: string;
+  name: string;
+  refName?: string;
+}) {
+  const all = rows.flatMap((r) => [r.target, r.median]).filter(isNum) as number[];
+  if (!all.length) return <div className="empty-chart">所选年份均无可用数据</div>;
+  const [lo, hi] = niceExtent(all, 0);
+  const lastYear = [...rows].reverse().find((r) => isNum(r.target) && isNum(r.median))?.year;
+  return (
+    <Canvas label={label} note={<span className="legend">大字：{name}　小字：{refName}{unit && `　单位：${unit}`}</span>}
+      draw={(w, tip) => {
+        const slot = w / rows.length;
+        const top = 34;
+        const bottom = 206;
+        const y = (v: number) => bottom - ((v - lo) / (hi - lo || 1)) * (bottom - top);
+        const H = 284;
+        return {
+          h: H,
+          body: (
+            <>
+              <Rails x1={2} x2={w - 2} y={236} />
+              {rows.map((r, i) => {
+                const cx = slot * i + slot / 2;
+                const now = r.year === lastYear;
+                const { target: t, median: m } = r;
+                const both = isNum(t) && isNum(m);
+                const up = both ? t >= m : true;
+                return (
+                  <g key={r.year} {...tip(cx, isNum(t) ? Math.min(y(t), isNum(m) ? y(m) : 999) - 26 : 60, (
+                    <><b>{r.year}</b><span className="tip-row"><i />{name}<em>{isNum(t) ? `${fmtNum(t)}${unit}` : '缺失'}</em></span>
+                      <span className="tip-row"><i />{refName}<em>{isNum(m) ? `${fmtNum(m)}${unit}` : '缺失'}</em></span></>
+                  ))}>
+                    <rect x={cx - slot / 2} y={0} width={slot} height={H} fill="transparent" />
+                    {both && <LetterI x={cx} y1={y(Math.max(t, m))} y2={Math.max(y(Math.min(t, m)), y(Math.max(t, m)) + 4)} w={18} className={now ? 'c-i' : 'c-i ink'} />}
+                    {isNum(t) && !both && <circle cx={cx} cy={y(t)} r={4.5} className="c-pt" />}
+                    {isNum(t) && <text x={cx} y={up ? y(t) - 9 : y(t) + 20} className={`c-big${now ? ' hi' : ''}`} textAnchor="middle">{fmtNum(t)}</text>}
+                    {isNum(m) && <text x={cx} y={up ? y(m) + 18 : y(m) - 8} className="c-num dim" textAnchor="middle">{fmtNum(m)}</text>}
+                    {!isNum(t) && <text x={cx} y={224} className="c-note" textAnchor="middle">缺失</text>}
+                    <text x={cx} y={260} className="c-tick" textAnchor="middle">{r.year}</text>
+                    {both && <text x={cx} y={278} className={`c-note${now ? ' hi' : ''}`} textAnchor="middle">{signed(t - m)}</text>}
+                  </g>
+                );
+              })}
+            </>
+          ),
+        };
+      }} />
+  );
+}
+
+/* ---------- 竖条：一定包含 0，缺失写“缺失” ---------- */
+
+export function PairedBars({ categories, series, unit = '', label, mark, markLabel }: {
   categories: string[];
   series: Array<{ name: string; values: Array<number | null> }>;
   unit?: string;
   label: string;
-  /** 需要标注的类别（例如背离年份），画浅色底。 */
+  /** 需要标注的类别（例如背离年份）。 */
   mark?: Set<string>;
-  /** 浅色底上方的短标注，例如“背离”。 */
   markLabel?: string;
 }) {
   const all = series.flatMap((s) => s.values).filter(isNum) as number[];
   if (!all.length) return <div className="empty-chart">没有可用数据</div>;
-  const H = 240;
-  const left = 56;
-  const right = W - 16;
-  const top = 26;
-  const bottom = H - 40;
   const lo = Math.min(0, ...all);
   const hi = Math.max(0, ...all);
-  const pad = (hi - lo) * 0.12 || 1;
-  const yl = lo < 0 ? lo - pad : 0;
-  const yh = hi > 0 ? hi + pad : 0;
-  const y = (v: number) => bottom - ((v - yl) / (yh - yl || 1)) * (bottom - top);
-  const slot = (right - left) / categories.length;
-  const bw = Math.min(28, (slot * 0.56) / series.length);
+  const single = series.length === 1;
+  const digits = all.every(Number.isInteger) && all.every((v) => Math.abs(v) < 1000) ? 0 : 2; // 家数等计数不带小数
   return (
-    <figure className="chart chart-wide">
-      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label}>
-        {ticks(yl, yh, 4).map((t) => (
-          <g key={t}>
-            <line x1={left} x2={right} y1={y(t)} y2={y(t)} className={t === 0 ? 'c-axis' : 'c-grid'} />
-            <text x={left - 8} y={y(t) + 4} className="c-tick" textAnchor="end">
-              {fmtNum(t, tickDigits(yl, yh))}
-            </text>
-          </g>
-        ))}
-        {categories.map((c, ci) => {
-          const cx = left + slot * ci + slot / 2;
-          const x0 = cx - (bw * series.length) / 2;
-          // 同一类别相邻柱的数值标签离得太近时，把较高的那个往上错开
-          const labelY = series.map((s) => {
-            const v = s.values[ci];
-            return isNum(v) ? (v >= 0 ? y(Math.max(0, v)) - 5 : y(Math.min(0, v)) + 13) : NaN;
-          });
-          for (let k = 1; k < labelY.length; k++) {
-            const prev = labelY[k - 1];
-            if (Number.isNaN(prev) || Number.isNaN(labelY[k])) continue;
-            if (Math.abs(labelY[k] - prev) < 13) {
-              if (labelY[k] <= prev) labelY[k] = prev - 13;
-              else labelY[k - 1] = labelY[k] - 13;
-            }
-          }
-          return (
-            <g key={c}>
-              {mark?.has(c) && (
-                <>
-                  <rect x={left + slot * ci + 4} y={top - 10} width={slot - 8} height={bottom - top + 10} className="c-mark" rx={4} />
-                  {markLabel && (
-                    <text x={cx} y={top + 2} className="c-mark-note" textAnchor="middle">
-                      {markLabel}
-                    </text>
-                  )}
-                </>
-              )}
-              {series.map((s, si) => {
-                const v = s.values[ci];
-                const bx = x0 + bw * si;
-                if (!isNum(v)) {
-                  return (
-                    <text key={s.name} x={bx + bw / 2} y={y(0) - 6} className="c-note" textAnchor="middle">
-                      缺失
-                    </text>
-                  );
-                }
-                const y1 = y(Math.max(0, v));
-                const y2 = y(Math.min(0, v));
+    <Canvas label={label}
+      note={!single && (
+        <span className="legend">{series.map((s, i) => <span key={s.name} className="legend"><i className={i ? 'lg-box' : 'lg-fill'} />{s.name}</span>)}</span>
+      )}
+      draw={(w, tip) => {
+        const slot = w / categories.length;
+        const bw = Math.min(56, (slot * 0.78) / series.length);
+        const wide = Math.max(...all.map((v) => textW(`${fmtNum(v, digits)}${single ? unit : ''}`, single ? 17 : 14)));
+        const direct = wide <= (single ? slot - 4 : bw - 2);
+        const top = mark?.size && markLabel ? 48 : 30;
+        const bottom = 206 - (lo < 0 ? 20 : 0);
+        const y = (v: number) => bottom - ((v - lo) / (hi - lo || 1)) * (bottom - top);
+        const H = 262;
+        const sub = direct ? [] : ticks(lo, hi, 3);
+        return {
+          h: H,
+          body: (
+            <>
+              {sub.filter((t) => t !== 0).map((t) => (
+                <g key={t}><line x1={0} x2={w} y1={y(t)} y2={y(t)} className="c-grid" /><text x={0} y={y(t) - 4} className="c-note">{fmtNum(t, tickDigits(lo, hi))}{unit}</text></g>
+              ))}
+              {categories.map((c, ci) => {
+                const cx = slot * ci + slot / 2;
+                const x0 = cx - (bw * series.length) / 2;
+                const on = Boolean(mark?.has(c));
+                const peak = Math.min(...series.map((s) => (isNum(s.values[ci]) ? y(Math.max(0, s.values[ci] as number)) : y(0))));
                 return (
-                  <g key={s.name} className={`c-s${(si % 5) + 1}`}>
-                    <rect x={bx + 1} y={y1} width={bw - 2} height={Math.max(1.5, y2 - y1)} className="c-bar" rx={2} />
-                    {series.length * categories.length <= 12 && (
-                      <text x={bx + bw / 2} y={labelY[si]} className="c-val-sm" textAnchor="middle">
-                        {fmtNum(v)}
-                        {unit}
-                      </text>
-                    )}
+                  <g key={c} {...tip(cx, peak - 10, (
+                    <><b>{c}</b>{series.map((s) => <span key={s.name} className="tip-row"><i />{s.name}<em>{isNum(s.values[ci]) ? `${fmtNum(s.values[ci] as number, digits)}${unit}` : '缺失'}</em></span>)}</>
+                  ))}>
+                    <rect x={cx - slot / 2} y={0} width={slot} height={H} fill="transparent" />
+                    {on && markLabel && <text x={cx} y={peak - 26} className="c-mark-t" textAnchor="middle">{markLabel}</text>}
+                    {series.map((s, si) => {
+                      const v = s.values[ci];
+                      const bx = x0 + bw * si;
+                      if (!isNum(v)) return <text key={s.name} x={bx + bw / 2} y={y(0) - 8} className="c-note" textAnchor="middle">缺失</text>;
+                      const y1 = y(Math.max(0, v));
+                      const y2 = Math.max(y(Math.min(0, v)), y1 + 1.5);
+                      const cls = single ? (on || !mark?.size ? 'c-plus' : 'c-total') : si ? 'c-open' : 'c-plus';
+                      return (
+                        <g key={s.name}>
+                          <rect x={bx + 1.5} y={y1} width={bw - 3} height={y2 - y1} className={cls} />
+                          {direct && <text x={bx + bw / 2} y={v >= 0 ? y1 - 8 : y2 + 17} className={single ? 'c-big' : 'c-num'} textAnchor="middle">{fmtNum(v, digits)}{single ? unit : ''}</text>}
+                        </g>
+                      );
+                    })}
+                    <AxisLabel x={cx} y={H - 26} text={c} width={slot - 4} />
                   </g>
                 );
               })}
-              <text x={cx} y={bottom + 20} className="c-label" textAnchor="middle">
-                {c}
-              </text>
-            </g>
-          );
-        })}
-      </svg>
-      {series.length > 1 && (
-        <figcaption>
-          <span className="legend">
-            {series.map((s, si) => (
-              <span key={s.name} className="legend">
-                <i className={`lg-sw c-s${(si % 5) + 1}`} />
-                {s.name}
-              </span>
-            ))}
-          </span>
-        </figcaption>
-      )}
-    </figure>
+              <Rails x1={2} x2={w - 2} y={y(0) + 1} gap={4} />
+            </>
+          ),
+        };
+      }} />
   );
 }
 
-/* ---------- Scatter / quadrant: two metrics for the same companies (G2-12 phase 3) ---------- */
+/* ---------- 象限散点 ---------- */
 
 export interface ScatterPoint {
   code: string;
@@ -637,20 +687,8 @@ function quartiles(vs: number[]): [number, number] {
   return [q(0.25), q(0.75)];
 }
 
-/**
- * 象限散点：以两个中位数为界分四个象限，目标公司高亮。
- * 画法底线：不画拟合线，不写相关或因果；离群点贴边并注明家数，避免主体被压扁。
- */
-export function Scatter({
-  points,
-  xMedian,
-  yMedian,
-  xLabel,
-  yLabel,
-  xUnit = '',
-  yUnit = '',
-  label,
-}: {
+/** 以两个中位数为界分四个象限，I 是目标公司。不画拟合线，不写相关或因果；离群点贴边并注明家数。 */
+export function Scatter({ points, xMedian, yMedian, xLabel, yLabel, xUnit = '', yUnit = '', label }: {
   points: ScatterPoint[];
   xMedian?: number | null;
   yMedian?: number | null;
@@ -660,7 +698,6 @@ export function Scatter({
   yUnit?: string;
   label: string;
 }) {
-  const [hover, setHover] = useState<ScatterPoint | null>(null);
   if (points.length < 2) return null;
   const fence = (vs: number[]): [number, number] => {
     const [a, b] = quartiles(vs);
@@ -674,99 +711,51 @@ export function Scatter({
   const [xlo, xhi] = niceExtent(base.map((p) => p.x));
   const [ylo, yhi] = niceExtent(base.map((p) => p.y));
   const outside = points.filter((p) => p.x < xlo || p.x > xhi || p.y < ylo || p.y > yhi).length;
-  const H = 380;
-  const L = 56;
-  const R = W - 20;
-  const T = 26;
-  const B = H - 44;
-  const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), hi);
-  const sx = (v: number) => L + ((clamp(v, xlo, xhi) - xlo) / (xhi - xlo)) * (R - L);
-  const sy = (v: number) => B - ((clamp(v, ylo, yhi) - ylo) / (yhi - ylo)) * (B - T);
   const target = points.find((p) => p.highlight);
-  const shown = hover || target;
-  const xd = tickDigits(xlo, xhi);
-  const yd = tickDigits(ylo, yhi);
+  const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), hi);
   return (
-    <figure className="chart chart-wide">
-      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label}>
-        {ticks(ylo, yhi).map((t) => (
-          <g key={`y${t}`}>
-            <line x1={L} x2={R} y1={sy(t)} y2={sy(t)} className="c-grid" />
-            <text x={L - 8} y={sy(t) + 4} className="c-tick" textAnchor="end">
-              {fmtNum(t, yd)}
-            </text>
-          </g>
-        ))}
-        {ticks(xlo, xhi).map((t) => (
-          <text key={`x${t}`} x={sx(t)} y={B + 18} className="c-tick" textAnchor="middle">
-            {fmtNum(t, xd)}
-          </text>
-        ))}
-        <line x1={L} x2={R} y1={B} y2={B} className="c-axis" />
-        {isNum(xMedian) && <line x1={sx(xMedian)} x2={sx(xMedian)} y1={T} y2={B} className="c-median" />}
-        {isNum(yMedian) && <line x1={L} x2={R} y1={sy(yMedian)} y2={sy(yMedian)} className="c-median" />}
-        <text x={R} y={T - 8} className="c-note" textAnchor="end">
-          虚线：两个指标的中位数
-        </text>
-        <text x={L} y={T - 8} className="c-note" textAnchor="start">
-          ↑ {yLabel}
-          {yUnit ? `（${yUnit}）` : ''}
-        </text>
-        <text x={R} y={B + 36} className="c-note" textAnchor="end">
-          {xLabel}
-          {xUnit ? `（${xUnit}）` : ''} →
-        </text>
-        {points
-          .filter((p) => !p.highlight)
-          .map((p) => (
-            <circle
-              key={p.code}
-              cx={sx(p.x)}
-              cy={sy(p.y)}
-              r={5}
-              className={hover?.code === p.code ? 'c-dot-hover' : 'c-dot'}
-              onMouseEnter={() => setHover(p)}
-              onMouseLeave={() => setHover(null)}
-            >
-              <title>{`${p.name}：${xLabel} ${fmtNum(p.x)}${xUnit}，${yLabel} ${fmtNum(p.y)}${yUnit}`}</title>
-            </circle>
-          ))}
-        {target && (
-          <>
-            <circle cx={sx(target.x)} cy={sy(target.y)} r={7} className="c-dot-hi">
-              <title>{`${target.name}：${xLabel} ${fmtNum(target.x)}${xUnit}，${yLabel} ${fmtNum(target.y)}${yUnit}`}</title>
-            </circle>
-            <text
-              x={sx(target.x) + (sx(target.x) > R - 120 ? -11 : 11)}
-              y={sy(target.y) + 4}
-              className="c-end hi"
-              textAnchor={sx(target.x) > R - 120 ? 'end' : 'start'}
-            >
-              {target.name}
-            </text>
-          </>
-        )}
-      </svg>
-      <figcaption>
-        {shown ? (
-          <span>
-            <b className={shown.highlight ? 'txt-accent' : ''}>{shown.name}</b> {xLabel} {fmtNum(shown.x)}
-            {xUnit} · {yLabel} {fmtNum(shown.y)}
-            {yUnit}
-          </span>
-        ) : null}
-        <span className="legend">
-          {target && (
+    <Canvas label={label}
+      note={<span className="legend">
+        {target && <><svg width="9" height="14" aria-hidden><LetterI x={4.5} y1={1} y2={13} w={8} /></svg>{target.name}</>}
+        <i className="lg-dot" />其他公司　细线：两个指标的中位数{outside > 0 && `　另有 ${outside} 家数值极端，贴在边缘`}
+      </span>}
+      draw={(w, tip) => {
+        const H = Math.min(400, Math.max(300, w * 0.55));
+        const L = 40;
+        const R = w - 10;
+        const T = 30;
+        const B = H - 46;
+        const sx = (v: number) => L + ((clamp(v, xlo, xhi) - xlo) / (xhi - xlo)) * (R - L);
+        const sy = (v: number) => B - ((clamp(v, ylo, yhi) - ylo) / (yhi - ylo)) * (B - T);
+        const info = (p: ScatterPoint) => <><b>{p.name}</b><span className="tip-row"><i />{xLabel}<em>{fmtNum(p.x)}{xUnit}</em></span><span className="tip-row"><i />{yLabel}<em>{fmtNum(p.y)}{yUnit}</em></span></>;
+        const flip = target && sx(target.x) > R - textW(target.name, 14) - 20;
+        return {
+          h: H,
+          body: (
             <>
-              <i className="lg-dot hi" />
-              目标公司{' '}
+              {ticks(ylo, yhi, 4).map((t) => <text key={`y${t}`} x={L - 10} y={sy(t) + 4} className="c-tick" textAnchor="end">{fmtNum(t, tickDigits(ylo, yhi))}</text>)}
+              {ticks(xlo, xhi, w < 460 ? 3 : 5).map((t) => <text key={`x${t}`} x={sx(t)} y={B + 25} className="c-tick" textAnchor="middle">{fmtNum(t, tickDigits(xlo, xhi))}</text>)}
+              <Rails x1={L} x2={R} y={B + 4} />
+              {isNum(xMedian) && <line x1={sx(xMedian)} x2={sx(xMedian)} y1={T} y2={B + 4} className="c-hair" />}
+              {isNum(yMedian) && <line x1={L} x2={R} y1={sy(yMedian)} y2={sy(yMedian)} className="c-hair" />}
+              <text x={0} y={14} className="c-note">↑ {yLabel}{yUnit && `（${yUnit}）`}</text>
+              <text x={R} y={H - 4} className="c-note" textAnchor="end">{xLabel}{xUnit && `（${xUnit}）`} →</text>
+              {points.filter((p) => !p.highlight).map((p) => (
+                <g key={p.code} className="c-hit" {...tip(sx(p.x), sy(p.y) - 10, info(p))}>
+                  <circle cx={sx(p.x)} cy={sy(p.y)} r={11} fill="transparent" />
+                  <circle cx={sx(p.x)} cy={sy(p.y)} r={5} className="c-peer" />
+                </g>
+              ))}
+              {target && (
+                <g className="c-hit" {...tip(sx(target.x), sy(target.y) - 18, info(target))}>
+                  <LetterI x={sx(target.x)} y1={sy(target.y) - 14} y2={sy(target.y) + 14} w={14} className="c-i halo" />
+                  <LetterI x={sx(target.x)} y1={sy(target.y) - 14} y2={sy(target.y) + 14} w={14} />
+                  <text x={sx(target.x) + (flip ? -13 : 13)} y={sy(target.y) + 5} className="c-mark-t halo-t" textAnchor={flip ? 'end' : 'start'}>{target.name}</text>
+                </g>
+              )}
             </>
-          )}
-          <i className="lg-dot" />
-          其他公司
-          {outside > 0 && ` · 另有 ${outside} 家数值过于极端，贴在边缘`}
-        </span>
-      </figcaption>
-    </figure>
+          ),
+        };
+      }} />
   );
 }

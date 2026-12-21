@@ -3,8 +3,11 @@ import { useCatalog } from '../../lib/catalog';
 import { fmtNum, fmtSigned, fmtValue, isNum, unitSuffix } from '../../lib/format';
 import type { Dict, Execution } from '../../types';
 import { RankStrip } from '../charts';
+import { Notes } from '../Notes';
 import { Callout, Stat, Term } from '../ui';
-import { Headline, TableWrap } from './common';
+import { Headline } from './common';
+import { Frame } from './g5Views';
+import { shortName } from './opViews';
 
 type P = { ex: Execution };
 
@@ -14,7 +17,7 @@ function usePeer(ex: Execution) {
   const res = ex.result || {};
   const g: Dict = res.groups?.[0] || {};
   const unit = g.unit || cat.metric(plan.metric).unit;
-  const name = g.target_name || cat.companyName(plan.company_code);
+  const name = shortName(g.target_name || cat.companyName(plan.company_code));
   const metricName = g.zh_name || cat.metricName(plan.metric);
   const asc = (g.order || plan.order) === 'asc';
   const records: Dict[] = res.records || [];
@@ -65,6 +68,7 @@ export function PeerStats({ ex }: P) {
 export function PeerRankStrip({ ex }: P) {
   const { g, unit, metricName, records } = usePeer(ex);
   return (
+    <Frame title="在同行中的位置" note={`${ex.plan.year} 年 · ${g.n} 家可比公司`}>
     <RankStrip
       label={`${metricName}同业分布`}
       unit={unitSuffix(unit)}
@@ -73,8 +77,9 @@ export function PeerRankStrip({ ex }: P) {
       q3={g.q3}
       points={records
         .filter((r) => isNum(r.metric_value))
-        .map((r) => ({ code: r.code, name: r.name, value: r.metric_value, highlight: Boolean(r.is_target) }))}
+        .map((r) => ({ code: r.code, name: shortName(r.name), value: r.metric_value, highlight: Boolean(r.is_target) }))}
     />
+    </Frame>
   );
 }
 
@@ -82,12 +87,7 @@ export function PeerNotes({ ex }: P) {
   const { g } = usePeer(ex);
   return (
     <>
-      {g.low_sample_warning && (
-        <Callout tone="warn" title="同业样本较少">
-          有效样本少于 10 家，排名和分位数会因个别公司变化而明显波动。
-        </Callout>
-      )}
-      {g.scope_note && <p className="footnote">{g.scope_note}</p>}
+      <Notes items={[...(g.low_sample_warning ? ['可比公司少于 10 家，个别公司的变化就会明显影响排名和分位数。'] : []), ...(g.scope_note ? [String(g.scope_note)] : [])]} />
     </>
   );
 }

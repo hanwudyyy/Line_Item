@@ -4,6 +4,8 @@ import { fmtNum, fmtSigned, fmtValue } from '../../lib/format';
 import type { Dict, Execution } from '../../types';
 import { Waterfall } from '../charts';
 import { Callout, Stat, Term } from '../ui';
+import { Notes } from '../Notes';
+import { Frame } from './g5Views';
 import { Headline, TableWrap } from './common';
 
 type P = { ex: Execution };
@@ -71,7 +73,7 @@ export function DupontStats({ ex }: P) {
 export function DupontWaterfall({ ex }: P) {
   const { cat, r, order, contrib } = useDupont(ex);
   return (
-    <DupontBridge data={r} order={order} contributions={contrib} />
+    <Frame title="变化来自哪里" note="单位：个百分点"><DupontBridge data={r} order={order} contributions={contrib} /></Frame>
   );
 }
 
@@ -80,9 +82,7 @@ export function DupontNotes({ ex }: P) {
   return (
     <>
       {r.order_sensitive && (
-        <Callout tone="warn" title="结论受替代顺序影响">
-          逆序替代时主导因子为 {(r.reverse_dominant_factors || []).map((f: string) => cat.metricName(f)).join('、')}，解读时请同时参考两种顺序。
-        </Callout>
+        <Notes items={[`换一种替代顺序，主导因子会变成${(r.reverse_dominant_factors || []).map((f: string) => cat.metricName(f)).join('、')}，解读时请同时参考两种顺序。`]} />
       )}
       <p className="footnote">
         {r.identity_exact ? '三项贡献之和与 ROE 变化按精确分数核对完全相等。' : '注意：三项贡献之和与 ROE 变化未能精确对上。'}

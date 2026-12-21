@@ -39,7 +39,7 @@ export function ExportPanel({
 
       <div className="robust-actions">
         <button type="button" className="btn btn-primary" onClick={onExport} disabled={exporting}>
-          {exporting ? <Spinner label="正在生成…" /> : exported && fresh ? '重新生成' : `生成报告（包含 ${stepCount} 步）`}
+          {exporting ? <Spinner label="正在生成…" /> : exported && fresh ? '重新生成' : stepCount > 1 ? `生成报告（含本研究 ${stepCount} 次快速回答）` : '生成报告'}
         </button>
         {exported && fresh && (
           <>

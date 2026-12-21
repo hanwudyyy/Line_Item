@@ -14,31 +14,31 @@ const v = (component: ViewSpec['component'], extra: Partial<ViewSpec> = {}): Vie
 });
 
 /**
- * 五种任务的默认展示方案（阶段 0：与重构前的页面逐项一致）。
+ * 五种任务的默认展示方案：主要发现 → 注意事项 → 主图；其余数值进折叠区。
  * 以后这些就是规则模式的“模板默认图”；模型给出的方案校验不通过时也回退到这里。
  */
 const DEFAULTS: Record<TaskId, (ex: Execution) => ViewSet> = {
   peer_compare: (ex) => ({
     summary: peerTargetAvailable(ex)
-      ? [v('peer_headline'), v('peer_stats'), v('rank_strip'), v('box_plot'), v('peer_notes')]
+      ? [v('peer_headline'), v('peer_notes'), v('rank_strip')]
       : [v('peer_missing')],
-    detail: [v('peer_table'), v('excluded')],
+    detail: [v('peer_table'), v('box_plot'), v('excluded')],
   }),
   dupont: (ex) => ({
     summary: dupontAvailable(ex)
-      ? [v('dupont_headline'), v('dupont_stats'), v('waterfall'), v('factor_tree'), v('diverging_bar'), v('dupont_notes')]
+      ? [v('dupont_headline'), v('dupont_notes'), v('waterfall')]
       : [v('dupont_missing')],
-    detail: [v('dupont_table')],
+    detail: [v('factor_tree'), v('dupont_table')],
   }),
   screen: () => ({
-    summary: [v('screen_headline'), v('funnel'), v('screen_notes')],
+    summary: [v('screen_headline'), v('screen_notes'), v('funnel')],
     detail: [v('screen_table'), v('excluded')],
   }),
   compare: (ex) => ({
     summary: compareEmpty(ex)
       ? [v('compare_empty'), v('compare_notes')]
-      : [v('compare_headline'), v('compare_stats'), v('group_bars'), v('compare_notes')],
-    detail: [v('compare_table'), v('excluded')],
+      : [v('compare_headline'), v('compare_notes'), v('group_bars')],
+    detail: [v('compare_stats'), v('compare_table'), v('excluded')],
   }),
   company_lookup: (ex) => {
     if (isMultiCompany(ex)) {

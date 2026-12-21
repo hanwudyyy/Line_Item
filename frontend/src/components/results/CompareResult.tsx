@@ -5,6 +5,7 @@ import { EVENT_ZH, OP_ZH, fmtNum, fmtP, fmtPct, fmtSigned, fmtValue, isNum, pRea
 import type { Dict, Execution } from '../../types';
 import { GroupBars } from '../charts';
 import { Callout, Stat, Term } from '../ui';
+import { Notes } from '../Notes';
 import { Headline, TableWrap, YesNo } from './common';
 
 function useCompare(ex: Execution) {
@@ -106,13 +107,9 @@ export function CompareNotes({ ex }: P) {
   const moved = ex.moved_companies || [];
   return (
     <>
-      {small && !empty && (
-        <Callout tone="warn" title="样本较少">
-          至少一组不足 5 家公司，比例会因为一两家公司而大幅波动，结论只作描述参考。
-        </Callout>
-      )}
+      {small && !empty && <Notes items={['至少一组不足 5 家公司，比例会因为一两家公司而大幅波动，结论只作描述参考。']} />}
       {moved.length > 0 && (
-        <Callout tone="info" title={`与上一步相比，有 ${moved.length} 家公司换了组`}>
+        <Callout tone="info" title={`与上一次相比，有 ${moved.length} 家公司换了组`}>
           {moved.map((m) => `${m.name}（${m.code}）`).join('、')}
         </Callout>
       )}
