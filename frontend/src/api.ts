@@ -187,13 +187,13 @@ export const api = {
     post<ResearchRecord>(`/api/v1/research/${encodeURIComponent(p.run_id)}/extend-budget`, {
       additional_calls: p.additional_calls, expected_revision: p.expected_revision, token: p.token }),
 
-  researchProjects: (p: { query?: string; archived?: boolean; limit?: number; offset?: number } = {}) => {
+  researchProjects: (p: { query?: string; archived?: boolean; limit?: number; offset?: number; signal?: AbortSignal } = {}) => {
     const qs = new URLSearchParams();
     if (p.query) qs.set('q', p.query);
     if (p.archived) qs.set('archived', 'true');
     qs.set('limit', String(p.limit ?? 30));
     qs.set('offset', String(p.offset ?? 0));
-    return request<{ items: ResearchProjectItem[]; total: number; limit: number; offset: number; all_total: number; archived_total: number }>(`/api/v1/research-projects?${qs}`);
+    return request<{ items: ResearchProjectItem[]; total: number; limit: number; offset: number; all_total: number; archived_total: number }>(`/api/v1/research-projects?${qs}`, { signal: p.signal });
   },
   researchProject: (projectId: string, entryId?: string | null, historyOffset = 0) =>
     request<ResearchProjectDetail>(`/api/v1/research-projects/${encodeURIComponent(projectId)}?${new URLSearchParams({

@@ -104,7 +104,7 @@ export default function App() {
   const [companyHint, setCompanyHint] = useState<{ name: string; sample: string; title: string } | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const { projects, total: projectsTotal, allTotal, archivedTotal, failed: projectsFailed, loaded: projectsLoaded, query: projectQuery, setQuery: setProjectQuery,
-    archived: showArchived, setArchived: setShowArchived, loadProjects, loadMore } = useProjectHistory(booting);
+    archived: showArchived, setArchived: setShowArchived, loadProjects, loadMore, stale: projectsStale, ready: projectsReady, hasMore, more } = useProjectHistory(booting);
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   /** 正在查看的那次有效结果；还没得到结果的提问记在 pendingEntry，不改变标题和所看结果。 */
   const [activeEntryId, setActiveEntryId] = useState<string | null>(null);
@@ -929,6 +929,10 @@ export default function App() {
               void showProject(id, entry);
             }}
             onShowHistory={() => { setSideOpen(false); setHistoryOpen(true); scrollToId('top'); }}
+            stale={projectsStale}
+            hasMore={hasMore}
+            moreReady={projectsReady}
+            more={more}
             onMore={() => void loadMore()}
             onNewStudy={() => {
               setSideOpen(false);

@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { api, ApiError } from '../api';
-import type { Workspace, Catalog, ModelConfigStatus, ResearchProjectItem } from '../types';
+import type { Workspace, Catalog, ModelConfigStatus } from '../types';
+import { ProjectHistory } from './projectHistory';
 
 /** 地址栏记住研究和正在看的那次结果：换研究或换结果进历史，其余只更新当前地址。 */
 export function useRecordUrl(paused: boolean, sample: string, study: string | null, result: string | null,
@@ -60,48 +61,13 @@ export function useSampleSwitch(onReady: Ready) {
   return { switching, switchId, cancelLoad, loadSample };
 }
 
-
 export function useProjectHistory(booting: boolean) {
-  const [projects, setProjects] = useState<ResearchProjectItem[]>([]);
-  const [total, setTotal] = useState(0);
-  const [allTotal, setAllTotal] = useState(0);
-  const [archivedTotal, setArchivedTotal] = useState(0);
-  const [failed, setFailed] = useState(false);
-  const [loaded, setLoaded] = useState(false);
-  const [query, setQuery] = useState('');
-  const [archived, setArchived] = useState(false);
-  const request = useRef(0);
-  const loadProjects = useCallback(async () => {
-    const id = ++request.current;
-    try {
-      const list = await api.researchProjects({ query, archived, limit: 100 });
-      if (id === request.current) {
-        setProjects(list.items);
-        setTotal(list.total);
-        setAllTotal(list.all_total);
-        setArchivedTotal(list.archived_total);
-        setFailed(false);
-      }
-    } catch {
-      if (id === request.current) setFailed(true); // 已显示的列表保留，由目录提示重试
-    } finally {
-      if (id === request.current) setLoaded(true);
-    }
-  }, [query, archived]);
+  const [history] = useState(() => new ProjectHistory(api.researchProjects));
+  const state = useSyncExternalStore(history.subscribe, history.getState);
   useEffect(() => {
     if (booting) return;
-    const timer = window.setTimeout(() => { void loadProjects(); }, query ? 200 : 0);
-    return () => window.clearTimeout(timer);
-  }, [booting, query, archived, loadProjects]);
-  const loadMore = useCallback(async () => {
-    const id = request.current;
-    const list = await api.researchProjects({ query, archived, limit: 100, offset: projects.length });
-    if (id !== request.current) return; // 期间搜索或筛选已变化
-    setProjects(current => {
-      const known = new Set(current.map(x => x.project_id));
-      return [...current, ...list.items.filter(x => !known.has(x.project_id))];
-    });
-    setTotal(list.total);
-  }, [query, archived, projects.length]);
-  return { projects, total, allTotal, archivedTotal, failed, loaded, query, setQuery, archived, setArchived, loadProjects, loadMore };
+    history.start();
+    return history.stop;
+  }, [booting, history]);
+  return { ...state, setQuery: history.setQuery, setArchived: history.setArchived, loadProjects: history.reload, loadMore: history.loadMore };
 }

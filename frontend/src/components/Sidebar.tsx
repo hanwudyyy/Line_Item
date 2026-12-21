@@ -13,6 +13,11 @@ interface Props {
   archivedTotal: number;
   projectsLoaded: boolean;
   failed: boolean;
+  /** 列表还属于上一个搜索或筛选 */
+  stale: boolean;
+  hasMore: boolean;
+  moreReady: boolean;
+  more: 'idle' | 'loading' | 'error';
   onRetry: () => void;
   activeProjectId?: string | null;
   detail: ResearchProjectDetail | null;
@@ -55,7 +60,7 @@ function visibleOutcomes(all: ResearchOutcome[], viewed?: string | null): Resear
   return cur && !head.includes(cur) ? [...head.slice(0, KEEP - 1), cur] : head;
 }
 
-export function Sidebar({ samples, dataCard, projects, total, allTotal, archivedTotal, projectsLoaded, failed, onRetry, activeProjectId,
+export function Sidebar({ samples, dataCard, projects, total, allTotal, archivedTotal, projectsLoaded, failed, stale, hasMore, moreReady, more, onRetry, activeProjectId,
   detail, viewedEntryId, query, onQuery, archived, onArchived, onOpenProject, onShowHistory, onNewStudy, onMore, onHelp, busy }: Props) {
   const sampleTitle = (key?: string | null) => sampleShort(samples.find((x) => x.key === key)) || '';
   // 已有有效成果的研究，后来一次追问失败也仍是正常研究
@@ -124,13 +129,14 @@ export function Sidebar({ samples, dataCard, projects, total, allTotal, archived
         {archived
           ? <button type="button" onClick={() => onArchived(false)}>← 返回研究</button>
           : <span>研究</span>}
-        <span>{archived ? `已归档 ${total}` : total || ''}</span>
+        <span>{archived ? `已归档 ${stale ? '' : total}` : (!stale && total) || ''}</span>
       </div>
-      {failed ? (
+      {failed && (
         <p className="g6-empty" role="alert">目录没有读出来，研究内容不受影响。<button type="button" className="link-btn" onClick={onRetry}>重试</button></p>
-      ) : !projectsLoaded ? <div className="side-skeleton" aria-hidden><i /><i /><i /></div> : (
-        <nav className="g6-list" aria-label={archived ? '已归档的研究' : '研究'}>
-          {projects.length === 0 && <p className="g6-empty">{empty()}</p>}
+      )}
+      {failed && (stale || projects.length === 0) ? null : !projectsLoaded ? <div className="side-skeleton" aria-hidden><i /><i /><i /></div> : (
+        <nav className="g6-list" aria-label={archived ? '已归档的研究' : '研究'} aria-busy={stale}>
+          {projects.length === 0 && !stale && <p className="g6-empty">{empty()}</p>}
           <ul>{active.map(row)}</ul>
           {unfinished.length > 0 && (
             <details className="g6-undone" open={Boolean(query) || unfinished.some((p) => p.project_id === activeProjectId) || undefined}>
@@ -138,7 +144,14 @@ export function Sidebar({ samples, dataCard, projects, total, allTotal, archived
               <ul>{unfinished.map(row)}</ul>
             </details>
           )}
-          {projects.length < total && <button type="button" className="btn btn-ghost btn-sm" onClick={onMore}>加载更多</button>}
+          {hasMore && !stale && (
+            <div className="g6-more" aria-live="polite">
+              {more === 'error' && <span>后面的研究没有读出来。</span>}
+              <button type="button" className="btn btn-ghost btn-sm" onClick={onMore} disabled={!moreReady || more === 'loading'}>
+                {more === 'loading' ? '加载中…' : more === 'error' ? '重试' : '加载更多'}
+              </button>
+            </div>
+          )}
         </nav>
       )}
       <div className="g6-foot">
