@@ -30,6 +30,9 @@ def test_frozen_legacy_modes_and_report_replay():
     assert model['supporting_evidence'] or model['contrary_evidence'] or model['alternative_perspective_evidence']
     verdict = verify_bundle(FIXTURES / 'legacy_report.zip')
     assert verdict['ok'] is True, verdict
+    with zipfile.ZipFile(FIXTURES / 'legacy_report.zip') as bundle:
+        assert json.loads(bundle.read('manifest.json'))['agent_prompt_version'] == 'c2-agent-v3'
+        assert 'c2-agent-v3' in bundle.read('report.md').decode()
 
 
 def test_frozen_report_rejects_report_tampering(tmp_path):
@@ -57,6 +60,16 @@ def test_historical_agent_run_is_read_only_and_session_scoped(tmp_path):
                                         expected_revision=parsed['expected_revision'])
     study_id = confirmed['study_id']
     primary = confirmed['executions'][-1]['e1']
+    quick_export = svc.export_study('s', study_id=study_id)
+    repeated_export = StudyService(DuckDBStudyStore(db)).export_study('s', study_id=study_id)
+    assert quick_export['manifest']['agent_prompt_version'] is None
+    assert 'c2-agent-v3' not in quick_export['report_md']
+    assert quick_export['report_md'] == repeated_export['report_md']
+    first_manifest = dict(quick_export['manifest'])
+    second_manifest = dict(repeated_export['manifest'])
+    first_manifest.pop('generated_at')
+    second_manifest.pop('generated_at')
+    assert first_manifest == second_manifest
     payload = _fixture('model')
     payload.update(study_id=study_id, session_id='s', snapshot_id=sid,
                    primary_plan_id=primary['plan_id'], primary_result_id=primary['result_id'])

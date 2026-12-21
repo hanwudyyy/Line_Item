@@ -12,7 +12,6 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
-from .agent import AGENT_PROMPT_VERSION
 from .core import ROOT
 from .dictionary import DICT_VERSION
 from .evidence import (
@@ -33,6 +32,7 @@ from .tasks import LEGACY_DEFAULT_TASK_VERSIONS, get_task, has_task
 from .tools import build_chart_table_and_svg, classify_comparison_evidence, compare_recomputed_bundles
 
 BUNDLE_VERSION = '0.2'
+LEGACY_AGENT_PROMPT_VERSION = 'c2-agent-v3'
 REPORT_FORMAT_VERSION = 'r1-v1'
 
 _PUBLIC_LICENSE_SCOPES = frozenset({'public', 'shareable', 'public_research'})
@@ -1128,7 +1128,9 @@ def generate_study_report(
         or 'controlled'
     )
     model_version = study_row[5] or (research_session or {}).get('model_version')
-    prompt_version = study_row[6] or AGENT_PROMPT_VERSION
+    prompt_version = study_row[6] or (research_session or {}).get('prompt_version')
+    if not prompt_version and research_session is not None:
+        prompt_version = LEGACY_AGENT_PROMPT_VERSION
 
     # G2-7：编译后的操作程序及其运行结果，复核时按操作程序再算一遍并与任务结果核对。
     # G2-13 A5：在渲染报告之前生成，报告开头的一句话回答与 ops.json 中的 answer 同源（页面也读同一份）。
@@ -1295,7 +1297,7 @@ def generate_study_report(
         'task_versions': task_versions_manifest,
         'dict_version': study_row[4] or DICT_VERSION,
         'skills_version': SKILLS_VERSION,
-        'agent_prompt_version': AGENT_PROMPT_VERSION,
+        'agent_prompt_version': prompt_version if research_session is not None else None,
         'git_commit': _git_commit_short(),
         'run_mode': run_mode,
         'model_version': model_version,
@@ -1407,7 +1409,7 @@ def _render_report_markdown(
     lines.append(f'- **研究编号**：`{study_id}` · **数据快照**：`{snapshot_id}`')
     lines.append(f"- **数据来源与单位**：{snapshot_info.get('source_summary') or '-'} · 单位：{snapshot_info.get('unit')} · 合并范围：{snapshot_info.get('scope')}")
     lines.append(f"- **行业分类与版本**：{snapshot_info.get('industry_standard')}（{snapshot_info.get('industry_version')}）")
-    lines.append(f'- **运行方式**：`{run_mode}` · **模型版本**：`{model_version or "none"}` · **提示版本**：`{prompt_version or AGENT_PROMPT_VERSION}`')
+    lines.append(f'- **运行方式**：`{run_mode}` · **模型版本**：`{model_version or "none"}` · **提示版本**：`{prompt_version or "none"}`')
     lines.append(f'- **字典与规则版本**：指标字典 `{DICT_VERSION}` · 方法指南 `{SKILLS_VERSION}` · 计算规则 `{RULE_VERSION}`')
     lines.append(
         f'- **数据打包边界**：{"可分享（随包附带 dataset.csv）" if shareable else "仅本地（不打包原始 dataset.csv，但第 6 节与 provenance.json 含逐企业原值，仅供本地使用；复算需附 --csv 与 --meta）"} — {share_reason}'
