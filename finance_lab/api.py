@@ -1643,15 +1643,19 @@ def create_app(
 
         session = _require_session(request)
         path = _resolve_db_path()
-        rows = records(path, session, key=result_id, limit=1)
-        if not rows or rows[0]['kind'] != 'quick' or rows[0]['result_id'] != result_id:
-            raise HTTPException(status_code=404, detail='未找到当前会话的快答')
-        item = rows[0]
         parent = None
         if req and req.entry_id:
             parent = _directory().entry(session, req.entry_id)
-            if not parent or parent['result_id'] != result_id:
+            if not parent or parent['result_id'] != result_id or parent['kind'] != 'quick' or not parent.get('study_id'):
                 raise HTTPException(status_code=404, detail='这条成果不在当前研究中')
+            detail = _directory().get(session, parent['project_id'], entry_id=parent['entry_id'])
+            item = {k: parent.get(k) for k in ('question_id', 'study_id', 'result_id')}
+            item.update(kind='quick', sample=detail['project'].get('sample'), question=parent.get('question') or '')
+        else:
+            rows = records(path, session, key=result_id, limit=1)
+            if not rows or rows[0]['kind'] != 'quick' or rows[0]['result_id'] != result_id:
+                raise HTTPException(status_code=404, detail='未找到当前会话的快答')
+            item = rows[0]
         try:
             source = _service().store.get_result_record(session, result_id=result_id)
             if source['study_id'] != item['study_id']:

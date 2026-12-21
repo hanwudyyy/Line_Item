@@ -283,6 +283,7 @@ class ResearchDirectory:
                     return None
                 rows = con.execute(f'''SELECT e.* FROM research_entries e JOIN research_projects p ON p.project_id=e.project_id
                                        WHERE p.session_id=? AND e.{field}=?
+                                       {"AND e.source_entry_id IS NULL" if field == 'question_id' else ''}
                                        ORDER BY e.source_entry_id IS NOT NULL, e.created_at DESC, e.entry_id DESC''',
                                    [session_id, value]).fetchall()
                 for row in rows:
@@ -302,6 +303,7 @@ class ResearchDirectory:
                     return None
                 rows = con.execute(f'''SELECT e.* FROM research_entries e JOIN research_projects p ON p.project_id=e.project_id
                                       WHERE p.session_id=? AND e.{field}=?
+                                      {"AND e.source_entry_id IS NULL" if field == 'question_id' else ''}
                                       ORDER BY e.source_entry_id IS NOT NULL, e.created_at DESC, e.entry_id DESC''',
                                   [session_id, value]).fetchall()
                 for row in rows:
@@ -459,7 +461,7 @@ class ResearchDirectory:
         with _connect(self.db_path) as con:  # 副本名称已确定，不再按成果重算
             con.execute("UPDATE research_projects SET title_source='user' WHERE project_id=?", [created['project_id']])
         return self.add_entry(session_id, created['project_id'], kind=entry['kind'], question=entry['question'] or '',
-                              summary=entry['summary'] or '', status=entry['status'], question_id=entry.get('question_id'),
+                              summary=entry['summary'] or '', status=entry['status'], question_id=None,
                               study_id=entry.get('study_id'), result_id=entry.get('result_id'), run_id=entry.get('run_id'),
                               request_id='save-as:' + entry_id, source_entry_id=entry_id)
 

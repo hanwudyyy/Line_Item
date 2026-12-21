@@ -89,3 +89,38 @@ def test_saved_copy_is_independent_but_cannot_reopen_hidden_original_link(tmp_pa
     assert client.get('/api/v1/records/RR_2024').status_code == 404
     assert client.get('/api/v1/research-projects/' + copied['project']['project_id'],
                       params={'entry_id': copied['entry_id']}).status_code == 200
+
+
+def test_hidden_original_question_cannot_open_copy_and_copy_can_continue(tmp_path):
+    db = tmp_path / 'actual_copy.duckdb'
+    client = _client(db)
+    parsed = client.post('/api/v1/parse', json={
+        'sample': 'c15', 'question': '2024年贵州茅台的毛利率是多少', 'mode': 'rule'}).json()
+    confirmed = client.post('/api/v1/confirm', json={'sample': 'c15', **{k: parsed[k] for k in (
+        'candidate_digest', 'operation_id', 'expected_revision')}}).json()
+    result_id = confirmed['execution']['e1']['result_id']
+    original_project = confirmed['project_id']
+    copied = client.post(f'/api/v1/research-projects/{original_project}/save-as',
+                         json={'entry_id': confirmed['entry_id']}).json()
+    copy_project = copied['project']['project_id']
+    copy_entry = copied['selected_entry_id']
+    assert client.delete('/api/v1/questions/' + parsed['question_id']).status_code == 200
+    assert client.get('/api/v1/records/' + result_id).status_code == 404
+    assert client.get('/api/v1/records/' + parsed['operation_id']).status_code == 404
+    assert client.get('/api/v1/records/' + parsed['question_id']).status_code == 404
+    assert client.get('/api/v1/research-projects/' + original_project).status_code == 404
+    assert client.get('/api/v1/research-projects/' + copy_project, params={'entry_id': copy_entry}).status_code == 200
+
+    converted = client.post(f'/api/v1/records/{result_id}/research', json={'entry_id': copy_entry})
+    assert converted.status_code == 200, converted.text
+    record = converted.json()
+    assert record['project_id'] == copy_project and record['usage']['model_calls'] == 0
+    followup = client.post('/api/v1/research/start', json={
+        'sample': 'c15', 'question': '换成2023年', 'parent_run_id': record['run_id'], 'project_id': copy_project,
+        'parent_entry_id': record['entry_id'], 'engine': 'rule', 'mode': 'confirm', 'token': 'tok-copy-followup'})
+    assert followup.status_code == 200 and followup.json()['parent_run_id'] == record['run_id']
+
+    restarted = _client(db)
+    assert restarted.get('/api/v1/research/' + record['run_id']).status_code == 200
+    assert restarted.get('/api/v1/research-projects/' + copy_project).status_code == 200
+    assert restarted.get('/api/v1/research-projects/' + original_project).status_code == 404
