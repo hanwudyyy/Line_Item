@@ -29,12 +29,17 @@ def test_hiding_latest_falls_back_without_leaking_and_survives_restart_and_migra
     project = directory.create_project('s', title='2022 年秘密问题', sample='c15')
     rows = [_outcome(directory, project['project_id'], year) for year in (2022, 2023, 2024, 2025)]
     client = _client(db)
+    assert client.delete('/api/v1/questions/' + rows[1][0]).status_code == 200
+    middle = directory.get('s', project['project_id'])
+    assert middle['project']['head_entry_id'] == rows[-1][1]
+    assert [e['run_id'] for e in middle['entries']] == ['RR_2025', 'RR_2024', 'RR_2022']
+    assert directory.list('s', query='2023')['total'] == 0
     assert client.delete('/api/v1/questions/' + rows[-1][0]).status_code == 200
 
     detail = directory.get('s', project['project_id'])
     assert detail['project']['head_entry_id'] == rows[-2][1]
-    assert detail['history_total'] == 3 and len(detail['outcomes']) == 3
-    assert all('2025' not in (e['question'] or '') for e in detail['entries'])
+    assert detail['history_total'] == 2 and len(detail['outcomes']) == 2
+    assert all('2023' not in (e['question'] or '') and '2025' not in (e['question'] or '') for e in detail['entries'])
     assert directory.list('s', query='2025')['total'] == 0
     assert directory.entry('s', rows[-1][1]) is None
     assert directory.find_entry('s', run_id='RR_2025') is None
