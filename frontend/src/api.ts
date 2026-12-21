@@ -2,7 +2,6 @@ import type { QuickAnswer,
   SearchResult,
   QuestionLogItem,
   ScopeAdvice,
-  AgentRun,
   Catalog,
   ConfirmResponse,
   ExportResponse,
@@ -89,19 +88,6 @@ export const api = {
 
   mandatory: (p: { sample: string; study_id: string; target_result_id?: string | null }) =>
     post<{ run: MandatoryBatch; mandatory_checks: MandatoryBatch[]; export_sig: unknown[] }>('/api/v1/mandatory-checks', p),
-
-  agentRun: (p: {
-    sample: string;
-    study_id: string;
-    enable_model_exploration: boolean;
-    max_extra_rounds: number;
-    target_result_id?: string | null;
-  }) => post<{ agent_run: AgentRun; mandatory_checks: MandatoryBatch[]; export_sig: unknown[] }>('/api/v1/agent/run', p),
-
-  agentCancel: (studyId: string) => post<{ cancelled: boolean }>('/api/v1/agent/cancel', { study_id: studyId }),
-
-  agentStatus: (studyId: string) =>
-    request<{ running: boolean; step_message: string }>(`/api/v1/agent/status?study_id=${encodeURIComponent(studyId)}`),
 
   exportStudy: (p: { sample: string; study_id: string }) => post<ExportResponse>('/api/v1/export', p),
 

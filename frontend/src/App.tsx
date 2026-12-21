@@ -96,8 +96,6 @@ export default function App() {
 
   const [confirming, setConfirming] = useState(false);
   const [runningChecks, setRunningChecks] = useState(false);
-  const [runningAgent, setRunningAgent] = useState(false);
-  const [agentStatus, setAgentStatus] = useState('');
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -120,7 +118,6 @@ export default function App() {
   const [modelConfig, setModelConfig] = useState<ModelConfigStatus | null>(null);
 
   const composerRef = useRef<HTMLTextAreaElement>(null);
-  const pollRef = useRef<number | null>(null);
 
   const steps = useMemo(() => executions.filter((e) => e.origin !== 'check'), [executions]);
   const selected = (selectedId ? steps.find((e) => e.e1?.result_id === selectedId) : steps[steps.length - 1]) || null;
@@ -131,7 +128,7 @@ export default function App() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [sideOpen]);
-  const busy = parsing || confirming || runningChecks || runningAgent || exporting || researching || updating;
+  const busy = parsing || confirming || runningChecks || exporting || researching || updating;
   const fresh = Boolean(exported) && JSON.stringify(exported?.export_sig) === JSON.stringify(exportSig);
 
   const applyWorkspace = useCallback((ws: Workspace) => {
@@ -225,10 +222,6 @@ export default function App() {
     const go = () => onPop.current();
     window.addEventListener('popstate', go);
     return () => window.removeEventListener('popstate', go);
-  }, []);
-
-  useEffect(() => () => {
-    if (pollRef.current) window.clearInterval(pollRef.current);
   }, []);
 
   const ticketRef = useRef(0);
@@ -696,57 +689,6 @@ export default function App() {
     }
   };
 
-  const runAgent = async ({ model, rounds }: { model: boolean; rounds: number }) => {
-    if (!studyId || !selected) return;
-    const epoch = switchId.current;
-    setRunningAgent(true);
-    setAgentStatus('正在启动研究助手…');
-    setError(null);
-    pollRef.current = window.setInterval(async () => {
-      if (document.hidden) return;  // G4-4：后台标签降频，恢复可见时下一轮即拉取最新状态
-      if (epoch !== switchId.current) return;
-      try {
-        const st = await api.agentStatus(studyId);
-        if (epoch !== switchId.current) return;
-        if (st.step_message) setAgentStatus(st.step_message);
-      } catch {
-        /* transient */
-      }
-    }, 900);
-    try {
-      const resp = await api.agentRun({
-        sample,
-        study_id: studyId,
-        enable_model_exploration: model,
-        max_extra_rounds: rounds,
-        target_result_id: selected.e1.result_id,
-      });
-      if (epoch !== switchId.current) return;
-      setAgentRun(resp.agent_run);
-      setBatches(resp.mandatory_checks || []);
-      setExportSig(resp.export_sig || []);
-      const ws = await api.workspace(sample, studyId);
-      if (epoch !== switchId.current) return;
-      setExecutions(ws.executions || []);
-    } catch (e) {
-      if (epoch === switchId.current) setError(errMsg(e, '研究助手运行失败'));
-    } finally {
-      if (pollRef.current) window.clearInterval(pollRef.current);
-      pollRef.current = null;
-      setRunningAgent(false);
-    }
-  };
-
-  const cancelAgent = async () => {
-    if (!studyId) return;
-    try {
-      await api.agentCancel(studyId);
-      setAgentStatus('已请求停止，正在保留已完成的检查…');
-    } catch {
-      /* ignore */
-    }
-  };
-
   const doExport = async () => {
     if (!studyId) return;
     setExporting(true);
@@ -1175,9 +1117,7 @@ export default function App() {
                     busy={busy}
                     onDeepen={deepen}
                     view={{ ex: selected, followUpList: fu, onFollowUp: pickFollowUp }}
-                    checks={{ batches, agentRun, modelConfigured: activeModelConfigured,
-                              onOpenModelSettings: () => setModelOpen(true), runningChecks, runningAgent,
-                              agentStatus, onRunChecks: runChecks, onRunAgent: runAgent, onCancelAgent: cancelAgent }}
+                    checks={{ batches, agentRun, runningChecks, onRunChecks: runChecks }}
                     download={{ exported, fresh, exporting, stepCount: steps.length, onExport: doExport }}
                   />
                 )}
