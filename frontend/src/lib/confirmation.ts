@@ -10,9 +10,14 @@ export interface ConfirmationContext {
   parentEntryId: string | null;
 }
 
+export function confirmationChanges(a: ConfirmationContext | null, b: ConfirmationContext): string[] {
+  if (!a) return ['尚未建立确认上下文'];
+  const labels = { question: '问题', sample: '样本', studyId: '研究', projectId: '项目', parentEntryId: '父成果' } as const;
+  return (Object.keys(labels) as Array<keyof ConfirmationContext>).filter(key => a[key] !== b[key]).map(key => labels[key]);
+}
+
 export function sameConfirmation(a: ConfirmationContext | null, b: ConfirmationContext): boolean {
-  return Boolean(a && a.question === b.question && a.sample === b.sample && a.studyId === b.studyId
-    && a.projectId === b.projectId && a.parentEntryId === b.parentEntryId);
+  return confirmationChanges(a, b).length === 0;
 }
 
 export function quickConfirmation(parsed: ParseResponse, cat: CatalogApi) {

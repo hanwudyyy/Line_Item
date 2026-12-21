@@ -19,7 +19,7 @@ import { Sidebar } from './components/Sidebar';
 import { Welcome } from './components/Welcome';
 import { Callout, Spinner } from './components/ui';
 import { CatalogProvider } from './lib/catalog';
-import { sameConfirmation, type ConfirmationContext } from './lib/confirmation';
+import { confirmationChanges, sameConfirmation, type ConfirmationContext } from './lib/confirmation';
 import { setCurrency } from './lib/format';
 import { periodOf, sampleFull, sampleShort } from './lib/samples';
 import { IndustryImport } from './components/IndustryImport';
@@ -109,6 +109,7 @@ export default function App() {
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   /** 正在查看的那次有效结果；还没得到结果的提问记在 pendingEntry，不改变标题和所看结果。 */
   const [activeEntryId, setActiveEntryId] = useState<string | null>(null);
+  const [baseEntryId, setBaseEntryId] = useState<string | null>(null);
   const [pendingEntry, setPendingEntry] = useState<string | null>(null);
   const [detail, setDetail] = useState<ResearchProjectDetail | null>(null);
   const [tick, setTick] = useState(0);
@@ -269,6 +270,7 @@ export default function App() {
       setPendingEntry(null);
       setDetail(d);
       setActiveProjectId(projectId);
+      setBaseEntryId(entry?.entry_id ?? null);
       setResearch(run);
       setSelectedId(result);
       setIntent('followup');
@@ -323,6 +325,7 @@ export default function App() {
     setDetail(null);
     setActiveProjectId(null);
     setActiveEntryId(null);
+    setBaseEntryId(null);
     setPendingEntry(null);
     setHistoryOpen(false);
     setRevisit(null);
@@ -425,6 +428,7 @@ export default function App() {
       setResearch(rec);
       setActiveProjectId(rec.project_id || null);
       setActiveEntryId(rec.entry_id || null);
+      setBaseEntryId(rec.entry_id || null);
       setIntent('followup');
       setNotice(rec.status === 'done' ? '连接已恢复，已找回完成的研究，没有重复执行。' : '连接已恢复，研究仍在处理中，可继续查看。');
     } catch {
@@ -459,6 +463,7 @@ export default function App() {
       setResearch(rec);
       setActiveProjectId(rec.project_id || null);
       setActiveEntryId(rec.entry_id || null);
+      setBaseEntryId(rec.entry_id || null);
       setPendingEntry(null);
       setIntent('followup');
       setQuestion('');
@@ -536,6 +541,7 @@ export default function App() {
       setResearch(rec);
       setActiveProjectId(rec.project_id || activeProjectId);
       setActiveEntryId(rec.entry_id || null);
+      setBaseEntryId(rec.entry_id || null);
       setIntent('followup');
       scrollToId('research');
     } catch (e) {
@@ -558,7 +564,7 @@ export default function App() {
     const asNew = !continueNew && !opts?.followup && open && Boolean(opts?.asNew || intent === 'new');
     const fresh0 = asNew || continueNew;
     const context: ConfirmationContext = { question: q, sample, studyId: fresh0 ? null : studyId,
-      projectId: asNew ? null : activeProjectId, parentEntryId: asNew ? null : activeEntryId ?? pendingEntry };
+      projectId: asNew ? null : activeProjectId, parentEntryId: asNew ? null : baseEntryId };
     setParsing(true);
     setError(null);
     setStale(null);
@@ -576,9 +582,11 @@ export default function App() {
       }
       setRevisit(null);
       if (resp.project_id) setActiveProjectId(resp.project_id);
+      if (resp.study_id) setStudyId(resp.study_id);
       setPendingEntry(resp.entry_id || null);
       setParsed(resp);
-      setConfirmationContext(context);
+      setConfirmationContext({ ...context, projectId: resp.project_id || context.projectId,
+        studyId: resp.study_id || context.studyId });
       setParsedAsNew(fresh0);
       setParsedQuestion(q);
       scrollToId('plan');
@@ -596,12 +604,12 @@ export default function App() {
   const confirm = async () => {
     if (!parsed?.candidate_digest || !parsed.operation_id) return;
     if (confirming) return;  // G4-4：双击确认只生成一次结果（按钮 disabled + 入口防重）
-    const current: ConfirmationContext = { question: parsedQuestion, sample, studyId: parsedAsNew ? null : studyId,
-      projectId: activeProjectId, parentEntryId: pendingEntry ?? activeEntryId };
+    const current: ConfirmationContext = { question: parsedQuestion, sample, studyId,
+      projectId: activeProjectId, parentEntryId: baseEntryId };
     if (!sameConfirmation(confirmationContext, current)) {
       setParsed(null);
       setConfirmationContext(null);
-      setStale('问题、数据范围或比较基点已经变化。请重新生成方案后再确认。');
+      setStale(`确认前发生变化：${confirmationChanges(confirmationContext, current).join('、')}。请重新生成方案后再确认。`);
       return;
     }
     const epoch = switchId.current;
