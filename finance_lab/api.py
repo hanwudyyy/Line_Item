@@ -1619,12 +1619,30 @@ def create_app(
     @app.get('/api/v1/records/{key}')
     def resolve_record(key: str, request: Request) -> dict:
         from .record_index import records
-        rows = records(_resolve_db_path(), _require_session(request), key=key, limit=1)
-        if not rows:
-            raise HTTPException(status_code=404, detail='这条记录不在当前会话中')
-        item = rows[0]
-        entry = _directory().find_entry(_require_session(request), run_id=item.get('run_id'), result_id=item.get('result_id'),
-                                        study_id=item.get('study_id'))
+        session_id = _require_session(request)
+        directory = _directory()
+        rows = records(_resolve_db_path(), session_id, key=key, limit=1)
+        item = rows[0] if rows else None
+        if item:
+            targets = [item.get('run_id'), item.get('result_id')]
+            if item.get('question_id'):
+                targets.append('question:' + item['question_id'])
+            if any(directory.is_target_hidden(session_id, target) for target in targets if target):
+                raise HTTPException(status_code=404, detail='这条记录不在当前会话中')
+            entry = directory.find_entry(session_id, run_id=item.get('run_id'), result_id=item.get('result_id'),
+                                         study_id=item.get('study_id'), question_id=item.get('question_id'))
+        else:
+            entry = directory.find_entry(session_id, run_id=key, result_id=key, study_id=key, question_id=key)
+            if not entry:
+                raise HTTPException(status_code=404, detail='这条记录不在当前会话中')
+            detail = directory.get(session_id, entry['project_id'], entry_id=entry['entry_id'])
+            item = {'question_id': entry.get('question_id'), 'created_at': entry['created_at'], 'updated_at': entry['created_at'],
+                    'mode': 'research' if entry.get('run_id') else 'quick', 'engine': None,
+                    'sample': detail['project'].get('sample'), 'question': entry.get('question') or '',
+                    'status': entry['status'], 'detail': entry.get('summary'), 'study_id': entry.get('study_id'),
+                    'result_id': entry.get('result_id'), 'run_id': entry.get('run_id'), 'operation_id': None,
+                    'record_id': entry.get('question_id') or entry['entry_id'],
+                    'kind': 'research' if entry.get('run_id') else 'quick'}
         return {**item, 'project_id': entry and entry['project_id'], 'entry_id': entry and entry['entry_id']}
 
     @app.post('/api/v1/records/{result_id}/research')

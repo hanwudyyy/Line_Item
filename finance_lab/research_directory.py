@@ -153,7 +153,8 @@ class ResearchDirectory:
                                    [session_id, question_id, row[0], row[1]]).fetchall()
                 entries = [self._entry_dict(r) for r in rows]
                 targets = {'entry:' + e['entry_id'] for e in entries}
-                targets.update(x for x in row if x)
+                if row[0] or row[1]:
+                    targets.add(row[0] or row[1])
                 if not row[0] and not row[1]:
                     targets.add('question:' + question_id)
                 for target in targets:
@@ -305,6 +306,8 @@ class ResearchDirectory:
                                   [session_id, value]).fetchall()
                 for row in rows:
                     entry = self._entry_dict(row)
+                    if field == 'study_id' and not entry.get('result_id'):
+                        continue
                     if self._is_entry_visible(con, session_id, entry):
                         return entry
         return None
