@@ -161,6 +161,7 @@ def test_r1_zero_gap_sensitivity_overlap_and_review_zone_without_legacy_agent(tm
     csv_blob = ('\n'.join(rows) + '\n').encode()
     meta = {'kind': 'manual', 'source': '八家零差值测试样本', 'as_of': '2026-12-13', 'unit': '万元',
             'scope': '合并', 'industry_version': '模拟制造业v1', 'license_scope': 'public',
+            'input_normalization': 'exact-amount-v1',
             'columns': {'ar': '应收账款', 'revenue': '营业收入', 'assets': '总资产', 'profit': '净利润'}}
     db = tmp_path / 'zero_gap.duckdb'
     sid = import_snapshot(db, csv_blob, meta)['snapshot_id']

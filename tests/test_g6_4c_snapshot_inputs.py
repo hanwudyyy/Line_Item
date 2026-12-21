@@ -1,5 +1,7 @@
 import builtins
+import json
 from fractions import Fraction
+from pathlib import Path
 
 import pytest
 
@@ -82,3 +84,67 @@ def test_historical_csv_recompute_uses_shared_primitives_without_legacy_executor
     assert result['excluded']['600519'] == '已按指定条件移除'
     assert result['excluded']['003'].startswith('基准年行业为 其他')
     assert len(result['groups']) == 2 and result['groups'][0]['n'] == result['groups'][1]['n'] == 0
+
+
+def test_declared_amount_unit_is_normalized_once_across_csv_snapshot_and_ops(tmp_path):
+    from finance_lab.query import _load_panel_from_snapshot
+
+    root = Path(__file__).resolve().parent / 'fixtures' / 'g6_4c'
+    blob = (root / 'panel.csv').read_bytes()
+    original = json.loads((root / 'panel.json').read_text())
+    normalized = {**original, 'input_normalization': 'exact-amount-v1'}
+    legacy = read_rows(blob, original)
+    current = read_rows(blob, normalized)
+    assert legacy.rows['001'][2024][2]['revenue'] == 1200
+    assert current.rows['001'][2024][2]['revenue'] == 12_000_000
+    assert current.normalization_version == 'exact-amount-v1'
+    assert current.source_unit == '万元' and current.unit_multiplier == '10000'
+    db = tmp_path / 'units.duckdb'
+    sid = import_snapshot(db, blob, original, sample_key=None, owner_session='s')['snapshot_id']
+    _, selected = _load_panel_from_snapshot(db, sid, 2024, '制造业', [2024], 's')
+    assert selected[0][2][2024]['revenue'] == 12_000_000
+    ops_panel = Panel.from_blob(blob, normalized)
+    assert ops_panel.raw('001', 'revenue', 2024) == 12_000_000
+    # 已换算的规范化输入不会再次乘倍率。
+    twice = read_rows((root / 'panel.csv').read_bytes(), normalized)
+    assert twice.rows['001'][2024][2]['revenue'] == current.rows['001'][2024][2]['revenue']
+
+
+DECIMAL_CSV = '''code,name,industry,year,ar,revenue,assets,profit
+001,甲,制造业,2024,100,1200.123,1000,12
+002,乙,制造业,2024,100,1200.124,1000,12
+'''
+DECIMAL_META = {'kind': 'manual', 'source': '小数精度对照', 'as_of': '2026-12-22', 'unit': '元',
+                'scope': '合并', 'industry_version': '测试行业', 'input_normalization': 'exact-amount-v1',
+                'columns': {'ar': '应收账款', 'revenue': '营业收入', 'assets': '总资产', 'profit': '净利润'}}
+
+
+def test_decimal_precision_preserves_ranking_and_threshold_boundaries(tmp_path):
+    from finance_lab.ops import run_program
+
+    db = tmp_path / 'decimal.duckdb'
+    sid = import_snapshot(db, DECIMAL_CSV.encode(), DECIMAL_META, sample_key=None, owner_session='s')['snapshot_id']
+    _, selected = _load_panel_from_snapshot(db, sid, 2024, '制造业', [2024], 's')
+    values = {code: ymap[2024]['revenue'] for code, _, ymap in selected}
+    assert values == {'001': Fraction('1200.123'), '002': Fraction('1200.124')}
+    panel = Panel.from_blob(DECIMAL_CSV.encode(), DECIMAL_META)
+    record = run_program({'steps': [{'id': 'R1', 'op': 'cross_section', 'args': {
+        'metric': 'revenue', 'year': 2024, 'order': 'desc'}}]}, panel)
+    members = record['results'][0]['output']['members']
+    assert {m['code']: m['rank'] for m in members} == {'001': 2, '002': 1}
+    assert all(m['tie_count'] == 1 for m in members)
+    peer = get_task('peer_compare').recompute_from_csv(DECIMAL_CSV.encode(), {
+        'task': 'peer_compare', 'year': 2024, 'industry': '制造业', 'company_code': '001',
+        'metric': 'revenue', 'order': 'desc'}, exclude_codes=set(), metadata=DECIMAL_META)
+    assert {r['code']: r['rank'] for r in peer['records']} == {'001': 2, '002': 1}
+    screen = get_task('screen').recompute_from_csv(DECIMAL_CSV.encode(), {
+        'task': 'screen', 'year': 2024, 'industry': '制造业',
+        'conditions': [{'metric': 'revenue', 'op': 'gt', 'threshold': 1200.123}]},
+        exclude_codes=set(), metadata=DECIMAL_META)
+    assert [r['code'] for r in screen['records'] if r['observed']] == ['002']
+
+
+def test_legacy_bundle_without_normalization_marker_keeps_original_replay():
+    from finance_lab.replay import verify_bundle
+    fixture = Path(__file__).resolve().parent / 'fixtures' / 'g6_legacy_agent' / 'legacy_full_report.zip'
+    assert verify_bundle(fixture)['ok'] is True

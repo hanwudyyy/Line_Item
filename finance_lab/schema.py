@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation
 
 STANDARD_FIELDS = ('ar', 'revenue', 'assets', 'profit')
 # 金额单位。USD 为美股样本的原币单位，不做汇率换算；币种记录在快照元数据中。
 UNIT_MULTIPLIERS = {'原币': Decimal('1'), '元': Decimal('1'), '万元': Decimal('10000'), 'USD': Decimal('1'),
-                    'JPY': Decimal('1'), 'KRW': Decimal('1'), 'GBP': Decimal('1')}  # B7：原币，不换算
+                    'JPY': Decimal('1'), 'KRW': Decimal('1'), 'GBP': Decimal('1'),
+                    '美元': Decimal('1'), '日元': Decimal('1'), '韩元': Decimal('1'), '英镑': Decimal('1')}  # 原币，不换算
+INPUT_NORMALIZATION_VERSION = 'exact-amount-v1'
 ALLOWED_SCOPES = ('合并',)
 _MARKETS = ('SH', 'SZ', 'BJ')
 RESERVED_FIELDS = ('reserved_industry_field',)
@@ -586,10 +588,9 @@ def parse_decimal_amount(raw: str, field: str, row_num: int) -> Decimal | None:
 
 
 def to_yuan(value: Decimal | None, unit: str) -> Decimal | None:
-    """Convert a monetary amount from the declared unit to RMB yuan (2 decimal places)."""
+    """按声明倍率换算到基础货币单位；保留有效精度，不做汇率换算或提前舍入。"""
     if value is None:
         return None
     if unit not in UNIT_MULTIPLIERS:
         raise ValueError(f'无法识别的金额单位: {unit}')
-    scaled = value * UNIT_MULTIPLIERS[unit]
-    return scaled.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+    return value * UNIT_MULTIPLIERS[unit]

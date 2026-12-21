@@ -162,6 +162,8 @@ def active_samples() -> list[str]:
 def load_sample(key):
     _, path, industry = SAMPLES[key]
     blob, metadata = load_pair(path, path.with_suffix('.json'))
+    if metadata is not None:
+        metadata = {**metadata, 'input_normalization': 'exact-amount-v1'}
     return blob, industry, metadata
 
 

@@ -29,9 +29,12 @@ class DatasetRows:
     value_fields: list[str]
     rows: dict[str, dict[int, tuple[str, str, YearRow]]]  # code → year → (name, industry, values)
     row_count: int
+    normalization_version: str | None = None
+    source_unit: str | None = None
+    unit_multiplier: str | None = None
 
 
-def read_rows(blob: bytes) -> DatasetRows:
+def read_rows(blob: bytes, metadata: dict | None = None) -> DatasetRows:
     from .core import decode_csv_bytes
     from .import_csv import _detect_csv_layout
     from .schema import normalize_stock_code
@@ -63,11 +66,19 @@ def read_rows(blob: bytes) -> DatasetRows:
                 raise ValueError(f'第 {n} 行 {f} 列的值“{s}”不是数字；请去掉千分位逗号、百分号或 NA，缺失请留空') from None
             if not d.is_finite():
                 raise ValueError(f'第 {n} 行 {f} 列存在非有限值')
-            vals[f] = Fraction(s)
+            if metadata and metadata.get('input_normalization') == 'exact-amount-v1':
+                from .schema import UNIT_MULTIPLIERS, to_yuan
+                vals[f] = Fraction(to_yuan(d, metadata.get('unit') or '元'))
+            else:
+                vals[f] = Fraction(d)
         rows.setdefault(code, {})[year] = (row['name'].strip(), row['industry'].strip(), vals)
     if not count:
         raise ValueError('空样本')
-    return DatasetRows(hashlib.sha256(blob).hexdigest(), list(value_fields), rows, count)
+    normalized = bool(metadata and metadata.get('input_normalization') == 'exact-amount-v1')
+    return DatasetRows(hashlib.sha256(blob).hexdigest(), list(value_fields), rows, count,
+                       'exact-amount-v1' if normalized else None,
+                       str((metadata or {}).get('unit')) if normalized else None,
+                       str(UNIT_MULTIPLIERS[(metadata or {}).get('unit')]) if normalized else None)
 
 
 def select_company_years(companies: list[tuple[str, str, str, dict[int, YearRow]]], year: int, industry: str,
@@ -89,8 +100,8 @@ def select_company_years(companies: list[tuple[str, str, str, dict[int, YearRow]
 
 
 def load_year_rows(blob: bytes, year: int, industry: str, years_needed: list[int], *,
-                   pre_excluded: dict[str, str] | None = None):
-    data = read_rows(blob)
+                   pre_excluded: dict[str, str] | None = None, metadata: dict | None = None):
+    data = read_rows(blob, metadata)
     companies = [(code, years[year][0], years[year][1], {y: rec[2] for y, rec in years.items()})
                  for code, years in data.rows.items() if year in years]
     return data.dataset_sha256, select_company_years(companies, year, industry, years_needed,

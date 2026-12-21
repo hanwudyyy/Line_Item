@@ -315,7 +315,7 @@ def _period_export(metadata):
             'report_periods', 'info_available_as_of', 'point_in_time_note', 'fields', 'columns', 'value_states',
             'license_scope', 'selection_rules', 'exclusions_summary', 'members', 'periods', 'market',
             'provenance_file', 'source_fetch_count', 'dataset_sha256', 'candidate_count', 'release_stage',
-            'reports', 'spot_check_summary', 'verification_ledgers'))
+            'reports', 'spot_check_summary', 'verification_ledgers', 'input_normalization'))
         if 'members' in annual:
             annual['members'] = [_pick(m, ('code','name','aliases','org_type')) for m in annual['members']]
     return {**annual, 'quarter_v2':clean}, []

@@ -254,7 +254,7 @@ class CompareTask(TaskPlugin):
             return float(100 * (r0 - r1))
         return None
 
-    def recompute_from_csv(self, blob: bytes, plan: dict, *, exclude_codes: set[str]) -> dict:
+    def recompute_from_csv(self, blob: bytes, plan: dict, *, exclude_codes: set[str], metadata: dict | None = None) -> dict:
         if self.is_v01_standard(plan, exclude_codes):
             from ..core import run as run_v01
 
@@ -266,7 +266,7 @@ class CompareTask(TaskPlugin):
                 op=gb['op'],
                 threshold_pp=gb['threshold_pp'],
             )
-        return super().recompute_from_csv(blob, plan, exclude_codes=exclude_codes)
+        return super().recompute_from_csv(blob, plan, exclude_codes=exclude_codes, metadata=metadata)
 
     def compute_exact_stats(self, result: dict, canon_plan: dict) -> dict[str, Any]:
         summary_kind = canon_plan.get('summary') or 'event_rate'

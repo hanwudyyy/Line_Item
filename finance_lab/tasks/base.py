@@ -219,6 +219,7 @@ class TaskPlugin:
         plan: dict,
         *,
         exclude_codes: set[str],
+        metadata: dict | None = None,
     ) -> dict:
         from copy import deepcopy
         from ..dataset_reader import load_year_rows
@@ -230,7 +231,7 @@ class TaskPlugin:
         years_needed = sorted(self.required_years(plan))
         excluded: dict[str, str] = {}
         dataset_sha256, selected = load_year_rows(
-            blob, year, industry, years_needed, pre_excluded=excluded
+            blob, year, industry, years_needed, pre_excluded=excluded, metadata=metadata
         )
         if not selected:
             raise ValueError('基准年或行业无数据')

@@ -85,10 +85,11 @@ def _recompute_from_csv_and_plan(
     *,
     exclude_codes: list[str] | set[str] | None = None,
     task_version: str | None = None,
+    metadata: dict | None = None,
 ) -> dict:
     ex_set = {str(c).strip() for c in (exclude_codes or []) if str(c).strip()}
     task = plan.get('task') or 'compare'
-    return get_task(task, version=task_version).recompute_from_csv(blob, plan, exclude_codes=ex_set)
+    return get_task(task, version=task_version).recompute_from_csv(blob, plan, exclude_codes=ex_set, metadata=metadata)
 
 
 def _exact_stats_from_result(result: dict, *, task_version: str | None = None) -> dict[str, Any]:
@@ -175,7 +176,8 @@ def _compare_single_result_dicts(
     return mismatches
 
 
-def verify_single_result(saved: dict, *, csv_path: Path | str | None = None, blob: bytes | None = None) -> dict:
+def verify_single_result(saved: dict, *, csv_path: Path | str | None = None, blob: bytes | None = None,
+                         metadata: dict | None = None) -> dict:
     """Verify a single downloaded JSON result (0.1 or extended DSL) completely offline."""
     csv_blob = blob if blob is not None else resolve_input(saved, Path(csv_path) if csv_path is not None else None)
     if _is_v01_flat_result(saved):
@@ -192,7 +194,7 @@ def verify_single_result(saved: dict, *, csv_path: Path | str | None = None, blo
             code for code, reason in (saved.get('excluded') or {}).items()
             if reason == '已按指定条件移除'
         ]
-    expected = _recompute_from_csv_and_plan(csv_blob, params, exclude_codes=exclude_codes)
+    expected = _recompute_from_csv_and_plan(csv_blob, params, exclude_codes=exclude_codes, metadata=metadata)
     mismatches = _compare_single_result_dicts(saved, expected, result_id=saved.get('id'))
     if not mismatches and saved.get('id') != expected.get('id'):
         mismatches.append(
@@ -1581,6 +1583,7 @@ def verify_bundle(bundle_path: Path | str, *, csv_path: Path | str | None = None
             )
 
         csv_blob = _resolve_bundle_csv(reader, manifest, csv_path)
+        bundle_meta = _resolve_bundle_meta(reader, manifest, meta_path)
         actual_csv_sha = _sha256_bytes(csv_blob)
 
         if actual_csv_sha != expected_dataset_sha:
@@ -1829,7 +1832,7 @@ def verify_bundle(bundle_path: Path | str, *, csv_path: Path | str | None = None
 
             exclude_codes = (plan_rec.get('assumptions') or {}).get('exclude_codes') or res_entry.get('exclude_codes') or []
             ex_set = {str(c).strip() for c in exclude_codes if str(c).strip()}
-            exp_res = versioned_plugin.recompute_from_csv(csv_blob, plan_params, exclude_codes=ex_set)
+            exp_res = versioned_plugin.recompute_from_csv(csv_blob, plan_params, exclude_codes=ex_set, metadata=bundle_meta)
             recomputed_by_rid[rid] = exp_res
             plan_id_by_rid[rid] = pid
             call_id_by_rid[rid] = cid

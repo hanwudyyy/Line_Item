@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from fractions import Fraction
 
-from ..metrics_engine import evaluate_metric
+from ..metrics_engine import compute_metric
 from ..dictionary import canonical_metric_id
 
 YearRow = dict[str, Fraction | None]
@@ -37,7 +37,7 @@ class Panel:
     @classmethod
     def from_blob(cls, blob: bytes, meta: dict | None = None) -> 'Panel':
         from ..dataset_reader import read_rows  # G3-2：与任务层同一读取接口
-        data = read_rows(blob)
+        data = read_rows(blob, meta)
         rows, value_fields = data.rows, data.value_fields
         periods = {str(c): {int(y): dict(v) for y, v in ys.items()}
                    for c, ys in ((meta or {}).get('periods') or {}).items()}
@@ -122,7 +122,7 @@ class Panel:
     def metric(self, code: str, metric_id: str, year: int) -> tuple[Fraction | None, str | None]:
         if year not in self._rows.get(code, {}):
             return None, f'{year} 年无该公司数据'
-        val, err = evaluate_metric(canonical_metric_id(metric_id), self.year_map(code), year)
+        val, err = compute_metric(metric_id, self.year_map(code), year)
         if err is not None or val is None:
             return None, err or '缺少必要字段'
         return val, None

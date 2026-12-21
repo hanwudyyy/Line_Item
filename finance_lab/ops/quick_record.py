@@ -203,6 +203,11 @@ def verify_ops_file(ops_file: Any, plans: list[dict], results: list[dict], blob:
     if not isinstance(ops_file, dict) or ops_file.get('format') != QUICK_OPS_FORMAT:
         add(None, None, 'format', '操作程序记录的格式无法识别')
         return bad, stats
+    if ops_file.get('meta_sha256') != meta_digest(meta) and meta and not meta_in_bundle:
+        legacy_meta = dict(meta)
+        legacy_meta.pop('input_normalization', None)
+        if ops_file.get('meta_sha256') == meta_digest(legacy_meta):
+            meta = legacy_meta
     if ops_file.get('meta_sha256') != meta_digest(meta):
         if meta_in_bundle:
             # G3-5：包内随附的口径元数据（币种、来源、单位）与导出时不一致，是篡改，不能当作“缺少元数据”跳过

@@ -95,7 +95,7 @@ _FINANCIAL_VALUES_DDL = """
         company_id VARCHAR NOT NULL,
         year INT NOT NULL,
         field VARCHAR NOT NULL,
-        amount DECIMAL(24,2),
+        amount VARCHAR,
         value_state VARCHAR NOT NULL DEFAULT 'reported',
         PRIMARY KEY (snapshot_id, company_id, year, field)
     )
@@ -856,7 +856,8 @@ def import_snapshot(
 ) -> dict:
     """Validate and atomically import a CSV + metadata snapshot into DuckDB."""
     parsed = parse_and_validate_csv(blob, metadata)
-    validated_meta = parsed['metadata']
+    validated_meta = {**parsed['metadata'], 'input_normalization': 'exact-amount-v1'}
+    parsed['metadata'] = validated_meta
     rows = parsed['rows']
     stats = parsed['stats']
 
