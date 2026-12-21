@@ -97,7 +97,7 @@ def _load_panel_from_snapshot(
         value_rows = con.execute(
             f'''SELECT company_id, year, field, amount
                 FROM financial_values
-                WHERE snapshot_id = ? AND year IN ({placeholders}) AND amount IS NOT NULL''',
+                WHERE snapshot_id = ? AND year IN ({placeholders})''',
             [snapshot_id, *years_needed],
         ).fetchall()
 
@@ -109,20 +109,16 @@ def _load_panel_from_snapshot(
     for comp_id, v_year, field, amount in value_rows:
         ymap = by_comp_values.setdefault(comp_id, {})
         frow = ymap.setdefault(int(v_year), {})
-        frow[field] = Fraction(amount)
+        frow[field] = Fraction(amount) if amount is not None else None
 
-    ordered: list[tuple[str, str, dict[int, dict[str, Fraction | None]]]] = []
+    from .dataset_reader import select_company_years
+    companies = []
     for code, comp_id, display_name, sector in base_rows:
-        if sector != industry:
-            if pre_excluded is not None and code not in pre_excluded:
-                pre_excluded[code] = f'基准年行业为 {sector}，与所选 {industry} 不符'
-            continue
-        ymap: dict[int, dict[str, Fraction | None]] = {}
         comp_vals = by_comp_values.get(comp_id, {})
-        for yr in sorted(by_comp_periods.get(comp_id, ())):
-            ymap[yr] = dict(comp_vals.get(yr, {}))
-        ordered.append((code, display_name, ymap))
-    return info['dataset_sha256'], ordered
+        years = {yr: dict(comp_vals.get(yr, {})) for yr in by_comp_periods.get(comp_id, ())}
+        companies.append((code, display_name, sector, years))
+    return info['dataset_sha256'], select_company_years(companies, year, industry, years_needed,
+                                                        pre_excluded=pre_excluded)
 
 
 def resolve_ops_source(db_path, snapshot_id, session_id=None) -> tuple[bytes, dict | None] | None:

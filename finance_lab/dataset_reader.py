@@ -70,6 +70,33 @@ def read_rows(blob: bytes) -> DatasetRows:
     return DatasetRows(hashlib.sha256(blob).hexdigest(), list(value_fields), rows, count)
 
 
+def select_company_years(companies: list[tuple[str, str, str, dict[int, YearRow]]], year: int, industry: str,
+                         years_needed: list[int], *, pre_excluded: dict[str, str] | None = None):
+    """按基准年行业筛选公司，并保留所需年份的空值键。"""
+    if not any(sector == industry for _, _, sector, years in companies if year in years):
+        return []
+    wanted = set(years_needed)
+    selected = []
+    for code, name, sector, years in sorted(companies):
+        if year not in years:
+            continue
+        if sector != industry:
+            if pre_excluded is not None and code not in pre_excluded:
+                pre_excluded[code] = f'基准年行业为 {sector}，与所选 {industry} 不符'
+            continue
+        selected.append((code, name, {y: dict(values) for y, values in sorted(years.items()) if y in wanted}))
+    return selected
+
+
+def load_year_rows(blob: bytes, year: int, industry: str, years_needed: list[int], *,
+                   pre_excluded: dict[str, str] | None = None):
+    data = read_rows(blob)
+    companies = [(code, years[year][0], years[year][1], {y: rec[2] for y, rec in years.items()})
+                 for code, years in data.rows.items() if year in years]
+    return data.dataset_sha256, select_company_years(companies, year, industry, years_needed,
+                                                     pre_excluded=pre_excluded)
+
+
 def _sha_json(obj: Any) -> str:
     return hashlib.sha256(json.dumps(obj, ensure_ascii=False, sort_keys=True).encode('utf-8')).hexdigest()
 

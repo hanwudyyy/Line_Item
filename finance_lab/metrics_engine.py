@@ -4,6 +4,7 @@ from __future__ import annotations
 from fractions import Fraction
 from typing import Any
 
+from .dictionary import canonical_metric_id
 from .dictionary import get_metric_shared as get_metric  # G4-2：求值只读定义，共享引用代替逐次 deepcopy
 from .schema import is_registered_field
 
@@ -200,6 +201,14 @@ def evaluate_metric(
     if eval_err:
         return None, eval_err
     return val, None
+
+
+def compute_metric(metric_id: str, year_map: dict[int, dict[str, Fraction | None]],
+                   target_year: int) -> tuple[Fraction | None, str | None]:
+    try:
+        return evaluate_metric(canonical_metric_id(metric_id), year_map, target_year)
+    except KeyError as exc:
+        raise ValueError(f'暂不支持执行的指标: {metric_id}') from exc
 
 
 def evaluate_dupont_roe(
