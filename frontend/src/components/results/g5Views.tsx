@@ -2,10 +2,11 @@
  * G5-2R3 新增视图：全部为纯展示组件，输入为后端已算好的结果（分位数、贡献、排名、指数都不在前端计算）。
  * 与基础图表同一套画法：双线轴、衬线 I 表示目标公司、增加实心减少虚线框、数字用衬线体。
  */
-import { Fragment, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { fmtNum } from '../../lib/format';
 import type { Dict } from '../../types';
-import { AxisLabel, Canvas, LetterI, MultiLine, Rails, textW } from '../charts';
+import { AxisLabel, Canvas, LetterI, MultiLine, Rails, textW, useWidth } from '../charts';
+import { endLabels, nodeText, rankNodes, rankPeriods, rankSegments, tieNote, type RankNode, type RankSeries } from '../../lib/rankPath';
 
 const fmt = (v: number, digits = 2) => (Number.isFinite(v) ? fmtNum(v, digits) : '缺失');
 const signed = (v: number, digits = 2) => `${v >= 0 ? '+' : '−'}${fmt(Math.abs(v), digits)}`;
@@ -217,66 +218,126 @@ export function QuantileBand({ points, unit = '', title, name, note }: { points:
 }
 
 /* ---------- 5. 排名轨迹：名次写在线上的圆里 ---------- */
-export interface RankSeries {
-  label: string;
-  points: { period: string; rank: number | null; n: number; tied?: boolean }[];
+/** 一个点代表这一期、这个名次上的所有公司；外圈按公司分色。 */
+function NodeRing({ x, y, r, node }: { x: number; y: number; r: number; node: RankNode }) {
+  const k = node.members.length;
+  if (k === 1) return null;
+  const R = r + 3.5;
+  const at = (a: number) => `${x + R * Math.sin(a)} ${y - R * Math.cos(a)}`;
+  return node.members.map((m, i) => {
+    const a = (i / k) * 2 * Math.PI + 0.12;
+    const b = ((i + 1) / k) * 2 * Math.PI - 0.12;
+    return <path key={m.index} className={`c-ring c-s${(m.index % 5) + 1}`} d={`M${at(a)}A${R} ${R} 0 ${b - a > Math.PI ? 1 : 0} 1 ${at(b)}`} />;
+  });
 }
 
 export function RankPath({ series, title }: { series: RankSeries[]; title: string }) {
-  const all = series.flatMap((s) => s.points);
-  const ranks = all.map((p) => p.rank).filter((r): r is number => r != null);
-  if (!ranks.length) return null;
-  const lo = Math.min(...ranks);
-  const hi = Math.max(...ranks);
-  const periods = [...new Set(all.map((p) => p.period))].sort();
+  const [ref, w] = useWidth<HTMLElement>();
+  const [hover, setHover] = useState<string | null>(null);
+  const [pin, setPin] = useState<string | null>(null);
+  const shownKey = hover ?? pin;
+  useEffect(() => {
+    if (!shownKey) return;
+    const close = () => { setHover(null); setPin(null); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
+    const onDown = (e: PointerEvent) => { if (!(e.target as Element).closest?.('.c-hit')) close(); };
+    window.addEventListener('keydown', onKey);
+    document.addEventListener('pointerdown', onDown);
+    return () => { window.removeEventListener('keydown', onKey); document.removeEventListener('pointerdown', onDown); };
+  }, [shownKey]);
+
+  const nodes = rankNodes(series);
+  if (!nodes.length) return null;
+  const periods = rankPeriods(series);
+  const lo = Math.min(...nodes.map((p) => p.rank));
+  const hi = Math.max(...nodes.map((p) => p.rank));
   const cell = (s: RankSeries, p: string) => {
     const pt = s.points.find((q) => q.period === p);
     return pt?.rank != null ? `${pt.rank} / ${pt.n}${pt.tied ? '（并列）' : ''}` : '缺失';
   };
+  const measure = (t: string) => textW(t, 12.5);
+  const layout = (pad: number) => {
+    const slot = (w - pad - 22) / Math.max(periods.length - 1, 1);
+    const r = Math.min(12, Math.max(8, slot * 0.3));
+    // 同一期里挨得最近的两个名次也要分得开
+    const gaps = periods.flatMap((p) => {
+      const rs = nodes.filter((x) => x.period === p).map((x) => x.rank).sort((a, b) => a - b);
+      return rs.slice(1).map((v, i) => v - rs[i]);
+    });
+    const need = gaps.length ? ((2 * r + 9) / Math.min(...gaps)) * (hi - lo) : 0;
+    const plot = Math.min(400, Math.max(Math.min(266, (hi - lo + 1) * 30 + 6), need, 100));
+    const y = (rank: number) => 24 + (hi === lo ? plot / 2 : ((rank - lo) / (hi - lo)) * plot);
+    return { slot, r, y, H: plot + 90 };
+  };
+  const room = w * 0.3;
+  const wide = layout(Math.min(room, Math.max(...series.map((s) => measure(s.label)))) + 30);
+  let ends = endLabels(series, wide.y, measure, room);
+  const pad = ends ? Math.max(...ends.map((e) => measure(e.text))) + 36 : 40;
+  const { slot, r, y, H } = layout(pad);
+  ends = ends && ends.map((e) => ({ ...e, y: y(e.rank) }));
+  const right = w - pad;
+  const x = (p: string) => 22 + periods.indexOf(p) * slot;
+  const axis = H - 32;
+
+  const shown = nodes.find((node) => node.key === shownKey);
+  const head = shown && `${shown.period} 年第 ${shown.rank} 名，共 ${shown.n} 家`;
+  const extra = shown && tieNote(shown);
+  const tipW = shown ? Math.max(measure(head!), measure(extra!), ...shown.members.map((m) => measure(m.label) + 20)) + 24 : 0;
+  const below = w < 480 || tipW > w * 0.6;
+  const tip = shown && (
+    <div className={`c-tip${below ? ' below' : ''}`} role="status"
+      style={below ? undefined : { left: Math.min(Math.max(x(shown.period), tipW / 2), w - tipW / 2), top: y(shown.rank) - r - 7 }}>
+      <b>{head}</b>
+      {shown.members.map((m) => <div key={m.index} className={`tip-row c-s${(m.index % 5) + 1}`}><i />{m.label}</div>)}
+      {shown.members.length > 1 && <div>以上 {shown.members.length} 家并列</div>}
+      {extra && <div>{extra}</div>}
+    </div>
+  );
+  const toggle = (key: string) => {
+    setHover(null);
+    setPin(pin === key ? null : key);
+  };
   return (
     <Frame title={title} note="圆里是名次，越靠上越靠前" table={<Table head={['公司', ...periods]} rows={series.map((s) => [s.label, ...periods.map((p) => cell(s, p))])} />}>
-      <Canvas label={title} draw={(w, tip) => {
-        const pad = Math.min(w * 0.3, Math.max(...series.map((s) => textW(s.label, 12.5))) + 26);
-        const H = Math.min(320, Math.max(180, (hi - lo + 1) * 30 + 60));
-        const axis = H - 32;
-        const right = w - pad;
-        const slot = (right - 18) / Math.max(periods.length - 1, 1);
-        const x = (p: string) => 18 + periods.indexOf(p) * slot;
-        const y = (r: number) => 20 + ((r - lo) / Math.max(hi - lo, 1)) * (axis - 54);
-        const r = Math.min(12, Math.max(8, slot * 0.3));
-        const ends = series.map((s) => [...s.points].reverse().find((p) => p.rank != null)).map((p, i) => ({ i, y: p ? y(p.rank!) : 0 })).sort((a, b) => a.y - b.y);
-        for (let k = 1; k < ends.length; k++) ends[k].y = Math.max(ends[k].y, ends[k - 1].y + 17);
-        return {
-          h: H,
-          body: (
-            <>
-              <Rails x1={2} x2={right + 12} y={axis} />
-              {[...series.entries()].reverse().map(([si, s]) => {
-                const segs: Array<typeof s.points> = [];
-                let cur: typeof s.points = [];
-                for (const p of s.points) {
-                  if (p.rank != null) cur.push(p);
-                  else if (cur.length) { segs.push(cur); cur = []; } // 缺失期间断线
-                }
-                if (cur.length) segs.push(cur);
-                return (
-                  <g key={s.label} className={`c-s${(si % 5) + 1}${si === 0 ? ' c-s-hi' : ''}`}>
-                    {segs.map((seg, k) => <polyline key={k} className="c-mline" points={seg.map((p) => `${x(p.period)},${y(p.rank!)}`).join(' ')} />)}
-                    {s.points.filter((p) => p.rank != null).map((p) => (
-                      <g key={p.period} {...tip(x(p.period), y(p.rank!) - r - 4, <><b>{s.label}</b> {p.period}：第 {p.rank} 名，共 {p.n} 家{p.tied ? '（并列）' : ''}</>)}>
-                        <circle cx={x(p.period)} cy={y(p.rank!)} r={r} className={si === 0 ? 'c-node on' : 'c-node'} />
-                        <text x={x(p.period)} y={y(p.rank!) + 4.5} textAnchor="middle" className={`c-num${si === 0 ? ' inv' : ''}`}>{p.rank}</text>
-                      </g>
-                    ))}
-                  </g>
-                );
-              })}
-              {ends.map((e) => <text key={e.i} x={right + r + 8} y={e.y + 4} className={`c-label${e.i === 0 ? ' hi' : ''}`}>{series[e.i].label}</text>)}
-              {periods.map((p) => <text key={p} x={x(p)} y={H - 6} textAnchor="middle" className="c-tick">{slot < 34 ? p.slice(2) : p}</text>)}
-            </>
-          ),
-        };
-      }} />
+      {!ends && (
+        <div className="legend c-legend">
+          {series.map((s, i) => <span key={s.label} className={`c-s${(i % 5) + 1}`}><i />{s.label}</span>)}
+        </div>
+      )}
+      <figure className="chart" ref={ref}>
+        <svg viewBox={`0 0 ${w} ${H}`} width={w} height={H} role="group" aria-label={title}>
+          <Rails x1={2} x2={right + 12} y={axis} />
+          {rankSegments(series).map((g) => (
+            <line key={`${g.index}|${g.from}`} className={`c-mline c-s${(g.index % 5) + 1}`} x1={x(g.from)} y1={y(g.r1)} x2={x(g.to)} y2={y(g.r2)}
+              style={{ strokeWidth: (g.index === 0 ? 2.4 : 1.6) + g.under * 4 }} />
+          ))}
+          {nodes.map((node) => {
+            const main = node.members.some((m) => m.index === 0);
+            const cx = x(node.period);
+            const cy = y(node.rank);
+            const many = node.members.length > 1;
+            return (
+              <g key={node.key} className={`c-hit c-s${(node.members[0].index % 5) + 1}`} role="button" tabIndex={0} aria-label={nodeText(node)} aria-pressed={pin === node.key}
+                onPointerEnter={(e) => { if (e.pointerType === 'mouse') setHover(node.key); }}
+                onPointerLeave={(e) => { if (e.pointerType === 'mouse') { setHover(null); setPin(null); } }}
+                onFocus={(e) => { if (e.currentTarget.matches(':focus-visible')) setHover(node.key); }}
+                onBlur={() => { setHover(null); setPin(null); }}
+                onClick={() => toggle(node.key)}
+                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(node.key); } }}>
+                <circle className="c-hit-area" cx={cx} cy={cy} r={Math.min(Math.max(r + 5, 16), Math.max(slot / 2, r))} />
+                {many && <circle className="c-gap" cx={cx} cy={cy} r={r + 6} />}
+                <circle cx={cx} cy={cy} r={r} className={main ? 'c-node on' : 'c-node'} />
+                <NodeRing x={cx} y={cy} r={r} node={node} />
+                <text x={cx} y={cy + 4.5} textAnchor="middle" className={`c-num${main ? ' inv' : ''}`}>{node.rank}</text>
+                {(many || node.tied) && slot >= 30 && <text x={cx + r + 5} y={cy - r - 1} className="c-tie">{many ? `${node.members.length} 家` : '并列'}</text>}
+              </g>
+            );
+          })}
+          {ends?.map((e) => <text key={e.rank} x={right + r + 11} y={e.y + 4} className={`c-label${e.first ? ' hi' : ''}`}>{e.text}</text>)}
+          {periods.map((p) => <text key={p} x={x(p)} y={H - 6} textAnchor="middle" className="c-tick">{slot < 34 ? p.slice(2) : p}</text>)}
+        </svg>
+        {tip}
+      </figure>
     </Frame>
   );
 }

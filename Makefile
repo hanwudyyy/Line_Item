@@ -1,6 +1,6 @@
 PY = .isolated/bin/python
 SRC = .source/bin/python
-.PHONY: setup setup-source check test test-daily test-online demo probe web-install web-build web-dev api
+.PHONY: setup setup-source check test test-daily test-online demo probe web-install web-build web-test web-dev api
 setup:
 	python3 -m venv .isolated
 	$(PY) -m pip install -i https://pypi.org/simple -r requirements.lock.txt
@@ -29,6 +29,8 @@ web-install:
 	cd frontend && npm ci
 web-build:
 	cd frontend && npm run build
+web-test:
+	cd frontend && npm test
 web-dev:
 	cd frontend && npm run dev
 api:

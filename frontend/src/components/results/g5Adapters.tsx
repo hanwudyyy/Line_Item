@@ -144,7 +144,7 @@ export function RankPathOp({ out, spec }: { out: Dict; spec?: Dict }) {
     points: (m.by_year || []).map((y: Dict) => {
       const r = (y.rows || []).find((r: Dict) => r.code === c.code);
       return { period: String(y.year), rank: r?.industry_rank ?? null, n: r?.industry_n ?? 0,
-               tied: (r?.industry_tie_count ?? 1) > 1 };
+               tied: (r?.industry_tie_count ?? 1) > 1, tieCount: r?.industry_tie_count ?? undefined };
     }),
   }));
   if (!series.length || (m.by_year || []).length < 2) return null;
