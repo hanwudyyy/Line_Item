@@ -31,9 +31,6 @@ PKG = ROOT / 'finance_lab'
 ALLOWED = {
     'query.py': '没有登记样本原文的历史快照',
     'ops/engine.py': '复算旧记录中的 quarter_series',
-    'continuation.py': '读取旧季度研究的口径名称',
-    'ops/golden.py': '等价核对',
-    'ops/equivalence.py': '等价核对',
 }
 
 QUESTIONS = [

@@ -95,6 +95,7 @@ MAX_PERIOD_POINTS = 20
 QUARTER_ZH = '一二三四'
 BASIS_ZH = {'single': '单季', 'ytd': '年初至今', 'ttm': '滚动四季', 'reported': ''}
 COMPARISON_ZH = {'previous': '环比', 'yoy': '同比', 'base_period': '较基期'}
+LEGACY_QUARTER_MODES = {'level': '单季', 'ttm': '滚动四季', 'yoy': '比上年同季增减', 'qoq': '比上一季增减'}
 
 _KEY_Q = __import__('re').compile(r'^(\d{4})Q([1-4])$')
 _KEY_Y = __import__('re').compile(r'^(\d{4})$')

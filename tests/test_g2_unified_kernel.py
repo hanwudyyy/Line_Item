@@ -31,8 +31,9 @@ def _load(sample: str) -> tuple[bytes, str]:
 
 @pytest.mark.parametrize('sample', sorted(GOLDEN))
 def test_both_paths_unchanged_after_unification(sample: str) -> None:
+    from finance_lab.compat.task_executor import execute_extended_dsl
     blob, tpl = _load(sample)
-    now = golden_digests(blob, sample, tpl)['plans']
+    now = golden_digests(blob, sample, tpl, legacy_execute=execute_extended_dsl)['plans']
     before = GOLDEN[sample]['plans']
     assert set(now) == set(before)
     diff = [(k, before[k]['task'], before[k], now[k]) for k in before if before[k] != now[k]]

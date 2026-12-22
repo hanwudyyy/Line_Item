@@ -5,11 +5,11 @@
 import json
 
 from ..dictionary import get_metric
-from ..periods import decode
+from ..periods import LEGACY_QUARTER_MODES, decode
 from ..quarters import quarter_change, single_quarter, trailing_margin, ttm
 from ..sources.edgar.quarters import FIELDS
 
-MODES = {'level': '单季', 'ttm': '滚动四季', 'yoy': '比上年同季增减', 'qoq': '比上一季增减'}
+MODES = LEGACY_QUARTER_MODES
 STOCKS = {'assets', 'total_liabilities'}
 
 

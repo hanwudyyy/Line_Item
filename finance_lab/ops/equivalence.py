@@ -74,9 +74,8 @@ def generate_plans(panel: Panel, sample: str, template: str = 'general', *, max_
                     yield plan
 
 
-def run_equivalence(blob: bytes, sample: str, template: str = 'general', *, limit: int | None = None) -> dict[str, Any]:
-    from ..compat.task_executor import execute_extended_dsl
-
+def run_equivalence(blob: bytes, sample: str, template: str = 'general', *, legacy_execute: Any,
+                    limit: int | None = None) -> dict[str, Any]:
     panel = Panel.from_blob(blob)
     checked, failures, skipped, rejected_v4 = 0, [], 0, 0
     by_task: dict[str, int] = {}
@@ -84,7 +83,7 @@ def run_equivalence(blob: bytes, sample: str, template: str = 'general', *, limi
         if limit is not None and checked >= limit:
             break
         try:
-            task_res = execute_extended_dsl(plan, blob=blob, db_path=None, snapshot_id=None, session_id=None, exclude_set=set())
+            task_res = legacy_execute(plan, blob=blob, db_path=None, snapshot_id=None, session_id=None, exclude_set=set())
         except ValueError:
             skipped += 1
             continue

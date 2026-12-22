@@ -232,8 +232,9 @@ def test_lookahead_and_template_rejections(c15) -> None:
 
 @pytest.mark.parametrize('sample', ['demo', 'annual', 'c15'])
 def test_tasks_equal_compiled_programs(sample: str) -> None:
+    from finance_lab.compat.task_executor import execute_extended_dsl
     blob = load_sample(sample)[0]
-    rep = run_equivalence(blob, sample)
+    rep = run_equivalence(blob, sample, legacy_execute=execute_extended_dsl)
     assert rep['checked'] >= 140, rep
     assert set(rep['by_task']) == {'peer_compare', 'company_lookup', 'dupont', 'screen', 'compare'}
     assert rep['failures'] == [], rep['failures'][:3]
@@ -276,9 +277,11 @@ def test_tasks_equal_compiled_programs_on_built_us_samples() -> None:
     keys = [k for k in SAMPLES if k.startswith('us_')]
     if not keys:
         pytest.skip('未构建美股样本')
+    from finance_lab.compat.task_executor import execute_extended_dsl
     total = 0
     for key in keys:
-        rep = run_equivalence(load_sample(key)[0], key, sample_metadata(key).get('statement_template') or 'general')
+        rep = run_equivalence(load_sample(key)[0], key, sample_metadata(key).get('statement_template') or 'general',
+                              legacy_execute=execute_extended_dsl)
         assert rep['failures'] == [], (key, rep['failures'][:3])
         total += rep['checked']
     assert total >= 500
