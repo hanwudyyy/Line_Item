@@ -530,3 +530,13 @@ button.rs-ref { border: 0; }
   .composer.inline .model-name, .composer-bar:has(.budget-control) .model-name { display: none; }
   .ask-target { gap: 12px; padding: 9px 14px 8px; }
 }
+
+/* 点击区域：文字不放大，用透明层把可点范围扩到至少 24 像素高 */
+.ask-target button, .rs-ref, .rs-number, .rs-filings a { position: relative; }
+.rs-filings a { display: inline-block; }
+.ask-target button::after, .rs-ref::after, .rs-number::after, .rs-filings a::after { content: ''; position: absolute; }
+.ask-target button::after { inset: -6px -8px; }
+.rs-ref::after, .rs-filings a::after { inset: -5px 0; }
+.rs-number::after { inset: 0 -4px; }
+.rs-filings summary, .notes summary { padding-block: 4px; margin-block: -4px; }
+.rs-filings details[open] summary { margin-bottom: 4px; }

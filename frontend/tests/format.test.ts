@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { fmtDelta, fmtGap, fmtSigned, fmtThreshold, setCurrency, signOf } from '../src/lib/format.ts';
+import { fmtDelta, fmtGap, fmtSigned, fmtThreshold, fmtValue, gapDigits, setCurrency, signOf } from '../src/lib/format.ts';
 import { diffText, planRows } from '../src/lib/plan.ts';
 import type { CatalogApi } from '../src/lib/catalog.tsx';
 
@@ -33,6 +33,10 @@ test('差多少：金额换算，百分比写成百分点，次数保留三位',
   assert.equal(fmtGap(-1.2e8, '元'), '1.20 亿元');
   assert.equal(fmtGap(-3.456, '%'), '3.46 个百分点');
   assert.equal(fmtGap(0.1234, '次'), '0.123 次');
+  assert.equal(fmtGap(-12.345, '天'), '12.3 天');
+  // 差值与数值本身的小数位一致
+  for (const u of ['次', '天', '%']) assert.equal(fmtGap(1, u).match(/\d\.(\d+)/)![1].length, fmtValue(1, u).match(/\d\.(\d+)/)![1].length);
+  assert.equal(signOf(0.004, gapDigits('次')), '+');
 });
 
 test('四舍五入后为 0 的差值不带正负号', () => {

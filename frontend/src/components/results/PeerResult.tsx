@@ -1,6 +1,6 @@
 import { RankingTable } from './SharedFigures';
 import { useCatalog } from '../../lib/catalog';
-import { fmtGap, fmtMoney, fmtNum, fmtValue, isMoneyUnit, isNum, signOf, unitSuffix } from '../../lib/format';
+import { fmtGap, fmtMoney, fmtNum, fmtValue, gapDigits, isMoneyUnit, isNum, signOf, unitSuffix } from '../../lib/format';
 import type { Dict, Execution } from '../../types';
 import { RankStrip } from '../charts';
 import { Notes } from '../Notes';
@@ -57,7 +57,7 @@ export function PeerStats({ ex }: P) {
         value={fmtNum(g.percentile, 1)}
         sub="0–100，数值越高百分位越高"
       />
-      <Stat label="行业中位数" value={fmtValue(g.median, unit)} sub={`与中位数差 ${signOf(g.diff_vs_median)}${fmtGap(g.diff_vs_median, unit)}`} />
+      <Stat label="行业中位数" value={fmtValue(g.median, unit)} sub={`与中位数差 ${signOf(g.diff_vs_median, gapDigits(unit))}${fmtGap(g.diff_vs_median, unit)}`} />
       <Stat label="四分位区间" value={isMoneyUnit(unit) ? `${fmtMoney(g.q1, unit)} – ${fmtMoney(g.q3, unit)}` : `${fmtNum(g.q1, 1)} – ${fmtNum(g.q3, 1)}`} sub="中间 50% 公司的范围" />
     </div>
   );

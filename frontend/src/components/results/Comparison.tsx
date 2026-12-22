@@ -1,5 +1,5 @@
 import { useCatalog } from '../../lib/catalog';
-import { fmtMoney, fmtNum, fmtSigned, isMoneyUnit, isNum } from '../../lib/format';
+import { fmtGap, fmtValue, gapDigits, isNum, signOf } from '../../lib/format';
 import type { ComparisonItem, StepComparison } from '../../types';
 
 function value(it: ComparisonItem, v: number | null, total?: number): string {
@@ -10,22 +10,17 @@ function value(it: ComparisonItem, v: number | null, total?: number): string {
     case 'count':
       return `${v} 家`;
   }
-  if (it.unit === '%') return `${fmtNum(v)}%`;
-  if (it.unit === 'percentage_point') return `${fmtSigned(v)} 个百分点`;
-  if (isMoneyUnit(it.unit)) return fmtMoney(v, it.unit);
-  if (it.unit === '次') return fmtNum(v, 3);
-  return fmtNum(v);
+  return fmtValue(v, it.unit);
 }
 
 function delta(it: ComparisonItem): { text: string; dir: 'up' | 'down' | 'flat' } {
   const d = it.delta;
   if (!isNum(d)) return { text: '—', dir: 'flat' };
-  if (Math.abs(d) < 0.005) return { text: '不变', dir: 'flat' };
+  const sign = signOf(d, gapDigits(it.unit));
+  if (!sign) return { text: '不变', dir: 'flat' };
   if (it.kind === 'rank') return d < 0 ? { text: `前进 ${-d} 位`, dir: 'up' } : { text: `后退 ${d} 位`, dir: 'down' };
   if (it.kind === 'count') return { text: `${d > 0 ? '+' : '−'}${Math.abs(d)} 家`, dir: 'flat' };
-  const pp = it.unit === '%' || it.unit === 'percentage_point';
-  const txt = isMoneyUnit(it.unit) ? `${d > 0 ? '+' : '−'}${fmtMoney(Math.abs(d), it.unit)}` : `${fmtSigned(d, it.unit === '次' ? 3 : 2)}${pp ? ' 个百分点' : ''}`;
-  return { text: txt, dir: d > 0 ? 'up' : 'down' };
+  return { text: `${sign}${fmtGap(d, it.unit)}`, dir: d > 0 ? 'up' : 'down' };
 }
 
 export function Comparison({

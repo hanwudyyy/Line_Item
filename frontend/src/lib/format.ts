@@ -172,12 +172,17 @@ export function signOf(v: unknown, digits = 2): string {
   return v > 0 ? '+' : '−';
 }
 
+/** 差值保留的小数位，与 fmtValue 对同一单位的位数一致。 */
+export function gapDigits(unit?: string | null): number {
+  return unit === '次' ? 3 : unit === '天' ? 1 : 2;
+}
+
 /** 两个数之间差多少（不带正负号），单位随指标：百分比的差是百分点，金额换算到亿/万。 */
 export function fmtGap(v: unknown, unit?: string | null, cur?: string): string {
   if (!isNum(v)) return '—';
   const a = Math.abs(v);
   if (isMoneyUnit(unit)) return fmtMoney(a, unit, cur);
-  return `${fmtNum(a, unit === '次' ? 3 : 2)}${unit === '%' ? ' 个百分点' : unitSuffix(unit)}`;
+  return `${fmtNum(a, gapDigits(unit))}${unit === '%' ? ' 个百分点' : unitSuffix(unit)}`;
 }
 
 export function fmtPct(rate: unknown, digits = 1): string {
