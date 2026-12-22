@@ -1,5 +1,5 @@
 import type { CatalogApi } from './catalog';
-import { EVENT_ZH, OP_ZH, unitSuffix } from './format.ts';
+import { EVENT_ZH, OP_ZH, fmtThreshold, isMoneyUnit, unitSuffix } from './format.ts';
 import type { Dict } from '../types';
 
 export interface PlanRow {
@@ -23,7 +23,7 @@ function src(fieldSources: Record<string, string> | undefined, ...keys: string[]
 function condText(c: Dict, cat: CatalogApi): string {
   const m = cat.metric(c.metric);
   const th = c.threshold ?? c.threshold_pp;
-  return `${m.zh_name} ${OP_ZH[c.op] || c.op} ${th}${unitSuffix(m.unit)}`;
+  return `${m.zh_name} ${OP_ZH[c.op] || c.op} ${isMoneyUnit(m.unit) ? fmtThreshold(Number(th), m.unit) : `${th}${unitSuffix(m.unit)}`}`;
 }
 
 /** Turn a validated plan into human-readable rows tagged with where each value came from. */
@@ -189,7 +189,7 @@ export function diffText(d: { field: string; old: unknown; new: unknown }, cat: 
     const m = cat.metric(c.metric);
     const v = c.threshold ?? c.threshold_pp;
     const unit = c.threshold_pp !== undefined ? ' 个百分点' : m.unit === '%' ? '%' : '';
-    return [m.zh_name, OP_ZH[c.op] || c.op, v !== undefined ? `${v}${unit}` : ''].filter(Boolean).join(' ');
+    return [m.zh_name, OP_ZH[c.op] || c.op, v === undefined ? '' : isMoneyUnit(m.unit) ? fmtThreshold(Number(v), m.unit) : `${v}${unit}`].filter(Boolean).join(' ');
   };
   const fmt = (v: unknown, key = d.field): string => {
     if (v === null || v === undefined || v === '') return '—';

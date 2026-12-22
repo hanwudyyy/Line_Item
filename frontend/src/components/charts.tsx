@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { fmtNum, isNum } from '../lib/format';
+import { fmtNum, fmtSigned, isNum } from '../lib/format';
 
 /*
  * 图表绘制：不依赖图表库，颜色全部取自 CSS 变量。
@@ -128,7 +128,6 @@ function ticks(lo: number, hi: number, count = 5): number[] {
   return out;
 }
 
-const signed = (v: number, d = 2) => `${v >= 0 ? '+' : '−'}${fmtNum(Math.abs(v), d)}`;
 /** 期数多时只标部分横轴标签，末期始终标出。 */
 const showTick = (i: number, n: number, slot: number, need = 40) => {
   const every = Math.max(1, Math.ceil(need / slot));
@@ -145,12 +144,14 @@ export interface StripPoint {
   highlight?: boolean;
 }
 
-export function RankStrip({ points, q1, median, q3, unit = '', label }: {
+export function RankStrip({ points, q1, median, q3, unit = '', format, label }: {
   points: StripPoint[];
   q1?: number | null;
   median?: number | null;
   q3?: number | null;
   unit?: string;
+  /** 数值自带单位时使用（如金额换算到亿/万），此时不再加 unit。 */
+  format?: (v: number) => string;
   label: string;
 }) {
   if (!points.length) return null;
@@ -162,7 +163,7 @@ export function RankStrip({ points, q1, median, q3, unit = '', label }: {
   const [lo, hi] = niceExtent(inside.length ? inside : points.map((p) => p.value), 0.04);
   const low = points.filter((p) => p.value < lo);
   const high = points.filter((p) => p.value > hi);
-  const val = (v: number) => `${fmtNum(v)}${unit}`;
+  const val = format ?? ((v: number) => `${fmtNum(v)}${unit}`);
   const target = points.find((p) => p.highlight);
   const peers = points.filter((p) => !p.highlight);
   return (
@@ -172,7 +173,7 @@ export function RankStrip({ points, q1, median, q3, unit = '', label }: {
         <span className="legend">
           {target && <><svg width="9" height="14" aria-hidden><LetterI x={4.5} y1={1} y2={13} w={8} /></svg>{target.name}</>}
           <i className="lg-dot" />同行
-          {isNum(q1) && isNum(q3) && <><i className="lg-band" />中间 50%：{fmtNum(q1)}–{val(q3)}</>}
+          {isNum(q1) && isNum(q3) && <><i className="lg-band" />中间 50%：{format ? format(q1) : fmtNum(q1)}–{val(q3)}</>}
         </span>
       }
       draw={(w, tip) => {
@@ -318,7 +319,7 @@ export function Waterfall({ steps, unit = '%', label }: { steps: WaterfallStep[]
             const y2 = Math.max(y(Math.min(from, b.to)), y1 + 2);
             const next = bars[i + 1];
             const cls = b.kind === 'total' ? 'c-total' : b.value >= 0 ? 'c-plus' : 'c-minus';
-            const text = b.kind === 'total' ? `${fmtNum(b.value)}${unit}` : signed(b.value);
+            const text = b.kind === 'total' ? `${fmtNum(b.value)}${unit}` : fmtSigned(b.value);
             const base = y(cut ? lo : 0);
             const down = b.kind === 'total' && !cut && b.to < 0; // 负的合计从零线向下画，双线放在零线上方
             return (
@@ -580,7 +581,7 @@ export function GapLetters({ rows, unit = '', label, name, refName = '同行中�
                     {isNum(m) && <text x={cx} y={up ? y(m) + 18 : y(m) - 8} className="c-num dim" textAnchor="middle">{fmtNum(m)}</text>}
                     {!isNum(t) && <text x={cx} y={224} className="c-note" textAnchor="middle">缺失</text>}
                     <text x={cx} y={260} className="c-tick" textAnchor="middle">{r.year}</text>
-                    {both && <text x={cx} y={278} className={`c-note${now ? ' hi' : ''}`} textAnchor="middle">{signed(t - m)}</text>}
+                    {both && <text x={cx} y={278} className={`c-note${now ? ' hi' : ''}`} textAnchor="middle">{fmtSigned(t - m)}</text>}
                   </g>
                 );
               })}

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useCatalog } from '../../lib/catalog';
-import { OP_ZH, fmtNum, fmtValue, unitSuffix } from '../../lib/format';
+import { OP_ZH, fmtGap, fmtThreshold, fmtValue } from '../../lib/format';
 import type { Dict, Execution } from '../../types';
 import { Disclosure } from '../ui';
 import { shortName } from './opViews';
@@ -67,8 +67,7 @@ export function ScreenFunnel({ ex }: P) {
           return (
             <div key={s.step} className="funnel-step">
               <div className="funnel-cond">
-                条件 {s.step}：{s.zh_name || cat.metricName(s.metric)} {OP_ZH[s.op] || s.op} {Number(s.threshold)}
-                {unitSuffix(unit)}
+                条件 {s.step}：{s.zh_name || cat.metricName(s.metric)} {OP_ZH[s.op] || s.op} {fmtThreshold(Number(s.threshold), unit)}
                 <span className="muted"> · 筛掉 {s.filtered_out_count} 家</span>
               </div>
               <div className="funnel-track">
@@ -80,9 +79,8 @@ export function ScreenFunnel({ ex }: P) {
                 <div className="boundary">
                   <span className="muted small">贴近门槛：</span>
                   {s.boundary_companies.map((b: Dict) => (
-                    <span key={b.code} className={`chip ${b.passed ? 'chip-pass' : 'chip-fail'}`} title={`距门槛 ${fmtNum(b.distance)}`}>
-                      {shortName(b.name)} {fmtNum(b.value, 1)}
-                      {unitSuffix(unit)}
+                    <span key={b.code} className={`chip ${b.passed ? 'chip-pass' : 'chip-fail'}`} title={`距门槛 ${fmtGap(b.distance, unit)}`}>
+                      {shortName(b.name)} {fmtValue(b.value, unit, 1)}
                     </span>
                   ))}
                 </div>

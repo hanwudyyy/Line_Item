@@ -1,6 +1,6 @@
 import { RankingTable } from './SharedFigures';
 import { useCatalog } from '../../lib/catalog';
-import { fmtNum, fmtSigned, fmtValue, isNum, unitSuffix } from '../../lib/format';
+import { fmtGap, fmtMoney, fmtNum, fmtValue, isMoneyUnit, isNum, signOf, unitSuffix } from '../../lib/format';
 import type { Dict, Execution } from '../../types';
 import { RankStrip } from '../charts';
 import { Notes } from '../Notes';
@@ -42,8 +42,7 @@ export function PeerHeadline({ ex }: P) {
       {plan.year} 年 <b>{name}</b> 的{metricName}为 <b>{fmtValue(g.target_value, unit)}</b>，在 {g.n} 家同业中
       {asc ? '（从低到高）' : '（从高到低）'}排第 <b className="txt-accent">{g.rank}</b> 位
       {Number(g.tie_count) > 1 ? `（与 ${Number(g.tie_count) - 1} 家并列）` : ''}；行业中位数为 {fmtValue(g.median, unit)}，
-      {name}比中位数{Number(g.diff_vs_median) >= 0 ? '高' : '低'} {fmtNum(Math.abs(g.diff_vs_median))}
-      {unit === '%' ? ' 个百分点' : unitSuffix(unit)}。
+      {name}比中位数{Number(g.diff_vs_median) >= 0 ? '高' : '低'} {fmtGap(g.diff_vs_median, unit)}。
     </Headline>
   );
 }
@@ -58,8 +57,8 @@ export function PeerStats({ ex }: P) {
         value={fmtNum(g.percentile, 1)}
         sub="0–100，数值越高百分位越高"
       />
-      <Stat label="行业中位数" value={fmtValue(g.median, unit)} sub={`与中位数差 ${fmtSigned(g.diff_vs_median)}${unit === '%' ? ' 个百分点' : unitSuffix(unit)}`} />
-      <Stat label="四分位区间" value={`${fmtNum(g.q1, 1)} – ${fmtNum(g.q3, 1)}`} sub="中间 50% 公司的范围" />
+      <Stat label="行业中位数" value={fmtValue(g.median, unit)} sub={`与中位数差 ${signOf(g.diff_vs_median)}${fmtGap(g.diff_vs_median, unit)}`} />
+      <Stat label="四分位区间" value={isMoneyUnit(unit) ? `${fmtMoney(g.q1, unit)} – ${fmtMoney(g.q3, unit)}` : `${fmtNum(g.q1, 1)} – ${fmtNum(g.q3, 1)}`} sub="中间 50% 公司的范围" />
     </div>
   );
 }
@@ -72,6 +71,7 @@ export function PeerRankStrip({ ex }: P) {
     <RankStrip
       label={`${metricName}同业分布`}
       unit={unitSuffix(unit)}
+      format={isMoneyUnit(unit) ? (v) => fmtMoney(v, unit) : undefined}
       q1={g.q1}
       median={g.median}
       q3={g.q3}

@@ -1,7 +1,7 @@
 import { AnnualSeries, RankingTable, DupontBridge, ComparisonBars, numeric as n } from './SharedFigures';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useCatalog } from '../../lib/catalog';
-import { EVENT_ZH, OP_ZH, fmtNum, fmtPct, fmtSigned, isMoneyUnit, isNum, unitSuffix } from '../../lib/format';
+import { EVENT_ZH, OP_ZH, fmtMoney, fmtNum, fmtPct, fmtSigned, fmtThreshold, isMoneyUnit, isNum, unitSuffix } from '../../lib/format';
 import { DECOMPOSE_LABEL, VIEW_LABEL, type ViewId, type ViewSpec } from '../../lib/views';
 import type { Dict, ResearchConclusion, ResearchResult } from '../../types';
 import { GapLetters, GroupBars, LineChart, MultiLine, PairedBars, RankStrip, Scatter, Waterfall } from '../charts';
@@ -273,6 +273,7 @@ function CrossSectionStrip({ out }: OpProps) {
       <RankStrip
         label={`${out.year}年${out.zh_name}同业分布`}
         unit={unitSuffix(out.unit)}
+        format={isMoneyUnit(out.unit) ? (v) => fmtMoney(v, out.unit) : undefined}
         q1={n(st.q1) as number}
         median={n(st.median) as number}
         q3={n(st.q3) as number}
@@ -392,7 +393,7 @@ function ScreenFunnelBars({ out }: OpProps) {
           { label: '全部样本', sub: '', value: total, tone: 'muted' as const },
           ...steps.map((s) => ({
             label: `条件 ${s.step}`,
-            sub: `${s.zh_name || cat.metricName(s.metric)} ${OP_ZH[s.op] || s.op} ${n(s.threshold)}${unitSuffix(cat.metric(s.metric).unit)}`,
+            sub: `${s.zh_name || cat.metricName(s.metric)} ${OP_ZH[s.op] || s.op} ${fmtThreshold(n(s.threshold), cat.metric(s.metric).unit)}`,
             value: Number(s.passed_count),
             tone: 'accent' as const,
           })),
@@ -410,7 +411,7 @@ function GroupCompareBars({ out }: OpProps) {
   const mean = out.summary === 'mean_diff';
   const gb: Dict = out.group_by || {};
   const oc: Dict = out.outcome || {};
-  const cond = `${cat.metricName(gb.metric)}${OP_ZH[gb.op] || gb.op} ${n(gb.threshold)}${unitSuffix(cat.metric(gb.metric).unit)}`;
+  const cond = `${cat.metricName(gb.metric)}${OP_ZH[gb.op] || gb.op} ${fmtThreshold(n(gb.threshold), cat.metric(gb.metric).unit)}`;
   return (
     <Titled
       title={mean ? `${cat.metricName(oc.metric)}平均变化` : `次年${cat.metricName(oc.metric)}${EVENT_ZH[oc.event] || '变化'}的比例`}

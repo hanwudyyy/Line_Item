@@ -9,7 +9,7 @@ import { FilingEvidence } from './FilingEvidence';
 import { useEffect, useState, useRef } from 'react';
 import { useCatalog, useReadableSummary } from '../lib/catalog';
 import { researchConfirmation } from '../lib/confirmation';
-import { clsx, fmtDelta, fmtValue, optionText, splitOptions } from '../lib/format';
+import { clsx, fmtDelta, fmtThreshold, fmtValue, optionText, splitOptions } from '../lib/format';
 import type { ReactNode } from 'react';
 import type { ContentBlock, FindingFormula, HypothesisEvidence, ResearchAction, ResearchConclusion, ResearchHypothesis, ResearchRecord, ResearchResult, ResearchStep, UpdateValue } from '../types';
 import { Badge, Callout, ClarifyInput, Disclosure, Spinner } from './ui';
@@ -219,7 +219,7 @@ function useDescribe() {
         return `${c(a.company)} ${DECOMPOSE_LABEL[a.kind] || a.kind} ${a.base_year ? `${a.base_year}→` : ''}${a.year}`;
       }
       case 'screen':
-        return `${a.year} 年筛选：${(a.conditions || []).map((x: any) => `${m(x.metric)} ${({ gt: '>', ge: '≥', lt: '<', le: '≤' } as any)[x.op]} ${x.threshold}`).join(' 且 ')}`;
+        return `${a.year} 年筛选：${(a.conditions || []).map((x: any) => `${m(x.metric)} ${({ gt: '>', ge: '≥', lt: '<', le: '≤' } as any)[x.op]} ${fmtThreshold(x.threshold, cat.metric(x.metric).unit)}`).join(' 且 ')}`;
       case 'group_compare':
         return `${a.year} 年按 ${m(a.group_by?.metric)} 分组，比较 ${m(a.outcome?.metric)} 的后续变化`;
       case 'derive':

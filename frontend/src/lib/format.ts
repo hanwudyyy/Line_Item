@@ -81,8 +81,7 @@ export function fmtNum(v: unknown, digits = 2): string {
 export function fmtSigned(v: unknown, digits = 2): string {
   if (!isNum(v)) return '—';
   const s = fmtNum(Math.abs(v), digits);
-  if (Math.abs(v) < 0.5 * 10 ** -digits) return s;
-  return v > 0 ? `+${s}` : `−${s}`;
+  return `${signOf(v, digits)}${s}`;
 }
 
 /* 金额币种：指标字典里的“元”表示“金额”，实际币种由当前数据集决定（A 股人民币、美股美元、日本日元、韩国韩元）。
@@ -155,6 +154,30 @@ export function unitSuffix(unit?: string | null): string {
   if (unit === '天') return ' 天';
   if (unit === '次') return ' 次';
   return '';
+}
+
+/** 用户设定的门槛：金额换算到亿/万并带币种，但不四舍五入，确认的数字必须与执行的一致；其余单位保留原值。 */
+export function fmtThreshold(v: unknown, unit?: string | null, cur?: string): string {
+  if (!isNum(v)) return '—';
+  if (!isMoneyUnit(unit)) return `${v}${unitSuffix(unit)}`;
+  const base = unit === '万元' ? v * 1e4 : v;
+  const abs = Math.abs(base);
+  const [div, scale] = abs >= 1e8 ? [1e8, '亿'] : abs >= 1e4 ? [1e4, '万'] : [1, ''];
+  return `${(base / div).toLocaleString('zh-CN', { maximumFractionDigits: 10 }).replace('-', '−')} ${scale}${cur || currencyName}`;
+}
+
+/** 差值的符号：四舍五入后为 0 时不带符号。 */
+export function signOf(v: unknown, digits = 2): string {
+  if (!isNum(v) || Math.abs(v) < 0.5 * 10 ** -digits) return '';
+  return v > 0 ? '+' : '−';
+}
+
+/** 两个数之间差多少（不带正负号），单位随指标：百分比的差是百分点，金额换算到亿/万。 */
+export function fmtGap(v: unknown, unit?: string | null, cur?: string): string {
+  if (!isNum(v)) return '—';
+  const a = Math.abs(v);
+  if (isMoneyUnit(unit)) return fmtMoney(a, unit, cur);
+  return `${fmtNum(a, unit === '次' ? 3 : 2)}${unit === '%' ? ' 个百分点' : unitSuffix(unit)}`;
 }
 
 export function fmtPct(rate: unknown, digits = 1): string {
