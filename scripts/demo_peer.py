@@ -10,11 +10,11 @@ from finance_lab.replay import verify_bundle
 
 def main() -> None:
     with TemporaryDirectory() as work, TestClient(create_app(Path(work) / 'demo.duckdb')) as client:
-        client.get('/api/v1/workspace', params={'sample': 'c15'}).raise_for_status()
+        client.get('/api/v1/workspace', params={'sample': 'us_sic3711'}).raise_for_status()
         study_id = None
-        for question in ('2024年山西汾酒的资产负债率在同业中从高到低排第几', '换成2023年'):
+        for question in ('2025年福特汽车的毛利率在同业中从高到低排第几？', '换成2023年'):
             response = client.post('/api/v1/parse', json={
-                'sample': 'c15', 'question': question, 'mode': 'rule', 'study_id': study_id,
+                'sample': 'us_sic3711', 'question': question, 'mode': 'rule', 'study_id': study_id,
             })
             response.raise_for_status()
             parsed = response.json()
@@ -22,17 +22,17 @@ def main() -> None:
             if candidate['status'] not in ('executable', 'executable_with_defaults'):
                 raise RuntimeError(candidate['status'])
             plan = candidate['plan']
-            expected = dict(task='peer_compare', sample='c15', company_code='600809',
-                            metric='debt_to_assets', year=2023 if study_id else 2024, order='desc')
+            expected = dict(task='peer_compare', sample='us_sic3711', company_code='F',
+                            metric='gross_margin_pct', year=2023 if study_id else 2025, order='desc')
             if any(plan.get(k) != v for k, v in expected.items()):
                 raise RuntimeError('示例方案与预期不符，已停止确认')
             # Only confirm these fixed demonstration questions, never arbitrary user input.
             request = {k: parsed[k] for k in ('study_id', 'candidate_digest', 'operation_id', 'expected_revision')}
-            result = client.post('/api/v1/confirm', json={'sample': 'c15', **request})
+            result = client.post('/api/v1/confirm', json={'sample': 'us_sic3711', **request})
             result.raise_for_status()
             study_id = result.json()['study_id']
         print(result.json()['execution']['step_comparison']['summary_zh'])
-        export = client.post('/api/v1/export', json={'sample': 'c15', 'study_id': study_id})
+        export = client.post('/api/v1/export', json={'sample': 'us_sic3711', 'study_id': study_id})
         export.raise_for_status()
         download = client.get(export.json()['download_zip_url'])
         download.raise_for_status()
