@@ -4,7 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from finance_lab.api import create_app
-from finance_lab.query import resolve_ops_source
+from finance_lab.query import execute_confirmed_plan, resolve_ops_source
 from finance_lab.research_store import verify_research_bundle
 from finance_lab.samples import load_sample
 from finance_lab.storage import _connect, import_snapshot
@@ -89,3 +89,32 @@ def test_quick_check_copy_continue_export_chain_executes_primary_once(tmp_path, 
     assert bundle.status_code == 200 and verify_research_bundle(bundle.content)['ok']
     assert client.get('/api/v1/research-projects/' + project_id).status_code == 404
     assert client.get('/api/v1/research-projects/' + copy_project).status_code == 200
+
+
+@pytest.mark.parametrize('scenario', ['registered', 'changed', 'broken', 'unregistered'])
+def test_bank_template_is_enforced_or_stops_before_compat_execution(tmp_path, monkeypatch, scenario):
+    from finance_lab.storage import get_snapshot_coverage
+
+    blob, _, original_meta = load_sample('c15')
+    meta = {**original_meta, 'statement_template': 'bank'}
+    db = tmp_path / f'{scenario}.duckdb'
+    sid = import_snapshot(db, blob, meta, sample_key='c15' if scenario != 'unregistered' else None,
+                          owner_session='s')['snapshot_id']
+    context = {**get_snapshot_coverage(db, sid, session_id='s'), 'sample': 'c15'}
+    if scenario in ('changed', 'broken'):
+        monkeypatch.setattr('finance_lab.samples.load_sample', lambda _: (blob + b'\n', '制造业', original_meta))
+    if scenario == 'broken':
+        with _connect(db) as con:
+            con.execute("UPDATE sources SET metadata_json='{}'")
+    ops_source = None if scenario != 'registered' else resolve_ops_source(db, sid, 's')
+    plan = {'task': 'screen', 'sample': 'c15', 'year': 2024, 'industry': '酒、饮料和精制茶制造业',
+            'conditions': [{'metric': 'gross_margin_pct', 'op': 'gt', 'threshold': 50}]}
+    with _connect(db, read_only=True) as con:
+        before = [con.execute(f'SELECT count(*) FROM {table}').fetchone()[0] for table in ('calls', 'study_operations')]
+    with pytest.raises(ValueError):
+        execute_confirmed_plan({'status': 'executable', 'plan': plan, 'validation': {'ok': True}},
+                               confirmed=True, context=context, db_path=db, snapshot_id=sid, session_id='s',
+                               ops_source=ops_source)
+    with _connect(db, read_only=True) as con:
+        after = [con.execute(f'SELECT count(*) FROM {table}').fetchone()[0] for table in ('calls', 'study_operations')]
+    assert after == before
