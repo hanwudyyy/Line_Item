@@ -20,8 +20,6 @@
 """
 from __future__ import annotations
 
-import hashlib
-import json
 from typing import Any
 
 BLOCKS_VERSION = 'g2-13-blocks-v1'
@@ -343,10 +341,6 @@ def compose_blocks(conclusion: dict, record: dict) -> dict[str, Any]:
     if lim:
         add({'type': 'limits', 'items': lim})
     return {'version': BLOCKS_VERSION, 'items': items}
-
-
-def blocks_digest(blocks: dict) -> str:
-    return hashlib.sha256(json.dumps(blocks, ensure_ascii=False, sort_keys=True).encode('utf-8')).hexdigest()
 
 
 _LIMIT_TEMPLATES = ('文中描述的是财报数字的变化，不说明经营上的原因',)

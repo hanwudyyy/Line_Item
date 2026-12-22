@@ -225,20 +225,3 @@ def list_skills() -> list[dict]:
 def select_skills_for_stage(stage: str) -> list[dict]:
     """Select research skills applicable to a given workflow stage."""
     return [deepcopy(s) for s in RESEARCH_SKILLS.values() if s['stage'] == stage]
-
-
-def skills_manifest() -> dict:
-    """Return compact skill metadata suitable for prompt summaries and study archiving."""
-    return {
-        'version': SKILLS_VERSION,
-        'skills': [
-            {
-                'skill_id': s['skill_id'],
-                'title': s['title'],
-                'stage': s['stage'],
-                'trigger': s['trigger'],
-                'exit_conditions': s['exit_conditions'],
-            }
-            for s in list_skills()
-        ],
-    }

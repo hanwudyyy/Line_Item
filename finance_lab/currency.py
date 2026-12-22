@@ -39,15 +39,6 @@ def word(code: str | None) -> str:
     return CURRENCIES.get(normalize(code), CURRENCIES[DEFAULT])['word']
 
 
-def code_of_word(w: str | None) -> str | None:
-    """正文里的币种词 → 代码；'円' 等别名也可。不是币种词时返回 None。"""
-    v = str(w or '').strip().lower()
-    for code, c in CURRENCIES.items():
-        if v and (v == c['word'] or v in c['aliases']):
-            return code
-    return None
-
-
 def money_units(code: str | None) -> dict[str, int]:
     """用户写金额门槛时可用的单位 → 倍数（键为小写）。"""
     c = CURRENCIES.get(normalize(code), CURRENCIES[DEFAULT])

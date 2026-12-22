@@ -86,13 +86,5 @@ def list_tasks(db: Path | str, *, limit: int = 20) -> list[dict[str, Any]]:
         return []
 
 
-def active_count(db: Path | str) -> int:
-    try:
-        with _connect(db, read_only=True) as con:
-            return con.execute('SELECT count(*) FROM g4_tasks WHERE state IN (?, ?, ?)', list(ACTIVE)).fetchone()[0]
-    except Exception:  # noqa: BLE001
-        return 0
-
-
 def as_json(tasks: list[dict[str, Any]]) -> str:
     return json.dumps(tasks, ensure_ascii=False, default=str)

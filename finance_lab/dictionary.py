@@ -1180,28 +1180,6 @@ def list_metrics(available_only: bool = False) -> list[dict]:
     return sorted(items, key=lambda item: item['metric_id'])
 
 
-def resolve_alias(text: str) -> str | None:
-    """Resolve a user phrase or column alias to a canonical metric_id."""
-    cleaned = text.strip().lower()
-    if not cleaned:
-        return None
-    canon = canonical_metric_id(cleaned)
-    if canon in INDICATOR_DICTIONARY:
-        return canon
-    best_match: tuple[int, str] | None = None
-    for metric_id, entry in INDICATOR_DICTIONARY.items():
-        candidates = [entry['zh_name'], *entry['aliases']]
-        for alias in candidates:
-            alias_low = alias.lower()
-            if alias_low == cleaned:
-                return metric_id
-            if alias_low in cleaned:
-                score = len(alias_low)
-                if best_match is None or score > best_match[0]:
-                    best_match = (score, metric_id)
-    return best_match[1] if best_match else None
-
-
 def check_metric_availability(
     metric_id: str,
     available_fields: set[str],

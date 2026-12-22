@@ -195,14 +195,6 @@ _MODEL_PRESETS: list[dict[str, str]] = [
 ]
 
 
-def _model_status() -> dict[str, Any]:
-    try:
-        cfg = LLMConfig.from_env()
-    except LLMServiceError:
-        return {'configured': False, 'model': None}
-    return {'configured': True, 'model': cfg.model}
-
-
 def _metric_catalog(available_fields: set[str], template: str = 'general') -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for m in list_metrics():
