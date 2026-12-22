@@ -9,6 +9,7 @@ import threading
 import time
 import uuid
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from copy import deepcopy
 from pathlib import Path
 from typing import Any, Callable, Literal
@@ -20,6 +21,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StrictInt, model_validator
 
+from . import model_preferences
 from .core import decode_csv_bytes
 from . import diagnostics as diag
 from .dictionary import list_metrics
@@ -492,6 +494,7 @@ class _ModelConfigTestReq(BaseModel):
 
 
 class _ModelConfigSaveReq(BaseModel):
+    remember: bool = True
     source: str = Field(pattern='^(env|custom)$')
     base_url: str = ''
     model: str = ''
@@ -576,9 +579,12 @@ def create_app(
 
     app = FastAPI(title='财报研究助手 API', version='1.0.0', lifespan=_lifespan)
 
+    profile = ContextVar('model_profile', default='')
+
     @app.middleware('http')
     async def _g4_diagnostics(request: Request, call_next):
         # G4-0：每个请求一个 request_id，经 contextvars 传给下游计时；诊断关闭时仅生成编号。
+        profile.set(request.cookies.get(model_preferences.COOKIE, ''))
         rid = request.headers.get('X-Request-Id') or diag.new_request_id()
         diag.bind(request_id=rid)
         started = time.perf_counter_ns()
@@ -630,9 +636,38 @@ def create_app(
         except LLMServiceError:
             return None
 
+    def _custom_config(session_id: str) -> LLMConfig | None:
+        try:
+            saved = model_preferences.ModelPreferences(_resolve_db_path()).load(profile.get())
+        except OSError as exc:
+            raise HTTPException(503, detail={'code': 'settings_read', 'message': '无法读取本机模型设置'}) from exc
+        return saved or session_llm_configs.get(session_id)
+
+    def _save_custom(session_id: str, cfg: LLMConfig | None, remember: bool,
+                     request: Request, response: Response) -> None:
+        store = model_preferences.ModelPreferences(_resolve_db_path())
+        token = profile.get()
+        try:
+            if cfg and remember:
+                token = store.save(cfg, token)
+                response.set_cookie(model_preferences.COOKIE, token, max_age=model_preferences.MAX_AGE,
+                                    path='/api/v1', httponly=True, samesite='strict',
+                                    secure=request.url.scheme == 'https')
+                profile.set(token)
+            elif token:
+                store.clear(token)
+                response.delete_cookie(model_preferences.COOKIE, path='/api/v1')
+                profile.set('')
+        except OSError as exc:
+            raise HTTPException(503, detail={'code': 'settings_write', 'message': '本机模型设置无法写入，请检查目录权限'}) from exc
+        if cfg and not remember:
+            session_llm_configs[session_id] = cfg
+        else:
+            session_llm_configs.pop(session_id, None)
+
     def _resolve_session_llm(session_id: str) -> tuple[str, LLMConfig | None]:
         with state_lock:
-            custom = session_llm_configs.get(session_id)
+            custom = _custom_config(session_id)
         if custom is not None:
             return 'custom', custom
         env_cfg = _env_llm_config()
@@ -645,7 +680,7 @@ def create_app(
     def _model_config_status(session_id: str) -> dict[str, Any]:
         env_cfg = _env_llm_config()
         with state_lock:
-            custom_cfg = session_llm_configs.get(session_id)
+            custom_cfg = _custom_config(session_id)
         active_source = 'custom' if custom_cfg is not None else 'env'
         active_cfg = custom_cfg if custom_cfg is not None else env_cfg
         return {
@@ -656,6 +691,7 @@ def create_app(
             'env_configured': env_cfg is not None,
             'env_model': env_cfg.model if env_cfg is not None else None,
             'custom_configured': custom_cfg is not None,
+            'remembered': custom_cfg is not None and session_id not in session_llm_configs,
             'custom_model': custom_cfg.model if custom_cfg is not None else None,
             'custom_base_url': mask_base_url(custom_cfg.base_url) if custom_cfg is not None else None,
             'presets': deepcopy(_MODEL_PRESETS),
@@ -1341,6 +1377,7 @@ def create_app(
         from .period_store import attach, quarter_summary
         qsum = quarter_summary(attach(sample, blob, meta))
         quarterly = qsum['companies']
+        model_status = _model_config_status(session_id)
         tasks = [
             {**{k: v for k, v in t.items() if k != 'requires'}, 'available': all(f in fields for f in t['requires'])}
             for t in _TASK_CATALOG
@@ -1385,9 +1422,9 @@ def create_app(
             'market': info.get('market') or 'cn',
             'boundaries': _boundaries(ctx.get('statement_template') or 'general'),
             'model': {
-                'configured': _model_config_status(session_id)['configured'],
-                'model': _model_config_status(session_id)['model'],
-                'source': _model_config_status(session_id)['source'],
+                'configured': model_status['configured'],
+                'model': model_status['model'],
+                'source': model_status['source'],
             },
         }
 
@@ -1412,7 +1449,7 @@ def create_app(
             raw_key = req.api_key.strip()
             if not raw_key:
                 with state_lock:
-                    existing = session_llm_configs.get(session_id)
+                    existing = _custom_config(session_id)
                 if existing is not None and normalize_llm_base_url(existing.base_url) == clean_url:
                     raw_key = existing.api_key
             if not raw_key:
@@ -1447,7 +1484,7 @@ def create_app(
         session_id = _get_or_issue_session(request, response)
         if req.source == 'env':
             with state_lock:
-                session_llm_configs.pop(session_id, None)
+                _save_custom(session_id, None, False, request, response)
                 verified_drafts.pop(session_id, None)
                 test_generations[session_id] = test_generations.get(session_id, 0) + 1
             return _sanitize_public_payload(_model_config_status(session_id))
@@ -1460,7 +1497,7 @@ def create_app(
             raw_key = req.api_key.strip()
             if not raw_key:
                 with state_lock:
-                    existing = session_llm_configs.get(session_id)
+                    existing = _custom_config(session_id)
                 if existing is not None and normalize_llm_base_url(existing.base_url) == clean_url:
                     raw_key = existing.api_key
             if not raw_key:
@@ -1468,18 +1505,16 @@ def create_app(
             cfg = LLMConfig(provider='custom', base_url=clean_url, api_key=raw_key, model=model_name, timeout_s=60.0)
             fp = _draft_fingerprint(cfg)
             with state_lock:
-                already_verified = verified_drafts.get(session_id) == fp
+                generation = test_generations.get(session_id, 0) + 1
+                test_generations[session_id] = generation
+                already_verified = verified_drafts.pop(session_id, None) == fp
             if not already_verified:
                 transport = llm_transport_factory(cfg) if llm_transport_factory is not None else None
-                try:
-                    test_llm_connection(cfg, transport=transport)
-                except LLMServiceError:
-                    with state_lock:
-                        verified_drafts.pop(session_id, None)
-                    raise
+                test_llm_connection(cfg, transport=transport)
             with state_lock:
-                session_llm_configs[session_id] = cfg
-                verified_drafts.pop(session_id, None)
+                if test_generations.get(session_id) != generation:
+                    raise HTTPException(409, detail={'code': 'stale_config', 'message': '设置已改变，请重新确认'})
+                _save_custom(session_id, cfg, req.remember, request, response)
         except LLMServiceError as exc:
             raise HTTPException(status_code=400, detail={'code': exc.code, 'message': str(exc)}) from exc
 

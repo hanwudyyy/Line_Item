@@ -135,7 +135,7 @@ export const api = {
   testModelConfig: (p: { base_url: string; model: string; api_key: string }) =>
     post<ModelTestResponse>('/api/v1/model-config/test', p),
 
-  saveModelConfig: (p: { source: 'env' | 'custom'; base_url: string; model: string; api_key: string }) =>
+  saveModelConfig: (p: { source: 'env' | 'custom'; remember: boolean; base_url: string; model: string; api_key: string }) =>
     request<ModelConfigStatus>('/api/v1/model-config', { method: 'PUT', body: JSON.stringify(p) }),
 
   researchProgress: (token: string) => request<ResearchProgress>(`/api/v1/research/progress/${token}`),

@@ -30,6 +30,7 @@ export function ModelSettingsModal({
   const [baseUrl, setBaseUrl] = useState<string>('https://api.deepseek.com');
   const [modelName, setModelName] = useState<string>('');
   const [apiKey, setApiKey] = useState<string>('');
+  const [remember, setRemember] = useState(true);
   const [showKey, setShowKey] = useState(false);
   const [testing, setTesting] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -70,8 +71,12 @@ export function ModelSettingsModal({
   }, [open]);
 
   useEffect(() => {
-    if (!open) return;
-    const initSource = config?.source || (config?.env_configured ? 'env' : 'custom');
+    if (!open) {
+      setApiKey('');
+      return;
+    }
+    setRemember(config?.custom_configured ? config.remembered : true);
+    const initSource = config?.configured ? config.source : 'custom';
     setSource(initSource);
     const initialUrl = config?.custom_base_url || presets[0]?.base_url || 'https://api.deepseek.com';
     const matched = presets.find((p) => normalizeBaseUrl(p.base_url) === normalizeBaseUrl(initialUrl));
@@ -103,7 +108,7 @@ export function ModelSettingsModal({
 
   const activeDesc = config?.configured
     ? config.source === 'custom'
-      ? `正在使用本次会话自定义 · ${config.model}`
+      ? `${config.remembered ? '已在本机保存' : '仅本次会话'} · ${config.model}`
       : `正在使用环境变量 · ${config.model}`
     : '当前未配置模型，内置规则始终可用';
 
@@ -150,7 +155,9 @@ export function ModelSettingsModal({
     }
     setSaving(true);
     try {
-      const next = await api.saveModelConfig({ source, base_url: baseUrl, model: modelName, api_key: apiKey });
+      const next = await api.saveModelConfig(source === 'custom'
+        ? { source, base_url: baseUrl, model: modelName, api_key: apiKey, remember }
+        : { source, base_url: '', model: '', api_key: '', remember: false });
       onSaved(next);
       onClose();
     } catch (e) {
@@ -209,7 +216,7 @@ export function ModelSettingsModal({
                   invalidateTest();
                 }}
               >
-                本次会话自定义
+                自定义模型
               </button>
             </div>
           </div>
@@ -217,8 +224,8 @@ export function ModelSettingsModal({
           {source === 'env' ? (
             <Callout tone={config?.env_configured ? 'info' : 'warn'}>
               {config?.env_configured
-                ? `已读取服务端环境变量（当前模型：${config.env_model}）。选择“保存并使用”将恢复环境变量配置并清除会话自定义覆盖。`
-                : '服务端环境变量（LLM_BASE_URL / LLM_API_KEY / LLM_MODEL）未配置。可切换到“本次会话自定义”接入自己的模型，或继续使用离线的内置规则。'}
+                ? `已读取服务端环境变量（当前模型：${config.env_model}）。选择“保存并使用”将恢复环境变量配置并清除已保存的自定义模型。`
+                : '未配置环境变量。保存后将清除自定义模型，使用离线规则。'}
             </Callout>
           ) : (
             <>
@@ -307,7 +314,14 @@ export function ModelSettingsModal({
                     {showKey ? '隐藏' : '显示'}
                   </button>
                 </div>
-                <span className="muted small">密钥只保存在服务端当前会话的内存里，不写入浏览器存储、研究档案或导出包。“测试连接”会发送一条最小请求，可能产生少量费用。</span>
+                <label className="remember-model">
+                  <input type="checkbox" checked={remember} disabled={busy} onChange={(e) => setRemember(e.target.checked)} />
+                  在这台电脑上记住模型和密钥
+                </label>
+                <span className="muted small">
+                  {remember ? '密钥以明文保存在本机设置文件中，同一浏览器下次自动使用。共享电脑请取消勾选。' : '保存后仅本次会话有效，并删除之前保存的模型配置。'}
+                  测试连接可能产生少量费用。
+                </span>
               </div>
             </>
           )}
@@ -335,7 +349,7 @@ export function ModelSettingsModal({
               取消
             </button>
             <button type="button" className="btn btn-primary btn-sm" onClick={save} disabled={busy}>
-              {saving ? <Spinner label="验证并保存…" /> : '保存并使用'}
+              {saving ? <Spinner label="保存中…" /> : source === 'env' && config?.custom_configured ? '清除自定义并切换' : '保存并使用'}
             </button>
           </div>
         </footer>

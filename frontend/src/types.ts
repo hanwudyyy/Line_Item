@@ -165,6 +165,7 @@ export interface ModelConfigStatus {
   env_configured: boolean;
   env_model: string | null;
   custom_configured: boolean;
+  remembered: boolean;
   custom_model: string | null;
   custom_base_url: string | null;
   presets: ModelPreset[];

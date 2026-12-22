@@ -62,7 +62,7 @@ export function SourceKeyPanel({
       <div className="sec-contact-head">
         <b>{src.name} API 密钥</b>
         {st.configured ? (
-          <span className="small">{st.source === 'panel' ? '已在本机保存' : `已配置，来自环境变量 ${st.env_name}`}</span>
+          <span className="small">{st.source === 'panel' ? '已保存，下次自动使用' : `已配置，来自环境变量 ${st.env_name}`}</span>
         ) : (
           <span className="small warn-text">未填写，暂时不能导入</span>
         )}
@@ -92,7 +92,7 @@ export function SourceKeyPanel({
             <a href={src.apply} target="_blank" rel="noreferrer">
               {src.full}
             </a>
-            。密钥只发送给该来源，保存在本机 data/settings，不写入缓存、日志或导出包。
+            。保存后自动沿用。密钥以明文保存在本机 data/settings，可随时更换或清除。
           </p>
           <label className="field">
             <span>API 密钥</span>
@@ -101,6 +101,7 @@ export function SourceKeyPanel({
               type="password"
               name={`${market}-source-key`}
               value={key}
+              placeholder={st.source === 'panel' ? '已保存，请输入新密钥以更换' : '输入 API 密钥'}
               maxLength={128}
               onChange={(e) => setKey(e.target.value.trim())}
               autoComplete="off"

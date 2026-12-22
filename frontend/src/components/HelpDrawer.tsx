@@ -109,7 +109,7 @@ export function HelpDrawer({
               <h3>内置规则和 AI 模型</h3>
               <p>
                 内置规则离线运行、速度快，适合常见问法；AI 模型能理解更自由的表达，需要配置模型（当前：
-                {(modelConfig?.configured ? `${modelConfig.source === 'custom' ? '会话自定义' : '环境变量'} · ${modelConfig.model}` : c?.model.configured ? c.model.model : '未配置')}
+                {(modelConfig?.configured ? `${modelConfig.source === 'custom' ? '自定义模型' : '环境变量'} · ${modelConfig.model}` : c?.model.configured ? c.model.model : '未配置')}
                 ）。两种方式产生的方案都要经过同一套程序校验，并由你确认。
               </p>
               <h3>读结果时注意</h3>

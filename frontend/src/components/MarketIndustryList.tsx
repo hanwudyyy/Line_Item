@@ -90,7 +90,7 @@ export function MarketIndustryList({
 
   return (
     <>
-      {market !== 'cn' && <SourceKeyPanel market={market} forceOpen={keyRejected} disabled={running} onChanged={() => void load()} />}
+      {market !== 'cn' && <SourceKeyPanel key={market} market={market} forceOpen={keyRejected} disabled={running} onChanged={() => void load()} />}
       {check && !check.ready && (
         <Callout
           tone="warn"
