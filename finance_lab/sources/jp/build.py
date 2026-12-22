@@ -21,7 +21,7 @@ from typing import Any, Callable
 
 from ...core import ROOT
 from ...schema import ALL_REGISTERED_FIELDS
-from ..base import FISCAL_YEAR_RULE, SourceError, fiscal_year_label
+from ..base import FISCAL_YEAR_RULE, SourceError, _fmt, fiscal_year_label
 from ..sample_files import write_sample
 from .client import EdinetClient
 
@@ -157,13 +157,6 @@ def annual_docs(client: EdinetClient, days: list[str], codes: set[str],
                     and doc.get('withdrawalStatus') == '0' and doc.get('periodEnd')):
                 out.setdefault(doc['edinetCode'], []).append(doc)
     return out
-
-
-def _fmt(v: Decimal | None) -> str:
-    if v is None:
-        return ''
-    s = format(v, 'f')
-    return s.rstrip('0').rstrip('.') if '.' in s else s
 
 
 def load_names() -> dict[str, dict]:

@@ -18,7 +18,7 @@ from typing import Any, Callable
 
 from ...core import ROOT
 from ...schema import ALL_REGISTERED_FIELDS
-from ..base import FISCAL_YEAR_RULE, SourceError
+from ..base import FISCAL_YEAR_RULE, SourceError, _fmt
 from ..sample_files import write_sample
 from .client import NO_DATA, DartClient
 
@@ -115,13 +115,6 @@ def pick(rows: list[dict], field: str, column: str = 'thstrm_amount') -> tuple[D
             return v, {'sj_div': sj, 'account_id': hit.get('account_id'), 'account_nm': hit.get('account_nm'),
                        'matched_by': how, 'column': column, 'note': note, 'rcept_no': hit.get('rcept_no')}
     return None, None
-
-
-def _fmt(v: Decimal | None) -> str:
-    if v is None:
-        return ''
-    s = format(v, 'f')
-    return s.rstrip('0').rstrip('.') if '.' in s else s
 
 
 def load_names(market: str) -> dict[str, dict]:

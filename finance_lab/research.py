@@ -15,7 +15,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 import os
 
@@ -33,6 +32,7 @@ from .llm_client import LLMClient, LLMServiceError
 from .model_gateway import ModelBudgetExceeded, ModelGateway, empty_usage
 from .ops import OP_SPECS, OPS_VERSION, OpsValidationError, Panel, op_catalog, op_signatures, run_program, validate_program
 from .ops.compile import compile_task_plan
+from .ops.engine import _canon
 from .kernels import dupont_contributions
 from .capabilities import compact_capability_catalog, lookup_catalog
 from .topics import detect_topic
@@ -52,10 +52,6 @@ BUDGET_LIMITS = {'model_calls': (1, None), 'op_steps': (4, 24), 'review_rounds':
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec='seconds')
-
-
-def _canon(obj: Any) -> str:
-    return json.dumps(obj, sort_keys=True, ensure_ascii=False, separators=(',', ':'))
 
 
 def normalize_budget(budget: dict | None) -> dict[str, int]:

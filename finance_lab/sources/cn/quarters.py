@@ -10,10 +10,9 @@ from __future__ import annotations
 
 import time
 import threading
-from decimal import Decimal, InvalidOperation
 from typing import Any, Callable, Iterable
 
-from ..base import CompanyPeriod, Disclosure, SourceError
+from ..base import CompanyPeriod, Disclosure, SourceError, _dec as _d
 from ..vcache import VersionedCache, fetch_versioned
 
 ADAPTER = 'finance_lab.sources.cn.quarters@1'
@@ -108,16 +107,6 @@ def fetch_company(symbol: str, cache: VersionedCache, fetcher: Callable[[str, st
             out['quarterly'][sheet] = rows
             out['versions'][f'em_quarterly/{sheet}'] = entry
     return out
-
-
-def _d(v: Any) -> Decimal | None:
-    if v is None or isinstance(v, bool):
-        return None
-    try:
-        d = Decimal(str(v))
-    except InvalidOperation:
-        return None
-    return d if d.is_finite() else None
 
 
 def _day(v: Any) -> str | None:

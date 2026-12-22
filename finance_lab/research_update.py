@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 from copy import deepcopy
 from fractions import Fraction
 from typing import Any
@@ -10,17 +9,13 @@ from typing import Any
 from . import fin_values as FV
 from .dictionary import get_metric
 from .ops import Panel, replay_program, run_program
-from .ops.engine import num
+from .ops.engine import _canon, num
 from .research import ResearchEngine, ResearchError, _now, build_limitations, summarize_result
 from .research_store import ResearchConflict, ResearchStore, ensure_snapshot, load_snapshot
 
 UPDATE_VERSION = 'g5-4-manual-update-v1'
 COMPARISON_VERSION = 'g5-4-comparison-v2'
 LEGACY_COMPARISON_VERSION = 'g5-4-comparison-v1'
-
-
-def _canon(value: Any) -> str:
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
 
 
 def _supported_step(record: dict) -> dict | None:

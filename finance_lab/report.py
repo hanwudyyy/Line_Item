@@ -8,7 +8,6 @@ import json
 import subprocess
 import zipfile
 from datetime import datetime, timezone
-from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +28,7 @@ from .samples import SAMPLES, load_sample
 from .skills import SKILLS_VERSION
 from .storage import RULE_VERSION, _authorize_snapshot, _connect, get_field_provenance, init_db
 from .tasks import LEGACY_DEFAULT_TASK_VERSIONS, get_task, has_task
+from .tasks.base import fraction_str as _fraction_str
 from .tools import build_chart_table_and_svg, classify_comparison_evidence, compare_recomputed_bundles
 
 BUNDLE_VERSION = '0.2'
@@ -108,12 +108,6 @@ def _git_commit_short() -> str | None:
     except (OSError, subprocess.SubprocessError):
         return None
     return None
-
-
-def _fraction_str(val: Fraction | None) -> str | None:
-    if val is None:
-        return None
-    return f'{val.numerator}/{val.denominator}'
 
 
 def _resolve_recorded_task_version(
