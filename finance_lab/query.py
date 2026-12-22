@@ -173,9 +173,10 @@ def execute_confirmed_plan(
     if not isinstance(plan, dict):
         raise ValueError('方案未通过校验，禁止执行查询')
 
-    if ops_source is None and db_path is not None and snapshot_id is not None:
+    effective_snapshot_id = snapshot_id or context.get('snapshot_id')
+    if ops_source is None and db_path is not None and effective_snapshot_id is not None:
         with _connect(db_path, read_only=True) as con:
-            info = _authorize_snapshot(con, snapshot_id, session_id=session_id)
+            info = _authorize_snapshot(con, effective_snapshot_id, session_id=session_id)
             frozen_meta = load_snapshot_metadata(con, info)
         if frozen_meta is None:
             raise ValueError('无法恢复研究快照的冻结口径，已停止计算')
@@ -190,7 +191,6 @@ def execute_confirmed_plan(
         )
     validated_plan = recheck['plan']
 
-    effective_snapshot_id = snapshot_id or context.get('snapshot_id')
     exclude_set = {str(c).strip() for c in (exclude_codes or []) if str(c).strip()}
 
     plugin = get_task(validated_plan['task'])

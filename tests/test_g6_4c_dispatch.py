@@ -91,8 +91,9 @@ def test_quick_check_copy_continue_export_chain_executes_primary_once(tmp_path, 
     assert client.get('/api/v1/research-projects/' + copy_project).status_code == 200
 
 
+@pytest.mark.parametrize('context_only', [False, True])
 @pytest.mark.parametrize('scenario', ['registered', 'changed', 'broken', 'unregistered'])
-def test_bank_template_is_enforced_or_stops_before_compat_execution(tmp_path, monkeypatch, scenario):
+def test_bank_template_is_enforced_or_stops_before_compat_execution(tmp_path, monkeypatch, scenario, context_only):
     from finance_lab.storage import get_snapshot_coverage
 
     blob, _, original_meta = load_sample('c15')
@@ -113,8 +114,8 @@ def test_bank_template_is_enforced_or_stops_before_compat_execution(tmp_path, mo
         before = [con.execute(f'SELECT count(*) FROM {table}').fetchone()[0] for table in ('calls', 'study_operations')]
     with pytest.raises(ValueError):
         execute_confirmed_plan({'status': 'executable', 'plan': plan, 'validation': {'ok': True}},
-                               confirmed=True, context=context, db_path=db, snapshot_id=sid, session_id='s',
-                               ops_source=ops_source)
+                               confirmed=True, context=context, db_path=db,
+                               snapshot_id=None if context_only else sid, session_id='s', ops_source=ops_source)
     with _connect(db, read_only=True) as con:
         after = [con.execute(f'SELECT count(*) FROM {table}').fetchone()[0] for table in ('calls', 'study_operations')]
     assert after == before
