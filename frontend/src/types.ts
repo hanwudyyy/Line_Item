@@ -665,14 +665,6 @@ export type ContentBlock =
   | { id: string; type: 'evidence'; sub_question: string | null; facts: string[]; interpretations: string[] }
   | { id: string; type: 'limits'; items: Array<{ text: string; finding?: string; kind?: string }> };
 
-export interface ResearchRunItem {
-  run_id: string;
-  sample: string;
-  question: string;
-  status: string;
-  updated_at: string;
-}
-
 export interface ResearchProjectItem {
   project_id: string;
   title: string;

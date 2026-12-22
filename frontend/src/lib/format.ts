@@ -16,14 +16,6 @@ export function taskLabelOf(plan: { task?: string; company_codes?: unknown } | n
   return TASK_LABEL[t] || t;
 }
 
-export const TASK_ICON: Record<TaskId, string> = {
-  compare: '⇄',
-  peer_compare: '≣',
-  screen: '⊻',
-  dupont: '∏',
-  company_lookup: '◷',
-};
-
 /** 澄清选项可能是字符串，也可能被后端或模型返回成对象（曾导致 React #31 白屏）。统一转成文字。 */
 export function optionText(o: unknown): string {
   if (o == null) return '';
@@ -182,10 +174,6 @@ export function pReading(p: unknown): string {
   if (p < 0.05) return '差异较明显';
   if (p < 0.1) return '差异有一定迹象，但证据偏弱';
   return '差异可能只是偶然，不足以下结论';
-}
-
-export function shortId(id?: string | null): string {
-  return id ? id.replace(/^(ST|PL|RS|CL|MC|AR)_/, '') : '—';
 }
 
 export function clsx(...xs: Array<string | false | null | undefined>): string {
