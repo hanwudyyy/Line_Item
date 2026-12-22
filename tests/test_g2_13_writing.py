@@ -222,7 +222,7 @@ def test_old_conclusions_are_not_held_to_new_cause_rule(ctx) -> None:
     client = Script([{'facts': [ROE_FACT], 'answers': [{'sub_question': 'Q1', 'facts': ['F1']}]}])
     rec = _record(ctx)
     out = write_conclusion(rec, ModelGateway(client, rec), ctx['names'])
-    assert out['version'] == 'g2-13-conclusion-v6' and reverify_conclusion(out, rec, ctx['names']) == []
+    assert out['version'] == 'g2-13-conclusion-v7' and reverify_conclusion(out, rec, ctx['names']) == []
     tampered = copy.deepcopy(out)
     tampered['interpretations'] = [{'id': 'I1', 'text': '这体现了品牌优势。', 'based_on': ['F1']}]
     assert any('经营原因' in e for x in reverify_conclusion(tampered, rec, ctx['names']) for e in x['errors'])

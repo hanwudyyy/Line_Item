@@ -33,7 +33,9 @@ from .hypotheses import HEDGE_WORDS, STATUS_ZH as HYP_STATUS_ZH, guard_phrases, 
 from .llm_client import LLMClient, LLMServiceError
 from .writing_guide import WRITING_GUIDE, WRITING_GUIDE_VERSION
 
-CONCLUSION_VERSION = 'g2-13-conclusion-v6'  # v6（G3-5）：解读须与所依据事实的指标和比较范围相符； v5：写作指南与核验分开，数字可由程序回填，拦截把经营原因写成结论；v4：附带内容块（blocks）； v2：结论附带程序提取的发现（findings）；v3：发现补齐六类，并拦截无门槛扫描依据的“稳健”说法
+CONCLUSION_VERSION = 'g2-13-conclusion-v7'  # v7（G7-4）：拆解事实补齐解读范围指标（scope_metrics），不改既有 metrics；v6（G3-5）：解读须与所依据事实的指标和比较范围相符； v5：写作指南与核验分开，数字可由程序回填，拦截把经营原因写成结论；v4：附带内容块（blocks）； v2：结论附带程序提取的发现（findings）；v3：发现补齐六类，并拦截无门槛扫描依据的“稳健”说法
+# 没有模型参与的结论（快答、规则模式、季度）文字由程序生成，v7 的改动与它们无关；继续记为 v6，已导出的旧包才能逐项重算一致
+RULE_CONCLUSION_VERSION = 'g2-13-conclusion-v6'
 WRITER_PROMPT_VERSION = 'g2-writer-v5'
 MAX_REWRITES = 1  # G2-13 A4：只重写被拒的条目，最多一次，且服从剩余额度
 
@@ -176,6 +178,110 @@ def _dunit(unit: str) -> str:
     return 'percentage_point' if unit in ('%', 'percentage_point') else unit
 
 
+# G7-4：拆解事实在 scope_errors 中的指标覆盖（仅用于解读范围核对，不改动既有 metrics 字段）。
+# expense_change、asset_growth_structure、ocf_profit_gap 仅计算原始金额科目及其差额，没有对应的非原始指标 ID，不登记。
+_EXPENSE_STRUCTURE_SCOPE_METRICS: dict[str, str] = {
+    'cost_of_revenue': 'cost_of_revenue_pct',
+    'sga_expense': 'sga_ratio_pct',
+    'sales_expense': 'sales_expense_ratio_pct',
+    'admin_expense': 'admin_expense_ratio_pct',
+    'rd_expense': 'rd_expense_ratio_pct',
+    'finance_expense': 'finance_expense_ratio_pct',
+}
+
+_DECOMPOSE_SCOPE_METRICS: dict[str, dict[str, Any]] = {
+    'ccc': {
+        'level': {'ccc_days'},
+        'delta': {'ccc_days'},
+        'parts': {
+            'ar_turnover_days': {'ccc_days', 'ar_turnover_days'},
+            'inventory_turnover_days': {'ccc_days', 'inventory_turnover_days'},
+            'ap_turnover_days': {'ccc_days', 'ap_turnover_days'},
+        },
+    },
+    'fcf_change': {
+        'level': {'free_cash_flow'},
+        'delta': {'free_cash_flow', 'fcf_change'},
+        'parts': {
+            'ocf': {'free_cash_flow', 'fcf_change'},
+            'capex': {'free_cash_flow', 'fcf_change'},
+        },
+    },
+    'roa_two_factor': {
+        'level': {'roa'},
+        'delta': {'roa'},
+        'parts': {
+            'margin': {'roa', 'net_margin'},
+            'turnover': {'roa', 'asset_turnover'},
+        },
+    },
+    'gross_profit_change': {
+        'level': {'gross_profit'},
+        'delta': {'gross_profit'},
+        'parts': {
+            'revenue': {'gross_profit'},
+            'gross_margin': {'gross_profit', 'gross_margin_pct'},
+        },
+    },
+    'nwc_change': {
+        'level': {'net_working_capital'},
+        'delta': {'net_working_capital'},
+        'parts': {
+            'current_assets': {'net_working_capital'},
+            'current_liabilities': {'net_working_capital'},
+        },
+    },
+    'net_borrowings_change': {
+        'level': {'net_borrowings'},
+        'delta': {'net_borrowings'},
+        'parts': {
+            'short_term_debt': {'net_borrowings'},
+            'long_term_debt': {'net_borrowings'},
+            'cash': {'net_borrowings'},
+        },
+    },
+    'inventory_days_change': {
+        'level': {'inventory_turnover_days'},
+        'delta': {'inventory_turnover_days'},
+        'parts': {
+            'stock': {'inventory_turnover_days'},
+            'denom_inv': {'inventory_turnover_days'},
+        },
+    },
+    'ar_days_change': {
+        'level': {'ar_turnover_days'},
+        'delta': {'ar_turnover_days'},
+        'parts': {
+            'stock': {'ar_turnover_days'},
+            'denom_inv': {'ar_turnover_days'},
+        },
+    },
+    'rd_change': {
+        'parts': {
+            'rd_intensity': {'rd_expense_ratio_pct'},
+        },
+    },
+    'operating_profit_bridge': {
+        'parts': {
+            'gross_profit': {'gross_profit'},
+        },
+    },
+}
+
+
+def _decompose_scope_metrics(kind: str, path: str) -> set[str] | None:
+    spec = _DECOMPOSE_SCOPE_METRICS.get(kind)
+    if not spec:
+        return None
+    if path in ('start', 'end', 'ccc_base', 'ccc_curr'):
+        return spec.get('level')
+    if path in ('delta', 'unexplained'):
+        return spec.get('delta')
+    if path.startswith('contributions.'):
+        return (spec.get('parts') or {}).get(path[len('contributions.'):])
+    return None
+
+
 def build_catalog(results: list[dict], currency: str = 'CNY') -> dict[str, dict[str, Any]]:
     """把各结果中的关键数值整理成可引用清单。
 
@@ -186,13 +292,17 @@ def build_catalog(results: list[dict], currency: str = 'CNY') -> dict[str, dict[
     default_currency = currency
 
     def put(rid: str, path: str, raw: Any, unit: str, label: str, names: list[str] | None = None, kind: str = 'level',
-            *, years: tuple[int, ...] | list[int] | None = None, metrics: set[str] | list[str] | None = None) -> None:
+            *, years: tuple[int, ...] | list[int] | None = None, metrics: set[str] | list[str] | None = None,
+            scope_metrics: set[str] | list[str] | None = None) -> None:
         v = _frac(raw)
         if v is None:
             return
-        cat[f'{rid}:{path}'] = {'value': v, 'unit': unit, 'label': label, 'display': _disp(v, unit, currency),
-                                'names': names or [], 'kind': kind, 'currency': currency,
-                                'years': sorted(set(years or [])), 'metrics': sorted(set(metrics or []))}
+        entry = {'value': v, 'unit': unit, 'label': label, 'display': _disp(v, unit, currency),
+                 'names': names or [], 'kind': kind, 'currency': currency,
+                 'years': sorted(set(years or [])), 'metrics': sorted(set(metrics or []))}
+        if scope_metrics:
+            entry['scope_metrics'] = sorted(set(scope_metrics))
+        cat[f'{rid}:{path}'] = entry
 
     from .period_values import period_shaped
 
@@ -362,11 +472,18 @@ def build_catalog(results: list[dict], currency: str = 'CNY') -> dict[str, dict[
                 # G5-2R0：注册表分派（ccc 等）。未知 kind 明确报错，不再兜底成 expense_structure。
                 if o['kind'] == 'expense_structure':
                     for i, it in enumerate(o['items']):
+                        sm = _EXPENSE_STRUCTURE_SCOPE_METRICS.get(it['field'])
                         put(rid, f'items[{i}].share_of_revenue_pct', it.get('share_of_revenue_pct'), '%',
-                            f'{o["name"]} {o["year"]} 年{it["zh_name"]}占营收比', nm, years=[o['year']], metrics={it['field']})
+                            f'{o["name"]} {o["year"]} 年{it["zh_name"]}占营收比', nm, years=[o['year']],
+                            metrics={it['field']}, scope_metrics={sm} if sm else None)
                 else:
                     from .decompose_methods import get_method
-                    get_method(o['kind']).facts(o, lambda *a, **kw: put(rid, *a, **kw))
+                    kind = o['kind']
+
+                    def _put_decompose(path: str, *a: Any, **kw: Any) -> None:
+                        put(rid, path, *a, scope_metrics=_decompose_scope_metrics(kind, path), **kw)
+
+                    get_method(kind).facts(o, _put_decompose)
         elif op == 'screen':
             yr = [o['year']]
             put(rid, 'eligible_n', o['eligible_n'], 'int', f'{o["year"]} 年参与筛选家数', years=yr)
@@ -909,7 +1026,8 @@ _SELF_ONLY_OPS = frozenset({'series', 'quarter_series', 'trend', 'decompose', 'd
 _PEER_WORDING = re.compile(r'同业|同行|中位数|四分位|四分之一|中间一半|分位')
 
 
-def scope_errors(text: str, refs: list[str], cat: dict[str, dict[str, Any]], results: list[dict]) -> list[str]:
+def scope_errors(text: str, refs: list[str], cat: dict[str, dict[str, Any]], results: list[dict],
+                 *, use_scope_metrics: bool = True) -> list[str]:
     """解读的比较范围与指标须落在所依据的事实上（引用换成别的事实时能被发现）。"""
     from .company_resolver import extract_mentioned_metrics
 
@@ -922,7 +1040,12 @@ def scope_errors(text: str, refs: list[str], cat: dict[str, dict[str, Any]], res
     used_ops = {ops.get(s) for s in srcs if s}
     if _PEER_WORDING.search(text) and used_ops and used_ops <= _SELF_ONLY_OPS:
         errs.append('解读谈的是同业位置，但所依据的事实只来自单家公司自身的数据')
+    # v7 起合并仅用于解读范围核对的 scope_metrics；v6 复算仍只看 metrics。
+    # 混合引用“已覆盖指标”和“无对应非原始指标”的条目时，保持已覆盖集合的严格拦截：
+    # 家数与纯金额拆解的正确表述不命中 include_raw=False，不会误拒，同时拦住无关派生指标。
     have = {m for ref in refs for m in (cat.get(ref) or {}).get('metrics') or []}
+    if use_scope_metrics:
+        have |= {m for ref in refs for m in (cat.get(ref) or {}).get('scope_metrics') or []}
     said = set(extract_mentioned_metrics(text, include_raw=False))
     if have and said - have:
         errs.append('解读提到的指标不在所依据的事实中')
@@ -931,7 +1054,8 @@ def scope_errors(text: str, refs: list[str], cat: dict[str, dict[str, Any]], res
 
 def verify_interpretation(item: Any, facts_ok: dict[str, dict], cat: dict[str, dict[str, Any]],
                           company_names: list[str] | None = None, guards: list[dict] | None = None,
-                          robust: bool = False, causes: bool = False, scope: list[dict] | None = None) -> dict[str, Any]:
+                          robust: bool = False, causes: bool = False, scope: list[dict] | None = None,
+                          use_scope_metrics: bool = True) -> dict[str, Any]:
     if not isinstance(item, dict) or not isinstance(item.get('text'), str) or not item['text'].strip():
         return {'ok': False, 'errors': ['解读缺少文本']}
     based = item.get('based_on')
@@ -953,7 +1077,7 @@ def verify_interpretation(item: Any, facts_ok: dict[str, dict], cat: dict[str, d
     if causes:
         errs += placeholder_errors(item['text']) + cause_claim_errors(item['text']) + double_negative_errors(item['text'])
     if scope is not None:
-        errs += scope_errors(item['text'], refs, cat, scope)
+        errs += scope_errors(item['text'], refs, cat, scope, use_scope_metrics=use_scope_metrics)
     return {'ok': not errs, 'errors': errs}
 
 
@@ -1406,7 +1530,8 @@ def write_conclusion(record: dict, client: Any, company_names: list[str]) -> dic
     robust = True
     causes = True  # G2-13 A4：拦截把经营原因写成结论
     usage0 = dict((record.get('usage') or {}))
-    out: dict[str, Any] = {'version': CONCLUSION_VERSION, 'source': 'rule', 'attempts': [], 'dropped': [],
+    use_scope_metrics = gateway is not None  # 与版本号一致：v7 才使用补齐的范围指标
+    out: dict[str, Any] = {'version': CONCLUSION_VERSION if use_scope_metrics else RULE_CONCLUSION_VERSION, 'source': 'rule', 'attempts': [], 'dropped': [],
                            'facts': [], 'interpretations': [], 'answers': [],
                            'findings': {'version': FINDINGS_VERSION, 'items': findings}}
     draft: dict[str, Any] | None = None
@@ -1487,7 +1612,7 @@ def write_conclusion(record: dict, client: Any, company_names: list[str]) -> dic
                 else:
                     rejected.append({'id': f['id'], 'text': f.get('text'), 'errors': chk['errors'], 'layer': 'fact'})
             for it in interps:
-                chk = verify_interpretation(it, kept_f, cat, company_names, guards=guards, robust=robust, causes=causes, scope=results)
+                chk = verify_interpretation(it, kept_f, cat, company_names, guards=guards, robust=robust, causes=causes, scope=results, use_scope_metrics=use_scope_metrics)
                 if chk['ok']:
                     kept_i[it['id']] = {k: it[k] for k in ('id', 'text', 'based_on')}
                 else:
@@ -1527,7 +1652,7 @@ def write_conclusion(record: dict, client: Any, company_names: list[str]) -> dic
             # 后一轮改写可能沿用编号改写了某条事实，先前接受的解读、大白话和总结要按最终事实重新核对，
             # 否则保存时通过、复算时不通过（G2-13 冻结基线时发现）
             for iid, it in list(kept_i.items()):
-                chk = verify_interpretation(it, kept_f, cat, company_names, guards=guards, robust=robust, causes=causes, scope=results)
+                chk = verify_interpretation(it, kept_f, cat, company_names, guards=guards, robust=robust, causes=causes, scope=results, use_scope_metrics=use_scope_metrics)
                 if not chk['ok']:
                     kept_i.pop(iid)
                     rejected.append({'id': iid, 'text': it.get('text'), 'errors': chk['errors'], 'layer': 'interpretation'})
@@ -1548,7 +1673,7 @@ def write_conclusion(record: dict, client: Any, company_names: list[str]) -> dic
         draft = rule_draft(record, cat, findings)
         draft['facts'] = [f for f in draft['facts'] if verify_fact(f, cat, results, company_names, guards=guards, robust=robust, causes=causes)['ok']]
         ok_ids = {f['id']: f for f in draft['facts']}
-        draft['interpretations'] = [i for i in draft['interpretations'] if verify_interpretation(i, ok_ids, cat, company_names, guards=guards, robust=robust, causes=causes, scope=results)['ok']]
+        draft['interpretations'] = [i for i in draft['interpretations'] if verify_interpretation(i, ok_ids, cat, company_names, guards=guards, robust=robust, causes=causes, scope=results, use_scope_metrics=use_scope_metrics)['ok']]
         ok_i = {i['id']: i for i in draft['interpretations']}
         if draft.get('takeaway') and not verify_plain(draft['takeaway'], ok_ids, ok_i, cat, company_names, guards=guards, robust=robust, causes=causes)['ok']:
             draft['takeaway'] = None
@@ -1587,8 +1712,10 @@ def reverify_conclusion(conclusion: dict, record: dict, company_names: list[str]
     errs = []
     robust = False
     m = re.match(r'g2-13-conclusion-v(\d+)$', str(conclusion.get('version') or ''))
-    causes = bool(m) and int(m.group(1)) >= 5  # v5 起才拦截经营原因与未回填的占位
-    scoped = bool(m) and int(m.group(1)) >= 6  # v6 起解读须与所依据事实的范围、指标相符（旧版本按原规则核对）
+    ver = int(m.group(1)) if m else 0
+    causes = ver >= 5  # v5 起才拦截经营原因与未回填的占位
+    scoped = ver >= 6  # v6 起解读须与所依据事实的范围、指标相符（旧版本按原规则核对）
+    use_scope_metrics = ver >= 7  # v7 起解读范围核对使用拆解补齐的 scope_metrics（v6 及更早按原规则）
     if conclusion.get('findings'):  # g2-13-conclusion-v2 起：发现及其数值也须能从结果重算
         from .findings import FINDINGS_V1, findings_catalog, verify_findings
 
@@ -1611,7 +1738,8 @@ def reverify_conclusion(conclusion: dict, record: dict, company_names: list[str]
     ok_interps = {}
     for it in conclusion.get('interpretations') or []:
         chk = verify_interpretation(it, ok_facts, cat, company_names, guards=guards, robust=robust, causes=causes,
-                                    scope=(record.get('results') or []) if scoped else None)
+                                    scope=(record.get('results') or []) if scoped else None,
+                                    use_scope_metrics=use_scope_metrics)
         if not chk['ok']:
             errs.append({'id': it.get('id'), 'errors': chk['errors']})
         else:
