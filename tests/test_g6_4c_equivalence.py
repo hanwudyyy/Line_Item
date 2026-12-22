@@ -141,17 +141,19 @@ BOUNDARY_CSV = '''code,name,industry,year,ar,revenue,assets,profit
 '''
 
 
-def test_single_condition_equality_and_top_n_tie_extension_match():
+@pytest.mark.parametrize('op,passed', [('ge', 3), ('gt', 2)])
+def test_single_condition_equality_and_top_n_tie_extension_match(op, passed):
     from tests.test_g6_4c_snapshot_inputs import DECIMAL_META
 
     plan = {'task': 'screen', 'year': 2024, 'industry': '制造业',
-            'conditions': [{'metric': 'revenue', 'op': 'ge', 'threshold': 1200.123}],
+            'conditions': [{'metric': 'revenue', 'op': op, 'threshold': 1200.123}],
             'sort_by': {'metric': 'revenue', 'order': 'desc'}, 'top_n': 1}
     case = ('boundary', BOUNDARY_CSV.encode(), DECIMAL_META, plan, set())
     current, legacy, _ = _compare(case)
     assert current == legacy
     assert [r['code'] for r in current['records'] if r['matched']] == ['002', '003']
     assert current['groups'][0]['cutoff_tie_extended'] is True
+    assert current['groups'][0]['funnel'][0]['passed_count'] == passed
 
 
 def _tamper_output(record, kind):
