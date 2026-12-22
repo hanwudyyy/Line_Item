@@ -685,6 +685,7 @@ export interface ResearchProjectItem {
   created_at: string;
   activity_at: string;
   revision: number;
+  running?: boolean;
   head?: { kind: string; result_id: string | null; run_id: string | null; study_id: string | null } | null;
 }
 

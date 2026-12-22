@@ -99,6 +99,7 @@ export default function App() {
   const [confirming, setConfirming] = useState(false);
   const [runningChecks, setRunningChecks] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -107,7 +108,7 @@ export default function App() {
   const [companyHint, setCompanyHint] = useState<{ name: string; sample: string; title: string } | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const { projects, total: projectsTotal, allTotal, archivedTotal, failed: projectsFailed, loaded: projectsLoaded, query: projectQuery, setQuery: setProjectQuery,
-    archived: showArchived, setArchived: setShowArchived, loadProjects, loadMore, stale: projectsStale, ready: projectsReady, hasMore, more } = useProjectHistory(booting);
+    archived: showArchived, setArchived: setShowArchived, loadProjects, loadMore, markProjectRunning, stale: projectsStale, ready: projectsReady, hasMore, more } = useProjectHistory(booting);
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   /** 正在查看的那次有效结果；还没得到结果的提问记在 pendingEntry，不改变标题和所看结果。 */
   const [activeEntryId, setActiveEntryId] = useState<string | null>(null);
@@ -145,6 +146,7 @@ export default function App() {
     setParsed(null);
     setStale(null);
     setExported(null);
+    setExportError(null);
     setIntent('followup');
   }, []);
 
@@ -267,6 +269,7 @@ export default function App() {
       setStale(null);
       setNotice(null);
       setExported(null);
+      setExportError(null);
       setCompanyHint(null);
       setHistoryOpen(false);
       setPendingEntry(null);
@@ -331,6 +334,7 @@ export default function App() {
     setPendingEntry(null);
     setHistoryOpen(false);
     setRevisit(null);
+    setExportError(null);
   };
   /** 空白首页；keep 时保留输入框里的问题。 */
   const goHome = async (key: string, keep = false) => {
@@ -362,6 +366,7 @@ export default function App() {
     const id = selected?.e1?.result_id;
     if (!id || busy || !begin(false)) return;
     const epoch = switchId.current;
+    setExportError(null);
     try {
       const record = await api.fromQuick(id, activeEntryId);
       if (epoch !== switchId.current) return;
@@ -478,6 +483,7 @@ export default function App() {
     const epoch = switchId.current;
     const inside = Boolean(parentRun) || attach || !(research || steps.length > 0);
     setError(null);
+    setExportError(null);
     setParsed(null);
     const previous = research;
     setResearch(null);
@@ -517,6 +523,8 @@ export default function App() {
     const token = begin();
     if (!token) return;
     const epoch = switchId.current;
+    const runningProject = kind === 'confirm' ? research.project_id || activeProjectId : null;
+    markProjectRunning(runningProject, true);
     setError(null);
     try {
       const rec =
@@ -534,6 +542,7 @@ export default function App() {
         /* keep current */
       }
     } finally {
+      markProjectRunning(runningProject, false);
       end();
       void reload();
     }
@@ -544,6 +553,7 @@ export default function App() {
     const token = begin();
     if (!token) return;
     const epoch = switchId.current;
+    const runningProject = research.project_id || activeProjectId;
     setError(null);
     try {
       // G5-1 B4：追加 5 次 = 原总额 +5，用量不重置；确认后继续审视，已完成步骤不重跑。
@@ -551,12 +561,14 @@ export default function App() {
         expected_revision: research.revision, token: crypto.randomUUID() });
       if (epoch !== switchId.current) return;
       setResearch(ext);
+      markProjectRunning(runningProject, true);
       const rec = await api.researchConfirm(ext.run_id, ext.revision, token, false);
       if (epoch !== switchId.current) return;
       setResearch(rec);
     } catch (e) {
       if (epoch === switchId.current) setError(e instanceof Error ? e.message : String(e));
     } finally {
+      markProjectRunning(runningProject, false);
       end();
       void reload();
     }
@@ -663,6 +675,7 @@ export default function App() {
         setBatches([]);
         setAgentRun(null);
         setExported(null);
+        setExportError(null);
       }
       setStudyId(resp.study_id);
       setExecutions(resp.executions || []);
@@ -735,14 +748,17 @@ export default function App() {
     if (!studyId) return;
     setExporting(true);
     setError(null);
+    setExportError(null);
     const epoch = switchId.current;
+    const ticket = ticketRef.current;
     try {
       const resp = await api.exportStudy({ sample, study_id: studyId });
-      if (epoch !== switchId.current) return;  // G4-4：过期导出不覆盖当前研究
+      if (epoch !== switchId.current || ticket !== ticketRef.current) return;  // G4-4：过期导出不覆盖当前研究
       setExported(resp);
       setExportSig(resp.export_sig || []);
+      setExportError(null);
     } catch (e) {
-      if (epoch === switchId.current) setError(errMsg(e, '生成报告失败'));
+      if (epoch === switchId.current && ticket === ticketRef.current) setExportError(errMsg(e, '生成报告失败'));
     } finally {
       setExporting(false);
     }
@@ -1165,7 +1181,7 @@ export default function App() {
                     onDeepen={deepen}
                     view={{ ex: selected, followUpList: fu, onFollowUp: pickFollowUp }}
                     checks={{ batches, agentRun, runningChecks, onRunChecks: runChecks }}
-                    download={{ exported, fresh, exporting, stepCount: steps.length, onExport: doExport }}
+                    download={{ exported, fresh, exporting, error: exportError, stepCount: steps.length, onExport: doExport }}
                   />
                 )}
                 {!isHome && (

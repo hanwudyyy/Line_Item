@@ -371,6 +371,17 @@ class ResearchDirectory:
                 # 不受搜索和归档筛选影响：判断是否首次使用、归档入口是否有内容
                 'all_total': counts[0], 'archived_total': counts[1]}
 
+    def projects_with_runs(self, session_id: str, run_ids: set[str]) -> set[str]:
+        """一次解析当前会话中这些运行所属的项目。"""
+        if not run_ids:
+            return set()
+        with _connect(self.db_path, read_only=True) as con:
+            rows = con.execute('''SELECT DISTINCT e.project_id FROM research_entries e
+                                  JOIN research_projects p ON p.project_id = e.project_id
+                                  WHERE p.session_id = ? AND e.run_id IN (SELECT * FROM UNNEST(?))''',
+                               [session_id, list(run_ids)]).fetchall()
+        return {row[0] for row in rows}
+
     def get(self, session_id: str, project_id: str, *, entry_id: str | None = None,
             history_limit: int = 50, history_offset: int = 0) -> dict:
         with _connect(self.db_path, read_only=True) as con:

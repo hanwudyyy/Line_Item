@@ -1208,6 +1208,9 @@ code {
 .robust-actions .muted {
   font-size: 12px;
 }
+.export-error {
+  margin-top: 10px;
+}
 .check-block {
   margin-top: 14px;
 }

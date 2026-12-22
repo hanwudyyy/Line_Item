@@ -102,6 +102,11 @@ class ProgressRegistry:
                 if run_id:
                     self.runs.pop(run_key, None)
 
+    def running_ids(self, session):
+        """当前会话正在执行的研究编号；调用方据目录批量归属到项目。"""
+        with self.lock:
+            return {run_id for sid, run_id in self.runs if sid == session}
+
     def active(self, session, run_id):
         """这项研究正在执行时返回令牌与已用秒数，否则返回 None。"""
         with self.lock:

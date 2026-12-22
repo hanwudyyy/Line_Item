@@ -69,5 +69,6 @@ export function useProjectHistory(booting: boolean) {
     history.start();
     return history.stop;
   }, [booting, history]);
-  return { ...state, setQuery: history.setQuery, setArchived: history.setArchived, loadProjects: history.reload, loadMore: history.loadMore };
+  return { ...state, setQuery: history.setQuery, setArchived: history.setArchived, loadProjects: history.reload, loadMore: history.loadMore,
+    markProjectRunning: history.markRunning };
 }

@@ -1,4 +1,4 @@
-import { forwardRef, useImperativeHandle, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useCatalog } from '../lib/catalog';
 import { clsx } from '../lib/format';
 
@@ -29,7 +29,28 @@ interface Props {
   engine?: ReactNode;
 }
 
-const isNarrow = () => typeof window !== 'undefined' && window.matchMedia('(max-width: 640px)').matches;
+const NARROW_QUERY = '(max-width: 640px)';
+
+function useNarrow(): boolean {
+  const [narrow, setNarrow] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia(NARROW_QUERY).matches
+      : false,
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mql = window.matchMedia(NARROW_QUERY);
+    setNarrow(mql.matches);
+    const onChange = (e: MediaQueryListEvent) => setNarrow(e.matches);
+    if (typeof mql.addEventListener === 'function') {
+      mql.addEventListener('change', onChange);
+      return () => mql.removeEventListener('change', onChange);
+    }
+    mql.addListener(onChange);
+    return () => mql.removeListener(onChange);
+  }, []);
+  return narrow;
+}
 
 export interface FollowTarget {
   kind: 'quick' | 'research';
@@ -45,6 +66,7 @@ export const Composer = forwardRef<HTMLTextAreaElement, Props>(function Composer
   ref,
 ) {
   const cat = useCatalog();
+  const narrow = useNarrow();
   const box = useRef<HTMLTextAreaElement | null>(null);
   useImperativeHandle(ref, () => box.current as HTMLTextAreaElement);
   // 追问时输入与控件同一行；开新研究需要选快速/深入，用两行
@@ -55,7 +77,7 @@ export const Composer = forwardRef<HTMLTextAreaElement, Props>(function Composer
     if (!el) return;
     el.style.height = 'auto';
     el.style.height = `${el.scrollHeight}px`;
-  }, [value, inline, rows]);
+  }, [value, inline, rows, narrow]);
   const researchOn = depth === 'research' && (!follow || intent === 'new');
   const sendLabel = researchOn ? '开始研究' : inline ? '提交追问' : '生成计算方案';
   const submit = () => {
@@ -109,9 +131,9 @@ export const Composer = forwardRef<HTMLTextAreaElement, Props>(function Composer
           value={value}
           placeholder={
             follow && intent === 'followup'
-              ? isNarrow() ? '例如：换一个年份' : '例如：换一个年份、再加一家公司，或者问“为什么”'
+              ? narrow ? '例如：换一个年份' : '例如：换一个年份、再加一家公司，或者问“为什么”'
               : depth === 'research'
-              ? isNarrow() ? '例如：利润增长，钱收回来了吗？' : '适合问“为什么”“能不能持续”，例如：利润增长，钱收回来了吗？'
+              ? narrow ? '例如：利润增长，钱收回来了吗？' : '适合问“为什么”“能不能持续”，例如：利润增长，钱收回来了吗？'
               : cat.catalog?.coverage.quarter_example?.replace(/（[A-Za-z][^（）]*）\s*/, '') || `例如：${cat.catalog?.examples?.find((e) => e.task === 'peer_compare')?.question || '2024 年毛利率在同业中排第几'}`
           }
           onChange={(e) => onChange(e.target.value)}

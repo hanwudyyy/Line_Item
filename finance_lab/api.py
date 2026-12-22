@@ -1602,22 +1602,36 @@ def create_app(
         except Exception:  # noqa: BLE001 —— 建议只是辅助，出错时不影响主流程
             return None
 
+    def _with_running_projects(session_id: str, data: dict, *, detail: bool = False) -> dict:
+        run_ids = progress.running_ids(session_id)
+        if not run_ids:
+            return data
+        running = _directory().projects_with_runs(session_id, run_ids)
+        projects = [data['project']] if detail else data['items']
+        for project in projects:
+            if project['project_id'] in running:
+                project['running'] = True
+        return data
+
     @app.get('/api/v1/research-projects')
     def research_projects(request: Request, response: Response, q: str = '', archived: bool = False,
                           limit: int = Query(default=30, ge=1, le=100), offset: int = Query(default=0, ge=0)) -> dict:
         session_id = _get_or_issue_session(request, response)
         if offset == 0 and not q:
             _directory().refresh_auto_titles(session_id)
-        return _directory().list(session_id, query=q, archived=archived, limit=limit, offset=offset)
+        out = _directory().list(session_id, query=q, archived=archived, limit=limit, offset=offset)
+        return _with_running_projects(session_id, out)
 
     @app.get('/api/v1/research-projects/{project_id}')
     def research_project_detail(project_id: str, request: Request, entry_id: str | None = None,
                                 history_limit: int = Query(default=50, ge=1, le=100),
                                 history_offset: int = Query(default=0, ge=0)) -> dict:
         try:
-            _directory().refresh_auto_titles(_require_session(request))  # 直接打开旧研究时，页眉与目录同名
-            return _directory().get(_require_session(request), project_id, entry_id=entry_id,
-                                    history_limit=history_limit, history_offset=history_offset)
+            session_id = _require_session(request)
+            _directory().refresh_auto_titles(session_id)  # 直接打开旧研究时，页眉与目录同名
+            out = _directory().get(session_id, project_id, entry_id=entry_id,
+                                   history_limit=history_limit, history_offset=history_offset)
+            return _with_running_projects(session_id, out, detail=True)
         except Exception as exc:
             raise _map_domain_error(exc) from exc
 

@@ -5,6 +5,7 @@ import type { BuildJob, DatasetStorage, IndustryOption } from '../types';
 import { Callout, Spinner } from './ui';
 import { SecContactPanel } from './SecContactPanel';
 import { clsx } from '../lib/format';
+import { useDialogFocus } from '../lib/useDialogFocus';
 
 const TEMPLATE_ZH: Record<string, string> = { general: '一般企业', bank: '银行', insurance: '保险' };
 const STAGE_ZH: Record<string, string> = {
@@ -60,6 +61,7 @@ export function IndustryImport({
   const [cnName, setCnName] = useState('');
   const [cnCodes, setCnCodes] = useState('');
   const [confirmKey, setConfirmKey] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const timer = useRef<number | null>(null);
   const prevState = useRef<string | undefined>(undefined);
@@ -115,14 +117,7 @@ export function IndustryImport({
     };
   }, [open, job?.state]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  useDialogFocus(dialogRef, { open, onClose });
 
   if (!open) return null;
 
@@ -232,7 +227,7 @@ export function IndustryImport({
 
   return (
     <div className="drawer-backdrop modal-backdrop" onClick={onClose}>
-      <section className="modal" role="dialog" aria-modal="true" aria-labelledby="import-title" onClick={(e) => e.stopPropagation()}>
+      <section ref={dialogRef} className="modal" role="dialog" aria-modal="true" aria-labelledby="import-title" onClick={(e) => e.stopPropagation()}>
         <header className="drawer-head">
           <div>
             <h2 id="import-title">数据集管理</h2>

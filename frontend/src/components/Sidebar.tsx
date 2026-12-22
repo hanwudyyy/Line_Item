@@ -64,7 +64,7 @@ export function Sidebar({ samples, dataCard, projects, total, allTotal, archived
   detail, viewedEntryId, query, onQuery, archived, onArchived, onOpenProject, onShowHistory, onNewStudy, onMore, onHelp, busy }: Props) {
   const sampleTitle = (key?: string | null) => sampleShort(samples.find((x) => x.key === key)) || '';
   // 已有有效成果的研究，后来一次追问失败也仍是正常研究
-  const unfinished = projects.filter((p) => !p.head_entry_id && DEAD.includes(p.status));
+  const unfinished = projects.filter((p) => !p.running && !p.head_entry_id && DEAD.includes(p.status));
   const active = projects.filter((p) => !unfinished.includes(p));
   const meta = (p: ResearchProjectItem) => [sampleTitle(p.sample), p.subtitle].filter(Boolean).join(' · ');
   const seen = new Map<string, number>();
@@ -75,7 +75,7 @@ export function Sidebar({ samples, dataCard, projects, total, allTotal, archived
     const outcomes = on && detail?.project.project_id === p.project_id ? detail.outcomes : [];
     const shown = outcomes.length > 1 ? visibleOutcomes(outcomes, viewedEntryId) : []; // 只有一次结果时，研究本身就是那一行
     const twin = (seen.get(`${p.title}|${meta(p)}`) || 0) > 1;
-    const state = p.head_entry_id ? '' : STATUS[p.status];
+    const state = p.running ? '执行中' : p.head_entry_id ? '' : STATUS[p.status];
     return (
       <li key={p.project_id}>
         <button type="button" className={clsx('pj', on && 'on', on && !shown.length && 'solo')} aria-expanded={on} aria-current={on ? 'true' : undefined}

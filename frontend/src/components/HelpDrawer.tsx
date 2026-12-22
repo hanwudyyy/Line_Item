@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useCatalog } from '../lib/catalog';
+import { useDialogFocus } from '../lib/useDialogFocus';
 import type { ModelConfigStatus } from '../types';
 import { Badge, Tabs } from './ui';
 
@@ -19,14 +20,11 @@ export function HelpDrawer({
   const cat = useCatalog();
   const [tab, setTab] = useState<HelpTab>(initialTab);
   const [q, setQ] = useState('');
+  const drawerRef = useRef<HTMLElement>(null);
   useEffect(() => {
     if (open) setTab(initialTab);
   }, [open, initialTab]);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    if (open) window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  useDialogFocus(drawerRef, { open, onClose });
 
   const groups = useMemo(() => {
     const list = (cat.catalog?.metrics || []).filter(
@@ -41,7 +39,7 @@ export function HelpDrawer({
   const c = cat.catalog;
   return (
     <div className="drawer-backdrop" onClick={onClose}>
-      <aside className="drawer" role="dialog" aria-modal="true" aria-label="帮助" onClick={(e) => e.stopPropagation()}>
+      <aside ref={drawerRef} className="drawer" role="dialog" aria-modal="true" aria-label="帮助" onClick={(e) => e.stopPropagation()}>
         <header className="drawer-head">
           <h2>帮助</h2>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭">

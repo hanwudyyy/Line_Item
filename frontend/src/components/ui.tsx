@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { clsx } from '../lib/format';
 
 export function Badge({ tone = 'gray', children }: { tone?: string; children: ReactNode }) {
@@ -87,8 +87,12 @@ export function Tabs<T extends string>({
   );
 }
 
-export function Disclosure({ summary, children, defaultOpen }: { summary: ReactNode; children: ReactNode; defaultOpen?: boolean }) {
+/** reveal 变为真时展开（例如里面出现了失败提示）；不重建内容，键盘焦点留在原处。 */
+export function Disclosure({ summary, children, defaultOpen, reveal }: { summary: ReactNode; children: ReactNode; defaultOpen?: boolean; reveal?: boolean }) {
   const [open, setOpen] = useState(Boolean(defaultOpen));
+  useEffect(() => {
+    if (reveal) setOpen(true);
+  }, [reveal]);
   return (
     <div className={clsx('disclosure', open && 'open')}>
       <button type="button" className="disclosure-btn" aria-expanded={open} onClick={() => setOpen(!open)}>

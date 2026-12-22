@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
+import { useDialogFocus } from '../lib/useDialogFocus';
 import type { ModelConfigStatus, ModelTestResponse } from '../types';
 import { Callout, Spinner } from './ui';
 
@@ -37,7 +38,7 @@ export function ModelSettingsModal({
   const [testResult, setTestResult] = useState<ModelTestResponse | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
 
-  const openerRef = useRef<HTMLElement | null>(null);
+  const dialogRef = useRef<HTMLElement>(null);
   const testSeq = useRef(0);
   const busyRef = useRef(false);
   busyRef.current = testing || saving;
@@ -55,22 +56,8 @@ export function ModelSettingsModal({
   };
   const firstInputRef = useRef<HTMLSelectElement | HTMLInputElement | null>(null);
 
-  // 打开时记下焦点来源，关闭时还回去。从输入框的模型菜单打开时，菜单按钮会随菜单卸载，
-  // 此时把焦点交还给输入框，避免按 Esc 后焦点落到页面最前面。
-  useEffect(() => {
-    if (!open) return;
-    openerRef.current = document.activeElement as HTMLElement | null;
-    return () => {
-      const el = openerRef.current;
-      const target =
-        el && el.isConnected && el !== document.body
-          ? el
-          : document.querySelector<HTMLElement>('.composer-box textarea') || document.querySelector<HTMLElement>('.model-chip');
-      window.requestAnimationFrame(() => target?.focus?.());
-    };
-  }, [open]);
-
-  useEffect(() => {
+  // 在绘制前填好表单，打开时才能聚焦到第一个输入项
+  useLayoutEffect(() => {
     if (!open) {
       setApiKey('');
       return;
@@ -87,17 +74,24 @@ export function ModelSettingsModal({
     setShowKey(false);
     setTestResult(null);
     setFormError(null);
-    window.requestAnimationFrame(() => firstInputRef.current?.focus());
   }, [open, config, presets]);
 
+  // 焦点管理由公共 hook 统一处理；从 EngineMenu 打开时菜单会先将焦点归还到 .model-chip，
+  // 若原入口已卸载则回退到输入框或模型芯片，避免焦点落回文档顶部。
+  useDialogFocus(dialogRef, {
+    open,
+    onClose: requestClose,
+    initialFocus: () => firstInputRef.current,
+    restoreFallback: () =>
+      document.querySelector<HTMLElement>('.composer-box textarea') ||
+      document.querySelector<HTMLElement>('.model-chip'),
+  });
+
+  // 测试或保存期间控件不可用，焦点会丢；结束后还给刚才操作的控件
+  const lastFocus = useRef<HTMLElement | null>(null);
   useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !busyRef.current) onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+    if (open && !testing && !saving && (!document.activeElement || document.activeElement === document.body)) lastFocus.current?.focus();
+  }, [open, testing, saving]);
 
   if (!open) return null;
 
@@ -172,6 +166,8 @@ export function ModelSettingsModal({
   return (
     <div className="drawer-backdrop modal-backdrop" onClick={requestClose}>
       <section
+        ref={dialogRef}
+        onFocusCapture={(e) => { lastFocus.current = e.target as HTMLElement; }}
         className="modal"
         role="dialog"
         aria-modal="true"
@@ -345,7 +341,7 @@ export function ModelSettingsModal({
             )}
           </div>
           <div className="modal-foot-right">
-            <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} disabled={busy}>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={requestClose} disabled={busy}>
               取消
             </button>
             <button type="button" className="btn btn-primary btn-sm" onClick={save} disabled={busy}>
