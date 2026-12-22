@@ -28,7 +28,7 @@ from . import semantics as _sem
 from .ops.compile import compile_task_plan
 from .research import ResearchEngine, ResearchError
 from .research_directory import ResearchDirectory
-from .research_progress import ProgressRegistry, Cancelled, checkpoint
+from .research_progress import AlreadyRunning, ProgressRegistry, Cancelled, checkpoint
 from .research_branch import plan_branch, inspect_evidence
 from .research_store import (
     SNAPSHOT_ROOT,
@@ -861,6 +861,8 @@ def create_app(
             return HTTPException(status_code=422, detail=exc.to_dict())
         if isinstance(exc, ResearchConflict):
             return HTTPException(status_code=409, detail={'code': 'stale_research', 'message': str(exc)})
+        if isinstance(exc, AlreadyRunning):
+            return HTTPException(status_code=409, detail={'code': 'research_running', 'message': str(exc)})
         if isinstance(exc, ResearchError):
             return HTTPException(status_code=409 if exc.code == 'not_pending' else 400, detail={'code': exc.code, 'message': str(exc)})
         return _map_domain_error(exc)
@@ -913,7 +915,10 @@ def create_app(
             if parent['ops_version'] == rec['ops_version']:
                 eng.panel.prior_results = parent['results']
             chain = chain_of(lambda rid: store.load(session_id, rid), rec)  # 只读取同一会话的研究
-        with progress.track(session_id, token):
+        with progress.track(session_id, token, rec['run_id']):
+            # 读取记录到登记执行之间，另一次执行可能刚好保存；此时不能再算一遍
+            if revision is not None and store.load(session_id, rec['run_id']).get('revision') != revision:
+                raise ResearchConflict('研究记录已被更新，请刷新后再操作')
             db = _resolve_db_path()
             task_store.begin(db, 'research', rec['run_id'], ref_id=rec['run_id'],
                              input_version=str((rec.get('snapshot') or {}).get('id') or rec.get('dataset') or ''))
@@ -1031,7 +1036,9 @@ def create_app(
     def research_get(run_id: str, request: Request, response: Response) -> dict[str, Any]:
         session_id = _get_or_issue_session(request, response)
         try:
-            return _research_public(_research_store().load(session_id, run_id), session_id)
+            running = progress.active(session_id, run_id)  # 先看是否在执行，再读记录：避免刚完成时返回旧方案
+            out = _research_public(_research_store().load(session_id, run_id), session_id)
+            return {**out, 'running': running} if running else out
         except Exception as exc:
             raise _research_error(exc) from exc
 

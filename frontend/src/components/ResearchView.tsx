@@ -894,7 +894,7 @@ export function ResearchView({ record, busy, onFollow, onParent, onUpdate, onCon
   return (
     <section className="card research" aria-label="研究过程">
       {!ended && <p className="rs-asked">{record.question}</p>}
-      {record.status !== 'done' && <p className="rs-state"><Badge tone={hasAdvice ? 'red' : st.tone}>{hasAdvice ? '超出数据范围' : st.text}</Badge></p>}
+      {record.status !== 'done' && !record.running && <p className="rs-state"><Badge tone={hasAdvice ? 'red' : st.tone}>{hasAdvice ? '超出数据范围' : st.text}</Badge></p>}
       {record.update_notice && <p className="rs-updated">{record.update_notice.text}</p>}
       {record.status === 'cancelled' && <p>已停止研究，保留 {record.results.length} 项计算结果，未生成完整结论。</p>}
       {u.intent && !ended && !planPending && !hasAdvice && <p className="rs-intent">{human(u.intent)}</p>}
@@ -966,7 +966,7 @@ export function ResearchView({ record, busy, onFollow, onParent, onUpdate, onCon
         </Callout>
       )}
 
-      {pending && record.status === 'awaiting_confirmation' && (
+      {pending && record.status === 'awaiting_confirmation' && !record.running && (
         <div className="rs-plan">
           {pendingView.scope && <p className="rs-plan-intent">{pendingView.scope}</p>}
           {pendingView.differences.length > 0 && <div className="diff-box">

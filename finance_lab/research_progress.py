@@ -6,10 +6,15 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from threading import Event, Lock
+from time import monotonic
 
 
 class Cancelled(Exception):
     pass
+
+
+class AlreadyRunning(ValueError):
+    """同一项研究正在执行；在开始计算和调用模型之前拒绝。"""
 
 
 @dataclass
@@ -21,6 +26,7 @@ class Progress:
     thinking: str = ''
     model_calls: int = 0
     model_active: bool = False
+    started: float = field(default_factory=monotonic)
 
     def public(self):
         return dict(stage=self.stage, completed=self.completed, total=self.total, cancelling=self.cancel.is_set(),
@@ -71,16 +77,21 @@ class ProgressRegistry:
     def __init__(self):
         self.lock = Lock()
         self.running = {}
+        self.runs = {}  # (会话, 研究编号) → (令牌, 进度)：重新打开页面时据此接上
 
     @contextmanager
-    def track(self, session, token):
+    def track(self, session, token, run_id=None):
         p = Progress()
-        key = (session, token)
+        key, run_key = (session, token), (session, run_id)
         with self.lock:
+            if run_id and run_key in self.runs:
+                raise AlreadyRunning('这项研究正在执行，请等它完成')
             if token and key in self.running:
                 raise ValueError('该研究请求已在执行')
             if token:
                 self.running[key] = p
+            if run_id:
+                self.runs[run_key] = (token, p)
         reset = current.set(p)
         try:
             yield p
@@ -88,6 +99,14 @@ class ProgressRegistry:
             current.reset(reset)
             with self.lock:
                 self.running.pop(key, None)
+                if run_id:
+                    self.runs.pop(run_key, None)
+
+    def active(self, session, run_id):
+        """这项研究正在执行时返回令牌与已用秒数，否则返回 None。"""
+        with self.lock:
+            hit = self.runs.get((session, run_id))
+        return {'token': hit[0] or '', 'elapsed': round(monotonic() - hit[1].started, 1)} if hit else None
 
     def read(self, session, token, *, cancel=False):
         with self.lock:

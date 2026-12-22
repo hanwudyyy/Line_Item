@@ -74,7 +74,7 @@ export default function App() {
   };
   const [depth, setDepth] = useState<'quick' | 'research'>('research');
   const [research, setResearch] = useState<ResearchRecord | null>(null);
-  const {researching, jobToken, researchStarted, begin, end} = useResearchProgress();
+  const {researching, resumed, jobToken, researchStarted, begin, resume, end} = useResearchProgress();
   const [updating, setUpdating] = useState(false);
   const [modeSwitch, setModeSwitch] = useState<{ question: string; parentRun?: string; attach: boolean;
     sample: string; projectId: string | null; entryId: string | null; intent: 'followup' | 'new' } | null>(null);
@@ -437,6 +437,37 @@ export default function App() {
       if (epoch === switchId.current) setError('连接中断，暂时无法确认研究状态。请联网后从研究目录核对，不会自动重发。');
     }
   };
+
+  // 打开的研究正在执行（刷新、另开页面）：接上进度，完成后换成最终结果，不重复执行
+  useEffect(() => {
+    if (research?.running && !researching) resume(research.running);
+  }, [research, researching]);
+  const watchedRun = resumed ? research?.run_id ?? '' : null;
+  useEffect(() => {
+    if (watchedRun === null) return;
+    if (!watchedRun) { end(); return; }
+    const before = research?.revision;
+    let live = true;
+    let timer = 0;
+    const poll = async () => {
+      try {
+        const rec = await api.researchGet(watchedRun);
+        if (!live) return;
+        if (!rec.running) {
+          setResearch(rec);
+          if (rec.revision === before) setError('这次执行没有完成，已有内容仍在，可以重新操作。');
+          end();
+          void reload();
+          return;
+        }
+      } catch {
+        /* 连接中断时保留等待界面，稍后再查 */
+      }
+      if (live) timer = window.setTimeout(poll, 1500);
+    };
+    timer = window.setTimeout(poll, 1500);
+    return () => { live = false; window.clearTimeout(timer); };
+  }, [watchedRun]);
 
   /** parentRun：接着哪次深入研究；attach：没有父研究、但仍归入当前研究（如在快答后问季度）。 */
   const startResearch = async (text?: string, engineOverride?: 'auto' | 'rule', parentRun?: string, attach = false) => {
