@@ -24,8 +24,9 @@ def load_panel_from_blob(
     years_needed: list[int],
     *,
     pre_excluded: dict[str, str] | None = None,
+    metadata: dict | None = None,
 ) -> tuple[str, list[tuple[str, str, dict[int, dict[str, Fraction | None]]]]]:
-    return load_year_rows(blob, year, industry, years_needed, pre_excluded=pre_excluded)
+    return load_year_rows(blob, year, industry, years_needed, pre_excluded=pre_excluded, metadata=metadata)
 
 
 def execute_extended_dsl(
@@ -36,6 +37,7 @@ def execute_extended_dsl(
     snapshot_id: str | None,
     session_id: str | None,
     exclude_set: set[str],
+    metadata: dict | None = None,
 ) -> dict:
     task = plan['task']
     plugin = get_task(task)
@@ -51,7 +53,7 @@ def execute_extended_dsl(
         )
     elif blob is not None:
         dataset_sha256, selected = load_panel_from_blob(
-            blob, year, industry, years_needed, pre_excluded=excluded
+            blob, year, industry, years_needed, pre_excluded=excluded, metadata=metadata
         )
     else:
         raise ValueError('缺少数据源：需提供 blob 或 db_path+snapshot_id')
