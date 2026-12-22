@@ -37,7 +37,11 @@ class DatasetRows:
 def read_rows(blob: bytes, metadata: dict | None = None) -> DatasetRows:
     from .core import decode_csv_bytes
     from .import_csv import _detect_csv_layout
-    from .schema import normalize_stock_code
+    from .schema import normalize_stock_code, UNIT_MULTIPLIERS, to_yuan
+
+    normalized = bool(metadata and metadata.get('input_normalization') == 'exact-amount-v1')
+    source_unit = (metadata or {}).get('unit') if normalized else None
+    multiplier = UNIT_MULTIPLIERS[source_unit] if normalized else None
 
     reader = csv.DictReader(io.StringIO(decode_csv_bytes(blob)))
     _is_v2, _has_sub, value_fields = _detect_csv_layout(reader.fieldnames)
@@ -66,19 +70,17 @@ def read_rows(blob: bytes, metadata: dict | None = None) -> DatasetRows:
                 raise ValueError(f'第 {n} 行 {f} 列的值“{s}”不是数字；请去掉千分位逗号、百分号或 NA，缺失请留空') from None
             if not d.is_finite():
                 raise ValueError(f'第 {n} 行 {f} 列存在非有限值')
-            if metadata and metadata.get('input_normalization') == 'exact-amount-v1':
-                from .schema import UNIT_MULTIPLIERS, to_yuan
-                vals[f] = Fraction(to_yuan(d, metadata.get('unit') or '元'))
+            if normalized:
+                vals[f] = Fraction(to_yuan(d, source_unit))
             else:
                 vals[f] = Fraction(d)
         rows.setdefault(code, {})[year] = (row['name'].strip(), row['industry'].strip(), vals)
     if not count:
         raise ValueError('空样本')
-    normalized = bool(metadata and metadata.get('input_normalization') == 'exact-amount-v1')
     return DatasetRows(hashlib.sha256(blob).hexdigest(), list(value_fields), rows, count,
                        'exact-amount-v1' if normalized else None,
-                       str((metadata or {}).get('unit')) if normalized else None,
-                       str(UNIT_MULTIPLIERS[(metadata or {}).get('unit')]) if normalized else None)
+                       str(source_unit) if normalized else None,
+                       str(multiplier) if normalized else None)
 
 
 def select_company_years(companies: list[tuple[str, str, str, dict[int, YearRow]]], year: int, industry: str,

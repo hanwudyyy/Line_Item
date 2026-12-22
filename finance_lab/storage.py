@@ -89,6 +89,12 @@ _FINANCIAL_PERIODS_DDL = """
     )
     """
 
+_SCHEMA_MIGRATIONS_DDL = """
+    CREATE TABLE IF NOT EXISTS schema_migrations (
+        name VARCHAR PRIMARY KEY,
+        applied_at VARCHAR NOT NULL DEFAULT current_timestamp
+    )
+    """
 _FINANCIAL_VALUES_DDL = """
     CREATE TABLE IF NOT EXISTS financial_values (
         snapshot_id VARCHAR NOT NULL,
@@ -637,6 +643,24 @@ def _verify_legacy_migration(con: duckdb.DuckDBPyConnection) -> None:
         raise ValueError(f'旧库迁移状态一致性校验失败: bad_states={bad_states}')
 
 
+def _migrate_amount_to_text(con) -> None:
+    con.execute(_SCHEMA_MIGRATIONS_DDL)
+    name = 'financial_values_amount_text_v1'
+    if con.execute('SELECT 1 FROM schema_migrations WHERE name = ?', [name]).fetchone():
+        return
+    row = con.execute("""SELECT data_type FROM information_schema.columns
+                         WHERE table_name = 'financial_values' AND column_name = 'amount'""").fetchone()
+    if row and row[0].upper() != 'VARCHAR':
+        before = con.execute('''SELECT snapshot_id, company_id, year, field, CAST(amount AS VARCHAR), value_state
+                                FROM financial_values ORDER BY snapshot_id, company_id, year, field''').fetchall()
+        con.execute('ALTER TABLE financial_values ALTER COLUMN amount TYPE VARCHAR')
+        after = con.execute('''SELECT snapshot_id, company_id, year, field, CAST(amount AS VARCHAR), value_state
+                               FROM financial_values ORDER BY snapshot_id, company_id, year, field''').fetchall()
+        if before != after:
+            raise ValueError('金额字段迁移前后主键、金额或缺失状态不一致')
+    con.execute('INSERT INTO schema_migrations (name) VALUES (?)', [name])
+
+
 def init_db(db_path: Path | str = DEFAULT_DB) -> Path:
     """Create persistent tables, compatibility financials view, and transactionally migrate pre-B1 schemas."""
     path = Path(db_path)
@@ -655,6 +679,14 @@ def init_db(db_path: Path | str = DEFAULT_DB) -> Path:
             is_legacy_table = tbl_types.get('financials') == 'BASE TABLE'
             if is_legacy_table and path.is_file():
                 backup_path = path.with_name(path.name + '.pre_b1.bak')
+                if not backup_path.exists():
+                    shutil.copy2(path, backup_path)
+
+            amount_type = con.execute("""SELECT data_type FROM information_schema.columns
+                                         WHERE table_name = 'financial_values' AND column_name = 'amount'""").fetchone()
+            if amount_type and amount_type[0].upper() != 'VARCHAR':
+                con.execute('CHECKPOINT')
+                backup_path = path.with_name(path.name + '.pre_exact_amount_v1.bak')
                 if not backup_path.exists():
                     shutil.copy2(path, backup_path)
 
@@ -701,6 +733,7 @@ def init_db(db_path: Path | str = DEFAULT_DB) -> Path:
 
                 for ddl in _DDL_STATEMENTS:
                     con.execute(ddl)
+                _migrate_amount_to_text(con)
                 con.execute(_FINANCIALS_VIEW_SQL)
 
                 pending_snapshots = [

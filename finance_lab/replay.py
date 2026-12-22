@@ -2212,7 +2212,8 @@ def main() -> None:
             return
 
         saved = json.loads(target.read_text(encoding='utf-8'))
-        verdict = verify_single_result(saved, csv_path=args.csv)
+        metadata = json.loads(args.meta.read_text(encoding='utf-8')) if args.meta is not None else None
+        verdict = verify_single_result(saved, csv_path=args.csv, metadata=metadata)
         if args.as_json:
             print(json.dumps(verdict, ensure_ascii=False, indent=2))
             return

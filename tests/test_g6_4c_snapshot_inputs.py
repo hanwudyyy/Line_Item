@@ -1,5 +1,7 @@
 import builtins
 import json
+import subprocess
+import sys
 from fractions import Fraction
 from pathlib import Path
 
@@ -8,7 +10,7 @@ import pytest
 from finance_lab.dataset_reader import read_rows
 from finance_lab.ops import Panel
 from finance_lab.query import _load_panel_from_snapshot
-from finance_lab.storage import import_snapshot
+from finance_lab.storage import import_snapshot, init_db
 from finance_lab.tasks import get_task
 
 CSV = '''code,name,industry,year,ar,revenue,assets,profit
@@ -148,3 +150,61 @@ def test_legacy_bundle_without_normalization_marker_keeps_original_replay():
     from finance_lab.replay import verify_bundle
     fixture = Path(__file__).resolve().parent / 'fixtures' / 'g6_legacy_agent' / 'legacy_full_report.zip'
     assert verify_bundle(fixture)['ok'] is True
+
+
+def test_existing_decimal_database_migrates_once_and_preserves_old_values(tmp_path):
+    from finance_lab.storage import _connect
+
+    db = tmp_path / 'old.duckdb'
+    with _connect(db) as con:
+        con.execute('''CREATE TABLE financial_values(snapshot_id VARCHAR, company_id VARCHAR, year INT,
+                       field VARCHAR, amount DECIMAL(24,2), value_state VARCHAR, PRIMARY KEY(snapshot_id, company_id, year, field))''')
+        con.execute("INSERT INTO financial_values VALUES ('old', '001', 2024, 'revenue', 1200.12, 'reported')")
+    init_db(db)
+    init_db(db)
+    with _connect(db, read_only=True) as con:
+        kind = con.execute("SELECT data_type FROM information_schema.columns WHERE table_name='financial_values' AND column_name='amount'").fetchone()[0]
+        assert kind == 'VARCHAR'
+        assert con.execute("SELECT CAST(amount AS VARCHAR), value_state FROM financial_values WHERE snapshot_id='old'").fetchone() == ('1200.12', 'reported')
+        assert con.execute("SELECT count(*) FROM schema_migrations WHERE name='financial_values_amount_text_v1'").fetchone()[0] == 1
+    sid = import_snapshot(db, DECIMAL_CSV.encode(), DECIMAL_META, sample_key=None, owner_session='s')['snapshot_id']
+    _, selected = _load_panel_from_snapshot(db, sid, 2024, '制造业', [2024], 's')
+    assert {code: ymap[2024]['revenue'] for code, _, ymap in selected} == {
+        '001': Fraction('1200.123'), '002': Fraction('1200.124')}
+
+
+def test_all_missing_values_initialize_normalization_without_runtime_error():
+    blob = 'code,name,industry,year,ar,revenue,assets,profit\n001,甲,制造业,2024,,,,\n'.encode()
+    data = read_rows(blob, {'input_normalization': 'exact-amount-v1', 'unit': '万元'})
+    assert data.rows['001'][2024][2] == {'ar': None, 'revenue': None, 'assets': None, 'profit': None}
+    assert data.unit_multiplier == '10000'
+
+
+def test_single_result_cli_passes_explicit_metadata_for_current_and_legacy_results(tmp_path):
+    root = Path(__file__).resolve().parent / 'fixtures' / 'g6_4c'
+    blob = (root / 'panel.csv').read_bytes()
+    legacy_meta = json.loads((root / 'panel.json').read_text())
+    current_meta = {**legacy_meta, 'input_normalization': 'exact-amount-v1'}
+    plan = {'task': 'peer_compare', 'year': 2024, 'industry': '制造业', 'company_code': '001',
+            'metric': 'revenue', 'order': 'desc'}
+    plugin = get_task('peer_compare')
+    current = tmp_path / 'current.json'
+    legacy = tmp_path / 'legacy.json'
+    current.write_text(json.dumps(plugin.recompute_from_csv(blob, plan, exclude_codes=set(), metadata=current_meta)))
+    legacy.write_text(json.dumps(plugin.recompute_from_csv(blob, plan, exclude_codes=set(), metadata=legacy_meta)))
+    current_meta_path = tmp_path / 'current_meta.json'
+    legacy_meta_path = tmp_path / 'legacy_meta.json'
+    current_meta_path.write_text(json.dumps(current_meta))
+    legacy_meta_path.write_text(json.dumps(legacy_meta))
+    csv_path = root / 'panel.csv'
+
+    def run(target, meta=None):
+        command = [sys.executable, '-m', 'finance_lab.replay', str(target), '--csv', str(csv_path)]
+        if meta is not None:
+            command += ['--meta', str(meta)]
+        return subprocess.run(command, cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True)
+
+    assert run(current, current_meta_path).returncode == 0
+    assert run(legacy, legacy_meta_path).returncode == 0
+    assert run(current).returncode != 0
+    assert run(current, legacy_meta_path).returncode != 0
