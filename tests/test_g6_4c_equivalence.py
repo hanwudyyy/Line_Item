@@ -33,6 +33,10 @@ CASES = [
                    'group_by': {'metric': 'net_margin', 'op': 'gt', 'threshold_pp': 0},
                    'outcome': {'metric': 'roa', 'horizon': 1, 'event': 'change_magnitude'},
                    'summary': 'mean_diff', 'permutation_seed': 42, 'n_permutations': 500}),
+    _case('demo', {'task': 'compare', 'year': 2023, 'industry': '制造业',
+                   'group_by': {'metric': 'net_margin', 'op': 'gt', 'threshold_pp': 5},
+                   'outcome': {'metric': 'roa', 'horizon': 1, 'event': 'change_magnitude'},
+                   'summary': 'mean_diff', 'permutation_seed': 42, 'n_permutations': 500}),
 ]
 
 
@@ -55,6 +59,11 @@ def _compare(case):
                                   exclude_set=drop, metadata=meta)
     current, saved = execute(plan, get_task(plan['task']), blob, meta, template, '0.1', exclude=drop)
     assert current == legacy  # 快答当前结果与兼容任务路径逐字段一致
+    if plan.get('summary') == 'mean_diff' and plan['group_by']['threshold_pp'] == 5:
+        assert [g['n'] for g in current['groups']] == [4, 2]
+        stat = current['stat_test']
+        assert stat['suppressed'] is False and stat['extreme_count'] == 75
+        assert stat['p_value_fraction'] == '76/501'
     assert saved['entry']['status'] == 'replayable' and saved['dataset'] == panel.dataset_sha256
     legacy_for_ops = deepcopy(legacy)
     for code in drop:
@@ -85,3 +94,89 @@ def test_decimal_peer_case_preserves_precision_and_ranking_on_both_paths():
              'metric': 'revenue', 'order': 'desc'}, set())
     current, _, _ = _compare(case)
     assert {r['code']: r['rank'] for r in current['records']} == {'001': 2, '002': 1}
+
+
+def test_standard_compare_view_matches_run_v01_directly():
+    from finance_lab.core import run as run_v01
+
+    blob, _, meta = load_sample('demo')
+    plan = {'task': 'compare', 'year': 2023, 'industry': '制造业',
+            'group_by': {'metric': 'ar_minus_revenue_growth_pp', 'op': 'gt', 'threshold_pp': 0},
+            'outcome': {'metric': 'roa', 'horizon': 1, 'event': 'decrease'}, 'summary': 'event_rate'}
+    current, _ = execute(plan, get_task('compare'), blob, meta, 'general', '0.1', standard=True)
+    legacy = run_v01(blob, year=2023, industry='制造业', op='gt', threshold_pp=0)
+    assert current == legacy
+
+
+@pytest.mark.parametrize('source', ['snapshot', 'frozen'])
+@pytest.mark.parametrize('case', CASES, ids=lambda c: c[3]['task'] + str(c[3].get('group_by', {}).get('threshold_pp', '')))
+def test_snapshot_and_frozen_inputs_match_memory_for_every_task(case, source, tmp_path):
+    from finance_lab.research_store import ensure_snapshot, load_snapshot
+    from finance_lab.storage import import_snapshot
+
+    _, _, meta, plan, drop = case
+    expected, legacy_memory, _ = _compare(case)
+    if source == 'snapshot':
+        db = tmp_path / 'source.duckdb'
+        sid = import_snapshot(db, case[1], meta, sample_key=None, owner_session='s')['snapshot_id']
+        actual_legacy = execute_extended_dsl(plan, blob=None, db_path=db, snapshot_id=sid, session_id='s',
+                                             exclude_set=drop, metadata=meta)
+        actual, _ = execute(plan, get_task(plan['task']), case[1], meta,
+                            (meta or {}).get('statement_template') or 'general', '0.1', exclude=drop)
+    else:
+        frozen = ensure_snapshot(case[1], meta, root=tmp_path)
+        frozen_blob, frozen_meta = load_snapshot(frozen['id'], root=tmp_path)
+        assert frozen_blob == case[1] and frozen_meta == meta
+        actual_legacy = execute_extended_dsl(plan, blob=frozen_blob, db_path=None, snapshot_id=None, session_id=None,
+                                             exclude_set=drop, metadata=frozen_meta)
+        actual, _ = execute(plan, get_task(plan['task']), frozen_blob, frozen_meta,
+                            (meta or {}).get('statement_template') or 'general', '0.1', exclude=drop)
+    assert actual == actual_legacy == expected == legacy_memory
+
+
+BOUNDARY_CSV = '''code,name,industry,year,ar,revenue,assets,profit
+001,甲,制造业,2024,100,1200.123,1000,12
+002,乙,制造业,2024,100,1200.124,1000,12
+003,丙,制造业,2024,100,1200.124,1000,12
+'''
+
+
+def test_single_condition_equality_and_top_n_tie_extension_match():
+    from tests.test_g6_4c_snapshot_inputs import DECIMAL_META
+
+    plan = {'task': 'screen', 'year': 2024, 'industry': '制造业',
+            'conditions': [{'metric': 'revenue', 'op': 'ge', 'threshold': 1200.123}],
+            'sort_by': {'metric': 'revenue', 'order': 'desc'}, 'top_n': 1}
+    case = ('boundary', BOUNDARY_CSV.encode(), DECIMAL_META, plan, set())
+    current, legacy, _ = _compare(case)
+    assert current == legacy
+    assert [r['code'] for r in current['records'] if r['matched']] == ['002', '003']
+    assert current['groups'][0]['cutoff_tie_extended'] is True
+
+
+def _tamper_output(record, kind):
+    changed = deepcopy(record)
+    if kind == 'dupont':
+        output = changed['results'][-1]['output']
+        key = next(iter(output['contributions_fraction']))
+        output['contributions_fraction'][key] = '999999/1'
+        return changed
+    output = changed['results'][-1]['output']
+    if kind == 'member':
+        output['members'][0]['code'] = '999999'
+    elif kind == 'exclusion':
+        key = next(iter(output['excluded']))
+        output['excluded'][key] = '篡改后的排除原因'
+    elif kind == 'rank':
+        output['members'][0]['rank'] += 1
+    elif kind == 'statistic':
+        output['test']['p_value_fraction'] = '0/1'
+    return changed
+
+
+@pytest.mark.parametrize('case,kind', [(CASES[1], 'member'), (CASES[4], 'exclusion'), (CASES[1], 'rank'),
+                                       (CASES[4], 'statistic'), (CASES[3], 'dupont')])
+def test_each_sensitive_result_dimension_is_rejected_when_tampered(case, kind):
+    _, _, saved = _compare(case)
+    changed = _tamper_output(saved['entry']['record'], kind)
+    assert not replay_program(changed, case[1], case[2])['ok'], kind
