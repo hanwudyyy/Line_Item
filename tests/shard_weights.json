@@ -1,0 +1,16 @@
+{
+  "tests/test_g4_warmup.py": 230,
+  "tests/test_g2_unified_kernel.py": 204,
+  "tests/test_g1_research.py": 142,
+  "tests/test_a4_mandatory_checks.py": 133,
+  "tests/test_f1_catalog.py": 103,
+  "tests/test_m2_programmatic_defaults.py": 88,
+  "tests/test_g3_baseline.py": 82,
+  "tests/test_g6_directory.py": 59,
+  "tests/test_g1_ops.py": 57,
+  "tests/test_g6_4c_dispatch.py": 57,
+  "tests/test_g3_7_compat.py": 49,
+  "tests/test_f1_fastapi.py": 49,
+  "tests/test_q3c_dupont_and_compare.py": 48,
+  "tests/test_q3b_peer_and_screen.py": 46
+}
