@@ -9,7 +9,7 @@ from fractions import Fraction
 from typing import Any
 
 from .attribution import Factor, additive, symmetric_two_factor
-from .decompose_methods import DecomposeMethod, register
+from .decompose_methods import DecomposeMethod, contribution_items, register
 
 Runner = Any
 
@@ -67,7 +67,7 @@ def _num(v):
 
 def _summary_generic(o: dict, fmt) -> str:
     labels = o.get('labels') or {}
-    parts = '，'.join(f'{labels.get(k, k)} {fmt(v, o["unit"])}' for k, v in (o.get('contributions') or {}).items())
+    parts = '，'.join(f'{labels.get(k, k)} {fmt(v, o["unit"])}' for k, v in contribution_items(o))
     return (f'{o["name"]} {o["kind"]} {o.get("base_year")}→{o["year"]}：{fmt(o["start"], o["unit"])} → '
             f'{fmt(o["end"], o["unit"])}（{fmt(o["delta"], o["unit"])}）；贡献：{parts}'
             f'；恒等式：{"通过" if o.get("identity_exact") else "含未解释剩余项"}')
@@ -80,7 +80,7 @@ def _facts_generic(o: dict, put) -> None:
     put('start', o.get('start'), o['unit'], f'{o["name"]} {o["base_year"]} 期初值', nm, years=[o['base_year']])
     put('end', o.get('end'), o['unit'], f'{o["name"]} {o["year"]} 期末值', nm, years=[o['year']])
     put('delta', o.get('delta'), o['unit'], f'{o["name"]} 总变化', nm, 'change', years=span)
-    for k, v in (o.get('contributions') or {}).items():
+    for k, v in contribution_items(o):
         put(f'contributions.{k}', v, o['unit'], f'{labels.get(k, k)}的贡献', nm, 'change', years=span)
     if o.get('unexplained_fraction') is not None:
         put('unexplained', o.get('unexplained'), o['unit'], f'{o["name"]} 未解释剩余项', nm, 'change', years=span)
@@ -275,6 +275,22 @@ def _rd_change(runner, a):
 
 # ---------------------------------------------------------------- 注册（新增 10 种）
 
+# 贡献项的书写顺序，与各方法构造因子的顺序一致
+_PARTS = {
+    'fcf_change': ('ocf', 'capex'),
+    'roa_two_factor': ('margin', 'turnover'),
+    'gross_profit_change': ('revenue', 'gross_margin'),
+    'nwc_change': ('current_assets', 'current_liabilities'),
+    'expense_change': ('sales_expense', 'admin_expense', 'rd_expense', 'finance_expense'),
+    'asset_growth_structure': ('current_assets', 'fixed_assets', 'intangible_assets', 'goodwill'),
+    'net_borrowings_change': ('short_term_debt', 'long_term_debt', 'cash'),
+    'inventory_days_change': ('stock', 'denom_inv'),
+    'ar_days_change': ('stock', 'denom_inv'),
+    'rd_change': ('revenue', 'rd_intensity'),
+    'operating_profit_bridge': ('gross_profit', 'period_expense'),
+    'ocf_profit_gap': ('profit_change', 'operating_cash_flow_change', 'gap_change'),
+}
+
 _NEW = [
     ('fcf_change', '自由现金流变化分解', 'ΔFCF = Δ经营现金流 − Δ购建支出', '元', _fcf_change),
     ('roa_two_factor', 'ROA 两因素分解', 'ROA = 合并净利率 × 总资产周转率（对称分摊）', 'percentage_point', _roa_two_factor),
@@ -292,7 +308,7 @@ for kind, zh, formula, unit, run in _NEW:
     register(DecomposeMethod(
         kind=kind, zh_name=zh, formula=formula, unit=unit, uses_base_year=True, view='waterfall',
         description=f'{zh}：{formula}。需要 base_year 与 year。',
-        run=run, summarize=_summary_generic, facts=_facts_generic))
+        run=run, summarize=_summary_generic, facts=_facts_generic, parts=_PARTS[kind]))
 
 
 # ---------------------------------------------------------------- 追加：桥接与差额分析（G5-2B 补全）
@@ -397,4 +413,4 @@ for kind, zh, formula, unit, run in [
     register(DecomposeMethod(
         kind=kind, zh_name=zh, formula=formula, unit=unit, uses_base_year=True, view='waterfall',
         description=f'{zh}：{formula}。需要 base_year 与 year。',
-        run=run, summarize=_summary_generic, facts=_facts_generic))
+        run=run, summarize=_summary_generic, facts=_facts_generic, parts=_PARTS[kind]))

@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any, Callable
 
-from .kernels import ccc_change
+from .kernels import CCC_PARTS, ccc_change
 
 Runner = Any  # ops.engine._Runner（避免循环导入）
 
@@ -29,6 +29,7 @@ class DecomposeMethod:
     run: Callable[[Runner, dict], tuple[dict, list]]
     summarize: Callable[[dict], str]  # 结果摘要（数值已由程序格式化）
     facts: Callable[[dict, Any], None]  # 通过 conclusion.put 回调登记事实
+    parts: tuple[str, ...] = ()  # 贡献项的书写顺序，与计算时一致；导出包按键名排序，文字不能依赖字典顺序
 
 
 _REGISTRY: dict[str, DecomposeMethod] = {}
@@ -42,6 +43,13 @@ def get_method(kind: Any) -> DecomposeMethod:
     if not isinstance(kind, str) or kind not in _REGISTRY:
         raise ValueError(f'不支持的分解类型：{kind!r}（已注册：{sorted(_REGISTRY)}）')
     return _REGISTRY[kind]
+
+
+def contribution_items(o: dict) -> list[tuple[str, Any]]:
+    """按方法声明的顺序列出贡献项。未声明的键排在最后，保证重算时文字逐字一致。"""
+    c = o.get('contributions') or {}
+    parts = get_method(o['kind']).parts
+    return [(k, c[k]) for k in parts if k in c] + [(k, c[k]) for k in sorted(c) if k not in parts]
 
 
 def all_methods() -> list[DecomposeMethod]:
@@ -223,7 +231,7 @@ def _facts_ccc(o: dict, put: Any) -> None:
     put('ccc_curr', o.get('ccc_curr'), '天', f'{o["name"]} {o["year"]} 年现金转换周期', nm, years=[o['year']])
     put('delta', o.get('delta'), '天', f'{o["name"]} 现金转换周期变化', nm, 'change', years=span)
     labels = {'ar_turnover_days': '应收账款周转天数', 'inventory_turnover_days': '存货周转天数', 'ap_turnover_days': '应付账款周转天数'}
-    for k, v in (o.get('contributions') or {}).items():
+    for k, v in contribution_items(o):
         put(f'contributions.{k}', v, '天', f'{labels.get(k, k)}对现金转换周期变化的贡献', nm, 'change', years=span,
             metrics={k})
 
@@ -311,7 +319,7 @@ register(DecomposeMethod(
     unit='天', uses_base_year=True, view='waterfall',
     description='现金转换周期（CCC）变化分解：回答现金周转变慢/变快来自回款（应收）、存货还是付款（应付）。需要 base_year 与 year。'
                 '当问题提到现金转换周期、现金周期、CCC、回款/存货/付款谁拖慢现金周转时使用 kind=ccc，不要用 expense_structure。',
-    run=_run_ccc, summarize=_sum_ccc, facts=_facts_ccc))
+    run=_run_ccc, summarize=_sum_ccc, facts=_facts_ccc, parts=CCC_PARTS))
 
 
 # G5-2R2：新增分解方法在 methods_g5.py 注册（导入即完成注册；engine 的 OP_SPECS 同源）。
