@@ -398,7 +398,8 @@ def verify_blocks(stored: dict, conclusion: dict, record: dict) -> list[str]:
             if b.get('metric') and b['metric'] not in ms:
                 errs.append(f'{where} 的指标不在结果中')
             ys = set((r.get('output') or {}).get('years') or []) | {
-                p.get('year') for m in (r.get('output') or {}).get('metrics') or [] for p in m.get('points') or []}
+                p.get('year') for m in (r.get('output') or {}).get('metrics') or [] for p in m.get('points') or []} | {
+                p.get('year') for p in (r.get('output') or {}).get('points') or [] if isinstance(p, dict)}  # 走势类结果的逐年数值
             for y in (b.get('mark') or {}).get('years') or []:
                 if y not in ys:
                     errs.append(f'{where} 标出的 {y} 年不在结果中')

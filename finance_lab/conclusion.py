@@ -742,7 +742,25 @@ def _value_ok(num: dict[str, Any], v: Fraction, clause: str) -> bool:
     return v < 0 < num['value'] and abs(num['value'] + v) <= eps and any(c in clause for c in _MAGNITUDE_CUES)
 
 
-def _clause_context(clause: str, company_names: list[str]) -> dict[str, Any]:
+# “应收账款贡献 -2.5 天”“存货天数 31.6 天”说的是周转天数，但科目名会先被识别成余额（B-30）
+_DAYS_OF_BALANCE = {'ar': 'ar_turnover_days', 'inventory': 'inventory_turnover_days', 'ap': 'ap_turnover_days'}
+_DAYS_SHORTHAND = {'ar': re.compile(r'应收(?:账款|款项?)?天数'), 'inventory': re.compile(r'存货天数'),
+                   'ap': re.compile(r'应付(?:账款|款项?)?天数')}
+_BALANCE_WORDS = ('余额', '金额', '账面')
+# 同一句话前面写过“贡献”，后面的分句可以省略；但改说水平或变动时，不再当作贡献
+_NOT_CONTRIBUTION = re.compile(r'从|由|变化|变动|[增减升降]|延长|缩短|拉长|周转天数为|天数为')
+_SENTENCE_END = re.compile(r'[。；;!！?？\n]')
+
+
+def _days_shorthand(clause: str, metrics: set[str], carried: bool = False) -> dict[str, set[str]]:
+    """科目简称在本句中可以指代的周转天数：contribution 只用于现金转换周期拆解的贡献，level 用于其他天数。"""
+    raws = set() if any(w in clause for w in _BALANCE_WORDS) else metrics & set(_DAYS_OF_BALANCE)
+    contribution = '贡献' in clause or (carried and not _NOT_CONTRIBUTION.search(clause))
+    return {'contribution': {_DAYS_OF_BALANCE[m] for m in raws} if contribution else set(),
+            'level': {_DAYS_OF_BALANCE[m] for m in raws if _DAYS_SHORTHAND[m].search(clause)}}
+
+
+def _clause_context(clause: str, company_names: list[str], carried: bool = False) -> dict[str, Any]:
     from .company_resolver import extract_mentioned_metrics
 
     seen: list[tuple[int, int]] = []
@@ -752,13 +770,15 @@ def _clause_context(clause: str, company_names: list[str]) -> dict[str, Any]:
         if nm and pos >= 0 and not any(a <= pos < b for a, b in seen):
             seen.append((pos, pos + len(nm)))
             companies.append(nm)
-    metrics = set(extract_mentioned_metrics(clause, include_raw=True))
+    mentioned = extract_mentioned_metrics(clause, include_raw=True)
+    metrics = set(mentioned)
     if 'roe' in metrics:
         metrics.add('dupont_roe')
     # 列举多年数值（“2022–2024 年……依次为 a、b、c”）时，中间年份的数值也属于这句话
     # 季度区间（“2024 年第四季度至 2026 年第三季度”）中间各年也属于这句话
     return {'companies': companies, 'years': extract_years(clause) | _span_years(clause)
-            | {y for y, _ in _quarter_seq(clause)}, 'metrics': metrics,
+            | {y for y, _ in _quarter_seq(clause)}, 'metrics': metrics, 'days': _days_shorthand(clause, metrics, carried),
+            'days_order': [_DAYS_OF_BALANCE[m] for m in mentioned if m in _DAYS_OF_BALANCE],
             'peer': any(c in clause for c in _PEER_CUES)}
 
 
@@ -772,7 +792,9 @@ def _entry_fits(entry: dict[str, Any], ctx: dict[str, Any]) -> bool:
     if ctx['years'] and entry['years'] and not (set(entry['years']) & ctx['years']):
         return False
     if ctx['metrics'] and entry['metrics'] and not (set(entry['metrics']) & ctx['metrics']):
-        return False
+        # 只有单位为“天”的数值才能由科目简称指代；金额类数值仍按余额指标核对
+        part = 'contribution' if 'ccc_days' in (entry.get('scope_metrics') or []) else 'level'
+        return entry['unit'] == '天' and bool(set(entry['metrics']) & ctx['days'][part])
     return True
 
 
@@ -790,15 +812,21 @@ def check_text(text: str, refs: list[str], cat: dict[str, dict[str, Any]], compa
         if nm not in cited_names:
             errs.append(f'提到的公司“{nm}”不在所引用的结果中（需引用该公司的数值）')
     unmatched: list[str] = []
-    pos = 0
+    pos, carried = 0, False
     for clause in _CLAUSE_RE.split(text):
-        ctx = _clause_context(clause, company_names)
+        ctx = _clause_context(clause, company_names, carried)
         nums = extract_numbers(clause)
-        for num, alt in zip(nums, _shared_unit_variants(nums, clause)):
+        days = ctx['days']
+        order = ctx['days_order'] if '分别' in clause and len(ctx['days_order']) == len(nums) else None
+        for k, (num, alt) in enumerate(zip(nums, _shared_unit_variants(nums, clause))):
+            if order:  # “存货和应收分别为 a、b”：简写按先后顺序逐一对应，防止两个数写反
+                ctx['days'] = {part: ids & {order[k]} for part, ids in days.items()}
             if not any(_unit_ok(x, e) and _value_ok(x, e['value'], clause) and _entry_fits(e, ctx)
                        for x in (num, alt) if x is not None for e in entries):
                 unmatched.append(num['raw'])
         pos += len(clause) + 1
+        ended = bool(_SENTENCE_END.match(text, pos - 1))
+        carried = not ended and (carried or '贡献' in clause)
     if unmatched:
         errs.append('数字与所引用的公司、期间、指标或单位对不上：' + '、'.join(unmatched))
     return errs
@@ -1026,11 +1054,28 @@ _SELF_ONLY_OPS = frozenset({'series', 'quarter_series', 'trend', 'decompose', 'd
 _PEER_WORDING = re.compile(r'同业|同行|中位数|四分位|四分之一|中间一半|分位')
 
 
+# 现金转换周期衡量的就是营运资金被占用的天数；这些说法不等于“净营运资本”这个金额指标
+_WORKING_CAPITAL_TALK = re.compile(r'(?<!净)营运(?:资本|资金)的?(?:占用|天数|周转|管理|效率)')
+
+
+_SCOPE_METRIC_ERROR = '解读提到的指标不在所依据的事实中'
+
+
+def missing_metrics(text: str, refs: list[str], cat: dict[str, dict[str, Any]], *, use_scope_metrics: bool = True) -> list[str]:
+    """文字提到、但所引数值都不涉及的非原始指标；引用没有任何指标标注时不判断。"""
+    from .company_resolver import extract_mentioned_metrics
+
+    have = {m for ref in refs for m in (cat.get(ref) or {}).get('metrics') or []}
+    if use_scope_metrics:
+        have |= {m for ref in refs for m in (cat.get(ref) or {}).get('scope_metrics') or []}
+        if 'ccc_days' in have:
+            text = _WORKING_CAPITAL_TALK.sub('〔资金占用〕', text)
+    return [m for m in extract_mentioned_metrics(text, include_raw=False) if m not in have] if have else []
+
+
 def scope_errors(text: str, refs: list[str], cat: dict[str, dict[str, Any]], results: list[dict],
                  *, use_scope_metrics: bool = True) -> list[str]:
     """解读的比较范围与指标须落在所依据的事实上（引用换成别的事实时能被发现）。"""
-    from .company_resolver import extract_mentioned_metrics
-
     ops = {r.get('result_id'): r.get('op') for r in results or [] if isinstance(r, dict)}
     errs = []
     srcs = set()
@@ -1043,12 +1088,8 @@ def scope_errors(text: str, refs: list[str], cat: dict[str, dict[str, Any]], res
     # v7 起合并仅用于解读范围核对的 scope_metrics；v6 复算仍只看 metrics。
     # 混合引用“已覆盖指标”和“无对应非原始指标”的条目时，保持已覆盖集合的严格拦截：
     # 家数与纯金额拆解的正确表述不命中 include_raw=False，不会误拒，同时拦住无关派生指标。
-    have = {m for ref in refs for m in (cat.get(ref) or {}).get('metrics') or []}
-    if use_scope_metrics:
-        have |= {m for ref in refs for m in (cat.get(ref) or {}).get('scope_metrics') or []}
-    said = set(extract_mentioned_metrics(text, include_raw=False))
-    if have and said - have:
-        errs.append('解读提到的指标不在所依据的事实中')
+    if missing_metrics(text, refs, cat, use_scope_metrics=use_scope_metrics):
+        errs.append(_SCOPE_METRIC_ERROR)
     return errs
 
 
@@ -1508,6 +1549,119 @@ def _clean_items(items: Any, prefix: str) -> list[dict[str, Any]]:
     return out
 
 
+def _id_list(raw: Any) -> list[str]:
+    """编号列表：模型有时写成单个编号或带编号的对象，统一成字符串列表，其余类型舍弃。"""
+    out = []
+    for x in raw if isinstance(raw, list) else [raw]:
+        x = x.get('id') if isinstance(x, dict) else x
+        if isinstance(x, str) and x.strip():
+            out.append(x.strip())
+    return out
+
+
+def _normalize_draft(parsed: Any) -> dict[str, Any]:
+    """整理模型草稿的数据类型。个别字段写错只影响该条的核对结果，不能让整项研究报错丢失（B-34）。"""
+    d = dict(parsed) if isinstance(parsed, dict) else {}
+
+    def with_ids(item: dict, *keys: str) -> dict:
+        return {**item, **{k: _id_list(item[k]) for k in keys if item.get(k) is not None}}
+
+    facts = []
+    for f in _clean_items(d.get('facts'), 'F'):
+        f = with_ids(f, 'refs')
+        c = f.get('compare')
+        if c is not None and not (isinstance(c, dict) and isinstance(c.get('left'), str) and isinstance(c.get('right'), str)):
+            f['compare'] = {}  # 交给事实核对报“compare 必须给出两个编号”
+        facts.append(f)
+    d['facts'] = facts
+    d['interpretations'] = [with_ids(i, 'based_on') for i in _clean_items(d.get('interpretations'), 'I')]
+    if d.get('answers') is not None:
+        d['answers'] = [with_ids(a, 'facts', 'interpretations') for a in (d['answers'] if isinstance(d['answers'], list) else [])
+                        if isinstance(a, dict)]
+        for a in d['answers']:
+            if isinstance(a.get('plain'), dict):
+                a['plain'] = with_ids(a['plain'], 'based_on')
+    if isinstance(d.get('takeaway'), dict):
+        d['takeaway'] = with_ids(d['takeaway'], 'based_on')
+    return d
+
+
+_UNMATCHED = re.compile(r'^.*对不上：(.+)$')
+_STRAY_YEARS = '提到的年份不在所引用的数据中'
+
+
+def cite_numbers(item: dict, verify: Any, facts: dict[str, dict]) -> dict | None:
+    """数字或年份只差引用时，补上含这些数值的已核对事实（最多 3 条）；补完须通过全部核对，否则返回 None。
+
+    对不上的数字所在分句必须写明指标，避免碰巧相同的数值被当成依据。
+    """
+    from .company_resolver import extract_mentioned_metrics
+
+    def gaps(errors: list[str]) -> int | None:
+        n = 0
+        for e in errors:
+            m = _UNMATCHED.match(e)
+            if not m and not e.startswith(_STRAY_YEARS):
+                return None  # 有引用以外的问题：不补
+            n += e.count('、') + 1
+        return n
+
+    errors = verify(item)['errors']
+    left = gaps(errors)
+    if not left:
+        return None
+    loose = {x for e in errors if (m := _UNMATCHED.match(e)) for x in m.group(1).split('、')}
+    for clause in _CLAUSE_RE.split(item['text']):
+        if any(n['raw'] in loose for n in extract_numbers(clause)) and not extract_mentioned_metrics(clause, include_raw=True):
+            return None
+    for _ in range(3):
+        tried = []
+        for fid in facts:
+            if fid not in item['based_on']:
+                cand = {**item, 'based_on': [*item['based_on'], fid]}
+                n = gaps(verify(cand)['errors'])
+                if n is not None and n < left:
+                    tried.append((n, len(tried), cand))
+        if not tried:
+            return None
+        left, _, item = min(tried, key=lambda x: x[:2])
+        if not left:
+            return item
+    return None
+
+
+def complete_basis(item: dict, facts: dict[str, dict], cat: dict[str, dict[str, Any]],
+                   results: list[dict]) -> tuple[dict | None, list[str]]:
+    """解读提到的指标不在所引事实中时，补上已核对且含该指标的同公司事实（B-32）。
+
+    返回 (补全引用后的解读, 仍缺的指标名)；有任何指标找不到依据时不补，由模型改写。
+    补全只增加依据，不改文字；补全后的解读须重新通过全部核对。
+    """
+    from .dictionary import INDICATOR_DICTIONARY
+
+    def about(fid: str) -> tuple[set[str], set[str]]:
+        es = [cat[x] for x in facts[fid]['refs'] if x in cat]
+        return ({m for e in es for k in ('metrics', 'scope_metrics') for m in e.get(k) or []},
+                {n for e in es for n in e['names']})
+
+    based = [b for b in item.get('based_on') or [] if b in facts]
+    names = {n for b in based for n in about(b)[1]}
+    refs = [x for b in based for x in facts[b]['refs']]
+    missing = missing_metrics(item['text'], refs, cat)
+    added: list[str] = []
+    for m in list(missing):
+        if any(m in about(b)[0] for b in added):
+            continue
+        hit = next((f for f in facts if f not in based and m in about(f)[0]
+                    and (not names or not about(f)[1] or names & about(f)[1])), None)
+        if hit:
+            added.append(hit)
+    left = [m for m in missing if not any(m in about(b)[0] for b in added)]
+    if left or not added:
+        return None, [INDICATOR_DICTIONARY[m]['zh_name'] for m in left]
+    return {**item, 'based_on': [*item['based_on'], *added]}, []
+
+
 def write_conclusion(record: dict, client: Any, company_names: list[str]) -> dict[str, Any]:
     """生成并核对结论。模型不可用、额度用完或调用失败时退回程序生成的事实与解读。
 
@@ -1562,11 +1716,14 @@ def write_conclusion(record: dict, client: Any, company_names: list[str]) -> dic
         kept_i: dict[str, dict] = {}
         kept_p: dict[str, dict] = {}
         kept_t: dict[str, Any] | None = None
+        last_t: dict[str, Any] | None = None  # 最近一次给出的总述，落选时留待最后按最终依据再核对
         answers_by_q: dict[str, dict] = {}
         for attempt in range(MAX_REWRITES + 1):
             if attempt:
                 # 只重写被拒的条目：已通过的条目作为上下文给出，不再要求重写
                 payload['rejected'] = rejected
+                if kept_t is None and last_t is None:  # 反正要改写，顺便要回漏写的总述
+                    payload['takeaway_missing'] = '还没有总述：请给出 takeaway（一句话回答总问题，注明 based_on）'
                 payload['accepted'] = {'facts': [{'id': f['id'], 'text': f['text']} for f in kept_f.values()],
                                        'interpretations': [{'id': i['id'], 'text': i['text']} for i in kept_i.values()],
                                        'plain': sorted(kept_p), 'takeaway': kept_t is not None}
@@ -1585,10 +1742,8 @@ def write_conclusion(record: dict, client: Any, company_names: list[str]) -> dic
             if parsed is None:
                 break
             out.pop('model_error', None)
-            if not isinstance(parsed, dict):
-                parsed = {}
-            facts = _clean_items(parsed.get('facts'), 'F')
-            interps = _clean_items(parsed.get('interpretations'), 'I')
+            parsed = _normalize_draft(parsed)
+            facts, interps = parsed['facts'], parsed['interpretations']
             # 数字占位由程序回填（事实的引用自动补上用到的编号）
             n_placeholders = len(_PLACEHOLDER_RE.findall(json.dumps(parsed, ensure_ascii=False)))
             for f in facts:
@@ -1613,14 +1768,30 @@ def write_conclusion(record: dict, client: Any, company_names: list[str]) -> dic
                     rejected.append({'id': f['id'], 'text': f.get('text'), 'errors': chk['errors'], 'layer': 'fact'})
             for it in interps:
                 chk = verify_interpretation(it, kept_f, cat, company_names, guards=guards, robust=robust, causes=causes, scope=results, use_scope_metrics=use_scope_metrics)
+                lack: list[str] = []
+                if chk['errors'] == [_SCOPE_METRIC_ERROR]:  # 只差引用：能由已核对的事实补上就补，补完重新核对
+                    fixed, lack = complete_basis(it, kept_f, cat, results)
+                    if fixed:
+                        again = verify_interpretation(fixed, kept_f, cat, company_names, guards=guards, robust=robust, causes=causes, scope=results, use_scope_metrics=use_scope_metrics)
+                        if again['ok']:
+                            it, chk = fixed, again
+                elif not chk['ok']:
+                    fixed = cite_numbers(it, lambda x: verify_interpretation(x, kept_f, cat, company_names, guards=guards, robust=robust, causes=causes, scope=results, use_scope_metrics=use_scope_metrics), kept_f)
+                    if fixed:
+                        it, chk = fixed, {'ok': True, 'errors': []}
                 if chk['ok']:
                     kept_i[it['id']] = {k: it[k] for k in ('id', 'text', 'based_on')}
                 else:
-                    rejected.append({'id': it['id'], 'text': it.get('text'), 'errors': chk['errors'], 'layer': 'interpretation'})
+                    rejected.append({'id': it['id'], 'text': it.get('text'), 'errors': chk['errors'], 'layer': 'interpretation',
+                                     **({'missing_metrics': lack} if lack else {})})
+            def check_plain(x: dict) -> dict:
+                return verify_plain(x, kept_f, kept_i, cat, company_names, guards=guards, robust=robust, causes=causes)
+
             plains: dict[str, dict] = {}
             for a in parsed.get('answers') or []:
                 if isinstance(a, dict) and isinstance(a.get('plain'), dict):
-                    chk = verify_plain(a['plain'], kept_f, kept_i, cat, company_names, guards=guards, robust=robust, causes=causes)
+                    a['plain'] = cite_numbers(a['plain'], check_plain, kept_f) or a['plain']
+                    chk = check_plain(a['plain'])
                     sq = str(a.get('sub_question') or '')
                     if chk['ok']:
                         plains[sq] = {'text': a['plain']['text'], 'based_on': a['plain']['based_on']}
@@ -1629,8 +1800,9 @@ def write_conclusion(record: dict, client: Any, company_names: list[str]) -> dic
             if plains:
                 kept_p.update(plains)
             tk = parsed.get('takeaway')
-            if isinstance(tk, dict):
-                chk = verify_plain(tk, kept_f, kept_i, cat, company_names, guards=guards, robust=robust, causes=causes)
+            if isinstance(tk, dict) and isinstance(tk.get('text'), str) and tk['text'].strip():
+                tk = last_t = cite_numbers(tk, check_plain, kept_f) or tk
+                chk = check_plain(tk)
                 if chk['ok']:
                     kept_t = {'text': tk['text'], 'based_on': tk['based_on']}
                 else:
@@ -1666,6 +1838,10 @@ def write_conclusion(record: dict, client: Any, company_names: list[str]) -> dic
                 if not chk['ok']:
                     rejected.append({'id': 'TAKEAWAY', 'text': kept_t.get('text'), 'errors': chk['errors'], 'layer': 'plain'})
                     kept_t = None
+            # 依据可能在后一轮才通过，而总述没有重写：按最终保留的依据再核对一次，依据仍缺的不保留
+            if kept_t is None and last_t is not None and verify_plain(last_t, kept_f, kept_i, cat, company_names, guards=guards, robust=robust, causes=causes)['ok']:
+                kept_t = {'text': last_t['text'], 'based_on': last_t['based_on']}
+                rejected = [r for r in rejected if r['id'] != 'TAKEAWAY']
             draft = {'facts': list(kept_f.values()), 'interpretations': list(kept_i.values()), 'plain': kept_p, 'takeaway': kept_t}
             out['source'] = 'model'
             out['dropped'] = rejected
