@@ -28,12 +28,13 @@ from typing import Any
 
 from .dictionary import get_metric
 from .kernels import dupont_contributions
+from .direction_check import direction_errors
 from .findings import robust_claim_errors
 from .hypotheses import HEDGE_WORDS, STATUS_ZH as HYP_STATUS_ZH, guard_phrases, unproven_claim_errors
 from .llm_client import LLMClient, LLMServiceError
 from .writing_guide import WRITING_GUIDE, WRITING_GUIDE_VERSION
 
-CONCLUSION_VERSION = 'g2-13-conclusion-v7'  # v7（G7-4）：拆解事实补齐解读范围指标（scope_metrics），不改既有 metrics；v6（G3-5）：解读须与所依据事实的指标和比较范围相符； v5：写作指南与核验分开，数字可由程序回填，拦截把经营原因写成结论；v4：附带内容块（blocks）； v2：结论附带程序提取的发现（findings）；v3：发现补齐六类，并拦截无门槛扫描依据的“稳健”说法
+CONCLUSION_VERSION = 'g2-13-conclusion-v8'  # v8（G7-4）：没有写数字的涨跌说法也与逐年数值核对；v7（G7-4）：拆解事实补齐解读范围指标（scope_metrics），不改既有 metrics；v6（G3-5）：解读须与所依据事实的指标和比较范围相符； v5：写作指南与核验分开，数字可由程序回填，拦截把经营原因写成结论；v4：附带内容块（blocks）； v2：结论附带程序提取的发现（findings）；v3：发现补齐六类，并拦截无门槛扫描依据的“稳健”说法
 # 没有模型参与的结论（快答、规则模式、季度）文字由程序生成，v7 的改动与它们无关；继续记为 v6，已导出的旧包才能逐项重算一致
 RULE_CONCLUSION_VERSION = 'g2-13-conclusion-v6'
 WRITER_PROMPT_VERSION = 'g2-writer-v5'
@@ -306,13 +307,13 @@ def build_catalog(results: list[dict], currency: str = 'CNY') -> dict[str, dict[
 
     from .period_values import period_shaped
 
-    def gap(rid: str, path: str, label: str, names: list[str], reason: str, *, years, metrics, periods, m: dict) -> None:
+    def gap(rid: str, path: str, label: str, names: list[str], reason: str, *, years, metrics, periods=None, m: dict) -> None:
         """B5-3：缺失也是可引用的证据（公司、期间、原因），只能用来说明“无法计算”，不能支撑任何数字。"""
         cat[f'{rid}:{path}'] = {'value': None, 'unit': 'missing', 'label': label, 'display': f'无法计算（{reason}）',
                                 'names': names, 'kind': 'missing', 'currency': currency, 'reason': reason,
                                 # 原因里提到的基期年份也属于这条缺失证据
                                 'years': sorted(set(years) | extract_years(reason)), 'metrics': sorted(set(metrics)),
-                                'periods': periods,
+                                **({'periods': periods} if periods else {}),
                                 'basis_zh': m.get('zh_name') or ''}
 
     def tag(ref: str, labels: list[str], o: dict) -> None:
@@ -325,6 +326,24 @@ def build_catalog(results: list[dict], currency: str = 'CNY') -> dict[str, dict[
                 from .dictionary import INDICATOR_DICTIONARY
                 extra = [m for mid in cat[ref]['metrics'] for m in INDICATOR_DICTIONARY if growth_base(m) == mid]
                 cat[ref]['metrics'] = sorted(set(cat[ref]['metrics']) | set(extra))
+
+    def annual_gaps(rid: str, op: str, o: dict) -> None:
+        """B-43：年度结果里某家公司缺数时，也给出带公司名的缺数条目；路径与数值条目分开，不会被当成数值。"""
+        cells = []  # (路径, 公司, 年份, 原因, 指标)
+        if op == 'cross_section' and (o.get('target') or {}).get('available') is False:
+            cells.append(('target', o['target']['name'], o['year'], o['target'].get('reason'), o))
+        elif op == 'series':
+            cells += [(f'metrics[{i}].points[{j}]', o['name'], p['year'], p.get('reason'), m)
+                      for i, m in enumerate(o['metrics']) for j, p in enumerate(m['points']) if p['value'] is None]
+        elif op == 'trend':
+            cells += [(f'points[{j}]', o['name'], p['year'], p.get('reason'), o)
+                      for j, p in enumerate(o.get('points') or []) if p['value'] is None]
+        elif op == 'coverage' and len(o['rows']) <= 5:  # 名单很长时只给合计，避免清单过长
+            cells += [(f'rows[{i}].cells[{j}]', row['name'], c['year'], c.get('reason'), o)
+                      for i, row in enumerate(o['rows']) for j, c in enumerate(row['cells']) if not c['available']]
+        for path, name, year, reason, m in cells:
+            if reason:
+                gap(rid, f'{path}.missing', f'{name} {year} 年{m["zh_name"]}', [name], reason, years=[year], metrics={m['metric_id']}, m=m)
 
     for r in results:
         rid, op, o = r['result_id'], r['op'], r['output']
@@ -390,6 +409,7 @@ def build_catalog(results: list[dict], currency: str = 'CNY') -> dict[str, dict[
                     nm, 'change', years=ys, metrics=mids)
                 tag(f'{rid}:change_rate_pct', [o['start_label'], o['end_label']], o)
             continue
+        annual_gaps(rid, op, o)
         if op == 'peer_set':
             put(rid, 'n', o['n'], 'int', f'{o["year"]} 年比较对象家数', years=[o['year']])
         elif op == 'quarter_series':
@@ -490,13 +510,19 @@ def build_catalog(results: list[dict], currency: str = 'CNY') -> dict[str, dict[
             put(rid, 'matched_n', o['matched_n'], 'int', f'{o["year"]} 年入选家数', years=yr)
             if o.get('funnel'):  # 满足全部条件的家数；带“取前 N 名”时多于入选家数
                 put(rid, 'passed_n', o['funnel'][-1]['passed_count'], 'int', f'{o["year"]} 年满足全部条件家数', years=yr)
-            for i, m in enumerate(o['matched'][:10]):
+            for i, f in enumerate(o.get('funnel') or []):  # 门槛可引用，“毛利率高于 60%”才有依据
+                put(rid, f'funnel[{i}].threshold', f['threshold'], get_metric(f['metric'])['unit'], f'筛选门槛：{f["zh_name"]}',
+                    years=yr, metrics={f['metric']})
+            for i, m in enumerate(o['matched'][:SCREEN_LISTED]):
                 for mid, v in m['values'].items():
                     put(rid, f'matched[{i}].values.{mid}', v, get_metric(mid)['unit'], f'{m["name"]} {o["year"]} 年{get_metric(mid)["zh_name"]}',
                         [m['name']], years=yr, metrics={mid})
         elif op == 'group_compare':
             om = o['outcome']['metric']
             yrs = [o['year'], o['year'] + o['outcome']['horizon']]
+            by = o['group_by']
+            put(rid, 'group_by.threshold', by['threshold'], get_metric(by['metric'])['unit'],
+                f'{o["year"]} 年分组门槛：{get_metric(by["metric"])["zh_name"]}', years=yrs, metrics={by['metric']})
             for i, g in enumerate(o['groups']):
                 gl = '符合条件组' if g['in_group'] else '其余公司'
                 put(rid, f'groups[{i}].n', g['n'], 'int', f'{gl}家数', years=yrs)
@@ -616,13 +642,25 @@ def build_catalog(results: list[dict], currency: str = 'CNY') -> dict[str, dict[
             span, mids = o['years'], {o['metric_id']}
             put(rid, 'available_cells', o['available_cells'], 'int', f'{o["zh_name"]}可计算的公司年份数', years=span, metrics=mids)
             put(rid, 'total_cells', o['total_cells'], 'int', f'{o["zh_name"]}覆盖矩阵的公司年份总数', years=span, metrics=mids)
+            only = f'{COVERAGE_ONLY}{"、".join(x["name"] for x in o["rows"])}，不是全部同业）' if len(o['rows']) <= 5 else ''
             for i, py in enumerate(o['per_year']):
-                put(rid, f'per_year[{i}].available_n', py['available_n'], 'int', f'{py["year"]} 年可计算{o["zh_name"]}的家数',
+                put(rid, f'per_year[{i}].available_n', py['available_n'], 'int', f'{py["year"]} 年可计算{o["zh_name"]}的家数{only}',
                     years=[py['year']], metrics=mids)
         elif op == 'diff_results':
             for i, it in enumerate(o['items']):
                 put(rid, f'items[{i}].delta', it.get('delta'), 'plain', f'{o["target"]} 相对 {o["base"]}：{it["label"]}', kind='diff')
     return cat
+
+
+SCREEN_LISTED = 30
+COVERAGE_ONLY = '（只统计'
+_ADDED_REF = re.compile(r':(?:(?:target|.*\])\.missing|funnel\[\d+\]\.threshold|group_by\.threshold|matched\[[1-9]\d+\]\.values\..+)$')
+
+
+def report_catalog(cat: dict[str, dict[str, Any]], cited: set[str]) -> dict[str, dict[str, Any]]:
+    """报告附录列出整份目录，旧包复核时要逐字重现：G7-4 新增的条目只在被正文引用时列出，标签用原来的写法。"""
+    return {k: ({**v, 'label': v['label'].split(COVERAGE_ONLY)[0]} if COVERAGE_ONLY in v['label'] else v)
+            for k, v in cat.items() if k in cited or not _ADDED_REF.search(k)}
 
 
 def catalog_for_model(cat: dict[str, dict[str, Any]]) -> list[dict[str, str]]:
@@ -979,8 +1017,24 @@ def _period_facts(rid: str, op: str, o: dict, cat: dict, start: int) -> list[dic
     return facts
 
 
+def _counted_event(refs: list[str], results: list[dict]) -> str | None:
+    """事实只引用分组比较的家数、比例时，句中的升降说的是所统计的事件（“15 家中有 5 家上升”），须与该事件一致。
+
+    可以同时引用门槛敏感性的家数和门槛。引用了平均变化时不适用，升降仍按变化值的正负核对。
+    """
+    if any(k.endswith(('.mean_change', ':diff')) for k in refs):
+        return None
+    rids = {k.split(':')[0] for k in refs}
+    cited = [r for r in results if r.get('result_id') in rids]
+    groups = [r for r in cited if r.get('op') == 'group_compare']
+    if len(cited) != len(rids) or not groups or any(r.get('op') not in ('group_compare', 'threshold_sweep') for r in cited):
+        return None
+    events = {r['output']['outcome']['event'] for r in groups}
+    return events.pop() if len(events) == 1 else None
+
+
 def verify_fact(fact: Any, cat: dict[str, dict[str, Any]], results: list[dict], company_names: list[str],
-                guards: list[dict] | None = None, robust: bool = False, causes: bool = False) -> dict[str, Any]:
+                guards: list[dict] | None = None, robust: bool = False, causes: bool = False, direction: bool = False) -> dict[str, Any]:
     """核对一条事实声明；返回 {ok, errors[], numbers_checked}。"""
     errs: list[str] = []
     if not isinstance(fact, dict) or not isinstance(fact.get('text'), str) or not fact['text'].strip():
@@ -1015,6 +1069,8 @@ def verify_fact(fact: Any, cat: dict[str, dict[str, Any]], results: list[dict], 
         errs += robust_claim_errors(text, refs, cat)
     if causes:
         errs += placeholder_errors(text) + cause_claim_errors(text) + double_negative_errors(text)
+    if direction:
+        errs += direction_errors(text, cat, company_names)
     # 方向词（先去掉指标名称本身，如“营收连续三年增长”“营业收入同比增速”中的字样）
     cmp_ = fact.get('compare')
     dir_text = _strip_metric_names(text)
@@ -1042,7 +1098,10 @@ def verify_fact(fact: Any, cat: dict[str, dict[str, Any]], results: list[dict], 
                         f'使用了比较措辞“{(hi or lo)[0]}”，但没有给出 compare 或差值引用')
     if (up and not down) or (down and not up):
         want = 'gt' if up else 'lt'
-        ok_dir = rel == want or (rel is None and want in signs and len(signs) == 1)
+        event = _counted_event(refs, results)
+        ok_dir = rel == want or event == ('increase' if up else 'decrease')
+        if not (direction and event in ('increase', 'decrease')):  # v8 起：说的是所统计的事件时，只看事件方向
+            ok_dir = ok_dir or (rel is None and want in signs and len(signs) == 1)
         if not ok_dir:
             errs.append(f'变化措辞“{(up or down)[0]}”与引用数值的变化方向不一致' if rel or signs else
                         f'使用了变化措辞“{(up or down)[0]}”，但没有给出 compare 或变化值引用')
@@ -1096,7 +1155,7 @@ def scope_errors(text: str, refs: list[str], cat: dict[str, dict[str, Any]], res
 def verify_interpretation(item: Any, facts_ok: dict[str, dict], cat: dict[str, dict[str, Any]],
                           company_names: list[str] | None = None, guards: list[dict] | None = None,
                           robust: bool = False, causes: bool = False, scope: list[dict] | None = None,
-                          use_scope_metrics: bool = True) -> dict[str, Any]:
+                          use_scope_metrics: bool = True, direction: bool = False) -> dict[str, Any]:
     if not isinstance(item, dict) or not isinstance(item.get('text'), str) or not item['text'].strip():
         return {'ok': False, 'errors': ['解读缺少文本']}
     based = item.get('based_on')
@@ -1117,6 +1176,8 @@ def verify_interpretation(item: Any, facts_ok: dict[str, dict], cat: dict[str, d
         errs += robust_claim_errors(item['text'], refs, cat)
     if causes:
         errs += placeholder_errors(item['text']) + cause_claim_errors(item['text']) + double_negative_errors(item['text'])
+    if direction:
+        errs += direction_errors(item['text'], cat, company_names or [])
     if scope is not None:
         errs += scope_errors(item['text'], refs, cat, scope, use_scope_metrics=use_scope_metrics)
     return {'ok': not errs, 'errors': errs}
@@ -1124,7 +1185,7 @@ def verify_interpretation(item: Any, facts_ok: dict[str, dict], cat: dict[str, d
 
 def verify_plain(item: Any, facts_ok: dict[str, dict], interps_ok: dict[str, dict], cat: dict[str, dict[str, Any]],
                  company_names: list[str] | None = None, guards: list[dict] | None = None,
-                 robust: bool = False, causes: bool = False) -> dict[str, Any]:
+                 robust: bool = False, causes: bool = False, direction: bool = False) -> dict[str, Any]:
     """大白话总结：可以口语化，但只能依据已核对的事实或解读，数字只能来自所依据的事实。"""
     if not isinstance(item, dict) or not isinstance(item.get('text'), str) or not item['text'].strip():
         return {'ok': False, 'errors': ['大白话缺少文本']}
@@ -1153,12 +1214,15 @@ def verify_plain(item: Any, facts_ok: dict[str, dict], interps_ok: dict[str, dic
         errs += robust_claim_errors(text, refs, cat)
     if causes:
         errs += placeholder_errors(text) + cause_claim_errors(text) + double_negative_errors(text)
+    if direction:
+        errs += direction_errors(text, cat, company_names or [])
     return {'ok': not errs, 'errors': errs}
 
 
 # ---------------------------------------------------------------- 程序生成（无模型时）
 
-def rule_draft(record: dict, cat: dict[str, dict[str, Any]], findings: list[dict] | None = None) -> dict[str, Any]:
+def rule_draft(record: dict, cat: dict[str, dict[str, Any]], findings: list[dict] | None = None,
+               *, old_text: bool = False) -> dict[str, Any]:
     facts: list[dict[str, Any]] = []
     interps: list[dict[str, Any]] = []
     # G2-13 A2：先写程序找出的转折、背离与极端值（每个公司与指标只写最近一次转折），再按结果逐项写
@@ -1213,6 +1277,12 @@ def rule_draft(record: dict, cat: dict[str, dict[str, Any]], findings: list[dict
                 word = '，属于同业较好水平' if pct <= 25 else '，在同业中偏弱' if pct >= 75 else ''
             interps.append({'id': f'I{len(interps) + 1}', 'based_on': [fid],
                             'text': f'{t["name"]}的{o["zh_name"]}处于同业{pos}{word}。'})
+        elif (op == 'cross_section' and not old_text and o.get('target') and not o['target'].get('available')
+              and f'{rid}:stats.median' in cat):  # 目标公司缺数：直接说明排不了名，不让多年前的走势顶替答案（G7-4）
+            named = f'{rid}:target.missing' in cat
+            facts.append({'id': f'F{len(facts) + 1}', 'refs': [*([f'{rid}:target.missing'] if named else []), f'{rid}:n', f'{rid}:stats.median'],
+                          'text': f'{o["target"]["name"] if named else "所选公司"} {o["year"]} 年{o["zh_name"]}缺少数据，无法排名；'
+                                  f'有数据的 {o["n"]} 家同业中位数为 {cat[f"{rid}:stats.median"]["display"]}。'})
         elif op == 'trend' and o.get('change'):
             fid = f'F{len(facts) + 1}'
             ch = Fraction(o['change']['fraction'])
@@ -1452,8 +1522,22 @@ def rule_draft(record: dict, cat: dict[str, dict[str, Any]], findings: list[dict
                     interps.append({'id': f'I{len(interps) + 1}', 'based_on': [fid], 'text': f'{o["zh_name"]}与同行差距的变化主要来自{zh}。'})
         elif op == 'group_compare':
             g0, g1 = o['groups']
-            facts.append({'id': f'F{len(facts) + 1}', 'refs': [f'{rid}:groups[0].n', f'{rid}:groups[0].event_count', f'{rid}:groups[1].n', f'{rid}:groups[1].event_count'],
-                          'text': f'符合条件的 {g0["n"]} 家中 {g0["event_count"]} 家发生该事件，其余 {g1["n"]} 家中 {g1["event_count"]} 家发生。'})
+            y0, y1 = o['year'], o['year'] + o['outcome']['horizon']
+            by, out_zh = get_metric(o['group_by']['metric'])['zh_name'], get_metric(o['outcome']['metric'])['zh_name']
+            verb = {'increase': '上升', 'decrease': '下降'}.get(o['outcome']['event'])
+            key = 'event_count' if verb else 'mean_change'
+            if old_text:  # G7-4 之前的文案，只用于复核旧研究包里的快速回答
+                facts.append({'id': f'F{len(facts) + 1}', 'refs': [f'{rid}:groups[{i}].{k}' for i in (0, 1) for k in ('n', 'event_count')],
+                              'text': f'符合条件的 {g0["n"]} 家中 {g0["event_count"]} 家发生该事件，其余 {g1["n"]} 家中 {g1["event_count"]} 家发生。'})
+            elif all(f'{rid}:groups[{i}].{key}' in cat or not g['n'] for i, g in ((0, g0), (1, g1))):
+                if verb:
+                    said = [f'有 {g0["event_count"]} 家{verb}', f'有 {g1["event_count"]} 家{verb}']
+                else:
+                    said = ['平均变化 ' + cat[f'{rid}:groups[{i}].mean_change']['display'] if g['n'] else '' for i, g in ((0, g0), (1, g1))]
+                part = [f'{who} {g["n"]} 家{"中" if verb else ""}{x}' if g['n'] else f'没有公司{none}'
+                        for who, none, g, x in (('符合条件的', '符合条件', g0, said[0]), ('其余', '不符合条件', g1, said[1]))]
+                facts.append({'id': f'F{len(facts) + 1}', 'refs': [r for i in (0, 1) for k in ('n', key) if (r := f'{rid}:groups[{i}].{k}') in cat],
+                              'text': f'{y0} 年按{by}分组，看 {y1} 年{out_zh}比 {y0} 年的变化：{part[0]}，{part[1]}。'})
     # G2-4：程序判定为“支持”或“矛盾”的假设，写成依据相应事实的解读；其余状态只进局限说明
     hyp_interps = []
     for h in record.get('hypotheses') or []:
@@ -1718,7 +1802,7 @@ def _write_takeaway(gateway: Any, record: dict, facts: dict[str, dict], interps:
     return None, log
 
 
-def write_conclusion(record: dict, client: Any, company_names: list[str]) -> dict[str, Any]:
+def write_conclusion(record: dict, client: Any, company_names: list[str], *, old_text: bool = False) -> dict[str, Any]:
     """生成并核对结论。模型不可用、额度用完或调用失败时退回程序生成的事实与解读。
 
     ``client`` 应为 ``ModelGateway``（统一计入研究的模型调用额度）；传入裸客户端时仅用于测试。
@@ -1740,7 +1824,7 @@ def write_conclusion(record: dict, client: Any, company_names: list[str]) -> dic
     robust = True
     causes = True  # G2-13 A4：拦截把经营原因写成结论
     usage0 = dict((record.get('usage') or {}))
-    use_scope_metrics = gateway is not None  # 与版本号一致：v7 才使用补齐的范围指标
+    use_scope_metrics = direction = gateway is not None  # 与版本号一致：v7 起使用补齐的范围指标，v8 起核对涨跌方向
     out: dict[str, Any] = {'version': CONCLUSION_VERSION if use_scope_metrics else RULE_CONCLUSION_VERSION, 'source': 'rule', 'attempts': [], 'dropped': [],
                            'facts': [], 'interpretations': [], 'answers': [],
                            'findings': {'version': FINDINGS_VERSION, 'items': findings}}
@@ -1817,22 +1901,22 @@ def write_conclusion(record: dict, client: Any, company_names: list[str]) -> dic
                 parsed['takeaway'] = {**parsed['takeaway'], 'text': fill_values(parsed['takeaway'].get('text'), cat)[0]}
             rejected = []
             for f in facts:
-                chk = verify_fact(f, cat, results, company_names, guards=guards, robust=robust, causes=causes)
+                chk = verify_fact(f, cat, results, company_names, guards=guards, robust=robust, causes=causes, direction=direction)
                 if chk['ok']:
                     kept_f[f['id']] = {k: f[k] for k in ('id', 'text', 'refs', 'compare') if k in f}
                 else:
                     rejected.append({'id': f['id'], 'text': f.get('text'), 'errors': chk['errors'], 'layer': 'fact'})
             for it in interps:
-                chk = verify_interpretation(it, kept_f, cat, company_names, guards=guards, robust=robust, causes=causes, scope=results, use_scope_metrics=use_scope_metrics)
+                chk = verify_interpretation(it, kept_f, cat, company_names, guards=guards, robust=robust, causes=causes, direction=direction, scope=results, use_scope_metrics=use_scope_metrics)
                 lack: list[str] = []
                 if chk['errors'] == [_SCOPE_METRIC_ERROR]:  # 只差引用：能由已核对的事实补上就补，补完重新核对
                     fixed, lack = complete_basis(it, kept_f, cat, results)
                     if fixed:
-                        again = verify_interpretation(fixed, kept_f, cat, company_names, guards=guards, robust=robust, causes=causes, scope=results, use_scope_metrics=use_scope_metrics)
+                        again = verify_interpretation(fixed, kept_f, cat, company_names, guards=guards, robust=robust, causes=causes, direction=direction, scope=results, use_scope_metrics=use_scope_metrics)
                         if again['ok']:
                             it, chk = fixed, again
                 elif not chk['ok']:
-                    fixed = cite_numbers(it, lambda x: verify_interpretation(x, kept_f, cat, company_names, guards=guards, robust=robust, causes=causes, scope=results, use_scope_metrics=use_scope_metrics), kept_f)
+                    fixed = cite_numbers(it, lambda x: verify_interpretation(x, kept_f, cat, company_names, guards=guards, robust=robust, causes=causes, direction=direction, scope=results, use_scope_metrics=use_scope_metrics), kept_f)
                     if fixed:
                         it, chk = fixed, {'ok': True, 'errors': []}
                 if chk['ok']:
@@ -1841,7 +1925,7 @@ def write_conclusion(record: dict, client: Any, company_names: list[str]) -> dic
                     rejected.append({'id': it['id'], 'text': it.get('text'), 'errors': chk['errors'], 'layer': 'interpretation',
                                      **({'missing_metrics': lack} if lack else {})})
             def check_plain(x: dict) -> dict:
-                return verify_plain(x, kept_f, kept_i, cat, company_names, guards=guards, robust=robust, causes=causes)
+                return verify_plain(x, kept_f, kept_i, cat, company_names, guards=guards, robust=robust, causes=causes, direction=direction)
 
             plains: dict[str, dict] = {}
             for a in parsed.get('answers') or []:
@@ -1880,40 +1964,40 @@ def write_conclusion(record: dict, client: Any, company_names: list[str]) -> dic
             # 后一轮改写可能沿用编号改写了某条事实，先前接受的解读、大白话和总结要按最终事实重新核对，
             # 否则保存时通过、复算时不通过（G2-13 冻结基线时发现）
             for iid, it in list(kept_i.items()):
-                chk = verify_interpretation(it, kept_f, cat, company_names, guards=guards, robust=robust, causes=causes, scope=results, use_scope_metrics=use_scope_metrics)
+                chk = verify_interpretation(it, kept_f, cat, company_names, guards=guards, robust=robust, causes=causes, direction=direction, scope=results, use_scope_metrics=use_scope_metrics)
                 if not chk['ok']:
                     kept_i.pop(iid)
                     rejected.append({'id': iid, 'text': it.get('text'), 'errors': chk['errors'], 'layer': 'interpretation'})
             for sq, pl in list(kept_p.items()):
-                chk = verify_plain(pl, kept_f, kept_i, cat, company_names, guards=guards, robust=robust, causes=causes)
+                chk = verify_plain(pl, kept_f, kept_i, cat, company_names, guards=guards, robust=robust, causes=causes, direction=direction)
                 if not chk['ok']:
                     kept_p.pop(sq)
                     rejected.append({'id': f'P:{sq}', 'text': pl.get('text'), 'errors': chk['errors'], 'layer': 'plain'})
             if kept_t is not None:
-                chk = verify_plain(kept_t, kept_f, kept_i, cat, company_names, guards=guards, robust=robust, causes=causes)
+                chk = verify_plain(kept_t, kept_f, kept_i, cat, company_names, guards=guards, robust=robust, causes=causes, direction=direction)
                 if not chk['ok']:
                     rejected.append({'id': 'TAKEAWAY', 'text': kept_t.get('text'), 'errors': chk['errors'], 'layer': 'plain'})
                     kept_t = None
             # 依据可能在后一轮才通过，而总述没有重写：按最终保留的依据再核对一次，依据仍缺的不保留
-            if kept_t is None and last_t is not None and verify_plain(last_t, kept_f, kept_i, cat, company_names, guards=guards, robust=robust, causes=causes)['ok']:
+            if kept_t is None and last_t is not None and verify_plain(last_t, kept_f, kept_i, cat, company_names, guards=guards, robust=robust, causes=causes, direction=direction)['ok']:
                 kept_t = {'text': last_t['text'], 'based_on': last_t['based_on']}
                 rejected = [r for r in rejected if r['id'] != 'TAKEAWAY']
             if kept_t is None:
                 kept_t, out['takeaway_writer'] = _write_takeaway(
                     gateway, record, kept_f, kept_i, kept_p, cat,
-                    lambda x: verify_plain(x, kept_f, kept_i, cat, company_names, guards=guards, robust=robust, causes=causes))
+                    lambda x: verify_plain(x, kept_f, kept_i, cat, company_names, guards=guards, robust=robust, causes=causes, direction=direction))
                 if kept_t:
                     rejected = [r for r in rejected if r['id'] != 'TAKEAWAY']
             draft = {'facts': list(kept_f.values()), 'interpretations': list(kept_i.values()), 'plain': kept_p, 'takeaway': kept_t}
             out['source'] = 'model'
             out['dropped'] = rejected
     if draft is None:
-        draft = rule_draft(record, cat, findings)
-        draft['facts'] = [f for f in draft['facts'] if verify_fact(f, cat, results, company_names, guards=guards, robust=robust, causes=causes)['ok']]
+        draft = rule_draft(record, cat, findings, old_text=old_text)
+        draft['facts'] = [f for f in draft['facts'] if verify_fact(f, cat, results, company_names, guards=guards, robust=robust, causes=causes, direction=direction)['ok']]
         ok_ids = {f['id']: f for f in draft['facts']}
-        draft['interpretations'] = [i for i in draft['interpretations'] if verify_interpretation(i, ok_ids, cat, company_names, guards=guards, robust=robust, causes=causes, scope=results, use_scope_metrics=use_scope_metrics)['ok']]
+        draft['interpretations'] = [i for i in draft['interpretations'] if verify_interpretation(i, ok_ids, cat, company_names, guards=guards, robust=robust, causes=causes, direction=direction, scope=results, use_scope_metrics=use_scope_metrics)['ok']]
         ok_i = {i['id']: i for i in draft['interpretations']}
-        if draft.get('takeaway') and not verify_plain(draft['takeaway'], ok_ids, ok_i, cat, company_names, guards=guards, robust=robust, causes=causes)['ok']:
+        if draft.get('takeaway') and not verify_plain(draft['takeaway'], ok_ids, ok_i, cat, company_names, guards=guards, robust=robust, causes=causes, direction=direction)['ok']:
             draft['takeaway'] = None
         out['answers'] = []
     out['facts'] = draft['facts']
@@ -1954,6 +2038,7 @@ def reverify_conclusion(conclusion: dict, record: dict, company_names: list[str]
     causes = ver >= 5  # v5 起才拦截经营原因与未回填的占位
     scoped = ver >= 6  # v6 起解读须与所依据事实的范围、指标相符（旧版本按原规则核对）
     use_scope_metrics = ver >= 7  # v7 起解读范围核对使用拆解补齐的 scope_metrics（v6 及更早按原规则）
+    direction = ver >= 8  # v8 起核对没有写数字的涨跌说法
     if conclusion.get('findings'):  # g2-13-conclusion-v2 起：发现及其数值也须能从结果重算
         from .findings import FINDINGS_V1, findings_catalog, verify_findings
 
@@ -1965,7 +2050,7 @@ def reverify_conclusion(conclusion: dict, record: dict, company_names: list[str]
         cat.update(findings_catalog(stored.get('items') or [], record.get('currency') or 'CNY'))
     ok_facts = {}
     for f in conclusion.get('facts') or []:
-        chk = verify_fact(f, cat, record.get('results') or [], company_names, guards=guards, robust=robust, causes=causes)
+        chk = verify_fact(f, cat, record.get('results') or [], company_names, guards=guards, robust=robust, causes=causes, direction=direction)
         if not chk['ok']:
             errs.append({'id': f.get('id'), 'errors': chk['errors']})
         else:
@@ -1975,7 +2060,7 @@ def reverify_conclusion(conclusion: dict, record: dict, company_names: list[str]
                 errs.append({'id': f.get('id'), 'errors': ['引用数值的显示值与重算不一致']})
     ok_interps = {}
     for it in conclusion.get('interpretations') or []:
-        chk = verify_interpretation(it, ok_facts, cat, company_names, guards=guards, robust=robust, causes=causes,
+        chk = verify_interpretation(it, ok_facts, cat, company_names, guards=guards, robust=robust, causes=causes, direction=direction,
                                     scope=(record.get('results') or []) if scoped else None,
                                     use_scope_metrics=use_scope_metrics)
         if not chk['ok']:
@@ -1983,11 +2068,11 @@ def reverify_conclusion(conclusion: dict, record: dict, company_names: list[str]
         else:
             ok_interps[it['id']] = it
     for sq, pl in (conclusion.get('plain') or {}).items():
-        chk = verify_plain(pl, ok_facts, ok_interps, cat, company_names, guards=guards, robust=robust, causes=causes)
+        chk = verify_plain(pl, ok_facts, ok_interps, cat, company_names, guards=guards, robust=robust, causes=causes, direction=direction)
         if not chk['ok']:
             errs.append({'id': f'P:{sq}', 'errors': chk['errors']})
     if conclusion.get('takeaway'):
-        chk = verify_plain(conclusion['takeaway'], ok_facts, ok_interps, cat, company_names, guards=guards, robust=robust, causes=causes)
+        chk = verify_plain(conclusion['takeaway'], ok_facts, ok_interps, cat, company_names, guards=guards, robust=robust, causes=causes, direction=direction)
         if not chk['ok']:
             errs.append({'id': 'TAKEAWAY', 'errors': chk['errors']})
     # 内容块由事实与解读生成，放在最后核对：某条事实被改时先报这条事实，再报受牵连的内容块

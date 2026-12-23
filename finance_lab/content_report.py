@@ -152,7 +152,7 @@ def _period_evidence_lines(r: dict) -> list[str]:
 
 def render_report(record: dict) -> str:
     """由研究记录（完整记录或分享包里的 research.json）生成报告正文。"""
-    from .conclusion import build_catalog
+    from .conclusion import build_catalog, report_catalog
 
     results = record.get('results') or []
     by_id = {r['result_id']: r for r in results}
@@ -160,6 +160,7 @@ def render_report(record: dict) -> str:
     currency = record.get('currency') or 'CNY'
     cat = build_catalog(results, currency)
     c = record.get('conclusion') or {}
+    cat = report_catalog(cat, {r for f in c.get('facts') or [] for r in f.get('refs') or []})
     facts = {f['id']: f for f in c.get('facts') or []}
     interps = {i['id']: i for i in c.get('interpretations') or []}
 

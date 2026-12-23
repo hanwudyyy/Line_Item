@@ -180,8 +180,10 @@ def inspect_evidence(rec, panel, result_id):
         raise KeyError('未找到该结果')
     entries = []
     for ref, fact in build_catalog([result], rec['currency']).items():
+        if ':funnel[' in ref or ref.endswith(':group_by.threshold'):  # 用户设定的门槛不是计算结果，没有公式和来源
+            continue
         item = {'ref': ref, 'label': fact['label'], 'display': fact['display'],
-                'exact': str(fact['value']), 'inputs': []}
+                'exact': str(fact['value']) if fact['value'] is not None else '', 'inputs': []}
         if len(fact['metrics']) == 1:
             metric = fact['metrics'][0]
             try:

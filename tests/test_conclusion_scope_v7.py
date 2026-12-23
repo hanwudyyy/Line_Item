@@ -124,8 +124,8 @@ class _FakeClient:
         return {'parsed': self.responses.pop(0), 'meta': {'model': 'fake', 'latency_ms': 1, 'raw_text': '{}'}}
 
 
-def test_conclusion_version_is_v7() -> None:
-    assert CONCLUSION_VERSION == 'g2-13-conclusion-v7'
+def test_conclusion_version() -> None:
+    assert CONCLUSION_VERSION == 'g2-13-conclusion-v8'
 
 
 def test_ccc_interpretation_passes_in_v7_and_is_rejected_under_v6(panel: Panel) -> None:

@@ -301,6 +301,11 @@ _EXTRA_COMPARE_METRIC_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
 
 def extract_mentioned_metrics(text: str, *, include_raw: bool = True) -> list[str]:
     """Extract canonical metric_ids mentioned in text, longest-alias-first without span overlaps."""
+    return list(dict.fromkeys(mid for _, _, mid in metric_spans(text, include_raw=include_raw)))
+
+
+def metric_spans(text: str, *, include_raw: bool = True) -> list[tuple[int, int, str]]:
+    """文中各指标的位置 ``(start, end, metric_id)``，按出现先后；位置以去掉首尾空白后的文本为准。"""
     norm = (text or '').strip()
     if not norm:
         return []
@@ -334,7 +339,7 @@ def extract_mentioned_metrics(text: str, *, include_raw: bool = True) -> list[st
     )
 
     occupied: list[tuple[int, int]] = []
-    hits: list[tuple[int, str]] = []
+    hits: list[tuple[int, int, str]] = []
 
     for pat, metric_id in _EXTRA_COMPARE_METRIC_PATTERNS:
         for m in pat.finditer(low):
@@ -342,7 +347,7 @@ def extract_mentioned_metrics(text: str, *, include_raw: bool = True) -> list[st
             if any(not (e_idx <= os or s_idx >= oe) for os, oe in occupied):
                 continue
             occupied.append((s_idx, e_idx))
-            hits.append((s_idx, metric_id))
+            hits.append((s_idx, e_idx, metric_id))
 
     for alias_low, metric_id in candidates:
         if len(alias_low) <= 1:
@@ -354,10 +359,6 @@ def extract_mentioned_metrics(text: str, *, include_raw: bool = True) -> list[st
             if any(not (e_idx <= os or s_idx >= oe) for os, oe in occupied):
                 continue
             occupied.append((s_idx, e_idx))
-            hits.append((s_idx, metric_id))
+            hits.append((s_idx, e_idx, metric_id))
 
-    ordered: list[str] = []
-    for _, mid in sorted(hits, key=lambda x: x[0]):
-        if mid not in ordered:
-            ordered.append(mid)
-    return ordered
+    return sorted(hits, key=lambda x: x[0])
