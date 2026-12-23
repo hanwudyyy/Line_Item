@@ -55,6 +55,7 @@ export function MarketIndustryList({
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState('');
   const [asking, setAsking] = useState<string | null>(null);
+  const [starting, setStarting] = useState(false);
 
   const load = useCallback(async () => {
     setError(null);
@@ -72,6 +73,8 @@ export function MarketIndustryList({
   }, [load, refreshKey]);
 
   const start = async (key: string) => {
+    if (starting) return; // 连点只提交一次
+    setStarting(true);
     setError(null);
     setAsking(null);
     try {
@@ -79,11 +82,13 @@ export function MarketIndustryList({
     } catch (e) {
       setError(e instanceof ApiError ? e.message : '无法开始导入');
       void load();
+    } finally {
+      setStarting(false);
     }
   };
 
-  if (!items) return error ? <Callout tone="error">{error}</Callout> : <Spinner label="读取行业列表…" />;
-  const blocked = running || !check?.ready;
+  if (!items) return error ? <Callout tone="error" action={<button type="button" className="btn btn-secondary btn-sm" onClick={() => void load()}>重试</button>}>{error}</Callout> : <Spinner label="读取行业列表…" />;
+  const blocked = running || starting || !check?.ready;
   const shown = items
     .filter((it) => !q || it.zh.includes(q) || it.source_code.toLowerCase().includes(q.toLowerCase()))
     .sort((a, b) => Number(b.built) - Number(a.built));

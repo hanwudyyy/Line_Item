@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode, type RefObject } from 'react';
 import { axisFocus } from '../lib/axisFocus';
 import { fmtNum, fmtSigned, isNum } from '../lib/format';
 
@@ -30,12 +30,21 @@ interface TipState { x: number; y: number; body: ReactNode }
 /** 画布：draw 收到真实宽度和悬停提示的登记函数。 */
 export function Canvas({ label, draw, note }: {
   label: string;
-  draw: (w: number, tip: (x: number, y: number, body: ReactNode) => { onPointerEnter: () => void; onPointerLeave: () => void }) => { h: number; body: ReactNode } | null;
+  draw: (w: number, tip: (x: number, y: number, body: ReactNode) => { onPointerEnter: () => void; onPointerLeave: (e: PointerEvent) => void }) => { h: number; body: ReactNode } | null;
   note?: ReactNode;
 }) {
   const [ref, w] = useWidth<HTMLElement>();
   const [tip, setTip] = useState<TipState | null>(null);
-  const out = draw(w, (x, y, body) => ({ onPointerEnter: () => setTip({ x, y, body }), onPointerLeave: () => setTip(null) }));
+  const entered = useRef(0);
+  // 触屏手指抬起也会触发 leave：点按后保留提示，点别处再收起
+  const out = draw(w, (x, y, body) => ({ onPointerEnter: () => { entered.current = performance.now(); setTip({ x, y, body }); }, onPointerLeave: (e) => { if (e.pointerType !== 'touch') setTip(null); } }));
+  useEffect(() => {
+    if (!tip) return;
+    // 点中另一个数据点时 enter 紧挨着先触发，提示已经换好，不要再收起
+    const away = (e: globalThis.PointerEvent) => { if (e.pointerType === 'touch' && performance.now() - entered.current > 100) setTip(null); };
+    document.addEventListener('pointerdown', away);
+    return () => document.removeEventListener('pointerdown', away);
+  }, [tip]);
   if (!out) return null;
   return (
     <figure className="chart" ref={ref}>
@@ -198,7 +207,10 @@ export function RankStrip({ points, q1, median, q3, unit = '', format, label }: 
           const tw = textW(text, size) / 2;
           return Math.min(Math.max(px, tw + 2), w - tw - 2);
         };
-        const tText = target ? `${target.name} ${val(target.value)}` : '';
+        /** 公司名太长时省略，数值始终完整；全名在提示和明细表里 */
+        const short = (p: StripPoint, size: number, tail = '') => wrap(p.name, w - 12 - textW(` ${val(p.value)}${tail}`, size), size, 1)[0] || p.name;
+        const tName = target ? short(target, 16) : '';
+        const tText = target ? `${tName} ${val(target.value)}` : '';
         const mText = isNum(median) ? `中位数 ${val(median)}` : '';
         const tx = target ? clampX(x(target.value), tText, 16) : 0;
         const mx = isNum(median) ? clampX(x(median), mText, 12.5) : 0;
@@ -213,9 +225,9 @@ export function RankStrip({ points, q1, median, q3, unit = '', format, label }: 
         const apart = Boolean(split && split.t - tw / 2 > 0 && split.t + tw / 2 < w && split.m - mw / 2 > 0 && split.m + mw / 2 < w);
         const clash = near && !apart;
         // 两端各写一家：轴外的写明在轴外，否则写最低、最高的同行
-        const lowText = low.length === 1 ? `${low[0].name} ${val(low[0].value)}（轴外）` : low.length ? `另有 ${low.length} 家低于 ${val(lo)}` : peers.length ? `${placed[0].name} ${val(placed[0].value)}` : '';
+        const lowText = low.length === 1 ? `${short(low[0], 12.5, '（轴外）')} ${val(low[0].value)}（轴外）` : low.length ? `另有 ${low.length} 家低于 ${val(lo)}` : peers.length ? `${short(placed[0], 12.5)} ${val(placed[0].value)}` : '';
         const top = placed[placed.length - 1];
-        const highText = high.length === 1 ? `${high[0].name} ${val(high[0].value)}（轴外）` : high.length ? `另有 ${high.length} 家高于 ${val(hi)}` : top ? `${top.name} ${val(top.value)}` : '';
+        const highText = high.length === 1 ? `${short(high[0], 12.5, '（轴外）')} ${val(high[0].value)}（轴外）` : high.length ? `另有 ${high.length} 家高于 ${val(hi)}` : top ? `${short(top, 12.5)} ${val(top.value)}` : '';
         const lx = low.length || !placed.length ? left - 8 : Math.max(2, placed[0].px - R);
         const hx = high.length || !top ? right + 8 : Math.min(w - 2, top.px + R);
         const bottomClash = lx + textW(lowText, 12.5) + textW(highText, 12.5) + 12 > hx;
@@ -240,7 +252,7 @@ export function RankStrip({ points, q1, median, q3, unit = '', format, label }: 
                   <LetterI x={x(target.value)} y1={y - 20} y2={y + 20} w={18} />
                 </g>
               )}
-              {target && <text x={apart ? split!.t : tx} y={20} className="c-big hi" textAnchor="middle"><tspan className="c-name">{target.name}</tspan> {val(target.value)}</text>}
+              {target && <text x={apart ? split!.t : tx} y={20} className="c-big hi" textAnchor="middle"><title>{target.name}</title><tspan className="c-name">{tName}</tspan> {val(target.value)}</text>}
               {mText && <text x={apart ? split!.m : mx} y={clash ? h - 4 : 20} className="c-note" textAnchor="middle">{mText}</text>}
               {lowText && lowText !== highText && <text x={lx} y={by} className="c-note">{lowText}</text>}
               {highText && <text x={hx} y={by + (bottomClash ? 17 : 0)} className="c-note" textAnchor="end">{highText}</text>}
@@ -324,7 +336,7 @@ export function Waterfall({ steps, unit = '%', label }: { steps: WaterfallStep[]
             const base = y(cut ? lo : 0);
             const down = b.kind === 'total' && !cut && b.to < 0; // 负的合计从零线向下画，双线放在零线上方
             return (
-              <g key={`${b.label}${i}`} {...tip(cx, y1 - 8, <><b>{b.label}</b> {text}{b.kind === 'delta' ? unit : ''}</>)}>
+              <g key={`${b.label}${i}`} {...tip(cx, y1 - 8, <><b>{b.label}</b> {text}{b.kind === 'delta' ? (unit === '%' ? ' 个百分点' : unit) : ''}</>)}>
                 <rect x={cx - slot / 2} y={0} width={slot} height={bottom + 40} fill="transparent" />
                 <rect x={cx - bw / 2} y={y1} width={bw} height={y2 - y1} className={cls} />
                 {b.kind === 'total' && <Rails x1={cx - bw / 2 - 5} x2={cx + bw / 2 + 5} y={down ? base - 8 : base + 4} gap={4} />}

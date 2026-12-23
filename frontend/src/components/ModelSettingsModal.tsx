@@ -14,6 +14,8 @@ function normalizeBaseUrl(raw: string): string {
   return s;
 }
 
+const hostOf = (url: string) => { try { return new URL(url.trim()).host; } catch { return ''; } };
+
 export function ModelSettingsModal({
   open,
   config,
@@ -40,6 +42,8 @@ export function ModelSettingsModal({
 
   const dialogRef = useRef<HTMLElement>(null);
   const testSeq = useRef(0);
+  /** 填写密钥时的服务主机 */
+  const keyHost = useRef('');
   const busyRef = useRef(false);
   busyRef.current = testing || saving;
   // 保存或测试进行中不允许关闭，避免用户以为已取消而实际已切换。
@@ -116,7 +120,8 @@ export function ModelSettingsModal({
 
   const onBaseUrlChange = (nextUrl: string) => {
     setBaseUrl(nextUrl);
-    setApiKey('');
+    // 只改路径时保留已填的密钥；换了主机才清空，避免把密钥发给另一家服务
+    if (hostOf(nextUrl) !== keyHost.current) setApiKey('');
     invalidateTest();
     const matched = presets.find((p) => normalizeBaseUrl(p.base_url) === normalizeBaseUrl(nextUrl));
     setProvider(matched ? matched.id : 'custom');
@@ -139,6 +144,7 @@ export function ModelSettingsModal({
 
   const save = async () => {
     setFormError(null);
+    setTestResult(null);
     if (source === 'custom' && !modelName.trim()) {
       setFormError('请填写模型名称');
       return;
@@ -221,7 +227,7 @@ export function ModelSettingsModal({
             <Callout tone={config?.env_configured ? 'info' : 'warn'}>
               {config?.env_configured
                 ? `已读取服务端环境变量（当前模型：${config.env_model}）。选择“保存并使用”将恢复环境变量配置并清除已保存的自定义模型。`
-                : '未配置环境变量。保存后将清除自定义模型，使用离线规则。'}
+                : '未配置环境变量。保存后将清除自定义模型，使用内置规则。'}
             </Callout>
           ) : (
             <>
@@ -295,6 +301,7 @@ export function ModelSettingsModal({
                     value={apiKey}
                     onChange={(e) => {
                       setApiKey(e.target.value);
+                      keyHost.current = hostOf(baseUrl);
                       invalidateTest();
                     }}
                     placeholder={sameSavedUrl ? '已配置（留空则沿用当前密钥）' : '输入服务商提供的 API Key'}

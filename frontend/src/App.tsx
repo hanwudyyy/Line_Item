@@ -32,6 +32,13 @@ function scrollToId(id: string) {
   window.requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
 }
 
+/** 点过的按钮随方案一起消失时，焦点会掉回页面开头；改放到正文，键盘用户接着读结果。 */
+function keepFocusInMain() {
+  window.setTimeout(() => {
+    if (document.activeElement === document.body) document.querySelector<HTMLElement>('main')?.focus({ preventScroll: true });
+  }, 50);
+}
+
 /** 方案卡片出现后，确保“确认方案”按钮不被吸底输入框挡住。 */
 function revealPlanActions() {
   window.setTimeout(() => {
@@ -126,11 +133,12 @@ export default function App() {
   const steps = useMemo(() => executions.filter((e) => e.origin !== 'check'), [executions]);
   const selected = (selectedId ? steps.find((e) => e.e1?.result_id === selectedId) : steps[steps.length - 1]) || null;
   const checkedIds = useMemo(() => new Set(batches.map((b) => b.primary_result_id)), [batches]);
-  useEffect(() => {
+  useEffect(() => { // 窗口拉宽后侧栏常驻，不再当抽屉
     if (!sideOpen) return;
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setSideOpen(false);
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    const wide = window.matchMedia('(min-width: 961px)');
+    const close = () => { if (wide.matches) setSideOpen(false); };
+    wide.addEventListener('change', close);
+    return () => wide.removeEventListener('change', close);
   }, [sideOpen]);
   const busy = parsing || confirming || runningChecks || exporting || researching || updating;
   const fresh = Boolean(exported) && JSON.stringify(exported?.export_sig) === JSON.stringify(exportSig);
@@ -316,12 +324,14 @@ export default function App() {
   };
   /** 按运行编号打开（研究链、更新对照里的“回看”）。 */
   const openRun = async (runId: string) => {
+    const ticket = ++ticketRef.current;
     try {
       const run = await api.researchGet(runId);
+      if (ticket !== ticketRef.current) return; // 等待期间已打开别的研究
       if (!run.project_id) throw new Error('这次研究不在目录中。');
       await showProject(run.project_id, run.entry_id);
     } catch (e) {
-      setError(errMsg(e, '打开研究记录失败'));
+      if (ticket === ticketRef.current) setError(errMsg(e, '打开研究记录失败'));
     }
   };
 
@@ -338,7 +348,8 @@ export default function App() {
   };
   /** 空白首页；keep 时保留输入框里的问题。 */
   const goHome = async (key: string, keep = false) => {
-    ticketRef.current++;
+    const ticket = ++ticketRef.current;
+    const stale = () => ticket !== ticketRef.current;
     cancelLoad();
     setError(null);
     setNotice(null);
@@ -346,8 +357,12 @@ export default function App() {
     setOpening(true);
     try {
       if (key !== sample) {
-        if (!(await loadSample(key, null))) return false;
-      } else applyWorkspace(await api.reset(key));
+        if (!(await loadSample(key, null)) || stale()) return false;
+      } else {
+        const empty = await api.reset(key);
+        if (stale()) return false; // 等待期间已打开别的研究
+        applyWorkspace(empty);
+      }
       blank();
       if (!keep) {
         setQuestion('');
@@ -355,10 +370,10 @@ export default function App() {
       }
       return true;
     } catch (e) {
-      setError(errMsg(e, key !== sample ? '切换数据集失败' : '新建研究失败'));
+      if (!stale()) setError(errMsg(e, key !== sample ? '切换数据集失败' : '新建研究失败'));
       return false;
     } finally {
-      setOpening(false);
+      if (!stale()) setOpening(false);
     }
   };
 
@@ -401,9 +416,11 @@ export default function App() {
     const text = question.trim();
     setCompanyHint(null);
     if (text.length < 2 || booting || switching) return;
+    let live = true;
     const t = window.setTimeout(async () => {
       try {
         const adv = await api.scopeAdvice(sample, text);
+        if (!live) return; // 问题或数据集已经变了
         const issue = adv.issues.find((i) => i.kind === 'company_elsewhere');
         const act = adv.actions.find((a) => a.type === 'switch_sample' && a.sample);
         if (issue && act?.sample) {
@@ -414,7 +431,7 @@ export default function App() {
         /* 提示失败不影响提问 */
       }
     }, 700);
-    return () => window.clearTimeout(t);
+    return () => { live = false; window.clearTimeout(t); };
   }, [question, sample, booting, switching]);
 
   const newStudy = async () => {
@@ -505,11 +522,14 @@ export default function App() {
       setBaseEntryId(rec.entry_id || null);
       setPendingEntry(null);
       setIntent('followup');
-      setQuestion('');
+      // 只清掉刚提交的问题；等待时新写的内容留着。没做成时把问题填回，方便直接重试
+      const retry = ['failed', 'needs_model'].includes(rec.status) || (rec.status === 'cancelled' && !rec.results.length);
+      setQuestion((cur) => (cur !== question && cur.trim() !== q ? cur : retry ? q : ''));
       scrollToId('top');
     } catch (e) {
       if (epoch !== switchId.current) return;
       setResearch(previous);
+      setQuestion((cur) => cur || q);
       if (e instanceof ApiError && e.status === 0) await recoverResearch(token, epoch);
       else setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -526,6 +546,7 @@ export default function App() {
     const runningProject = kind === 'confirm' ? research.project_id || activeProjectId : null;
     markProjectRunning(runningProject, true);
     setError(null);
+    keepFocusInMain();
     try {
       const rec =
         kind === 'confirm'
@@ -689,8 +710,9 @@ export default function App() {
       setConfirmationContext(null);
       setParsedAsNew(false);
       setIntent('followup');
-      setQuestion('');
+      setQuestion((cur) => (cur.trim() === parsedQuestion ? '' : cur)); // 确认后新写的内容留着
       scrollToId('top');
+      keepFocusInMain();
     } catch (e) {
       if (epoch !== switchId.current) return;
       if (e instanceof ApiError && e.status === 0) {
@@ -926,14 +948,17 @@ export default function App() {
   );
 
   const project = shownDetail?.project || null;
-  const renameCurrentProject = async (title: string) => {
-    if (!project) return;
+  /** 返回失败原因；成功时为 null。 */
+  const renameCurrentProject = async (title: string): Promise<string | null> => {
+    if (!project) return null;
+    let failed: string | null = null;
     try {
       setDetail(await api.renameResearchProject(project.project_id, title, project.revision).then(() => api.researchProject(project.project_id, activeEntryId)));
     } catch (e) {
-      setError(errMsg(e, '重命名失败'));
+      failed = errMsg(e, '重命名失败');
     }
     await reload();
+    return failed;
   };
   const archiveCurrentProject = async () => {
     if (!project) return;
@@ -967,6 +992,8 @@ export default function App() {
         <div className={`layout${sideOpen ? ' side-open' : ''}`}>
           {sideOpen && <div className="side-scrim" aria-hidden onClick={() => setSideOpen(false)} />}
           <Sidebar
+            drawerOpen={sideOpen}
+            onCloseDrawer={() => setSideOpen(false)}
             projects={projects}
             total={projectsTotal}
             allTotal={allTotal}
@@ -1026,7 +1053,7 @@ export default function App() {
               </span>
             </div>
           </header>
-          <main className={`main${isHome ? ' home' : ''}`}>
+          <main tabIndex={-1} className={`main${isHome ? ' home' : ''}`}>
             {switching && switching !== sample && !booting ? (
               <div className="boot switching-view">
                 <Spinner label={`正在切换到「${sampleShort(samples.find((x) => x.key === switching)) || switching}」…`} />
@@ -1040,6 +1067,7 @@ export default function App() {
             ) : (
               <>
                 {error && (
+                  <div className="page-alert">
                   <Callout
                     tone="error"
                     title="出错了"
@@ -1051,6 +1079,7 @@ export default function App() {
                   >
                     {error}
                   </Callout>
+                  </div>
                 )}
                 {notice && (
                   <Callout
@@ -1224,6 +1253,7 @@ export default function App() {
           onClose={() => setModelOpen(false)}
           onSaved={(next) => {
             setModelConfig(next);
+            if (next.configured) setMode('model'); // “保存并使用”：之前选过内置规则也切过来
             setCatalog((prev) =>
               prev ? { ...prev, model: { configured: next.configured, model: next.model, source: next.source } } : prev,
             );

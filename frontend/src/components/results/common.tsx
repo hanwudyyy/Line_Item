@@ -1,5 +1,6 @@
 import { Children, cloneElement, createContext, isValidElement, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useCatalog } from '../../lib/catalog';
+import { keepPunct } from '../../lib/keepPunct';
 import type { Execution } from '../../types';
 import { QuickEvidence } from '../ResearchEvidence';
 import { Disclosure } from '../ui';
@@ -34,10 +35,10 @@ export function Headline({ children }: { children: ReactNode }) {
     });
     return parts.map((c, k) => {
       if (typeof c === 'string') {
-        return tidy(c).split(NUMBER).map((t, i) => (i % 2 && ex ? (
+        return keepPunct(tidy(c).split(NUMBER).map((t, i) => (i % 2 && ex ? (
           <button key={`${k}-${i}`} type="button" className="rs-number" title="查看计算依据" aria-expanded={open === t}
             onClick={(e) => { from.current = e.currentTarget; setOpen(t); }}>{t}</button>
-        ) : t));
+        ) : t)));
       }
       // 强调的纯数字（如名次）同样可以点开
       if (isValidElement<{ children?: ReactNode }>(c) && ex && /^\d+$/.test(Children.toArray(c.props.children).join(''))) {

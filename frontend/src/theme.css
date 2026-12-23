@@ -165,7 +165,7 @@ body {
 .btn-secondary:hover:not(:disabled) { border-color: var(--accent-line); color: var(--accent-ink); }
 .btn-ghost { color: var(--ink-2); }
 .btn-ghost:hover:not(:disabled) { background: var(--hover); }
-.btn-danger { color: #fff; }
+.btn-danger { color: var(--on-ink); }
 .icon-btn {
   width: 30px;
   height: 30px;
@@ -689,3 +689,4 @@ body { font-family: var(--sans); font-size: 14.5px; line-height: 1.6; letter-spa
 .cov-cell { display: inline-block; width: 14px; height: 14px; border-radius: 3px; vertical-align: middle; }
 .cov-cell.ok { background: var(--chart-1); opacity: .75; }
 .cov-cell.miss { background: transparent; box-shadow: inset 0 0 0 1.5px var(--faint); }
+main:focus, main:focus-visible { outline: none; }

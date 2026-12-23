@@ -944,7 +944,7 @@ class ResearchEngine:
             # 已配置模型但调用失败：保留问题，提示重试，不静默改用规则（B4-R4）
             record.update(status='failed')
             record['understanding'].update(source='model', model_error=str(exc),
-                                           reason=f'模型服务不可用：{exc}。问题已保留，请稍后重试；'
+                                           reason=f'模型服务不可用：{str(exc).rstrip("。")}。问题已保留，请稍后重试；'
                                                   '如需离线回答，可在“模型设置”里关闭模型后用内置规则。')
             return record
         if plan is None:

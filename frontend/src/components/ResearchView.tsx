@@ -2,7 +2,8 @@ import { Brand } from './Brand';
 import { Notes } from './Notes';
 import { DECOMPOSE_LABEL } from '../lib/views';
 import { FeaturedChart, StepCharts, pickFeatured, resolveFigure, type FeaturedSpec } from './results/opViews';
-import { api } from '../api';
+import { api, ApiError } from '../api';
+import { keepPunct } from '../lib/keepPunct';
 import type { Continuation, ResearchProgress } from '../types';
 import { ResearchEvidence } from './ResearchEvidence';
 import { FilingEvidence } from './FilingEvidence';
@@ -264,6 +265,7 @@ export function ThinkingLine({ thinking, active }: { thinking: string; active: b
   const [wordIdx, setWordIdx] = useState(0);
   const boxRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return; // 减少动态效果时文字不轮换
     const t = window.setInterval(() => setWordIdx((i) => (i + 1 + Math.floor(Math.random() * (STATUS_WORDS.length - 1))) % STATUS_WORDS.length), 2200);
     return () => window.clearInterval(t);
   }, []);
@@ -296,8 +298,10 @@ export function ResearchPending({startedAt,token,budget}: {startedAt: number | n
   const [progress,setProgress] = useState<ResearchProgress>();
   const [error,setError] = useState('');
   const [stopping,setStopping] = useState(false);
+  const [offline,setOffline] = useState(false);
   useEffect(() => {
     let active = true;
+    let missed = 0;
     let timer: number;
     const poll = async () => {
       if (!active) return;
@@ -305,8 +309,10 @@ export function ResearchPending({startedAt,token,budget}: {startedAt: number | n
       if (document.hidden) { timer = window.setTimeout(poll, 3000); return; }
       try {
         const p = await api.researchProgress(token);
-        if (active) { setProgress(p); setError(''); }
-      } catch { /* 首次载入快照时进度记录可能还未建立 */ }
+        if (active) { setProgress(p); setError(''); missed = 0; setOffline(false); }
+      } catch (e) { // 首次载入快照时进度记录可能还未建立，只在连不上服务时提示
+        if (active && e instanceof ApiError && e.status === 0 && ++missed >= 3) setOffline(true);
+      }
       if (active) timer = window.setTimeout(poll, 600);
     };
     const onVisible = () => { if (!document.hidden) void poll(); };
@@ -342,6 +348,7 @@ export function ResearchPending({startedAt,token,budget}: {startedAt: number | n
       </span>
       <button type="button" className="btn btn-ghost btn-sm" disabled={!progress || stopping} onClick={stop}>停止</button>
     </div>
+    {offline && <p className="error-text" role="status">连不上服务，正在自动重试；上面是中断前的进度。恢复后会自动更新，请先不要重新提交。</p>}
     {error && <p className="error-text">{error}</p>}
   </section>;
 }
@@ -485,13 +492,13 @@ function Conclusion({ c, subq, run, results, viewPlan, notes }: { notes: ReactNo
   };
   const factText = (f: ResearchConclusion['facts'][number]) => {
     // Only link exact display tokens. Equal rounded values can refer to different evidence.
-    return human(f.text).split(/([+−-]?\d[\d,]*(?:\.\d+)?(?:%|个百分点|亿元|万元|美元|元|倍)?)/g).map((token, i) => {
+    return keepPunct(human(f.text).split(/([+−-]?\d[\d,]*(?:\.\d+)?(?:%|个百分点|亿元|万元|美元|元|倍)?)/g).map((token, i) => {
       if (i % 2 === 0) return token;
       const refs = f.refs.filter(r => f.values?.[r] === token);
       if (refs.length !== 1) return token;
       return <button key={i} type="button" className="rs-number" title="查看计算依据"
         onClick={() => setProof({id: f.id, refs})}>{token}</button>;
-    });
+    }));
   };
   const refChips = (f: ResearchConclusion['facts'][number]) => {
     const byResult = new Map<string, string[]>();
@@ -594,7 +601,7 @@ function BlocksConclusion({ c, run, results, notes }: { notes: ReactNode; run: s
   };
   const linked = (block: string, text: string, src: Fact[]) => {
     const pairs = src.flatMap((f) => f.refs.map((r) => ({ f, r, shown: f.values?.[r] })));
-    return human(text)
+    return keepPunct(human(text)
       .split(NUM_TOKEN)
       .map((token, i) => {
         if (i % 2 === 0) return token;
@@ -606,7 +613,7 @@ function BlocksConclusion({ c, run, results, notes }: { notes: ReactNode; run: s
             {token}
           </button>
         );
-      });
+      }));
   };
   const proofFor = (block: string) =>
     proof?.block === block ? <ResearchEvidence key={proof.refs.join()} run={run} refs={expandRefs(c, proof.refs)} close={() => setProof(undefined)} /> : null;
@@ -864,7 +871,7 @@ export function ResearchView({ record, busy, onFollow, onParent, onUpdate, onCon
   const hasAdvice = failedish && Boolean(advice && advice.issues.length > 0);
   const human = useHuman();
   const describe = useDescribe();
-  const st = STATUS[record.status] || { text: record.status, tone: 'gray' };
+  const st = busy && record.status === 'awaiting_confirmation' ? { text: '处理中', tone: 'gray' } : STATUS[record.status] || { text: record.status, tone: 'gray' };
   const u = record.understanding || {};
   const rsOpts = splitOptions(u.clarification?.options || record.actions[record.actions.length - 1]?.clarification?.options);
   const resultById = new Map(record.results.map((r) => [r.result_id, r]));
@@ -896,7 +903,7 @@ export function ResearchView({ record, busy, onFollow, onParent, onUpdate, onCon
       {!ended && <p className="rs-asked">{record.question}</p>}
       {record.status !== 'done' && !record.running && <p className="rs-state"><Badge tone={hasAdvice ? 'red' : st.tone}>{hasAdvice ? '超出数据范围' : st.text}</Badge></p>}
       {record.update_notice && <p className="rs-updated">{record.update_notice.text}</p>}
-      {record.status === 'cancelled' && <p>已停止研究，保留 {record.results.length} 项计算结果，未生成完整结论。</p>}
+      {record.status === 'cancelled' && <p>{record.results.length ? `已停止研究，保留 ${record.results.length} 项计算结果，未生成完整结论。` : '已停止，还没有产生计算结果。可以重新提交这个问题。'}</p>}
       {u.intent && !ended && !planPending && !hasAdvice && <p className="rs-intent">{human(u.intent)}</p>}
 
       {hasAdvice && (

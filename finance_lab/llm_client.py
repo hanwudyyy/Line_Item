@@ -341,7 +341,7 @@ def _run_bounded(work: Callable[[_Abort], dict[str, Any]], limit_s: float) -> di
             raise _rp.Cancelled()
         if time.monotonic() >= deadline:
             abort.set()
-            raise LLMServiceError('total_timeout', f'模型服务超过 {limit_s:.0f} 秒仍未完成回答，已断开。可点击重试，或切换到「离线规则预填」继续。')
+            raise LLMServiceError('total_timeout', f'模型服务超过 {limit_s:.0f} 秒仍未完成回答，已断开。可以重试，或在输入框旁的模型菜单里改用「内置规则」。')
     if 'error' in box:
         raise box['error']
     return box['value']
@@ -407,16 +407,16 @@ class LLMClient:
                 if isinstance(exc, requests.Timeout):
                     raise LLMServiceError(
                         'timeout',
-                        f'模型服务超时（>{timeout_s}s）。网络不稳定，可点击重试，或切换到「离线规则预填」继续。',
+                        f'模型服务超时（>{timeout_s}s）。网络不稳定，可以重试，或在输入框旁的模型菜单里改用「内置规则」。',
                     ) from exc
                 raise LLMServiceError(
                     'http_error',
-                    f'模型服务连接失败: {type(exc).__name__}。网络不稳定，可点击重试，或切换到「离线规则预填」继续。',
+                    f'模型服务连接失败: {type(exc).__name__}。网络不稳定，可以重试，或在输入框旁的模型菜单里改用「内置规则」。',
                 ) from exc
             except requests.RequestException as exc:
                 raise LLMServiceError(
                     'http_error',
-                    f'模型服务请求异常: {type(exc).__name__}。可点击重试，或切换到「离线规则预填」继续。',
+                    f'模型服务请求异常: {type(exc).__name__}。可以重试，或在输入框旁的模型菜单里改用「内置规则」。',
                 ) from exc
 
         assert resp is not None
@@ -576,7 +576,7 @@ def _read_stream(resp: Any, on_reasoning: Callable[[str], None], abort: _Abort) 
                     content.append(delta['content'])
     except requests.RequestException as exc:
         if isinstance(exc, (requests.Timeout, requests.exceptions.ReadTimeout)):
-            raise LLMServiceError('timeout', '模型服务超时。网络不稳定，可点击重试，或切换到「离线规则预填」继续。') from exc
+            raise LLMServiceError('timeout', '模型服务超时。网络不稳定，可以重试，或在输入框旁的模型菜单里改用「内置规则」。') from exc
         raise LLMServiceError('http_error', f'模型服务连接中断: {type(exc).__name__}。可点击重试。') from exc
     finally:
         resp.close()

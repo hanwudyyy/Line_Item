@@ -137,13 +137,9 @@ export function useDialogFocus<T extends HTMLElement = HTMLElement>(
     return () => {
       window.cancelAnimationFrame(raf);
       window.removeEventListener('keydown', onKeyDown);
-      const target =
-        before && before.isConnected && before !== document.body
-          ? before
-          : restoreFallbackRef.current?.() ?? null;
-      if (target && target.isConnected) {
-        target.focus();
-      }
+      // 入口可能在已收起的侧栏里：看不见的元素接不住焦点，改用回退目标
+      const usable = (el?: HTMLElement | null) => (el && el !== document.body && isFocusable(el) ? el : null);
+      (usable(before) ?? usable(restoreFallbackRef.current?.()) ?? usable(document.querySelector<HTMLElement>('.side-toggle')))?.focus();
     };
   }, [open, containerRef]);
 }

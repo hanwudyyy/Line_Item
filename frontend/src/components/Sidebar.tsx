@@ -1,10 +1,14 @@
-import type { ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
 import { Brand } from './Brand';
 import { clsx } from '../lib/format';
 import { sampleShort } from '../lib/samples';
+import { useDialogFocus } from '../lib/useDialogFocus';
 import type { ResearchOutcome, ResearchProjectDetail, ResearchProjectItem, SampleInfo } from '../types';
 
 interface Props {
+  /** 窄屏抽屉是否打开；宽屏侧栏常驻，始终为 false */
+  drawerOpen: boolean;
+  onCloseDrawer: () => void;
   samples: SampleInfo[];
   dataCard: ReactNode;
   projects: ResearchProjectItem[];
@@ -60,7 +64,7 @@ function visibleOutcomes(all: ResearchOutcome[], viewed?: string | null): Resear
   return cur && !head.includes(cur) ? [...head.slice(0, KEEP - 1), cur] : head;
 }
 
-export function Sidebar({ samples, dataCard, projects, total, allTotal, archivedTotal, projectsLoaded, failed, stale, hasMore, moreReady, more, onRetry, activeProjectId,
+export function Sidebar({ drawerOpen, onCloseDrawer, samples, dataCard, projects, total, allTotal, archivedTotal, projectsLoaded, failed, stale, hasMore, moreReady, more, onRetry, activeProjectId,
   detail, viewedEntryId, query, onQuery, archived, onArchived, onOpenProject, onShowHistory, onNewStudy, onMore, onHelp, busy }: Props) {
   const sampleTitle = (key?: string | null) => sampleShort(samples.find((x) => x.key === key)) || '';
   // 已有有效成果的研究，后来一次追问失败也仍是正常研究
@@ -113,8 +117,12 @@ export function Sidebar({ samples, dataCard, projects, total, allTotal, archived
     return allTotal > 0 ? '研究都已归档，可从下方“已归档”恢复。' : '提交第一个问题后，研究会留在这里。';
   };
 
+  // 窄屏抽屉：焦点进入并留在抽屉内，Esc 关闭后回到入口按钮
+  const drawer = useRef<HTMLElement>(null);
+  useDialogFocus(drawer, { open: drawerOpen, onClose: onCloseDrawer });
+
   return (
-    <aside className="sidebar g6-side" aria-label="研究目录">
+    <aside ref={drawer} className="sidebar g6-side" aria-label="研究目录" role={drawerOpen ? 'dialog' : undefined} aria-modal={drawerOpen || undefined}>
       <div className="g6-brand"><Brand variant="lockup" /></div>
       <button type="button" className="side-act strong" onClick={onNewStudy} disabled={busy}>
         <svg viewBox="0 0 18 18" aria-hidden><path d="M9 3.5v11M3.5 9h11" /></svg>新研究

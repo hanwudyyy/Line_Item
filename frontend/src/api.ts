@@ -42,7 +42,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
       headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
     });
   } catch {
-    throw new ApiError(0, 'network', '无法连接到服务，请确认后端已启动（make api）。');
+    throw new ApiError(0, 'network', '无法连接到服务。请确认 Line Item 仍在运行，然后重试。');
   }
   let data: any = {};
   try {
@@ -57,7 +57,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
         ? detail
         : Array.isArray(detail)
           ? '请求参数不合法'
-          : String(detail.message || `请求失败（${res.status}）`);
+          : String(detail.message || `服务没有完成这次操作（${res.status}），请重试。`);
     throw new ApiError(res.status, String(detail.code || 'http_error'), msg);
   }
   return data as T;
