@@ -1,5 +1,5 @@
 import { useCatalog, useFriendlyText, useReadableSummary } from '../lib/catalog';
-import { SOURCE_LABEL, STATUS_META, TASK_LABEL, optionText, splitOptions, taskLabelOf } from '../lib/format';
+import { SOURCE_LABEL, STATUS_META, optionText, splitOptions, taskLabelOf } from '../lib/format';
 import { quickConfirmation } from '../lib/confirmation';
 import type { ParseResponse, TaskId } from '../types';
 import { Badge, Callout, ClarifyInput, Disclosure, Spinner } from './ui';

@@ -1,9 +1,9 @@
 import { AnnualSeries, RankingTable, DupontBridge, ComparisonBars, numeric as n } from './SharedFigures';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useCatalog } from '../../lib/catalog';
-import { EVENT_ZH, OP_ZH, fmtMoney, fmtNum, fmtPct, fmtSigned, fmtThreshold, isMoneyUnit, isNum, unitSuffix } from '../../lib/format';
+import { EVENT_ZH, OP_ZH, fmtMoney, fmtNum, fmtSigned, fmtThreshold, isMoneyUnit, isNum, unitSuffix } from '../../lib/format';
 import { DECOMPOSE_LABEL, VIEW_LABEL, type ViewId, type ViewSpec } from '../../lib/views';
-import type { Dict, ResearchConclusion, ResearchResult } from '../../types';
+import type { Dict, ResearchResult } from '../../types';
 import { GapLetters, GroupBars, LineChart, MultiLine, PairedBars, RankStrip, Scatter, Waterfall } from '../charts';
 import { Disclosure } from '../ui';
 import * as G5 from './g5Adapters';
@@ -289,7 +289,6 @@ function CrossSectionStrip({ out }: OpProps) {
 /* ---------- 拆解：decompose ---------- */
 
 function DecomposeWaterfall({ out }: OpProps) {
-  const cat = useCatalog();
   if (!out.available) return null;
   if (out.kind === 'dupont') {
     const order: string[] = out.chain_order || [];

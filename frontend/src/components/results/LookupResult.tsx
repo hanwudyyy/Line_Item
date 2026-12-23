@@ -2,7 +2,6 @@ import { AnnualSeries } from './SharedFigures';
 import { useCatalog } from '../../lib/catalog';
 import { currencyLabel, fmtDelta, fmtValue, isMoneyUnit, unitSuffix } from '../../lib/format';
 import type { Dict, Execution } from '../../types';
-import { LineChart } from '../charts';
 import { Callout, Stat } from '../ui';
 import { Headline, TableWrap } from './common';
 

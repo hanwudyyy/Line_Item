@@ -132,7 +132,6 @@ export default function App() {
 
   const steps = useMemo(() => executions.filter((e) => e.origin !== 'check'), [executions]);
   const selected = (selectedId ? steps.find((e) => e.e1?.result_id === selectedId) : steps[steps.length - 1]) || null;
-  const checkedIds = useMemo(() => new Set(batches.map((b) => b.primary_result_id)), [batches]);
   useEffect(() => { // 窗口拉宽后侧栏常驻，不再当抽屉
     if (!sideOpen) return;
     const wide = window.matchMedia('(min-width: 961px)');
