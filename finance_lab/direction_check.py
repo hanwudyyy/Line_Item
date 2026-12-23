@@ -147,6 +147,8 @@ def _clause_errors(clause: str, spans: list[tuple[int, int, str]], levels: Level
         near = [s for s in spans if start <= s[0] and s[1] <= m.start()]
         if not near or _AFTER.search(clause[m.end():]):
             continue
+        if clause[near[-1][0]:near[-1][1]] == '盈利能力':  # 泛称，不对应某一个指标的数值（B-44）
+            continue
         if _GAP.search(clause[near[-1][1]:m.start()]) or m.start() - near[-1][1] > 24:
             continue
         subjects = [near[-1]]

@@ -1117,6 +1117,11 @@ _PEER_WORDING = re.compile(r'同业|同行|中位数|四分位|四分之一|中�
 _WORKING_CAPITAL_TALK = re.compile(r'(?<!净)营运(?:资本|资金)的?(?:占用|天数|周转|管理|效率)')
 
 
+# 提问时“盈利能力”默认按 ROA 理解；结论里它是泛称，依据中有任一盈利指标即可（B-44）。写明 ROA 的仍须引用 ROA
+_PROFITABILITY = {'gross_margin_pct', 'operating_margin_pct', 'net_margin', 'pretax_margin_pct',
+                  'ebitda_margin_pct', 'roa', 'roe', 'dupont_roe'}
+
+
 _SCOPE_METRIC_ERROR = '解读提到的指标不在所依据的事实中'
 
 
@@ -1129,6 +1134,8 @@ def missing_metrics(text: str, refs: list[str], cat: dict[str, dict[str, Any]], 
         have |= {m for ref in refs for m in (cat.get(ref) or {}).get('scope_metrics') or []}
         if 'ccc_days' in have:
             text = _WORKING_CAPITAL_TALK.sub('〔资金占用〕', text)
+        if have & _PROFITABILITY:
+            text = text.replace('盈利能力', '〔盈利〕')
     return [m for m in extract_mentioned_metrics(text, include_raw=False) if m not in have] if have else []
 
 
