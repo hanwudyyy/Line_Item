@@ -919,7 +919,11 @@ export function ResearchView({ record, busy, onFollow, onParent, onUpdate, onCon
                 </ul>
               </Disclosure>
             )}
-            {u.model_error && onOfflineRetry ? (
+            {u.source === 'interrupted' && !record.parent_run_id ? (
+              <div className="plan-actions">
+                <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => onAsk(record.question)}>重新提交</button>
+              </div>
+            ) : u.model_error && onOfflineRetry ? (
               <div className="plan-actions">
                 <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={onOfflineRetry}>
                   用内置规则离线回答
@@ -968,6 +972,9 @@ export function ResearchView({ record, busy, onFollow, onParent, onUpdate, onCon
 
       {pending && record.status === 'awaiting_confirmation' && !record.running && (
         <div className="rs-plan">
+          {record.interrupted && <Callout tone="warn" title="上次执行没有完成">
+            <p>执行时服务中断，那次的结果没有保存。核对方案后可以重新执行。</p>
+          </Callout>}
           {pendingView.scope && <p className="rs-plan-intent">{pendingView.scope}</p>}
           {pendingView.differences.length > 0 && <div className="diff-box">
             <div className="diff-title">和所选父成果相比，这次改了：</div>

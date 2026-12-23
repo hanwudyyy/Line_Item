@@ -872,6 +872,30 @@ def create_app(
             ensure_snapshot(blob, meta)
             return blob, meta
 
+    def _close_interrupted() -> None:
+        """重启后，方案没有生成完的研究标为未完成并补进目录，否则提问会丢失，页面一直显示处理中。"""
+        from .research import _now
+        store = _research_store()
+        for session_id, rec in store.unplanned():
+            left = task_store.state(_resolve_db_path(), rec['run_id'])
+            if left != 'interrupted' and not (left is None and 'index_target' in rec):  # 后者：登记任务之前就中断
+                continue
+            target = rec.pop('index_target', None) or {}
+            if target.get('parent_run_id'):
+                rec['parent_run_id'] = target['parent_run_id']
+            rec.update(status='failed', updated_at=_now(), understanding={
+                'source': 'interrupted', 'reason': '生成方案时服务中断，这项研究没有完成，也没有保存结果。可以重新提交。'})
+            store.save(session_id, rec, expected_revision=rec['revision'])
+            try:
+                _index_research(session_id, rec, project_id=target.get('project_id'), parent_entry_id=target.get('parent_entry_id'))
+            except (KeyError, PermissionError, ValueError):  # 原研究已归档删除或不可见：另立一项，不丢提问
+                _index_research(session_id, {k: v for k, v in rec.items() if k != 'parent_run_id'})
+
+    try:
+        _close_interrupted()
+    except Exception:  # noqa: BLE001 - 不阻断启动
+        diag.event('task_checkpoint_failed', error_type='interrupted_research')
+
     def _research_public(record: dict, session_id: str | None = None) -> dict[str, Any]:
         out = deepcopy(record)
         from .research_update import update_capability
@@ -1015,6 +1039,10 @@ def create_app(
             rec = eng.new_record(req.question.strip(), req.sample, req.mode, req.budget)
             rec.update(engine='model' if eng.client is not None else 'rule', snapshot=snapshot, request_id=req.token,
                        request_fingerprint=request_fingerprint)
+            # 只在方案生成完之前保留：这期间服务中断，重启后据此归入原来的研究
+            rec['index_target'] = {'project_id': req.project_id, 'parent_entry_id': req.parent_entry_id}
+            if parent:
+                rec['index_target']['parent_run_id'] = parent['run_id']
             diag.bind(run_id=rec['run_id'])
             # 创建即持久化；唯一请求键让并发重复提交复用同一条记录。
             saved = store.save(session_id, rec)
@@ -1025,6 +1053,7 @@ def create_app(
                     rec.update(parent_run_id=parent['run_id'], followup=req.question.strip())
 
                 def start():
+                    rec.pop('index_target', None)
                     if parent:
                         from .continuation import chain_of, record_state
                         plan_branch(eng, rec, parent, chain_of(lambda rid: store.load(session_id, rid), rec))
@@ -1066,7 +1095,11 @@ def create_app(
         try:
             running = progress.active(session_id, run_id)  # 先看是否在执行，再读记录：避免刚完成时返回旧方案
             out = _research_public(_research_store().load(session_id, run_id), session_id)
-            return {**out, 'running': running} if running else out
+            if running:
+                return {**out, 'running': running}
+            if out['status'] == 'awaiting_confirmation' and task_store.state(_resolve_db_path(), run_id) == 'interrupted':
+                out['interrupted'] = True  # 上次执行时服务中断，结果没有保存；方案仍可重新确认
+            return out
         except Exception as exc:
             raise _research_error(exc) from exc
 

@@ -76,6 +76,15 @@ def recover(db: Path | str) -> list[dict[str, Any]]:
         return [dict(zip(cols, r)) for r in cur.fetchall()]
 
 
+def state(db: Path | str, task_id: str) -> str | None:
+    try:
+        with _connect(db, read_only=True) as con:
+            row = con.execute('SELECT state FROM g4_tasks WHERE task_id=?', [task_id]).fetchone()
+        return row[0] if row else None
+    except Exception:  # noqa: BLE001 - 表不存在（旧库）时按无任务
+        return None
+
+
 def list_tasks(db: Path | str, *, limit: int = 20) -> list[dict[str, Any]]:
     try:
         with _connect(db, read_only=True) as con:

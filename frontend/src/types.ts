@@ -584,6 +584,8 @@ export interface ResearchRecord {
   revision: number;
   /** 仅在读取时附带：这项研究正在执行（重新打开页面后据此接上进度），不属于研究记录。 */
   running?: { token: string; elapsed: number };
+  /** 仅在读取时附带：上次执行时服务中断，结果没有保存，可重新确认。 */
+  interrupted?: boolean;
   budget: { model_calls: number; op_steps: number; review_rounds: number | null };
   usage: { model_calls: number; extra_calls?: number; successes?: number; failures?: number; latency_ms?: number; prompt_tokens?: number; completion_tokens?: number; tokens_known?: boolean };
   understanding: {

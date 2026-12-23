@@ -174,6 +174,12 @@ class ResearchStore:
             raise PermissionError('无权访问该研究记录')
         return json.loads(row[1])
 
+    def unplanned(self) -> list[tuple[str, dict]]:
+        """还停在“刚创建”的研究（会话、记录）：方案没有生成完进程就结束了。"""
+        with _connect(self.db_path, read_only=True) as con:
+            rows = con.execute("SELECT session_id, record_json FROM research_runs WHERE status = 'new' ORDER BY created_at").fetchall()
+        return [(sid, json.loads(raw)) for sid, raw in rows]
+
     def find_request(self, session_id: str, request_id: str) -> dict | None:
         with _connect(self.db_path, read_only=True) as con:
             row = con.execute('SELECT r.record_json FROM research_request_links l JOIN research_runs r ON r.run_id = l.run_id '
