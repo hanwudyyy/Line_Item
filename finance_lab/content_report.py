@@ -235,7 +235,8 @@ def render_report(record: dict) -> str:
     if u:
         tok = (f'，输入 {u.get("prompt_tokens", 0)} / 输出 {u.get("completion_tokens", 0)} token'
                if u.get('tokens_known', True) else '，部分调用未返回用量')
-        audit.append(f'模型调用：{u.get("model_calls", 0)} 次（成功 {u.get("successes", 0)}，失败 {u.get("failures", 0)}）{tok}')
+        audit.append(f'模型调用：{u.get("model_calls", 0)} 次（成功 {u.get("successes", 0)}，失败 {u.get("failures", 0)}）'
+                     + (f'，另为总述调用 {u["extra_calls"]} 次（不计额度）' if u.get('extra_calls') else '') + tok)
     audit.append(f'计算版本：{record.get("ops_version")}；数据集摘要（SHA-256）：{record.get("dataset")}')
     audit.append('导出时不调用模型、不改写文字；报告中的数字都来自上面的计算结果，可用复算包离线重算并重新核对。')
     lines += [f'- {a}' for a in audit]

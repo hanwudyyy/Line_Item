@@ -141,9 +141,10 @@ def test_writer_rewrites_then_drops(ctx) -> None:
     client = _FakeClient([
         {'facts': [good, bad], 'interpretations': [interp_ok, interp_bad], 'answers': [{'sub_question': 'Q1', 'facts': ['F1', 'F2'], 'interpretations': ['I1', 'I2']}]},
         {'facts': [bad], 'interpretations': [interp_bad]},
+        {'text': '茅台 ROE 处于同业上游。', 'based_on': ['I1']},  # 总述缺失，单独写一次
     ])
     out = write_conclusion(_record(ctx), client, ctx['names'])
-    assert out['source'] == 'model'
+    assert out['source'] == 'model' and out['takeaway'] == {'text': '茅台 ROE 处于同业上游。', 'based_on': ['I1']}
     assert len(out['attempts']) == 2  # 首次 + 1 次改写（G2-13 A4 起最多改写一次）
     assert client.payloads[1]['rejected'][0]['id'] == 'F2'
     assert [f['id'] for f in client.payloads[1]['accepted']['facts']] == ['F1']  # 已通过的条目只作上下文

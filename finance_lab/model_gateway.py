@@ -3,6 +3,8 @@
 - 发送前占用额度：一次研究授权 N 次请求，网关保证实际发出的请求数不超过 N
   （模型客户端内部的自动重试关闭，重试由网关负责并计入额度）。
 - 预留额度：规划与审视必须为结论撰写留出 ``reserve`` 次；额度为零时结论改由程序生成。
+- 唯一例外是 ``off_budget=True``：结论没有总述时单独请模型写一次，不占额度，另记在 ``usage.extra_calls``，
+  token 与耗时照常计入用量。
 - 记录每次请求的角色、提示版本、是否成功、错误、耗时和 token 用量；用量拿不到时记为未知。
 
 G3-4：深入研究（规划、审视、撰写）、快速回答的模型理解和“继续探索”的补充检查都经过这里，
@@ -52,23 +54,31 @@ class ModelGateway:
         return max(0, self.limit - int(self.record['usage']['model_calls']))
 
     def call(self, role: str, system: str, payload: dict[str, Any], prompt_version: str, *,
-             reserve: int = 0, timeout_s: float | None = None, full: bool = False) -> dict[str, Any]:
+             reserve: int = 0, timeout_s: float | None = None, full: bool = False, off_budget: bool = False) -> dict[str, Any]:
         """发送一次请求；额度不足（考虑预留）时抛出 ModelBudgetExceeded，不发送。full=True 时返回含 meta 的完整响应。"""
-        if self.remaining() - reserve <= 0:
+        if not off_budget and self.remaining() - reserve <= 0:
             raise ModelBudgetExceeded(f'模型调用额度不足（已用 {self.record["usage"]["model_calls"]}/{self.limit}，需预留 {reserve} 次）')
-        from .research_progress import Cancelled, checkpoint
-        checkpoint({'planner': '模型正在规划', 'reviewer': '模型正在审视结果', 'writer': '模型正在撰写结论'}.get(role, '请求模型'))
+        from .research_progress import Cancelled, checkpoint, current
+        checkpoint({'planner': '模型正在规划', 'reviewer': '模型正在审视结果', 'writer': '模型正在撰写结论',
+                    'takeaway': '模型正在写总述'}.get(role, '请求模型'))
         usage = self.record['usage']
-        usage['model_calls'] += 1  # 发送前占用
+        if off_budget:
+            usage['extra_calls'] = int(usage.get('extra_calls') or 0) + 1
+        else:
+            usage['model_calls'] += 1  # 发送前占用
         started = time.perf_counter()
-        entry: dict[str, Any] = {'role': role, 'prompt_version': prompt_version, 'at': _now(), 'ok': False}
+        entry: dict[str, Any] = {'role': role, 'prompt_version': prompt_version, 'at': _now(), 'ok': False,
+                                 **({'off_budget': True} if off_budget else {})}
+        progress = current.get()
+        if progress:
+            progress.off_budget = off_budget
         try:
             kwargs = {'prompt_version': prompt_version}
             if timeout_s is not None:
                 kwargs['timeout_s'] = timeout_s
             resp = self.client.complete_json(system, payload, **kwargs)
         except Cancelled:  # 等待模型时用户停止：请求已发出，照常计入次数，用量未知
-            usage['failures'] += 1
+            usage['failures'] += not off_budget
             usage['tokens_known'] = False
             entry.update(error='cancelled: 用户停止研究', latency_ms=round((time.perf_counter() - started) * 1000, 1))
             usage['latency_ms'] = round(usage['latency_ms'] + entry['latency_ms'], 1)
@@ -77,7 +87,7 @@ class ModelGateway:
                        duration_ms=entry['latency_ms'], model_calls=usage['model_calls'])
             raise
         except LLMServiceError as exc:
-            usage['failures'] += 1
+            usage['failures'] += not off_budget
             entry.update(error=f'{exc.code}: {exc}', latency_ms=round((time.perf_counter() - started) * 1000, 1))
             usage['latency_ms'] = round(usage['latency_ms'] + entry['latency_ms'], 1)
             self.record['model_calls'].append(entry)
@@ -94,7 +104,7 @@ class ModelGateway:
             usage['completion_tokens'] += int(tok.get('completion_tokens') or 0)
         else:
             usage['tokens_known'] = False
-        usage['successes'] += 1
+        usage['successes'] += not off_budget  # 成功、失败次数与额度内的 model_calls 对应
         usage['latency_ms'] = round(usage['latency_ms'] + float(entry['latency_ms'] or 0), 1)
         self.record['model_calls'].append(entry)
         diag.event('model_call', role=role, status='ok', duration_ms=float(entry['latency_ms'] or 0),

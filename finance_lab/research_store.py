@@ -230,7 +230,7 @@ _SHARE_UNDERSTANDING = ('source', 'rule_status', 'rule_confidence', 'intent', 'd
 _SHARE_STEP = ('op', 'args', 'reason', 'actor', 'round', 'sub_question')
 _SHARE_RESULT = ('result_id', 'op', 'args', 'output', 'signals', 'digest', 'summary', 'reason')
 _SHARE_ACTION = ('actor', 'action', 'round', 'at', 'reason', 'steps', 'notes')
-_SHARE_CALL = ('role', 'prompt_version', 'model', 'ok', 'latency_ms', 'usage', 'at')
+_SHARE_CALL = ('role', 'prompt_version', 'model', 'ok', 'off_budget', 'latency_ms', 'usage', 'at')
 _SHARE_CONCLUSION = ('version', 'source', 'facts', 'interpretations', 'answers', 'plain', 'takeaway', 'budget_note',
                      'findings', 'blocks', 'writer')  # findings、blocks：G2-13 起，结论引用的发现与内容块须随包复算；
                                                      # writer：撰写的提示词与指南版本、请求数和用量（不含模型原文）

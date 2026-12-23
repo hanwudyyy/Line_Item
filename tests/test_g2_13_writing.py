@@ -215,7 +215,8 @@ def test_budget_and_timeout_fall_back_to_verified_answer(ctx) -> None:
                       'answers': [{'sub_question': 'Q1', 'facts': ['F1', 'F3']}]}])
     rec = _record(ctx, used=9, limit=10)
     out = write_conclusion(rec, ModelGateway(client, rec), ctx['names'])
-    assert len(client.payloads) == 1 and out['source'] == 'model' and '额度' in out['budget_note']
+    assert rec['usage']['model_calls'] == 10 and rec['usage']['extra_calls'] == len(client.payloads) - 1 == 2  # 总述另写，不占额度
+    assert out['source'] == 'model' and '额度' in out['budget_note']
 
 
 def test_old_conclusions_are_not_held_to_new_cause_rule(ctx) -> None:

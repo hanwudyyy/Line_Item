@@ -199,7 +199,10 @@ def test_plain_accepted_earlier_is_rechecked_when_a_fact_id_is_rewritten():
     second = {'facts': [{'id': 'F1', 'text': '甲公司 2023 年归母净利润为 30.00 元。', 'refs': [f'{p}[2].value']}],
               'answers': [{'sub_question': 'Q1', 'facts': ['F1']}]}
     record = {'question': 'q', 'results': [r], 'currency': 'CNY', 'sub_questions': [{'id': 'Q1', 'text': 'x'}]}
-    c = write_conclusion(record, Fake([first, second]), ['甲公司'])
+    stale = {'text': '2021 年归母净利润只有 10.00 元。', 'based_on': ['F1']}  # 单独写总述时引用旧数字同样被拒
+    fresh = {'text': '2023 年归母净利润为 30.00 元。', 'based_on': ['F1']}
+    c = write_conclusion(record, Fake([first, second, stale, fresh]), ['甲公司'])
+    assert c['takeaway'] == fresh and c['takeaway_writer']['calls'] == 2
     assert c['source'] == 'model'
     assert 'Q1' not in c['plain']  # 依据的 F1 已被改写成 2023 年，原大白话里的 2021 年数字不再成立
     assert reverify_conclusion(json.loads(json.dumps(c, sort_keys=True)), record, ['甲公司']) == []

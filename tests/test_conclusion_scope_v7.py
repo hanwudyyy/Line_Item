@@ -363,11 +363,14 @@ def test_tampered_number_is_still_rejected_in_v7_and_writer_uses_v7(panel: Panel
         {
             'interpretations': [bad_metric_interp, bad_num_interp],
         },
+        {'text': '测试公司的毛利率下降。', 'based_on': ['F1']},  # 单独写总述时，没有依据的指标同样被拒
+        {'text': '测试公司的现金转换周期变化 999.9 天。', 'based_on': ['F1']},
     ])
     out = write_conclusion(record, client, ['测试公司'])
     assert out['version'] == CONCLUSION_VERSION
     assert [i['id'] for i in out['interpretations']] == ['I1']
     assert {d['id'] for d in out['dropped']} == {'I2', 'I3'}
+    assert out['takeaway'] is None and out['takeaway_writer']['calls'] == 2
     assert reverify_conclusion(out, record, ['测试公司']) == []
 
 

@@ -1662,6 +1662,62 @@ def complete_basis(item: dict, facts: dict[str, dict], cat: dict[str, dict[str, 
     return {**item, 'based_on': [*item['based_on'], *added]}, []
 
 
+TAKEAWAY_PROMPT_VERSION = 'g7-takeaway-v2'
+_TAKEAWAY_TRIES = 2
+
+_TAKEAWAY_SYSTEM = '''你为一项已完成的财报研究写总述：用一两句话直接回答 question，不超过 120 个字。
+输入里的 facts、interpretations、answers 都已核对通过，是你唯一的依据。只输出 JSON：{"text": "总述", "based_on": ["F1", "I2"]}
+要求：
+1. 只归纳输入里已有的内容，不添加新的判断、原因或背景；没有答案的部分直接说明还不能判断。
+2. 能不写数字就不写。要写时从 facts 原文照抄数值和单位，不换算、不四舍五入；同一分句写明年份（如“2024 年”）和指标全称，并把该 fact 编号写进 based_on。
+   说某项上升、下降或持平时，写明是从哪一年到哪一年，并与 fact 的起止年份一致；起止年份不同的变化分开写，不能共用一个时间段。
+3. based_on 列出用到的全部编号，提到的每个指标都要有对应的 fact。
+4. 会计分解只说明变化落在哪一项，不能写成经营原因；hypotheses 中状态不是“支持”的，只能写“可能”“待验证”或“与数据不符”。
+5. 不预测、不给投资建议，不使用这些词：%s。
+6. 有 rejected 时，按其中的 errors 重写。''' % '、'.join(dict.fromkeys(DISALLOWED_INTERP))
+
+
+def _write_takeaway(gateway: Any, record: dict, facts: dict[str, dict], interps: dict[str, dict], plains: dict[str, dict],
+                    cat: dict[str, dict[str, Any]], verify: Any) -> tuple[dict | None, dict[str, Any]]:
+    """结论没有总述时单独请模型写，不占调用额度；与其他总述用同一套核对，另外要求提到的指标都有依据。"""
+    from .dictionary import INDICATOR_DICTIONARY
+
+    payload: dict[str, Any] = {
+        'question': record['question'],
+        'facts': [{'id': f['id'], 'text': f['text']} for f in facts.values()],
+        'interpretations': [{'id': i['id'], 'text': i['text']} for i in interps.values()],
+        'answers': [p['text'] for p in plains.values()],
+        'hypotheses': [{'text': h['text'], 'status': HYP_STATUS_ZH.get(h.get('status'), h.get('status'))}
+                       for h in record.get('hypotheses') or []],
+    }
+    log: dict[str, Any] = {'prompt_version': TAKEAWAY_PROMPT_VERSION, 'calls': 0, 'errors': []}
+    for _ in range(_TAKEAWAY_TRIES):
+        log['calls'] += 1
+        try:
+            raw = gateway.call('takeaway', _TAKEAWAY_SYSTEM, payload, TAKEAWAY_PROMPT_VERSION, timeout_s=120, off_budget=True)
+        except LLMServiceError as exc:
+            log['errors'].append([str(exc)])
+            if exc.code not in ('http_error', 'timeout', 'invalid_json'):
+                break
+            continue
+        raw = raw if isinstance(raw, dict) else {}
+        if isinstance(raw.get('takeaway'), dict):  # 沿用撰写格式多包了一层
+            raw = raw['takeaway']
+        tk = {'text': raw.get('text'), 'based_on': _id_list(raw.get('based_on'))}
+        tk = cite_numbers(tk, verify, facts) or tk
+        errors = list(verify(tk)['errors'])
+        if not errors:
+            ids = [x for b in tk['based_on'] for x in ([b] if b in facts else interps[b]['based_on'])]
+            lack = missing_metrics(tk['text'], [r for f in ids for r in facts[f]['refs']], cat)
+            if lack:
+                errors = ['提到的指标没有列出依据：' + '、'.join(INDICATOR_DICTIONARY[m]['zh_name'] for m in lack)]
+        if not errors:
+            return tk, log
+        log['errors'].append(errors)
+        payload['rejected'] = {'text': tk['text'], 'errors': errors}
+    return None, log
+
+
 def write_conclusion(record: dict, client: Any, company_names: list[str]) -> dict[str, Any]:
     """生成并核对结论。模型不可用、额度用完或调用失败时退回程序生成的事实与解读。
 
@@ -1842,6 +1898,12 @@ def write_conclusion(record: dict, client: Any, company_names: list[str]) -> dic
             if kept_t is None and last_t is not None and verify_plain(last_t, kept_f, kept_i, cat, company_names, guards=guards, robust=robust, causes=causes)['ok']:
                 kept_t = {'text': last_t['text'], 'based_on': last_t['based_on']}
                 rejected = [r for r in rejected if r['id'] != 'TAKEAWAY']
+            if kept_t is None:
+                kept_t, out['takeaway_writer'] = _write_takeaway(
+                    gateway, record, kept_f, kept_i, kept_p, cat,
+                    lambda x: verify_plain(x, kept_f, kept_i, cat, company_names, guards=guards, robust=robust, causes=causes))
+                if kept_t:
+                    rejected = [r for r in rejected if r['id'] != 'TAKEAWAY']
             draft = {'facts': list(kept_f.values()), 'interpretations': list(kept_i.values()), 'plain': kept_p, 'takeaway': kept_t}
             out['source'] = 'model'
             out['dropped'] = rejected

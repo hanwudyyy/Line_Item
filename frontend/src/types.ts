@@ -585,7 +585,7 @@ export interface ResearchRecord {
   /** 仅在读取时附带：这项研究正在执行（重新打开页面后据此接上进度），不属于研究记录。 */
   running?: { token: string; elapsed: number };
   budget: { model_calls: number; op_steps: number; review_rounds: number | null };
-  usage: { model_calls: number; successes?: number; failures?: number; latency_ms?: number; prompt_tokens?: number; completion_tokens?: number; tokens_known?: boolean };
+  usage: { model_calls: number; extra_calls?: number; successes?: number; failures?: number; latency_ms?: number; prompt_tokens?: number; completion_tokens?: number; tokens_known?: boolean };
   understanding: {
     source?: string;
     intent?: string;

@@ -1139,7 +1139,8 @@ export function ResearchView({ record, busy, onFollow, onParent, onUpdate, onCon
             {record.engine === 'model' && record.usage.model_calls > 0 && (
               <p className="muted small">
                 模型调用：{record.usage.model_calls}/{record.budget.model_calls} 次（成功 {record.usage.successes ?? record.usage.model_calls} 次
-                {record.usage.failures ? `，失败 ${record.usage.failures} 次` : ''}）· token：
+                {record.usage.failures ? `，失败 ${record.usage.failures} 次` : ''}）
+                {record.usage.extra_calls ? `，另为总述调用 ${record.usage.extra_calls} 次（不计额度）` : ''}· token：
                 {record.usage.tokens_known === false
                   ? '未知（模型服务未返回用量）'
                   : `输入 ${record.usage.prompt_tokens ?? 0}、输出 ${record.usage.completion_tokens ?? 0}`}

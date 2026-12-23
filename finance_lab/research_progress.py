@@ -26,6 +26,7 @@ class Progress:
     thinking: str = ''
     model_calls: int = 0
     model_active: bool = False
+    off_budget: bool = False  # 正在进行不计额度的调用（单独写总述），不计入页面的“已用 N / M 次”
     started: float = field(default_factory=monotonic)
 
     def public(self):
@@ -53,7 +54,7 @@ def model_started() -> bool:
     p = current.get()
     if not p:
         return False
-    p.model_calls += 1
+    p.model_calls += not p.off_budget
     p.model_active = True
     if p.thinking:
         p.thinking = (p.thinking + '\n\n')[-THINKING_MAX:]

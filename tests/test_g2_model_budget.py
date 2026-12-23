@@ -114,7 +114,7 @@ def test_default_budget_leaves_room_for_writer_and_one_rewrite(done_record) -> N
     bad = {'facts': [{'id': 'F1', 'text': '贵州茅台 ROE 为 99.99%。', 'refs': [good_ref]}]}
     client = CountingClient([bad, good])
     out = write_conclusion(rec, ModelGateway(client, rec), company_names(done_record['panel']))
-    assert client.requests == 2 and rec['usage']['model_calls'] == 5
+    assert rec['usage']['model_calls'] == 5 and client.requests - rec['usage']['extra_calls'] == 2  # 单独写总述不占额度
     assert out['source'] == 'model' and len(out['attempts']) == 2
     # 授权少于 5 次时仍只预留 1 次（与原行为一致）
     assert eng._reserve(_record(done_record, used=0, limit=4)) == 1
