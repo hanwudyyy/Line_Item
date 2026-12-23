@@ -957,12 +957,12 @@ export function OpCharts({ result, views }: { result: ResearchResult; views?: Vi
   return (
     <div className="rs-charts">
       {options.length > 1 && (
-        <div className="rs-view-picker">
-          <label htmlFor={`view-${result.result_id}`}>图表</label>
-          <select id={`view-${result.result_id}`} value={Math.min(selected, options.length - 1)}
-                  onChange={(e) => setSelected(Number(e.target.value))}>
-            {options.map((option, i) => <option key={`${option.component}-${option.metric || ''}`} value={i}>{optionName(option)}</option>)}
-          </select>
+        <div className="rs-view-picker" role="group" aria-label="切换图表">
+          {options.map((option, i) => (
+            <button key={`${option.component}-${option.metric || ''}`} type="button" aria-pressed={option === spec} onClick={() => setSelected(i)}>
+              {optionName(option)}
+            </button>
+          ))}
         </div>
       )}
       <C key={`${spec.component}-${spec.metric || ''}`} out={out} spec={spec} />

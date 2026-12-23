@@ -111,10 +111,12 @@ export function Sidebar({ drawerOpen, onCloseDrawer, samples, dataCard, projects
     );
   };
 
+  /** 搜索时当前页签显示匹配数，另一个仍是总数。 */
+  const count = (side: boolean) => (side === archived ? (stale ? '' : total || '') : (side ? archivedTotal : allTotal - archivedTotal) || '');
   const empty = () => {
     if (query) return <>没有匹配「{query}」的研究。<button type="button" className="link-btn" onClick={() => onQuery('')}>清除搜索</button></>;
     if (archived) return '还没有归档的研究。';
-    return allTotal > 0 ? '研究都已归档，可从下方“已归档”恢复。' : '提交第一个问题后，研究会留在这里。';
+    return allTotal > 0 ? '研究都已归档，可从上方“已归档”恢复。' : '提交第一个问题后，研究会留在这里。';
   };
 
   // 窄屏抽屉：焦点进入并留在抽屉内，Esc 关闭后回到入口按钮
@@ -134,10 +136,10 @@ export function Sidebar({ drawerOpen, onCloseDrawer, samples, dataCard, projects
       </label>
       {dataCard}
       <div className="g6-head">
-        {archived
-          ? <button type="button" onClick={() => onArchived(false)}>← 返回研究</button>
-          : <span>研究</span>}
-        <span>{archived ? `已归档 ${stale ? '' : total}` : (!stale && total) || ''}</span>
+        <button type="button" aria-pressed={!archived} onClick={() => onArchived(false)}>研究<small>{count(false)}</small></button>
+        {(archived || archivedTotal > 0) && (
+          <button type="button" aria-pressed={archived} onClick={() => onArchived(true)}>已归档<small>{count(true)}</small></button>
+        )}
       </div>
       {failed && (
         <p className="g6-empty" role="alert">目录没有读出来，研究内容不受影响。<button type="button" className="link-btn" onClick={onRetry}>重试</button></p>
@@ -163,8 +165,9 @@ export function Sidebar({ drawerOpen, onCloseDrawer, samples, dataCard, projects
         </nav>
       )}
       <div className="g6-foot">
-        {!archived && <button type="button" onClick={() => onArchived(true)}>已归档{archivedTotal > 0 && ` ${archivedTotal}`}</button>}
-        <button type="button" onClick={onHelp}>帮助</button>
+        <button type="button" className="side-act" onClick={onHelp}>
+          <svg viewBox="0 0 18 18" aria-hidden><circle cx="9" cy="9" r="6.2" /><path d="M7.2 7.3a1.8 1.8 0 1 1 2.6 1.6c-.5.3-.8.6-.8 1.2M9 12.4v.1" /></svg>帮助
+        </button>
       </div>
     </aside>
   );

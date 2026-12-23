@@ -252,7 +252,7 @@ export function ModelSettingsModal({
                 {selectedPreset?.docs_url && (
                   <span className="muted small">
                     接口说明：
-                    <a href={selectedPreset.docs_url} target="_blank" rel="noreferrer">
+                    <a className="link-btn" href={selectedPreset.docs_url} target="_blank" rel="noreferrer">
                       {selectedPreset.label} 文档
                     </a>
                   </span>

@@ -179,11 +179,17 @@ code {
 }
 .select {
   width: 100%;
-  padding: 6px 8px;
+  height: 36px;
+  padding: 0 32px 0 10px;
   border: 1px solid var(--line);
-  border-radius: 7px;
-  background: var(--surface);
+  background: linear-gradient(45deg, transparent 50%, var(--muted) 50%) calc(100% - 17px) 50% / 5px 5px no-repeat,
+    linear-gradient(-45deg, transparent 50%, var(--muted) 50%) calc(100% - 12px) 50% / 5px 5px no-repeat var(--surface);
+  color: var(--ink);
+  font: inherit;
   font-size: 13px;
+  appearance: none;
+  text-overflow: ellipsis;
+  cursor: pointer;
 }
 
 .history {
@@ -288,43 +294,24 @@ code {
 }
 
 /* ---------------- Badges ---------------- */
-.badge {
+/* 标签不画框：小圆点加有色文字，圆点只作提示，含义由文字表达 */
+.badge, .rs-signal {
   display: inline-flex;
   align-items: center;
-  font-size: 11.5px;
-  font-weight: 550;
-  padding: 1px 7px;
-  border-radius: 5px;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
   white-space: nowrap;
-  border: 1px solid var(--line);
-  background: var(--surface);
   color: var(--ink-2);
 }
-.badge-ink {
-  background: var(--ink);
-  border-color: var(--ink);
-  color: var(--on-ink);
-}
-.badge-green {
-  color: var(--green);
-  border-color: #c9e6d6;
-  background: var(--green-soft);
-}
-.badge-amber {
-  color: var(--amber);
-  border-color: var(--amber-line);
-  background: var(--amber-soft);
-}
-.badge-red {
-  color: var(--red);
-  border-color: var(--red-line);
-  background: var(--red-soft);
-}
-.badge-blue {
-  color: var(--accent);
-  border-color: var(--accent-line);
-  background: var(--accent-soft);
-}
+.badge::before, .rs-signal::before { content: ''; flex: none; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+.badge-ink { color: var(--ink); }
+.badge-gray { color: var(--muted); }
+.badge-green { color: var(--green); }
+.badge-amber, .rs-signal { color: var(--amber); }
+.badge-red { color: var(--red); }
+.badge-blue { color: var(--accent-ink); }
 .pill {
   font-size: 11px;
   padding: 0 6px;
@@ -1604,8 +1591,7 @@ code {
 .rs-desc { margin-top: 4px; }
 .rs-reason { margin-top: 2px; font-size: 0.85rem; color: var(--muted, #666); }
 .rs-summary { margin: 6px 0 0; padding-left: 1.1em; font-size: 0.92rem; }
-.rs-signals { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
-.rs-signal { font-size: 0.75rem; padding: 1px 8px; border-radius: 999px; background: var(--amber-soft); color: var(--amber); border: 1px solid var(--amber-line); }
+.rs-signals { display: flex; gap: 4px 14px; flex-wrap: wrap; margin-top: 8px; }
 .rs-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
 .rs-log { margin: 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: 6px; }
 .rs-log li > .badge { margin-right: 6px; }
@@ -1701,7 +1687,6 @@ button.rs-ref { cursor: pointer; border: 1px solid var(--accent-line); }
   padding: 14px 16px; display: flex; flex-direction: column; gap: 8px;
 }
 .rs-plan-head { display: flex; align-items: baseline; gap: 8px; }
-.rs-plan-head .rs-label { margin: 0; color: var(--accent-ink); font-size: 14px; }
 .rs-plan-intent { margin: 0; font-size: 14px; line-height: 1.6; color: var(--ink-2); }
 .rs-plan-q { margin: 0; padding-left: 1.3em; font-size: 14px; line-height: 1.7; color: var(--ink); }
 .rs-plan .rs-actions { margin-top: 2px; }

@@ -31,6 +31,10 @@ const OP_LABEL: Record<string, string> = {
   company_compare: '多公司对比',
   cash_quality: '利润与现金流对照',
   peer_persistence: '相对同行的持续性',
+  dupont_gap: '两家公司 ROE 差异',
+  metric_pair: '两项指标的分布',
+  threshold_sweep: '不同门槛的家数',
+  coverage: '数据覆盖',
 };
 
 const TOPIC_ZH: Record<string, string> = {
@@ -106,13 +110,13 @@ function HypothesisPanel({ hyps, planned }: { hyps: ResearchHypothesis[]; planne
   );
 }
 
-const ACTOR: Record<string, { text: string; tone: string }> = {
-  rule: { text: '规则', tone: 'gray' },
-  model: { text: '模型提出', tone: 'blue' },
-  guard: { text: '程序补参照', tone: 'amber' },
-  user: { text: '用户', tone: 'ink' },
-  program: { text: '程序', tone: 'gray' },
-  hypothesis: { text: '程序补检验', tone: 'amber' },
+const ACTOR: Record<string, string> = {
+  rule: '规则',
+  model: '模型提出',
+  guard: '程序补参照',
+  user: '用户',
+  program: '程序',
+  hypothesis: '程序补检验',
 };
 
 const ACTION_ZH: Record<string, string> = {
@@ -233,8 +237,16 @@ function useDescribe() {
         return `${c(a.company)} ${a.start_year}–${a.end_year} 年净利润与经营现金流对照`;
       case 'peer_persistence':
         return `${c(a.company)} ${m(a.metric)}与同行中位数对比 ${a.start_year}–${a.end_year}${a.peers ? `（${a.peers}）` : ''}`;
+      case 'dupont_gap':
+        return `${a.year} 年 ${c(a.company)} 与 ${c(a.base_company)} 的 ROE 差异`;
+      case 'metric_pair':
+        return `${a.year} 年同业的${m(a.x_metric)}与${m(a.y_metric)}${peers(a.peers)}${a.target ? `，看 ${c(a.target)} 的位置` : ''}`;
+      case 'threshold_sweep':
+        return `${a.year} 年${m(a.metric)}在 ${(a.thresholds || []).length} 个门槛下各有几家${peers(a.peers)}`;
+      case 'coverage':
+        return `${a.companies ? (a.companies as string[]).map(c).join('、') + '：' : ''}${m(a.metric)}在 ${a.start_year}–${a.end_year} 年有多少公司可算${peers(a.peers)}`;
       default:
-        return step.op;
+        return OP_LABEL[step.op] || '其他分析';
     }
   };
 }
@@ -360,8 +372,7 @@ function useHuman() {
 }
 
 function ActorBadge({ actor }: { actor: string }) {
-  const a = ACTOR[actor] || { text: actor, tone: 'gray' };
-  return <Badge tone={a.tone}>{a.text}</Badge>;
+  return <span className="rs-actor">{ACTOR[actor] || actor}</span>;
 }
 
 function StepCard({ id, step, result }: { id: string; step: ResearchStep; result?: ResearchResult }) {
@@ -371,7 +382,7 @@ function StepCard({ id, step, result }: { id: string; step: ResearchStep; result
     <li className="rs-step">
       <div className="rs-step-head">
         <span className="rs-id">{id}</span>
-        <b>{OP_LABEL[step.op] || step.op}</b>
+        <b>{OP_LABEL[step.op] || '其他分析'}</b>
         <ActorBadge actor={step.actor} />
         {step.sub_question && <span className="muted small">{step.sub_question}</span>}
       </div>
@@ -381,7 +392,7 @@ function StepCard({ id, step, result }: { id: string; step: ResearchStep; result
         <>
           <ul className="rs-summary">
             {result.summary.map((line, i) => (
-              <li key={i}>{human(line.replace(/^R\d+\s*/, ''))}</li>
+              <li key={i}>{human(line.replace(/^R\d+\s*/, '').replace(/ (\w+) 拆解无法计算/, (hit, kind) => (DECOMPOSE_LABEL[kind] ? ` 的${DECOMPOSE_LABEL[kind]}无法计算` : hit)))}</li>
             ))}
           </ul>
           <StepCharts result={result} />
@@ -901,7 +912,7 @@ export function ResearchView({ record, busy, onFollow, onParent, onUpdate, onCon
   return (
     <section className="card research" aria-label="研究过程">
       {!ended && <p className="rs-asked">{record.question}</p>}
-      {record.status !== 'done' && !record.running && <p className="rs-state"><Badge tone={hasAdvice ? 'red' : st.tone}>{hasAdvice ? '超出数据范围' : st.text}</Badge></p>}
+      {record.status !== 'done' && !record.running && !(planPending && !hasAdvice) && <p className="rs-state"><Badge tone={hasAdvice ? 'red' : st.tone}>{hasAdvice ? '超出数据范围' : st.text}</Badge></p>}
       {record.update_notice && <p className="rs-updated">{record.update_notice.text}</p>}
       {record.status === 'cancelled' && <p>{record.results.length ? `已停止研究，保留 ${record.results.length} 项计算结果，未生成完整结论。` : '已停止，还没有产生计算结果。可以重新提交这个问题。'}</p>}
       {u.intent && !ended && !planPending && !hasAdvice && <p className="rs-intent">{human(u.intent)}</p>}
@@ -982,7 +993,6 @@ export function ResearchView({ record, busy, onFollow, onParent, onUpdate, onCon
           {record.interrupted && <Callout tone="warn" title="上次执行没有完成">
             <p>执行时服务中断，那次的结果没有保存。核对方案后可以重新执行。</p>
           </Callout>}
-          {pendingView.scope && <p className="rs-plan-intent">{pendingView.scope}</p>}
           {pendingView.differences.length > 0 && <div className="diff-box">
             <div className="diff-title">和所选父成果相比，这次改了：</div>
             {pendingView.differences.map(x => <div key={x} className="diff-row">{x}</div>)}
@@ -993,10 +1003,11 @@ export function ResearchView({ record, busy, onFollow, onParent, onUpdate, onCon
           {pending.kind === 'plan' ? (
             <>
               <div className="rs-plan-head">
-                <span className="rs-label">研究计划</span>
-                <span className="muted small">确认后才开始计算</span>
+                <h3>研究计划</h3>
+                <Badge tone="amber">等你确认</Badge>
               </div>
               {u.intent && <p className="rs-plan-intent">{human(u.intent)}</p>}
+              {pendingView.scope && <p className="rs-plan-scope">{pendingView.scope}</p>}
               {record.sub_questions.length > 0 && (
                 <ol className="rs-plan-q">
                   {record.sub_questions.map((q) => (
@@ -1008,9 +1019,11 @@ export function ResearchView({ record, busy, onFollow, onParent, onUpdate, onCon
           ) : (
             <>
               <div className="rs-plan-head">
-                <span className="rs-label">模型建议再补充 {pending.steps.length} 项分析</span>
+                <h3>模型建议再补充 {pending.steps.length} 项分析</h3>
+                <Badge tone="amber">等你确认</Badge>
               </div>
               {pending.reason && <p className="rs-plan-intent">{human(pending.reason)}</p>}
+              {pendingView.scope && <p className="rs-plan-scope">{pendingView.scope}</p>}
             </>
           )}
           <div className="rs-actions">
@@ -1048,7 +1061,7 @@ export function ResearchView({ record, busy, onFollow, onParent, onUpdate, onCon
                 <li key={i} className="rs-step">
                   <div className="rs-step-head">
                     <span className="rs-id">{offset + i + 1}</span>
-                    <b>{OP_LABEL[s.op] || s.op}</b>
+                    <b>{OP_LABEL[s.op] || '其他分析'}</b>
                     <ActorBadge actor={s.actor} />
                   </div>
                   <div className="rs-desc">{describe(s)}</div>
