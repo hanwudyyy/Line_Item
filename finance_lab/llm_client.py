@@ -7,7 +7,9 @@ import math
 import os
 import re
 import socket
+import threading
 import time
+from contextvars import copy_context
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
@@ -16,6 +18,11 @@ from urllib.parse import urlsplit
 import requests
 
 DEFAULT_DOTENV = Path(__file__).resolve().parents[1] / '.env'
+
+# 一次模型请求（含传输层重发）的总时限。requests 的 timeout 只限制两次收到数据的间隔，
+# 服务商断续发送保活行或思考片段时永远不会触发（B-31）。
+TOTAL_TIMEOUT_S = 300.0
+_POLL_S = 0.1
 
 
 def _read_dotenv(dotenv_path: Path | str) -> dict[str, str]:
@@ -267,6 +274,69 @@ def _retry_after_s(resp, attempt: int) -> float:
     return min(_backoff_s(attempt), 10.0)
 
 
+class _Abort:
+    """一次请求的中止标记：主线程放弃等待后，工作线程不再重发，并断开已建立的流式连接。"""
+
+    def __init__(self) -> None:
+        self._event = threading.Event()
+        self._lock = threading.Lock()
+        self._resp: Any = None
+
+    def is_set(self) -> bool:
+        return self._event.is_set()
+
+    def attach(self, resp: Any) -> None:
+        with self._lock:
+            self._resp = resp
+            late = self._event.is_set()
+        if late:
+            self._disconnect(resp)
+
+    def set(self) -> None:
+        with self._lock:
+            self._event.set()
+            resp = self._resp
+        if resp is not None:
+            self._disconnect(resp)
+
+    @staticmethod
+    def _disconnect(resp: Any) -> None:
+        try:
+            resp.raw.shutdown()  # 从另一线程打断正在进行的读取；连接由工作线程关闭
+        except Exception:  # noqa: BLE001 - 连接可能已读完或已关闭
+            pass
+
+
+def _run_bounded(work: Callable[[_Abort], dict[str, Any]], limit_s: float) -> dict[str, Any]:
+    """在工作线程里执行请求；超过总时限或用户停止研究时立即返回，不等服务商。"""
+    from . import research_progress as _rp
+
+    progress = _rp.current.get()
+    abort, done = _Abort(), threading.Event()
+    box: dict[str, Any] = {}
+
+    def run() -> None:
+        try:
+            box['value'] = work(abort)
+        except BaseException as exc:  # noqa: BLE001 - 原样交回调用线程抛出
+            box['error'] = exc
+        finally:
+            done.set()
+
+    deadline = time.monotonic() + limit_s
+    threading.Thread(target=copy_context().run, args=(run,), name='llm-request', daemon=True).start()
+    while not done.wait(max(0.0, min(_POLL_S, deadline - time.monotonic()))):
+        if progress is not None and progress.cancel.is_set():
+            abort.set()
+            raise _rp.Cancelled()
+        if time.monotonic() >= deadline:
+            abort.set()
+            raise LLMServiceError('total_timeout', f'模型服务超过 {limit_s:.0f} 秒仍未完成回答，已断开。可点击重试，或切换到「离线规则预填」继续。')
+    if 'error' in box:
+        raise box['error']
+    return box['value']
+
+
 class LLMClient:
     """OpenAI-compatible JSON completion client with pluggable transport for testing."""
 
@@ -289,6 +359,18 @@ class LLMClient:
         timeout_s: float,
         on_reasoning: Callable[[str], None] | None = None,
     ) -> dict[str, Any]:
+        return _run_bounded(lambda abort: self._send(url, headers, payload, timeout_s, on_reasoning, abort),
+                            max(TOTAL_TIMEOUT_S, timeout_s))
+
+    def _send(
+        self,
+        url: str,
+        headers: dict[str, str],
+        payload: dict[str, Any],
+        timeout_s: float,
+        on_reasoning: Callable[[str], None] | None,
+        abort: _Abort,
+    ) -> dict[str, Any]:
         last_exc: Exception | None = None
         resp = None
         attempts = 1 + max(0, int(self.transport_retries))
@@ -296,6 +378,8 @@ class LLMClient:
         if stream:  # 流式接收，边收边把思考内容交给等待界面；最终仍拼成与非流式相同的响应结构
             payload = {**payload, 'stream': True, 'stream_options': {'include_usage': True}}
         for attempt in range(attempts):
+            if abort.is_set():  # 已放弃等待：不再重发，避免多计一次费用
+                raise LLMServiceError('aborted', '模型请求已中止')
             try:
                 # 非流式请求保持原有调用形式，不带 stream 参数
                 resp = requests.post(url, headers=headers, json=payload, timeout=timeout_s, allow_redirects=False,
@@ -344,7 +428,8 @@ class LLMClient:
                 raise LLMServiceError('rate_limited', f'模型服务触发限流或额度用尽（HTTP 429），请稍后再试{said}', detail)
             raise LLMServiceError('http_error', f'模型服务返回异常状态码 {resp.status_code}{said}', detail)
         if stream:
-            return _read_stream(resp, on_reasoning)
+            abort.attach(resp)
+            return _read_stream(resp, on_reasoning, abort)
         try:
             return resp.json()
         except ValueError as exc:
@@ -449,13 +534,15 @@ class LLMClient:
         }
 
 
-def _read_stream(resp: Any, on_reasoning: Callable[[str], None]) -> dict[str, Any]:
+def _read_stream(resp: Any, on_reasoning: Callable[[str], None], abort: _Abort) -> dict[str, Any]:
     """读取 OpenAI 兼容的流式响应（SSE），拼成非流式响应的结构；reasoning_content 片段实时交给 on_reasoning。"""
     content: list[str] = []
     reasoning: list[str] = []
     usage = None
     try:
         for line in resp.iter_lines(decode_unicode=False):
+            if abort.is_set():
+                raise LLMServiceError('aborted', '模型请求已中止')
             if not line or not line.startswith(b'data:'):
                 continue
             data = line[5:].strip()

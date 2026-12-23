@@ -56,7 +56,7 @@ class ModelGateway:
         """发送一次请求；额度不足（考虑预留）时抛出 ModelBudgetExceeded，不发送。full=True 时返回含 meta 的完整响应。"""
         if self.remaining() - reserve <= 0:
             raise ModelBudgetExceeded(f'模型调用额度不足（已用 {self.record["usage"]["model_calls"]}/{self.limit}，需预留 {reserve} 次）')
-        from .research_progress import checkpoint
+        from .research_progress import Cancelled, checkpoint
         checkpoint({'planner': '模型正在规划', 'reviewer': '模型正在审视结果', 'writer': '模型正在撰写结论'}.get(role, '请求模型'))
         usage = self.record['usage']
         usage['model_calls'] += 1  # 发送前占用
@@ -67,6 +67,15 @@ class ModelGateway:
             if timeout_s is not None:
                 kwargs['timeout_s'] = timeout_s
             resp = self.client.complete_json(system, payload, **kwargs)
+        except Cancelled:  # 等待模型时用户停止：请求已发出，照常计入次数，用量未知
+            usage['failures'] += 1
+            usage['tokens_known'] = False
+            entry.update(error='cancelled: 用户停止研究', latency_ms=round((time.perf_counter() - started) * 1000, 1))
+            usage['latency_ms'] = round(usage['latency_ms'] + entry['latency_ms'], 1)
+            self.record['model_calls'].append(entry)
+            diag.event('model_call', role=role, status='error', error_code='cancelled',
+                       duration_ms=entry['latency_ms'], model_calls=usage['model_calls'])
+            raise
         except LLMServiceError as exc:
             usage['failures'] += 1
             entry.update(error=f'{exc.code}: {exc}', latency_ms=round((time.perf_counter() - started) * 1000, 1))
