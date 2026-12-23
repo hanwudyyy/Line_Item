@@ -666,6 +666,36 @@ def _migrate_amount_to_text(con) -> None:
     con.execute('INSERT INTO schema_migrations (name) VALUES (?)', [name])
 
 
+def _upgrade_first_layout(con) -> None:
+    """2026-12-13 上午的首版库：财务表没有名称和行业，快照表没有分类标准。都从同库的公司表和行业历史还原。"""
+    def columns(table: str) -> set[str]:
+        return {r[0] for r in con.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_schema='main' AND table_name=?", [table]).fetchall()}
+
+    snapshots = columns('snapshots')
+    if snapshots and 'industry_standard' not in snapshots:
+        con.execute('ALTER TABLE snapshots ADD COLUMN industry_standard VARCHAR')
+        # 首版只有一个字段，标准与版本同值
+        con.execute('UPDATE snapshots SET industry_standard = industry_version')
+    financials = columns('financials')
+    if not financials or 'display_name' in financials:
+        return
+    for name in ('display_name', 'industry_name', 'industry_standard', 'industry_version'):
+        con.execute(f'ALTER TABLE financials ADD COLUMN {name} VARCHAR')
+    con.execute('''UPDATE financials SET
+            display_name = (SELECT c.name FROM companies c WHERE c.company_id = financials.company_id),
+            industry_standard = (SELECT s.industry_standard FROM snapshots s WHERE s.snapshot_id = financials.snapshot_id),
+            industry_version = (SELECT s.industry_version FROM snapshots s WHERE s.snapshot_id = financials.snapshot_id)''')
+    con.execute('''UPDATE financials SET industry_name = (
+            SELECT max(h.industry_name) FROM industry_history h
+            WHERE h.company_id = financials.company_id AND h.standard = financials.industry_standard
+              AND year(h.valid_from) = financials.year)''')
+    missing = con.execute('''SELECT count(*) FROM financials WHERE display_name IS NULL OR industry_name IS NULL
+                              OR industry_standard IS NULL OR industry_version IS NULL''').fetchone()[0]
+    if missing:
+        raise ValueError(f'旧数据库有 {missing} 行缺少公司名称或行业，无法升级。原文件已备份，没有改动')
+
+
 _CHECKED_FILES: dict[str, tuple] = {}
 
 
@@ -721,6 +751,7 @@ def init_db(db_path: Path | str = DEFAULT_DB) -> Path:
             con.execute('BEGIN TRANSACTION')
             try:
                 if is_legacy_table:
+                    _upgrade_first_layout(con)
                     con.execute(_FINANCIAL_PERIODS_DDL)
                     con.execute(_FINANCIAL_VALUES_DDL)
                     # Explicit recovery from any non-transactional partial pre-fix state

@@ -14,6 +14,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any, Callable, Literal
 
+import duckdb
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -30,6 +31,7 @@ from . import semantics as _sem
 from .ops.compile import compile_task_plan
 from .research import ResearchEngine, ResearchError
 from .research_directory import ResearchDirectory
+from .research_migration import backfill_directory_once
 from .research_progress import AlreadyRunning, ProgressRegistry, Cancelled, checkpoint
 from .research_branch import plan_branch, inspect_evidence
 from .research_store import (
@@ -565,6 +567,14 @@ def create_app(
                 diag.event('warmup_rest_done', strategy=strategy, samples_total=len(rest),
                            samples_done=done, samples_failed=failed)
 
+            with diag.span('directory_backfill'):
+                try:
+                    done = backfill_directory_once(resolved)
+                    if done:
+                        diag.event('directory_backfill_done', **done)
+                except Exception as exc:  # noqa: BLE001 - 补录失败不影响使用，下次启动重试
+                    diag.event('directory_backfill_failed', error_type=type(exc).__name__)
+
             if strategy != 'current':
                 threading.Thread(target=_warm_rest, name='sample-warmup', daemon=True).start()
         yield
@@ -725,6 +735,13 @@ def create_app(
             return HTTPException(status_code=403, detail={'code': 'forbidden', 'message': str(exc)})
         if isinstance(exc, KeyError):
             return HTTPException(status_code=404, detail={'code': 'not_found', 'message': str(exc)})
+        if isinstance(exc, duckdb.Error):  # 数据库报错含表名和语句，只写诊断，不给用户看
+            diag.event('database_error', error_type=type(exc).__name__, message=str(exc)[:500])
+            busy = isinstance(exc, duckdb.IOException) and 'lock' in str(exc).lower()
+            return HTTPException(status_code=503 if busy else 500, detail={
+                'code': 'database_busy' if busy else 'database_error',
+                'message': '数据库正被另一个程序占用，请关闭它后重试。' if busy else
+                           '读取本机数据库时出错，这次操作没有完成。请重启后再试；仍然出现时，请先备份 data/processed 目录再处理。'})
         return HTTPException(status_code=400, detail={'code': 'bad_request', 'message': str(exc)})
 
     def _all_samples() -> list[dict[str, Any]]:
