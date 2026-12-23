@@ -233,3 +233,46 @@ def test_bundle_replays_hypotheses_and_detects_tamper() -> None:
     bad['hypotheses'][2]['status'] = 'supported'
     v = verify_research_bundle(build_research_bundle(bad, blob, None, variant='audit'))
     assert not v['ok'] and any(m['field'] == 'hypotheses' for m in v['mismatches'])
+
+
+def _out_of_data(panel, **kw):
+    hyps, _ = validate_hypotheses([{'text': '供应商账期延长支撑现金流', 'scope': 'out_of_data', **kw}], panel, 'general')
+    return [{**h, 'status': 'out_of_scope'} for h in hyps]
+
+
+NORMAL_TEXT = '福特对供应商的付款周转天数从 70.9 天变为 52.2 天，销售费用率在 2025 年上升。'
+
+
+def test_claims_written_as_a_sentence_are_not_split_into_characters():
+    """B-29：模型把列表写成一句话时，曾被逐字拆开，“应”“销”“在”成了禁用词。"""
+    p = Panel.from_blob(_blob('gross'))
+    h = _out_of_data(p, requires='供应商付款条款', forbidden_claims='在缺少应付账款证据时不能断言账期延长')
+    assert h[0]['requires'] == ['供应商付款条款']
+    assert all(len(x) >= 2 for x in h[0]['forbidden_claims'])
+    assert not unproven_claim_errors(NORMAL_TEXT, guard_phrases(h))
+
+
+def test_claims_in_a_sentence_still_guard_the_named_phrases():
+    p = Panel.from_blob(_blob('gross'))
+    quoted = _out_of_data(p, forbidden_claims='没有证据时不能写“降价”或“价格战”')
+    assert quoted[0]['forbidden_claims'] == ['降价', '价格战']
+    assert _out_of_data(p, forbidden_claims='降价、价格战')[0]['forbidden_claims'] == ['降价', '价格战']
+    assert unproven_claim_errors('利润率下降是因为降价。', guard_phrases(quoted))
+    assert not unproven_claim_errors('利润率下降可能与降价有关。', guard_phrases(quoted))
+
+
+def test_claim_lists_keep_working_and_bad_types_are_ignored():
+    p = Panel.from_blob(_blob('gross'))
+    assert _out_of_data(p, forbidden_claims=['降价', ' 价格战 ', '应', '', 3, '降价'])[0]['forbidden_claims'] == ['降价', '价格战']
+    for bad in (None, 5, {'a': 1}, True):
+        h = _out_of_data(p, requires=bad, forbidden_claims=bad)
+        assert h[0]['forbidden_claims'] == [] and h[0]['requires'] == ['财报以外的资料']
+
+
+def test_single_characters_in_old_records_no_longer_reject_normal_text():
+    old = [{'id': 'H2', 'text': '占用上游资金', 'status': 'contradicted', 'forbidden_claims': ['在', '缺', '少', '应']},
+           {'id': 'H3', 'text': '需求疲软', 'status': 'out_of_scope', 'forbidden_claims': ['销', '需求疲软']}]
+    guards = guard_phrases(old)
+    assert [g['phrases'] for g in guards] == [['需求疲软']]
+    assert not unproven_claim_errors(NORMAL_TEXT, guards)
+    assert unproven_claim_errors('收入下滑来自需求疲软。', guards)

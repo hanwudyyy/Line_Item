@@ -40,8 +40,8 @@ from .research_progress import Cancelled, checkpoint, current
 from .hypotheses import STATUS_ZH as HYP_STATUS_ZH, evaluate as evaluate_hypotheses, guide_catalog, required_steps, validate_hypotheses
 
 RESEARCH_VERSION = 'g2-research-v2'
-PLANNER_PROMPT_VERSION = 'g2-planner-v5'
-REVIEWER_PROMPT_VERSION = 'g2-reviewer-v2'
+PLANNER_PROMPT_VERSION = 'g2-planner-v6'
+REVIEWER_PROMPT_VERSION = 'g2-reviewer-v3'
 # 默认 5 次模型调用：规划 1 + 审视 2 + 写结论 1 + 重写被拒条目 1（G2-13 盲读排查：默认 4 次时重写几乎没有额度）
 
 DEFAULT_BUDGET = {'model_calls': 5, 'op_steps': 20, 'review_rounds': None}
@@ -640,7 +640,7 @@ def _clean_model_steps(raw_steps: Any) -> tuple[list[dict[str, Any]], list[str]]
     if not isinstance(raw_steps, list):
         return [], ['模型未给出步骤列表']
     for i, s in enumerate(raw_steps):
-        if not isinstance(s, dict) or s.get('op') not in OP_SPECS or not isinstance(s.get('args'), dict):
+        if not isinstance(s, dict) or not isinstance(s.get('op'), str) or s['op'] not in OP_SPECS or not isinstance(s.get('args'), dict):
             notes.append(f'第 {i + 1} 个步骤格式不合法，已拒绝')
             continue
         if OP_SPECS[s['op']].get('legacy'):  # B4-R7：新计划不得生成旧版操作（只用于复算旧研究）
@@ -981,7 +981,8 @@ class ResearchEngine:
         errors = validate_program(_program_of(steps), self.panel, template=self.template)
         if errors:
             return None, 'failed', [f'{e.get("step") or ""} {e["message"]}'.strip() for e in errors]
-        subs = [s for s in parsed.get('sub_questions') or [] if isinstance(s, dict) and isinstance(s.get('text'), str)]
+        raw_subs = parsed.get('sub_questions')
+        subs = [s for s in (raw_subs if isinstance(raw_subs, list) else []) if isinstance(s, dict) and isinstance(s.get('text'), str)]
         hyps, hnotes = validate_hypotheses(parsed.get('hypotheses'), self.panel, self.template)
         notes = notes + hnotes
         return {'intent': str(parsed.get('intent') or '')[:200], 'hypotheses': hyps,
