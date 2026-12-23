@@ -34,6 +34,7 @@ from .ops import ARG_SHAPES, OP_SPECS, OPS_VERSION, OpsValidationError, Panel, o
 from .ops.compile import compile_task_plan
 from .ops.engine import _canon
 from .kernels import dupont_contributions
+from .direction_check import plain_effect_names
 from .capabilities import compact_capability_catalog, lookup_catalog
 from .topics import detect_topic
 from .research_progress import Cancelled, checkpoint, current
@@ -1086,7 +1087,7 @@ class ResearchEngine:
             payload = {
                 'question': record['question'], 'sub_questions': record['sub_questions'],
                 'results': [{'result_id': r['result_id'], 'op': r['op'], 'reason': r.get('reason'),
-                             'summary': r['summary'], 'signals': [s['code'] for s in r['signals']]} for r in record['results']],
+                             'summary': plain_effect_names(r['summary']), 'signals': [s['code'] for s in r['signals']]} for r in record['results']],
                 'executed_steps': _program_of(record['steps'])['steps'],
                 'next_result_id': f'R{len(record["steps"]) + 1}',
                 'remaining_budget': {'op_steps': record['budget']['op_steps'] - len(record['steps']),

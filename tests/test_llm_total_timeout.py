@@ -99,7 +99,11 @@ def test_dripping_plain_response_hits_total_limit(server, monkeypatch) -> None:
 
 @pytest.mark.parametrize('mode', ['ping', 'quiet'])
 def test_stop_interrupts_waiting_model_call(server, mode: str) -> None:
+    end = time.monotonic() + 5
+    while _threads() and time.monotonic() < end:  # 上一个用例的线程可能还在退出
+        time.sleep(.05)
     client, before = _client(server, mode), _threads()
+    assert before == 0
     client.config = LLMConfig(**{**client.config.__dict__, 'timeout_s': 15.0})
     record: dict = {'budget': {'model_calls': 3}}
     gw = ModelGateway(client, record)

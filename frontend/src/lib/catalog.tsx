@@ -1,6 +1,6 @@
 import { createContext, useContext, useMemo, type ReactNode } from 'react';
 import type { Catalog, MetricInfo } from '../types';
-import { currencyWord } from './format';
+import { currencyWord, effectName } from './format';
 
 const DUPONT_FACTORS: Record<string, { zh_name: string; unit: string; formula: string }> = {
   net_profit_margin_parent: { zh_name: '归母净利率', unit: '%', formula: '归母净利润 ÷ 营业收入' },
@@ -58,7 +58,7 @@ export function CatalogProvider({ catalog, children }: { catalog: Catalog | null
     };
     /** Make backend check summaries readable: metric ids, Python lists/dicts, huge exact fractions, codes. */
     const humanize = (text?: string | null) =>
-      String(text || '')
+      effectName(text)
         .replace(/\{([^{}]*)\}/g, (m, body: string) =>
           /'\w+':\s*\d+/.test(body)
             ? body.replace(/'(\w+)':\s*(\d+)/g, (_, k: string, v: string) => `${STATUS_ZH[k] || k} ${v}`).replace(/,\s*/g, '、')

@@ -125,7 +125,7 @@ class _FakeClient:
 
 
 def test_conclusion_version() -> None:
-    assert CONCLUSION_VERSION == 'g2-13-conclusion-v8'
+    assert CONCLUSION_VERSION == 'g2-13-conclusion-v9'
 
 
 def test_ccc_interpretation_passes_in_v7_and_is_rejected_under_v6(panel: Panel) -> None:

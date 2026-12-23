@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { fmtDelta, fmtGap, fmtSigned, fmtThreshold, fmtValue, gapDigits, setCurrency, signOf } from '../src/lib/format.ts';
+import { effectName, fmtDelta, fmtGap, fmtSigned, fmtThreshold, fmtValue, gapDigits, setCurrency, signOf } from '../src/lib/format.ts';
 import { diffText, planRows } from '../src/lib/plan.ts';
 import type { CatalogApi } from '../src/lib/catalog.tsx';
 
@@ -56,4 +56,11 @@ test('方案确认与方案变更里的金额条件带单位，百分比条件�
   assert.doesNotMatch(text, /100000000000/);
   const d = diffText({ field: 'conditions', old: [plan.conditions[0]], new: [{ ...plan.conditions[0], threshold: 5e10 }] }, cat);
   assert.match(d.from, /1,000 亿元$/); assert.match(d.to, /500 亿元$/);
+});
+
+test('拆解因子名里的“（负向）”换成“的影响”', () => {
+  assert.equal(effectName('期间费用变化（负向）'), '期间费用变化的影响');
+  assert.equal(effectName('期间费用变化（负向）贡献 50.12 亿美元'), '期间费用变化的影响 50.12 亿美元');
+  assert.equal(effectName('毛利额变化'), '毛利额变化');
+  assert.equal(effectName(undefined), '');
 });

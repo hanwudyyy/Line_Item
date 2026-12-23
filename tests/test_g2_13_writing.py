@@ -74,7 +74,7 @@ REV_FACT = {'id': 'F2', 'text': '贵州茅台营收 2022→2024 年增长 {R3:ch
 def test_prompt_is_contract_plus_guide() -> None:
     assert _WRITER_SYSTEM == _WRITER_CONTRACT + '\n\n' + WRITING_GUIDE
     assert '撰写约定' in _WRITER_CONTRACT and '写作指南' in WRITING_GUIDE
-    assert WRITER_PROMPT_VERSION == 'g2-writer-v5' and WRITING_GUIDE_VERSION.startswith('g2-13-writing-guide')
+    assert WRITER_PROMPT_VERSION == 'g2-writer-v6' and WRITING_GUIDE_VERSION.startswith('g2-13-writing-guide')
     assert '【反例】' in WRITING_GUIDE  # 指南带正反例
 
 
@@ -169,7 +169,7 @@ def test_rewrite_only_rejected_items_once_and_merge(ctx) -> None:
     assert out['facts'][0]['text'] == f'贵州茅台 2024 年 ROE 为 {_d(ctx, "R2:target.value")}，高于同业中位数 {_d(ctx, "R2:stats.median")}。'
     assert out['facts'][0]['refs'] == ['R2:target.value', 'R2:stats.median']
     # 撰写阶段的请求数与用量
-    assert out['writer'] == {'prompt_version': 'g2-writer-v5', 'guide_version': WRITING_GUIDE_VERSION, 'calls': 2,
+    assert out['writer'] == {'prompt_version': 'g2-writer-v6', 'guide_version': WRITING_GUIDE_VERSION, 'calls': 2,
                              'latency_ms': 14.0, 'prompt_tokens': 200, 'completion_tokens': 40}
     assert reverify_conclusion(out, rec, ctx['names']) == []
 
@@ -223,7 +223,7 @@ def test_old_conclusions_are_not_held_to_new_cause_rule(ctx) -> None:
     client = Script([{'facts': [ROE_FACT], 'answers': [{'sub_question': 'Q1', 'facts': ['F1']}]}])
     rec = _record(ctx)
     out = write_conclusion(rec, ModelGateway(client, rec), ctx['names'])
-    assert out['version'] == 'g2-13-conclusion-v8' and reverify_conclusion(out, rec, ctx['names']) == []
+    assert out['version'] == 'g2-13-conclusion-v9' and reverify_conclusion(out, rec, ctx['names']) == []
     tampered = copy.deepcopy(out)
     tampered['interpretations'] = [{'id': 'I1', 'text': '这体现了品牌优势。', 'based_on': ['F1']}]
     assert any('经营原因' in e for x in reverify_conclusion(tampered, rec, ctx['names']) for e in x['errors'])

@@ -69,6 +69,11 @@ export const STATUS_META: Record<string, { text: string; tone: 'green' | 'amber'
   backend_error: { text: '解析失败', tone: 'red' },
 };
 
+/** 拆解因子名里的“（负向）”指它在公式里取负号，直接显示会被读成负贡献（B-49）。 */
+export function effectName(name?: string | null): string {
+  return String(name || '').replace(/（负向）(?:的?贡献)?/g, '的影响');
+}
+
 export function isNum(v: unknown): v is number {
   return typeof v === 'number' && Number.isFinite(v);
 }

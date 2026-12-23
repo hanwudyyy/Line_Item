@@ -14,6 +14,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from .direction_check import plain_effect_names
+
 REPORT_VERSION = 'g2-13-report-v1'
 MAX_FIGURE_ROWS = 12
 
@@ -244,4 +246,7 @@ def render_report(record: dict) -> str:
     unaddressed = [l['text'] for l in record.get('limitations') or [] if not l.get('addressed')]
     if unaddressed:
         lines += ['', '程序登记的局限：', ''] + [f'- {t}' for t in unaddressed]
-    return '\n'.join(lines).rstrip() + '\n'
+    text = '\n'.join(lines).rstrip() + '\n'
+    # 旧报告须逐字重算一致，v9 起的结论才换成好懂的因子名（B-48、B-49）
+    ver = str(c.get('version') or '').rpartition('-v')[2]
+    return plain_effect_names(text) if ver.isdigit() and int(ver) >= 9 else text

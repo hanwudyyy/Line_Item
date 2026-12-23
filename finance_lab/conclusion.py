@@ -28,16 +28,16 @@ from typing import Any
 
 from .dictionary import delta_unit, get_metric
 from .kernels import dupont_contributions
-from .direction_check import direction_errors
+from .direction_check import direction_errors, effect_errors, plain_effect_names
 from .findings import robust_claim_errors
 from .hypotheses import HEDGE_WORDS, STATUS_ZH as HYP_STATUS_ZH, guard_phrases, unproven_claim_errors
 from .llm_client import LLMServiceError
 from .writing_guide import WRITING_GUIDE, WRITING_GUIDE_VERSION
 
-CONCLUSION_VERSION = 'g2-13-conclusion-v8'  # v8（G7-4）：没有写数字的涨跌说法也与逐年数值核对；v7（G7-4）：拆解事实补齐解读范围指标（scope_metrics），不改既有 metrics；v6（G3-5）：解读须与所依据事实的指标和比较范围相符； v5：写作指南与核验分开，数字可由程序回填，拦截把经营原因写成结论；v4：附带内容块（blocks）； v2：结论附带程序提取的发现（findings）；v3：发现补齐六类，并拦截无门槛扫描依据的“稳健”说法
+CONCLUSION_VERSION = 'g2-13-conclusion-v9'  # v9（B-49）：拆解贡献的正负和抵消关系也核对；v8（G7-4）：没有写数字的涨跌说法也与逐年数值核对；v7（G7-4）：拆解事实补齐解读范围指标（scope_metrics），不改既有 metrics；v6（G3-5）：解读须与所依据事实的指标和比较范围相符； v5：写作指南与核验分开，数字可由程序回填，拦截把经营原因写成结论；v4：附带内容块（blocks）； v2：结论附带程序提取的发现（findings）；v3：发现补齐六类，并拦截无门槛扫描依据的“稳健”说法
 # 没有模型参与的结论（快答、规则模式、季度）文字由程序生成，v7 的改动与它们无关；继续记为 v6，已导出的旧包才能逐项重算一致
 RULE_CONCLUSION_VERSION = 'g2-13-conclusion-v6'
-WRITER_PROMPT_VERSION = 'g2-writer-v5'
+WRITER_PROMPT_VERSION = 'g2-writer-v6'
 MAX_REWRITES = 1  # G2-13 A4：只重写被拒的条目，最多一次，且服从剩余额度
 
 # ---------------------------------------------------------------- 措辞
@@ -1030,7 +1030,7 @@ def _counted_event(refs: list[str], results: list[dict]) -> str | None:
 
 
 def verify_fact(fact: Any, cat: dict[str, dict[str, Any]], results: list[dict], company_names: list[str],
-                guards: list[dict] | None = None, robust: bool = False, causes: bool = False, direction: bool = False) -> dict[str, Any]:
+                guards: list[dict] | None = None, robust: bool = False, causes: bool = False, direction: int = 0) -> dict[str, Any]:
     """核对一条事实声明；返回 {ok, errors[], numbers_checked}。"""
     errs: list[str] = []
     if not isinstance(fact, dict) or not isinstance(fact.get('text'), str) or not fact['text'].strip():
@@ -1067,6 +1067,8 @@ def verify_fact(fact: Any, cat: dict[str, dict[str, Any]], results: list[dict], 
         errs += placeholder_errors(text) + cause_claim_errors(text) + double_negative_errors(text)
     if direction:
         errs += direction_errors(text, cat, company_names)
+    if direction >= 9:
+        errs += effect_errors(text, refs, cat)
     # 方向词（先去掉指标名称本身，如“营收连续三年增长”“营业收入同比增速”中的字样）
     cmp_ = fact.get('compare')
     dir_text = _strip_metric_names(text)
@@ -1158,7 +1160,7 @@ def scope_errors(text: str, refs: list[str], cat: dict[str, dict[str, Any]], res
 def verify_interpretation(item: Any, facts_ok: dict[str, dict], cat: dict[str, dict[str, Any]],
                           company_names: list[str] | None = None, guards: list[dict] | None = None,
                           robust: bool = False, causes: bool = False, scope: list[dict] | None = None,
-                          use_scope_metrics: bool = True, direction: bool = False) -> dict[str, Any]:
+                          use_scope_metrics: bool = True, direction: int = 0) -> dict[str, Any]:
     if not isinstance(item, dict) or not isinstance(item.get('text'), str) or not item['text'].strip():
         return {'ok': False, 'errors': ['解读缺少文本']}
     based = item.get('based_on')
@@ -1181,6 +1183,8 @@ def verify_interpretation(item: Any, facts_ok: dict[str, dict], cat: dict[str, d
         errs += placeholder_errors(item['text']) + cause_claim_errors(item['text']) + double_negative_errors(item['text'])
     if direction:
         errs += direction_errors(item['text'], cat, company_names or [])
+    if direction >= 9:
+        errs += effect_errors(item['text'], refs, cat)
     if scope is not None:
         errs += scope_errors(item['text'], refs, cat, scope, use_scope_metrics=use_scope_metrics)
     return {'ok': not errs, 'errors': errs}
@@ -1188,7 +1192,7 @@ def verify_interpretation(item: Any, facts_ok: dict[str, dict], cat: dict[str, d
 
 def verify_plain(item: Any, facts_ok: dict[str, dict], interps_ok: dict[str, dict], cat: dict[str, dict[str, Any]],
                  company_names: list[str] | None = None, guards: list[dict] | None = None,
-                 robust: bool = False, causes: bool = False, direction: bool = False) -> dict[str, Any]:
+                 robust: bool = False, causes: bool = False, direction: int = 0) -> dict[str, Any]:
     """大白话总结：可以口语化，但只能依据已核对的事实或解读，数字只能来自所依据的事实。"""
     if not isinstance(item, dict) or not isinstance(item.get('text'), str) or not item['text'].strip():
         return {'ok': False, 'errors': ['大白话缺少文本']}
@@ -1219,6 +1223,8 @@ def verify_plain(item: Any, facts_ok: dict[str, dict], interps_ok: dict[str, dic
         errs += placeholder_errors(text) + cause_claim_errors(text) + double_negative_errors(text)
     if direction:
         errs += direction_errors(text, cat, company_names or [])
+    if direction >= 9:
+        errs += effect_errors(text, refs, cat)
     return {'ok': not errs, 'errors': errs}
 
 
@@ -1602,7 +1608,7 @@ _WRITER_CONTRACT = """你是财报研究助手的结论撰写模块。你只能�
 1. 数字：请把每个数字都写成 {编号}（如 {R3:target.value}、{X1:turn}），程序会换成带单位的显示值并自动加入 refs，后面不要再写单位。
    列举多年数值时尤其如此：“依次为 {X8:gap_2022}、{X8:gap_2023}、{X8:gap_2024}”，每个数都要有自己的编号。
    自己手写数字时必须与 refs 所列编号的 display 值一致（按显示精度原样写，带上单位），年份除外；不要四舍五入成别的位数，不要自己相加相减；
-   百分比（%）与百分点不能混用；“减少、下降”等方向词后面写绝对值，不写负数。
+   百分比（%）与百分点不能混用；拆解的贡献为正表示推高结果，为负表示拉低结果，与总变化方向相反的是抵消项；“减少、下降”等方向词后面写绝对值，不写负数。
 2. 比较与方向：写“高于/低于/超过/落后”等比较时必须给出 compare（left 是被描述的对象，right 是参照）；写“上升/下降/增长/减少”时，
    要么给 compare（left 为后一期，right 为前一期），要么引用变化值（如 change、delta、contributions）。
 3. 主体：提到的公司必须出现在所引用的结果中；期间与指标以所引用的编号为准。
@@ -1827,7 +1833,8 @@ def write_conclusion(record: dict, client: Any, company_names: list[str], *, old
     robust = True
     causes = True  # G2-13 A4：拦截把经营原因写成结论
     usage0 = dict((record.get('usage') or {}))
-    use_scope_metrics = direction = gateway is not None  # 与版本号一致：v7 起使用补齐的范围指标，v8 起核对涨跌方向
+    use_scope_metrics = gateway is not None  # 与版本号一致：v7 起使用补齐的范围指标，v8 起核对涨跌方向，v9 起核对贡献正负
+    direction = 9 if use_scope_metrics else 0
     out: dict[str, Any] = {'version': CONCLUSION_VERSION if use_scope_metrics else RULE_CONCLUSION_VERSION, 'source': 'rule', 'attempts': [], 'dropped': [],
                            'facts': [], 'interpretations': [], 'answers': [],
                            'findings': {'version': FINDINGS_VERSION, 'items': findings}}
@@ -1873,7 +1880,7 @@ def write_conclusion(record: dict, client: Any, company_names: list[str], *, old
             parsed = None
             for tries in range(2):  # 结论较长，放宽超时；临时网络错误重试一次（重试同样计入额度）
                 try:
-                    parsed = gateway.call('writer', _WRITER_SYSTEM, payload, WRITER_PROMPT_VERSION, timeout_s=120)
+                    parsed = gateway.call('writer', _WRITER_SYSTEM, plain_effect_names(payload), WRITER_PROMPT_VERSION, timeout_s=120)
                     break
                 except ModelBudgetExceeded as exc:
                     out['budget_note'] = f'{exc}；未完成的改写已停止'
@@ -2041,7 +2048,7 @@ def reverify_conclusion(conclusion: dict, record: dict, company_names: list[str]
     causes = ver >= 5  # v5 起才拦截经营原因与未回填的占位
     scoped = ver >= 6  # v6 起解读须与所依据事实的范围、指标相符（旧版本按原规则核对）
     use_scope_metrics = ver >= 7  # v7 起解读范围核对使用拆解补齐的 scope_metrics（v6 及更早按原规则）
-    direction = ver >= 8  # v8 起核对没有写数字的涨跌说法
+    direction = ver if ver >= 8 else 0  # v8 起核对没有写数字的涨跌说法，v9 起核对贡献正负
     if conclusion.get('findings'):  # g2-13-conclusion-v2 起：发现及其数值也须能从结果重算
         from .findings import FINDINGS_V1, findings_catalog, verify_findings
 

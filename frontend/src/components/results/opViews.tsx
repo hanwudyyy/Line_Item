@@ -1,7 +1,7 @@
 import { AnnualSeries, RankingTable, DupontBridge, ComparisonBars, numeric as n } from './SharedFigures';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useCatalog } from '../../lib/catalog';
-import { EVENT_ZH, OP_ZH, fmtMoney, fmtNum, fmtSigned, fmtThreshold, isMoneyUnit, isNum, unitSuffix } from '../../lib/format';
+import { EVENT_ZH, OP_ZH, effectName, fmtMoney, fmtNum, fmtSigned, fmtThreshold, isMoneyUnit, isNum, unitSuffix } from '../../lib/format';
 import { DECOMPOSE_LABEL, VIEW_LABEL, type ViewId, type ViewSpec } from '../../lib/views';
 import type { Dict, ResearchResult } from '../../types';
 import { GapLetters, GroupBars, LineChart, MultiLine, PairedBars, RankStrip, Scatter, Waterfall } from '../charts';
@@ -350,7 +350,7 @@ function DecomposeWaterfall({ out }: OpProps) {
       <Titled title={`${shortName(out.name)} · ${DECOMPOSE_LABEL[out.kind] || out.zh_name || '变化拆解'}`} note={`${out.base_year}→${out.year} 年 · ${sc.label}${out.analysis_status === 'partial' ? ' · 部分可计算，缺项不作经营解释' : ''}`}>
         <Waterfall label={`${DECOMPOSE_LABEL[out.kind] || '变化'}瀑布图`} unit={sc.suffix} steps={[
           { label: `${out.base_year} 起点`, value: (n(out.start) as number) / sc.div, kind: 'total' },
-          ...contributions.map((c) => ({ label: labels[c.key] || c.key, value: (c.value as number) / sc.div, kind: 'delta' as const })),
+          ...contributions.map((c) => ({ label: effectName(labels[c.key]) || c.key, value: (c.value as number) / sc.div, kind: 'delta' as const })),
           ...(unexplained != null && unexplained !== 0 ? [{ label: '未解释剩余项', value: unexplained / sc.div, kind: 'delta' as const }] : []),
           { label: `${out.year} 终点`, value: (n(out.end) as number) / sc.div, kind: 'total' },
         ]} />

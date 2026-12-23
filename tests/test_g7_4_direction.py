@@ -104,7 +104,7 @@ def test_written_conclusion_drops_reversed_claim_but_keeps_facts(base) -> None: 
     out = write_conclusion({**record, 'usage': {}}, _FakeClient([draft] * 6), ['测试公司'])
     assert [f['id'] for f in out['facts']] == ['F1'] and [i['id'] for i in out['interpretations']] == ['I1']
     assert out['takeaway'] is None and {'I2', 'TAKEAWAY'} <= {d['id'] for d in out['dropped']}
-    assert out['version'] == CONCLUSION_VERSION == 'g2-13-conclusion-v8'
+    assert out['version'] == CONCLUSION_VERSION == 'g2-13-conclusion-v9'
     assert reverify_conclusion(out, record, ['测试公司']) == []
     forged = {**out, 'interpretations': [good, bad]}
     forged.pop('blocks')
