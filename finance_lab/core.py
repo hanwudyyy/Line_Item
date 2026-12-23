@@ -5,7 +5,6 @@ import csv
 import hashlib
 import io
 import json
-from collections import defaultdict
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from pathlib import Path

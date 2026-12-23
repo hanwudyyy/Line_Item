@@ -25,7 +25,6 @@ from . import semantics as _sem
 from .dictionary import INDICATOR_DICTIONARY, canonical_metric_id, get_metric
 from .ops.panel import Panel
 
-HYPOTHESES_VERSION = 'g2-hypotheses-v1'
 MIN_CLAIM_CHARS, MAX_CLAIM_CHARS = 2, 12  # 不能断言的说法：单字会误伤正常用词，整句无法匹配
 MAX_HYPOTHESES = 6
 MAX_CHECKS = 4

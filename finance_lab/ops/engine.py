@@ -26,10 +26,7 @@ from typing import Any, Callable
 
 from .. import semantics as _sem
 from ..dictionary import INDICATOR_DICTIONARY, canonical_metric_id, get_metric
-from ..stats_engine import (
-    DEFAULT_DUPONT_CHAIN_ORDER,
-    evaluate_dupont_change,
-)
+from ..stats_engine import DEFAULT_DUPONT_CHAIN_ORDER
 from .. import kernels as K
 from ..tasks.ranking import exact_quantiles, rank_metric_items
 from .panel import Panel

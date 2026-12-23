@@ -8,7 +8,6 @@ import hashlib
 import io
 import json
 import zipfile
-from copy import deepcopy
 from fractions import Fraction
 from pathlib import Path
 from typing import Any

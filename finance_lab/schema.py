@@ -8,10 +8,7 @@ STANDARD_FIELDS = ('ar', 'revenue', 'assets', 'profit')
 UNIT_MULTIPLIERS = {'原币': Decimal('1'), '元': Decimal('1'), '万元': Decimal('10000'), 'USD': Decimal('1'),
                     'JPY': Decimal('1'), 'KRW': Decimal('1'), 'GBP': Decimal('1'),
                     '美元': Decimal('1'), '日元': Decimal('1'), '韩元': Decimal('1'), '英镑': Decimal('1')}  # 原币，不换算
-INPUT_NORMALIZATION_VERSION = 'exact-amount-v1'
-ALLOWED_SCOPES = ('合并',)
 _MARKETS = ('SH', 'SZ', 'BJ')
-RESERVED_FIELDS = ('reserved_industry_field',)
 
 
 def _spec(

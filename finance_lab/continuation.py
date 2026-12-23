@@ -19,7 +19,6 @@ _SUMMARY_VERB = re.compile(r'总结|汇总|归纳|回顾|梳理|概括')
 _SUMMARY_OBJ = re.compile(r'刚才|之前|前面|以上|上面|这几轮|这几次|几轮|发现|结论|研究')
 _EXCLUDE_YEARS = re.compile(r'(?:去掉|去除|剔除|排除|不看|不要|不含|拿掉|删掉)\s*((?:(?:19|20)\d{2}\s*(?:年)?\s*[、和及与,，]?\s*)+)')
 _YEAR = re.compile(r'(?<!\d)((?:19|20)\d{2})(?!\d)')
-_COMPANY_OPS = ('company_compare', 'series')
 
 
 def is_summary(question: str) -> bool:

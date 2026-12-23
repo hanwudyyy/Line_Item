@@ -69,11 +69,6 @@ KNOWN_COMPANY_ALIASES: dict[str, tuple[str, ...]] = {
     '600238': ('椰岛',),
 }
 
-# Explicit ambiguous short nicknames intentionally preserved for clarification.
-AMBIGUOUS_SHORTHAND_CANDIDATES: dict[str, tuple[str, ...]] = {
-    '古井': ('000596',),
-    '金字头酒': ('600199', '600616', '603919'),
-}
 
 
 def _market_aliases() -> dict[str, tuple[str, ...]]:

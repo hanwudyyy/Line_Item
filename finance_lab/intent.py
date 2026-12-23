@@ -4,7 +4,6 @@ from __future__ import annotations
 from collections import Counter
 import inspect
 from contextvars import ContextVar
-import math
 import re
 from copy import deepcopy
 from fractions import Fraction
@@ -16,18 +15,11 @@ from .company_resolver import extract_mentioned_metrics, resolve_company_mention
 from .dictionary import INDICATOR_DICTIONARY, canonical_metric_id, check_metric_availability, get_metric
 from . import semantics as _sem
 from .intent_model import (
-    _FLAT_CHANGE_NESTED_PARENTS,
-    _HARMLESS_TOP_KEYS,
-    _STATUS_ALIASES,
-    _SYSTEM_PROMPT_A1B,
     ModelIntentBackend,
     _normalize_model_candidate,
 )
-from .llm_client import LLMClient, LLMServiceError
+from .llm_client import LLMServiceError
 from .tasks import (
-    ALLOWED_EVENTS,
-    ALLOWED_OPS,
-    ALLOWED_SUMMARIES,
     allowed_task_ids,
     get_task,
     has_task,

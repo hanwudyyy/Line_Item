@@ -24,7 +24,7 @@ from .metrics_engine import evaluate_metric
 from .query import _load_panel_from_snapshot, execute_confirmed_plan, resolve_ops_source
 from .schema import ALL_REGISTERED_FIELDS, STANDARD_FIELDS, is_registered_field
 from .storage import RULE_VERSION, _authorize_snapshot, _connect, get_snapshot_coverage, init_db, run_db_write
-from .tasks import allowed_task_ids, get_task_contracts, has_task
+from .tasks import allowed_task_ids, get_task_contracts
 
 ALLOWED_TOOLS = (
     'inspect_dataset',

@@ -1,8 +1,6 @@
 """Structured C2 research methodology skills archived alongside each study."""
 from __future__ import annotations
 
-from copy import deepcopy
-
 SKILLS_VERSION = '0.2.1'
 
 RESEARCH_SKILLS: dict[str, dict] = {
@@ -200,28 +198,3 @@ RESEARCH_SKILLS: dict[str, dict] = {
         ],
     },
 }
-
-
-def get_skill(skill_id: str) -> dict:
-    """Return a deep copy of a registered research skill."""
-    if skill_id not in RESEARCH_SKILLS:
-        raise KeyError(f'未知研究方法指南: {skill_id}')
-    return deepcopy(RESEARCH_SKILLS[skill_id])
-
-
-def list_skills() -> list[dict]:
-    """Return all six research skills in pipeline order."""
-    order = (
-        'financial_semantics',
-        'research_design',
-        'eda',
-        'statistical_analysis',
-        'robustness_critique',
-        'research_writing',
-    )
-    return [deepcopy(RESEARCH_SKILLS[sid]) for sid in order]
-
-
-def select_skills_for_stage(stage: str) -> list[dict]:
-    """Select research skills applicable to a given workflow stage."""
-    return [deepcopy(s) for s in RESEARCH_SKILLS.values() if s['stage'] == stage]

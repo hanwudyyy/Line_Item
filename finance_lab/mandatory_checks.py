@@ -10,7 +10,7 @@ from typing import Any, Callable
 import uuid
 
 from .dictionary import canonical_metric_id, get_metric
-from .storage import _authorize_snapshot, _connect, get_field_provenance, init_db, run_db_write
+from .storage import _connect, get_field_provenance, init_db, run_db_write
 from .tasks.base import metric_window_years
 from .tools import ToolRunner
 

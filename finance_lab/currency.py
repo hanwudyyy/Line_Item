@@ -19,8 +19,6 @@ CURRENCIES: dict[str, dict] = {
     'MIXED': {'word': '原币', 'aliases': ('原币', 'mixed'), 'market': 'xm'},
 }
 DEFAULT = 'CNY'
-# 中文正文中出现的币种词（长词在前，避免“元”先匹配“日元”中的“元”）
-WORDS = tuple(sorted({c['word'] for c in CURRENCIES.values()}, key=len, reverse=True))
 
 
 def normalize(value: str | None, default: str = DEFAULT) -> str:

@@ -14,7 +14,6 @@ from typing import Any
 from .core import ROOT
 from .dictionary import DICT_VERSION
 from .evidence import (
-    _canonical_params_view,
     _check_wording,
     _load_result_bundle,
     _recompute_and_validate_bundle,

@@ -31,7 +31,7 @@ from .kernels import dupont_contributions
 from .direction_check import direction_errors
 from .findings import robust_claim_errors
 from .hypotheses import HEDGE_WORDS, STATUS_ZH as HYP_STATUS_ZH, guard_phrases, unproven_claim_errors
-from .llm_client import LLMClient, LLMServiceError
+from .llm_client import LLMServiceError
 from .writing_guide import WRITING_GUIDE, WRITING_GUIDE_VERSION
 
 CONCLUSION_VERSION = 'g2-13-conclusion-v8'  # v8（G7-4）：没有写数字的涨跌说法也与逐年数值核对；v7（G7-4）：拆解事实补齐解读范围指标（scope_metrics），不改既有 metrics；v6（G3-5）：解读须与所依据事实的指标和比较范围相符； v5：写作指南与核验分开，数字可由程序回填，拦截把经营原因写成结论；v4：附带内容块（blocks）； v2：结论附带程序提取的发现（findings）；v3：发现补齐六类，并拦截无门槛扫描依据的“稳健”说法

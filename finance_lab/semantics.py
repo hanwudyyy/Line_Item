@@ -16,7 +16,6 @@ from typing import Any
 
 from .dictionary import INDICATOR_DICTIONARY, canonical_metric_id
 
-SEMANTICS_VERSION = 'g1b-semantics-v1'
 
 HIGHER = 'higher_better'
 LOWER = 'lower_better'
@@ -117,7 +116,6 @@ COLLOQUIAL_METRIC_PHRASES: dict[str, str] = {
 }
 
 _GENERAL = ('general', 'bank', 'insurance')
-_NONFIN = ('general',)
 
 _FIN_NA = {
     'no_cost': {

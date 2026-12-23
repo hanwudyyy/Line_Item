@@ -10,7 +10,6 @@ from pathlib import Path
 
 from .core import EXPECTED_HEADER, FIELDS, decode_csv_bytes, run, verify
 from .schema import (
-    ALL_REGISTERED_FIELDS,
     FIELD_REGISTRY,
     STANDARD_FIELDS,
     UNIT_MULTIPLIERS,
