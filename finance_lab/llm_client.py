@@ -1,6 +1,7 @@
 """Shared LLM client with explicit configuration, timeouts, and call logging."""
 from __future__ import annotations
 
+import base64
 import ipaddress
 import json
 import math
@@ -13,7 +14,7 @@ from contextvars import copy_context
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import requests
 
@@ -62,8 +63,17 @@ class LLMServiceError(RuntimeError):
 _SECRETISH = re.compile(r'(sk-|AIza|key-)[A-Za-z0-9_\-]{4,}')
 
 
-def _provider_message(resp: Any) -> str:
-    """从服务商的错误响应中取出说明文字（兼容 OpenAI、Gemini 数组、Anthropic 等格式），密钥样式的片段打码。"""
+def _hide_key(text: str, api_key: str) -> str:
+    """去掉当前密钥本身及其 URL 编码、Base64 形式；太短的密钥不替换，避免误伤普通文字。"""
+    if len(api_key) >= 8:
+        raw = api_key.encode()
+        for form in (api_key, quote(api_key, safe=''), base64.b64encode(raw).decode(), base64.urlsafe_b64encode(raw).decode()):
+            text = text.replace(form, '***')
+    return text
+
+
+def _provider_message(resp: Any, api_key: str = '') -> str:
+    """从服务商的错误响应中取出说明文字（兼容 OpenAI、Gemini 数组、Anthropic 等格式），密钥打码后再截短。"""
     try:
         body = resp.json()
     except ValueError:
@@ -80,9 +90,9 @@ def _provider_message(resp: Any) -> str:
         if not msg:
             msg = str(body.get('message') or (body.get('base_resp') or {}).get('status_msg') or '')
     if not msg:
-        msg = (getattr(resp, 'text', '') or '')[:200]
-    msg = _SECRETISH.sub(lambda m: m.group(1) + '***', ' '.join(msg.split()))
-    return msg[:240]
+        msg = _hide_key(getattr(resp, 'text', '') or '', api_key)[:200]
+    msg = _hide_key(' '.join(msg.split()), api_key)
+    return _SECRETISH.sub(lambda m: m.group(1) + '***', msg)[:240]
 
 
 def request_profile(base_url: str, model: str = '') -> dict[str, bool]:
@@ -413,7 +423,7 @@ class LLMClient:
         if 300 <= resp.status_code < 400:
             raise LLMServiceError('redirect_blocked', f'模型服务返回重定向（HTTP {resp.status_code}），为保护密钥安全已拒绝跟随')
         if resp.status_code >= 400:
-            detail = _provider_message(resp)
+            detail = _provider_message(resp, self.config.api_key)
             said = f'。服务商说明：{detail}' if detail else ''
             low = detail.lower()
             if resp.status_code in (401, 403) or (resp.status_code == 400 and ('api key' in low or 'api_key' in low)):

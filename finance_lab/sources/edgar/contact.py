@@ -46,6 +46,8 @@ def load_contact() -> dict[str, str] | None:
         data = json.loads(p.read_text(encoding='utf-8'))
     except (OSError, ValueError):
         return None
+    if not isinstance(data, dict):  # 文件被改坏：按未填写处理，回退到环境变量
+        return None
     name, email = str(data.get('name') or '').strip(), str(data.get('email') or '').strip()
     if not name or not _EMAIL.match(email):
         return None
