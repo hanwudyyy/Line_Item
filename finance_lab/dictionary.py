@@ -1170,6 +1170,11 @@ def get_metric_shared(metric_id: str) -> dict:
     return INDICATOR_DICTIONARY[canon]
 
 
+def delta_unit(unit: str) -> str:
+    """两个值之差的单位：百分比相减得到百分点，其余不变。"""
+    return 'percentage_point' if unit in ('%', 'percentage_point') else unit
+
+
 def list_metrics(available_only: bool = False) -> list[dict]:
     """List metric definitions sorted by metric_id."""
     items = [

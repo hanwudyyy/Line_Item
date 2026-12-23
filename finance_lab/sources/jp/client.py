@@ -23,16 +23,10 @@ from urllib.parse import urlencode
 from ...core import ROOT
 from ..base import SourceError
 from ..credentials import api_key, redact_text
+from ..sample_files import atomic_write
 
 BASE = 'https://api.edinet-fsa.go.jp/api/v2/'
 CACHE_DIR = ROOT / 'data/cache/edinet'
-
-
-def _atomic(path: Path, data: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + f'.tmp{os.getpid()}')
-    tmp.write_bytes(data)
-    os.replace(tmp, path)
 
 
 BAD_KEY = 'EDINET 拒绝了这个密钥，请检查是否填写正确或已失效。'
@@ -111,7 +105,7 @@ class EdinetClient:
             meta = {'source': 'edinet_api', 'endpoint': 'documents.json', 'date': day,
                     'fetched_at': datetime.now(timezone.utc).isoformat(timespec='seconds'),
                     'sha256': hashlib.sha256(body).hexdigest(), 'count': len(results)}
-            _atomic(p, json.dumps({'meta': meta, 'results': results}, ensure_ascii=False).encode('utf-8'))
+            atomic_write(p, json.dumps({'meta': meta, 'results': results}, ensure_ascii=False).encode('utf-8'))
         return results
 
     def csv_files(self, doc_id: str) -> tuple[dict[str, str], dict[str, Any]]:
@@ -128,8 +122,8 @@ class EdinetClient:
             meta = {'source': 'edinet_api', 'doc_id': doc_id, 'type': 5,
                     'fetched_at': datetime.now(timezone.utc).isoformat(timespec='seconds'),
                     'sha256': hashlib.sha256(raw).hexdigest()}
-            _atomic(p.with_suffix('.meta.json'), json.dumps(meta).encode('utf-8'))
-            _atomic(p, raw)
+            atomic_write(p.with_suffix('.meta.json'), json.dumps(meta).encode('utf-8'))
+            atomic_write(p, raw)
         out = {}
         with zipfile.ZipFile(io.BytesIO(raw)) as z:
             for n in z.namelist():
@@ -192,5 +186,5 @@ class JQuantsClient:
                 'fetched_at': datetime.now(timezone.utc).isoformat(timespec='seconds'),
                 'sha256': hashlib.sha256(json.dumps(rows, ensure_ascii=False, sort_keys=True).encode()).hexdigest(),
                 'rows': len(rows)}
-        _atomic(p, json.dumps({'meta': meta, 'data': rows}, ensure_ascii=False).encode('utf-8'))
+        atomic_write(p, json.dumps({'meta': meta, 'data': rows}, ensure_ascii=False).encode('utf-8'))
         return rows, meta

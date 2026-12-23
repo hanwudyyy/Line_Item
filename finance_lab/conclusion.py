@@ -26,7 +26,7 @@ from . import currency as _ccy
 from fractions import Fraction
 from typing import Any
 
-from .dictionary import get_metric
+from .dictionary import delta_unit, get_metric
 from .kernels import dupont_contributions
 from .direction_check import direction_errors
 from .findings import robust_claim_errors
@@ -173,10 +173,6 @@ def _disp(v: Fraction, unit: str, currency: str) -> str:
     if unit == '天':
         return f'{float(v):.1f} 天'
     return f'{float(v):.4g}'
-
-
-def _dunit(unit: str) -> str:
-    return 'percentage_point' if unit in ('%', 'percentage_point') else unit
 
 
 # G7-4：拆解事实在 scope_errors 中的指标覆盖（仅用于解读范围核对，不改动既有 metrics 字段）。
@@ -402,7 +398,7 @@ def build_catalog(results: list[dict], currency: str = 'CNY') -> dict[str, dict[
                 for k, zh, u in (('start', o['start_label'], o['unit']), ('end', o['end_label'], o['unit'])):
                     put(rid, k, o.get(k), u, f'{o["name"]} {zh}{o["zh_name"]}', nm, years=[ys[0] if k == 'start' else ys[1]], metrics=mids)
                     tag(f'{rid}:{k}', [zh], o)
-                put(rid, 'change', o.get('change'), _dunit(o['unit']), f'{o["name"]} {o["zh_name"]} {o["start_label"]}→{o["end_label"]}变化',
+                put(rid, 'change', o.get('change'), delta_unit(o['unit']), f'{o["name"]} {o["zh_name"]} {o["start_label"]}→{o["end_label"]}变化',
                     nm, 'change', years=ys, metrics=mids)
                 tag(f'{rid}:change', [o['start_label'], o['end_label']], o)
                 put(rid, 'change_rate_pct', o.get('change_rate_pct'), '%', f'{o["name"]} {o["zh_name"]} {o["start_label"]}→{o["end_label"]}变化率',
@@ -429,7 +425,7 @@ def build_catalog(results: list[dict], currency: str = 'CNY') -> dict[str, dict[
                     put(rid, f'metrics[{i}].points[{j}].value', p['value'], m['unit'], lab, [o['name']],
                         years=[p['year']], metrics=mids)
                     if p.get('delta_from_prev'):
-                        put(rid, f'metrics[{i}].points[{j}].delta_from_prev', p['delta_from_prev'], _dunit(m['unit']),
+                        put(rid, f'metrics[{i}].points[{j}].delta_from_prev', p['delta_from_prev'], delta_unit(m['unit']),
                             f'{o["name"]} {m["zh_name"]} {p.get("prev_year")}→{p["year"]} 年变化', [o['name']], 'change',
                             years=[p.get('prev_year') or p['year'], p['year']], metrics=mids)
         elif op == 'cross_section':
@@ -445,7 +441,7 @@ def build_catalog(results: list[dict], currency: str = 'CNY') -> dict[str, dict[
                 put(rid, 'target.rank', t['rank'], 'int', f'{t["name"]}{o["zh_name"]}排名（{"从低到高" if o["order"] == "asc" else "从高到低"}）',
                     nm, years=yr, metrics=mids)
                 put(rid, 'target.percentile', t['percentile'], 'pp_plain', f'{t["name"]}{o["zh_name"]}分位（0–100）', nm, years=yr, metrics=mids)
-                put(rid, 'target.diff_vs_median', t['diff_vs_median'], _dunit(o['unit']), f'{t["name"]}与中位数之差', nm, 'diff',
+                put(rid, 'target.diff_vs_median', t['diff_vs_median'], delta_unit(o['unit']), f'{t["name"]}与中位数之差', nm, 'diff',
                     years=yr, metrics=mids)
             for idx in list(range(min(3, len(o['members'])))) + list(range(max(3, len(o['members']) - 2), len(o['members']))):
                 m = o['members'][idx]
@@ -457,7 +453,7 @@ def build_catalog(results: list[dict], currency: str = 'CNY') -> dict[str, dict[
             span = [o['start_year'], o['end_year']]
             put(rid, 'start', o.get('start'), o['unit'], f'{o["name"]} {o["start_year"]} 年{o["zh_name"]}', nm, years=[o['start_year']], metrics=mids)
             put(rid, 'end', o.get('end'), o['unit'], f'{o["name"]} {o["end_year"]} 年{o["zh_name"]}', nm, years=[o['end_year']], metrics=mids)
-            put(rid, 'change', o.get('change'), _dunit(o['unit']), f'{lab}变化', nm, 'change', years=span, metrics=mids)
+            put(rid, 'change', o.get('change'), delta_unit(o['unit']), f'{lab}变化', nm, 'change', years=span, metrics=mids)
             put(rid, 'change_rate_pct', o.get('change_rate_pct'), '%', f'{lab}变化率', nm, 'change', years=span, metrics=mids)
             if o.get('cagr_pct_approx') is not None:
                 put(rid, 'cagr_pct_approx', o['cagr_pct_approx'], '%', f'{lab}年复合增速（近似）', nm, 'change', years=span, metrics=mids)
@@ -528,10 +524,10 @@ def build_catalog(results: list[dict], currency: str = 'CNY') -> dict[str, dict[
                 put(rid, f'groups[{i}].n', g['n'], 'int', f'{gl}家数', years=yrs)
                 put(rid, f'groups[{i}].event_count', g['event_count'], 'int', f'{gl}发生事件家数', years=yrs)
                 put(rid, f'groups[{i}].rate', _frac(g.get('rate')) * 100 if g.get('rate') else None, '%', f'{gl}事件比例', years=yrs)
-                put(rid, f'groups[{i}].mean_change', g.get('mean_change'), _dunit(get_metric(om)['unit']),
+                put(rid, f'groups[{i}].mean_change', g.get('mean_change'), delta_unit(get_metric(om)['unit']),
                     f'{gl}平均变化', kind='change', years=yrs, metrics={om})
             put(rid, 'diff_pp', o.get('diff_pp'), 'percentage_point', '两组事件比例之差', kind='diff', years=yrs)
-            put(rid, 'diff', o.get('diff'), _dunit(get_metric(om)['unit']), '两组平均变化之差', kind='diff', years=yrs, metrics={om})
+            put(rid, 'diff', o.get('diff'), delta_unit(get_metric(om)['unit']), '两组平均变化之差', kind='diff', years=yrs, metrics={om})
             put(rid, 'test.p_value', o['test'].get('p_value'), 'plain', '检验 p 值', years=yrs)
         elif op == 'company_compare':
             for i, m in enumerate(o['metrics']):
@@ -542,7 +538,7 @@ def build_catalog(results: list[dict], currency: str = 'CNY') -> dict[str, dict[
                         put(rid, f'metrics[{i}].by_year[{j}].rows[{k}].value', row['value'], u,
                             f'{row["name"]} {e["year"]} 年{m["zh_name"]}', [row['name']], years=yr, metrics=mids)
                     if e.get('spread'):
-                        put(rid, f'metrics[{i}].by_year[{j}].spread', e['spread'], _dunit(u),
+                        put(rid, f'metrics[{i}].by_year[{j}].spread', e['spread'], delta_unit(u),
                             f'{e["year"]} 年{m["zh_name"]}最高（{e["highest"]["name"]}）与最低（{e["lowest"]["name"]}）之差',
                             [e['highest']['name'], e['lowest']['name']], 'diff', years=yr, metrics=mids)
         elif op == 'cash_quality':
@@ -583,7 +579,7 @@ def build_catalog(results: list[dict], currency: str = 'CNY') -> dict[str, dict[
                     years=yr, metrics=mids)
                 put(rid, f'rows[{j}].median_fixed', row.get('median_fixed'), u, f'{row["year"]} 年同行{o["zh_name"]}中位数（固定样本，不含本公司）',
                     years=yr, metrics=mids)
-                put(rid, f'rows[{j}].gap_rolling', row.get('gap_rolling'), _dunit(u), f'{o["name"]} {row["year"]} 年与同行中位数之差', nm, 'diff',
+                put(rid, f'rows[{j}].gap_rolling', row.get('gap_rolling'), delta_unit(u), f'{o["name"]} {row["year"]} 年与同行中位数之差', nm, 'diff',
                     years=yr, metrics=mids)
                 put(rid, f'rows[{j}].n_rolling', row.get('n_rolling'), 'int', f'{row["year"]} 年同行家数（逐年样本）', years=yr)
             span = [o['start_year'], o['end_year']]
@@ -595,7 +591,7 @@ def build_catalog(results: list[dict], currency: str = 'CNY') -> dict[str, dict[
             if d.get('available'):
                 for key, zh, names in (('gap_change', '与同行中位数差距的变化', nm), ('own_change', '公司自身变化', nm),
                                        ('peer_change', '同行整体变化（固定样本）', []), ('composition_effect', '样本构成变化的影响', [])):
-                    put(rid, f'decomposition.{key}', d[key], _dunit(u), f'{o["start_year"]}→{o["end_year"]} 年{o["zh_name"]}{zh}', names, 'change',
+                    put(rid, f'decomposition.{key}', d[key], delta_unit(u), f'{o["start_year"]}→{o["end_year"]} 年{o["zh_name"]}{zh}', names, 'change',
                         years=span, metrics=mids)
         elif op == 'dupont_gap' and o.get('available'):
             yr, names, mids = [o['year']], [o['name'], o['base_name']], {'roe', 'dupont_roe'}

@@ -26,7 +26,7 @@ from fractions import Fraction
 from typing import Any
 
 from . import semantics as _sem
-from .dictionary import INDICATOR_DICTIONARY, canonical_metric_id, get_metric
+from .dictionary import INDICATOR_DICTIONARY, canonical_metric_id, delta_unit, get_metric
 from .intent import _detect_out_of_bounds, _normalize_text, interpret_question
 from .llm_client import LLMClient, LLMServiceError
 from .model_gateway import ModelBudgetExceeded, ModelGateway, empty_usage
@@ -90,10 +90,6 @@ def _fmt(x: dict | None, unit: str, currency: str) -> str:
     return f'{float(v):.4g}'
 
 
-def _delta_unit(unit: str) -> str:
-    return 'percentage_point' if unit in ('%', 'percentage_point') else unit
-
-
 def _period_lines(rid: str, o: dict) -> list[str]:
     """D-01：财年期末跨度与按期末 / 截止日调整的说明。"""
     p = o.get('periods') or {}
@@ -150,7 +146,7 @@ def _summarize_period(rid: str, op: str, o: dict, currency: str) -> list[str]:
         pts = '，'.join(f'{p["label"]} {val(p, o["unit"])}' for p in o['points'])
         lines.append(f'{rid} {o["name"]} {o["zh_name"]}：{pts}')
         if o.get('change'):
-            lines.append(f'{rid} {o["start_label"]}→{o["end_label"]} 变化 {_fmt(o["change"], _delta_unit(o["unit"]), currency)}，{o.get("pattern")}')
+            lines.append(f'{rid} {o["start_label"]}→{o["end_label"]} 变化 {_fmt(o["change"], delta_unit(o["unit"]), currency)}，{o.get("pattern")}')
     return lines
 
 
@@ -191,7 +187,7 @@ def summarize_result(res: dict, currency: str = 'CNY') -> list[str]:
                 direction = '从低到高' if o['order'] == 'asc' else '从高到低'
                 lines.append(f'{rid} {t["name"]}为 {_fmt(t["value"], o["unit"], currency)}，{direction}排第 {t["rank"]}/{o["n"]}，'
                              f'比中位数{"高" if Fraction(t["diff_vs_median"]["fraction"]) >= 0 else "低"} '
-                             f'{_fmt({"fraction": str(abs(Fraction(t["diff_vs_median"]["fraction"])))}, _delta_unit(o["unit"]), currency)}')
+                             f'{_fmt({"fraction": str(abs(Fraction(t["diff_vs_median"]["fraction"])))}, delta_unit(o["unit"]), currency)}')
             else:
                 lines.append(f'{rid} {t["name"]}的{o["zh_name"]}无法计算：{t.get("reason")}')
         lines += _period_lines(rid, o)
@@ -199,7 +195,7 @@ def summarize_result(res: dict, currency: str = 'CNY') -> list[str]:
         if o.get('change'):
             s = (f'{rid} {o["name"]} {o["zh_name"]} {o["start_year"]}→{o["end_year"]}：'
                  f'{_fmt(o["start"], o["unit"], currency)} → {_fmt(o["end"], o["unit"], currency)}，'
-                 f'变化 {_fmt(o["change"], _delta_unit(o["unit"]), currency)}，{o.get("pattern")}')
+                 f'变化 {_fmt(o["change"], delta_unit(o["unit"]), currency)}，{o.get("pattern")}')
             if o.get('cagr_pct_approx') is not None:
                 s += f'，年复合增速约 {o["cagr_pct_approx"]:.2f}%'
             lines.append(s)
@@ -233,7 +229,7 @@ def summarize_result(res: dict, currency: str = 'CNY') -> list[str]:
                 vals = '，'.join(f'{r["name"]} {_fmt(r["value"], m["unit"], currency)}' for r in e['rows'])
                 s = f'{rid} {e["year"]} 年{m["zh_name"]}：{vals or "均无法计算"}'
                 if e.get('spread') and not e.get('all_equal'):
-                    s += f'；最高的{e["highest"]["name"]}比最低的{e["lowest"]["name"]}高 {_fmt(e["spread"], _delta_unit(m["unit"]), currency)}'
+                    s += f'；最高的{e["highest"]["name"]}比最低的{e["lowest"]["name"]}高 {_fmt(e["spread"], delta_unit(m["unit"]), currency)}'
                 if e['missing']:
                     s += '；无法计算：' + '、'.join(x['name'] for x in e['missing'])
                 lines.append(s)
@@ -266,8 +262,8 @@ def summarize_result(res: dict, currency: str = 'CNY') -> list[str]:
         if rows:
             first, last = rows[0], rows[-1]
             lines.append(f'{rid} {o["name"]} {o["zh_name"]}与同行中位数之差（{o["basis"]}，不含本公司）：'
-                         f'{first["year"]} 年 {_fmt(first["gap_rolling"], _delta_unit(o["unit"]), currency)}，'
-                         f'{last["year"]} 年 {_fmt(last["gap_rolling"], _delta_unit(o["unit"]), currency)}')
+                         f'{first["year"]} 年 {_fmt(first["gap_rolling"], delta_unit(o["unit"]), currency)}，'
+                         f'{last["year"]} 年 {_fmt(last["gap_rolling"], delta_unit(o["unit"]), currency)}')
         lines.append(f'{rid} 固定样本（区间内每年都有数据的同行）{len(o["fixed_members"])} 家')
         pers = o['persistence']
         if pers.get('note'):
@@ -276,7 +272,7 @@ def summarize_result(res: dict, currency: str = 'CNY') -> list[str]:
             lines.append(f'{rid} 可判断的 {pers["years_judged"]} 个年份中，{pers["years_ahead"]} 个年份处在同行中位数的较好一侧')
         d = o['decomposition']
         if d.get('available'):
-            u = _delta_unit(o['unit'])
+            u = delta_unit(o['unit'])
             lines.append(f'{rid} 差距变化 {_fmt(d["gap_change"], u, currency)} = 自身变化 {_fmt(d["own_change"], u, currency)} − '
                          f'同行整体变化 {_fmt(d["peer_change"], u, currency)} − 样本构成变化 {_fmt(d["composition_effect"], u, currency)}')
     elif op == 'dupont_gap':

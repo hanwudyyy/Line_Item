@@ -23,16 +23,11 @@ from xml.etree import ElementTree
 from ...core import ROOT
 from ..base import SourceError
 from ..credentials import api_key, redact_text
+from ..sample_files import atomic_write
 
 BASE = 'https://opendart.fss.or.kr/api/'
 CACHE_DIR = ROOT / 'data/cache/opendart'
 NO_DATA = '013'
-
-
-def _atomic(path: Path, data: bytes) -> None:
-    tmp = path.with_name(path.name + f'.tmp{os.getpid()}')
-    tmp.write_bytes(data)
-    os.replace(tmp, path)
 
 
 def cache_name(endpoint: str, params: dict[str, str]) -> str:
@@ -106,9 +101,8 @@ class DartClient:
         meta = {'source': 'opendart_api', 'endpoint': endpoint, 'params': params, 'status': status,
                 'fetched_at': datetime.now(timezone.utc).isoformat(timespec='seconds'),
                 'sha256': hashlib.sha256(body).hexdigest(), 'cache_file': f'{p.parent.name}/{p.name}'}
-        p.parent.mkdir(parents=True, exist_ok=True)
-        _atomic(p.with_suffix('.meta.json'), json.dumps(meta, ensure_ascii=False).encode('utf-8'))
-        _atomic(p, body)  # 正文最后写：正文存在即表示元数据已写好
+        atomic_write(p.with_suffix('.meta.json'), json.dumps(meta, ensure_ascii=False).encode('utf-8'))
+        atomic_write(p, body)  # 正文最后写：正文存在即表示元数据已写好
         return data, meta
 
     def corp_codes(self) -> list[dict[str, str]]:
@@ -129,8 +123,7 @@ class DartClient:
             r = {c.tag: (c.text or '').strip() for c in el}
             if r.get('stock_code'):
                 rows.append(r)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        _atomic(p, json.dumps(rows, ensure_ascii=False).encode('utf-8'))
+        atomic_write(p, json.dumps(rows, ensure_ascii=False).encode('utf-8'))
         return rows
 
     def company(self, corp_code: str) -> dict[str, Any]:
