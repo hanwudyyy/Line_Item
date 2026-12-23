@@ -445,6 +445,16 @@ GROUP BY
 """
 
 
+def _bulk_insert(con: duckdb.DuckDBPyConnection, table: str, columns: tuple[tuple[str, str], ...],
+                 rows: list[tuple]) -> None:
+    """一条语句写入整批行。逐行 INSERT 是新库首次导入的主要耗时（G7-1）。"""
+    if not rows:
+        return
+    names = ', '.join(name for name, _ in columns)
+    values = ', '.join(f'UNNEST(CAST(? AS {kind}[]))' for _, kind in columns)
+    con.execute(f'INSERT INTO {table}({names}) SELECT {values}', [list(col) for col in zip(*rows, strict=True)])
+
+
 def _populate_snapshot_metrics(con: duckdb.DuckDBPyConnection, snapshot_id: str) -> None:
     """Compute and persist all derived/composite dictionary metrics into the metrics table."""
     periods = con.execute(
@@ -494,15 +504,10 @@ def _populate_snapshot_metrics(con: duckdb.DuckDBPyConnection, snapshot_id: str)
             )
 
     con.execute('DELETE FROM metrics WHERE snapshot_id = ?', [snapshot_id])
-    if rows_to_insert:
-        insert_sql = '''INSERT INTO metrics(
-                snapshot_id, company_id, year, metric_id, version, value, status, missing_reason
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'''
-        if hasattr(con, 'executemany'):
-            con.executemany(insert_sql, rows_to_insert)
-        else:
-            for item in rows_to_insert:
-                con.execute(insert_sql, list(item))
+    _bulk_insert(con, 'metrics', (
+        ('snapshot_id', 'VARCHAR'), ('company_id', 'VARCHAR'), ('year', 'INT'), ('metric_id', 'VARCHAR'),
+        ('version', 'VARCHAR'), ('value', 'DOUBLE'), ('status', 'VARCHAR'), ('missing_reason', 'VARCHAR'),
+    ), rows_to_insert)
 
 
 @contextmanager
@@ -661,11 +666,34 @@ def _migrate_amount_to_text(con) -> None:
     con.execute('INSERT INTO schema_migrations (name) VALUES (?)', [name])
 
 
+_CHECKED_FILES: dict[str, tuple] = {}
+
+
+def _file_state(path: Path) -> tuple | None:
+    """库文件与预写日志的身份、大小和修改时间；任何写入、替换或删除都会改变它。"""
+    def one(p: Path) -> tuple | None:
+        try:
+            st = p.stat()
+        except FileNotFoundError:
+            return None
+        return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns
+
+    main = one(path)
+    return None if main is None else (main, one(path.with_name(path.name + '.wal')))
+
+
 def init_db(db_path: Path | str = DEFAULT_DB) -> Path:
-    """Create persistent tables, compatibility financials view, and transactionally migrate pre-B1 schemas."""
+    """Create persistent tables, compatibility financials view, and transactionally migrate pre-B1 schemas.
+
+    文件自上次检查后没有变化时直接返回：一次确认会走到这里约 10 次，重复检查曾占确认耗时的四成。
+    """
     path = Path(db_path)
+    key = str(path.resolve())
 
     def _op() -> Path:
+        state = _file_state(path)
+        if state is not None and _CHECKED_FILES.get(key) == state:
+            return path
         with _connect(path) as con:
             tbl_types = {
                 row[0]: row[1]
@@ -781,6 +809,7 @@ def init_db(db_path: Path | str = DEFAULT_DB) -> Path:
                 except Exception:
                     pass
                 raise
+        _CHECKED_FILES[key] = _file_state(path)
         return path
 
     return _run_write_with_lock(path, _op)
@@ -1059,6 +1088,9 @@ def import_snapshot(
                 # 4. Financial periods + long financial_values + field_sources
                 columns_map = validated_meta.get('columns') or {}
                 expected_field_rows = 0
+                period_rows: list[tuple] = []
+                value_rows: list[tuple] = []
+                source_rows: list[tuple] = []
                 for row in rows:
                     company_id = row['company_id']
                     yr = row['year']
@@ -1066,26 +1098,19 @@ def import_snapshot(
                     present_fields = row.get('present_fields') or list(STANDARD_FIELDS)
                     expected_field_rows += len(present_fields)
 
-                    con.execute(
-                        '''INSERT INTO financial_periods(
-                            snapshot_id, company_id, year, report_date,
-                            display_name, industry_name, sub_industry,
-                            industry_standard, industry_version, scope, currency
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
-                        [
-                            snapshot_id,
-                            company_id,
-                            yr,
-                            date(yr, 12, 31),
-                            row['name'],
-                            row['industry'],
-                            row.get('sub_industry'),
-                            standard,
-                            validated_meta['industry_version'],
-                            validated_meta['scope'],
-                            'CNY',
-                        ],
-                    )
+                    period_rows.append((
+                        snapshot_id,
+                        company_id,
+                        yr,
+                        date(yr, 12, 31),
+                        row['name'],
+                        row['industry'],
+                        row.get('sub_industry'),
+                        standard,
+                        validated_meta['industry_version'],
+                        validated_meta['scope'],
+                        'CNY',
+                    ))
 
                     report = report_index.get((row['code'], yr))
                     src_id = report_source_ids.get((row['code'], yr), base_source_id)
@@ -1100,19 +1125,14 @@ def import_snapshot(
                             val_state = 'reported_zero'
                         else:
                             val_state = 'reported'
-                        con.execute(
-                            '''INSERT INTO financial_values(
-                                snapshot_id, company_id, year, field, amount, value_state
-                            ) VALUES (?, ?, ?, ?, ?, ?)''',
-                            [
-                                snapshot_id,
-                                company_id,
-                                yr,
-                                field,
-                                str(val) if val is not None else None,
-                                val_state,
-                            ],
-                        )
+                        value_rows.append((
+                            snapshot_id,
+                            company_id,
+                            yr,
+                            field,
+                            str(val) if val is not None else None,
+                            val_state,
+                        ))
 
                         f_spec = FIELD_REGISTRY.get(field, {})
                         stmt = f_spec.get('statement', '')
@@ -1132,28 +1152,37 @@ def import_snapshot(
                             version_basis = validated_meta['source']
 
                         # Default is always 'declared'; 'verified' requires explicit value-bound check.
-                        con.execute(
-                            '''INSERT INTO field_sources(
-                                snapshot_id, company_id, year, field, source_id,
-                                raw_item, raw_value, raw_unit, unit_multiplier,
-                                pages, comparative_col, version_basis, verify_status
-                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
-                            [
-                                snapshot_id,
-                                company_id,
-                                yr,
-                                field,
-                                src_id,
-                                columns_map.get(field) or f_spec.get('api_col'),
-                                row['raw_amounts'].get(field),
-                                validated_meta['unit'],
-                                str(unit_multiplier),
-                                pages,
-                                comparative_col,
-                                version_basis,
-                                'declared',
-                            ],
-                        )
+                        source_rows.append((
+                            snapshot_id,
+                            company_id,
+                            yr,
+                            field,
+                            src_id,
+                            columns_map.get(field) or f_spec.get('api_col'),
+                            row['raw_amounts'].get(field),
+                            validated_meta['unit'],
+                            str(unit_multiplier),
+                            pages,
+                            comparative_col,
+                            version_basis,
+                            'declared',
+                        ))
+
+                key = (('snapshot_id', 'VARCHAR'), ('company_id', 'VARCHAR'), ('year', 'INT'))
+                _bulk_insert(con, 'financial_periods', (
+                    *key, ('report_date', 'DATE'), ('display_name', 'VARCHAR'), ('industry_name', 'VARCHAR'),
+                    ('sub_industry', 'VARCHAR'), ('industry_standard', 'VARCHAR'), ('industry_version', 'VARCHAR'),
+                    ('scope', 'VARCHAR'), ('currency', 'VARCHAR'),
+                ), period_rows)
+                _bulk_insert(con, 'financial_values', (
+                    *key, ('field', 'VARCHAR'), ('amount', 'VARCHAR'), ('value_state', 'VARCHAR'),
+                ), value_rows)
+                _bulk_insert(con, 'field_sources', (
+                    *key, ('field', 'VARCHAR'), ('source_id', 'VARCHAR'), ('raw_item', 'VARCHAR'),
+                    ('raw_value', 'VARCHAR'), ('raw_unit', 'VARCHAR'), ('unit_multiplier', 'VARCHAR'),
+                    ('pages', 'VARCHAR'), ('comparative_col', 'BOOLEAN'), ('version_basis', 'VARCHAR'),
+                    ('verify_status', 'VARCHAR'),
+                ), source_rows)
 
                 if _fail_after_staging:
                     raise RuntimeError('模拟暂存后故障')
@@ -1415,6 +1444,8 @@ def apply_crosscheck_verification(
                            ORDER BY verified_at ASC, verification_id ASC''', [snapshot_id]).fetchall():
                     fv_groups.setdefault((vr[7], int(vr[8]), vr[9]), []).append(vr[:7])
 
+                verification_rows: dict[str, tuple] = {}
+                statuses: dict[tuple[str, int, str], str] = {}
                 for item in items:
                     std_field = _CROSSCHECK_FIELD_MAP.get(str(item.get('field', '')).strip())
                     if not std_field:
@@ -1471,32 +1502,21 @@ def apply_crosscheck_verification(
                         verified_amt_str = str(amount_val)
 
                     verification_id = _short_hash(f'{snapshot_id}|{company_id}|{year}|{std_field}|{basis}')
-                    con.execute(
-                        'DELETE FROM field_verifications WHERE verification_id = ?',
-                        [verification_id],
-                    )
-                    con.execute(
-                        '''INSERT INTO field_verifications(
-                            verification_id, snapshot_id, dataset_sha256, company_id,
-                            year, report_date, field, verified_raw_value, verified_amount,
-                            verified_unit, report_version, basis, matched, verified_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
-                        [
-                            verification_id,
-                            snapshot_id,
-                            dataset_sha256,
-                            company_id,
-                            year,
-                            parsed_date,
-                            std_field,
-                            verified_raw_str,
-                            verified_amt_str,
-                            raw_unit,
-                            str(item.get('notice_date') or ''),
-                            basis,
-                            matched,
-                            now_ts,
-                        ],
+                    verification_rows[verification_id] = (
+                        verification_id,
+                        snapshot_id,
+                        dataset_sha256,
+                        company_id,
+                        year,
+                        parsed_date,
+                        std_field,
+                        verified_raw_str,
+                        verified_amt_str,
+                        raw_unit,
+                        str(item.get('notice_date') or ''),
+                        basis,
+                        matched,
+                        now_ts,
                     )
                     gkey = (company_id, year, std_field)
                     group = [r for r in fv_groups.get(gkey, []) if r[0] != verification_id]
@@ -1510,12 +1530,28 @@ def apply_crosscheck_verification(
                         raw_value=raw_value,
                         raw_unit=raw_unit,
                     )
+                    statuses[gkey] = agg['verify_status']
+
+                # 同一条目重复出现时以最后一次为准，与逐条先删后写的结果一致。
+                if verification_rows:
+                    con.execute('DELETE FROM field_verifications WHERE verification_id IN (SELECT UNNEST(?))',
+                                [list(verification_rows)])
+                _bulk_insert(con, 'field_verifications', (
+                    ('verification_id', 'VARCHAR'), ('snapshot_id', 'VARCHAR'), ('dataset_sha256', 'VARCHAR'),
+                    ('company_id', 'VARCHAR'), ('year', 'INT'), ('report_date', 'DATE'), ('field', 'VARCHAR'),
+                    ('verified_raw_value', 'VARCHAR'), ('verified_amount', 'VARCHAR'), ('verified_unit', 'VARCHAR'),
+                    ('report_version', 'VARCHAR'), ('basis', 'VARCHAR'), ('matched', 'BOOLEAN'),
+                    ('verified_at', 'TIMESTAMP'),
+                ), list(verification_rows.values()))
+                if statuses:
                     con.execute(
-                        '''UPDATE field_sources
-                           SET verify_status = ?
-                           WHERE snapshot_id = ? AND company_id = ? AND year = ? AND field = ?''',
-                        [agg['verify_status'], snapshot_id, company_id, year, std_field],
-                    )
+                        '''UPDATE field_sources AS fs SET verify_status = u.status
+                           FROM (SELECT UNNEST(CAST(? AS VARCHAR[])) AS company_id, UNNEST(CAST(? AS INT[])) AS year,
+                                        UNNEST(CAST(? AS VARCHAR[])) AS field, UNNEST(CAST(? AS VARCHAR[])) AS status) u
+                           WHERE fs.snapshot_id = ? AND fs.company_id = u.company_id
+                             AND fs.year = u.year AND fs.field = u.field''',
+                        [[k[0] for k in statuses], [k[1] for k in statuses], [k[2] for k in statuses],
+                         list(statuses.values()), snapshot_id])
                 con.execute('COMMIT')
             except Exception:
                 con.execute('ROLLBACK')
