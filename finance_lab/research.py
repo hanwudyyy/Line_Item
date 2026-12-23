@@ -30,7 +30,7 @@ from .dictionary import INDICATOR_DICTIONARY, canonical_metric_id, get_metric
 from .intent import _detect_out_of_bounds, _normalize_text, interpret_question
 from .llm_client import LLMClient, LLMServiceError
 from .model_gateway import ModelBudgetExceeded, ModelGateway, empty_usage
-from .ops import OP_SPECS, OPS_VERSION, OpsValidationError, Panel, op_catalog, op_signatures, run_program, validate_program
+from .ops import ARG_SHAPES, OP_SPECS, OPS_VERSION, OpsValidationError, Panel, op_catalog, op_signatures, run_program, validate_program
 from .ops.compile import compile_task_plan
 from .ops.engine import _canon
 from .kernels import dupont_contributions
@@ -40,8 +40,8 @@ from .research_progress import Cancelled, checkpoint, current
 from .hypotheses import STATUS_ZH as HYP_STATUS_ZH, evaluate as evaluate_hypotheses, guide_catalog, required_steps, validate_hypotheses
 
 RESEARCH_VERSION = 'g2-research-v2'
-PLANNER_PROMPT_VERSION = 'g2-planner-v6'
-REVIEWER_PROMPT_VERSION = 'g2-reviewer-v3'
+PLANNER_PROMPT_VERSION = 'g2-planner-v7'
+REVIEWER_PROMPT_VERSION = 'g2-reviewer-v4'
 # 默认 5 次模型调用：规划 1 + 审视 2 + 写结论 1 + 重写被拒条目 1（G2-13 盲读排查：默认 4 次时重写几乎没有额度）
 
 DEFAULT_BUDGET = {'model_calls': 5, 'op_steps': 20, 'review_rounds': None}
@@ -515,7 +515,7 @@ _PLANNER_SYSTEM = """你是财报研究助手的研究规划模块。你的任�
  "clarification": {"question": "...", "options": ["...", "..."]},
  "reject_reason": "..."}
 规则：
-1. 只能使用 op_catalog 中的操作；参数必须符合其 required/optional 定义。第 k 个步骤的结果编号为 Rk，后面的步骤可用 {"ref": "Rk"} 引用前面 peer_set 的名单或用 diff_results 比较两个结果。
+1. 只能使用 op_catalog 中的操作；参数必须符合其 required/optional 定义；定义里的类型名（如 group_by、outcome、conditions、expr）怎么写，严格照 arg_shapes 的示例和说明。第 k 个步骤的结果编号为 Rk，后面的步骤可用 {"ref": "Rk"} 引用前面 peer_set 的名单或用 diff_results 比较两个结果。
 2. 公司只能用 context.companies 中的 code；年份必须在 context.years 内；指标只能用 metrics 中 applicable=true 的 metric_id。
 3. 好的研究要有参照：问单一年份时，同时看往年（series 或 trend）和同业位置（cross_section）；问“为什么/驱动因素”时用 decompose；问“哪些公司”时用 screen。
    问“利润增长、钱收回来了吗/利润质量”时用 cash_quality；问“比同行强在哪、能否持续”时用 peer_persistence；
@@ -564,7 +564,7 @@ _REVIEWER_SYSTEM = """你是财报研究助手的研究审视模块。你会看�
 规则：
 1. 只有确有必要才追加步骤：补参照（往年、同业、规模相近公司）、往下拆（decompose）、比较两个结果（diff_results）。新步骤编号从 next_result_id 开始顺延，可引用已有结果编号。
 2. 出现 single_point（只有一个时间点）、target_missing、small_sample 等信号时，优先补参照；无法补时选择 finish，程序会把局限写入说明。
-3. 不得重复已执行的步骤；追加步数不得超过 remaining_budget.op_steps。
+3. 步骤参数里类型名的写法照 arg_shapes。不得重复已执行的步骤；追加步数不得超过 remaining_budget.op_steps。
 4. 不要写结论，不要写出新的数字；数字只能来自结果摘要。
 5. hypotheses 是程序判定的假设状态（支持/矛盾/证据不足/超出数据范围）。证据不足时优先补能检验它的步骤；
    可以在输出中加 "hypotheses": [...] 提出新的假设（格式同规划阶段），程序会补检验步骤并判定，不要自己写状态。"""
@@ -596,6 +596,7 @@ def _context_for_model(question: str, panel: Panel, template: str, currency: str
         },
         'metrics': metrics,
         'op_catalog': op_catalog()['ops'],
+        'arg_shapes': ARG_SHAPES,
         'period_contract': op_catalog()['period_contract'],
         # G5-2R4：紧凑能力目录（主题 → 指标 + 方法 + 图表），不含公式（公式走按需补查）
         'capability_map': compact_capability_catalog(),
@@ -1095,6 +1096,7 @@ class ResearchEngine:
                 'remaining_budget': {'op_steps': record['budget']['op_steps'] - len(record['steps']),
                                      'model_calls': self.gateway(record).remaining() - self._reserve(record) - 1},
                 'op_catalog': op_signatures() if record.get('prompt_strategy') == 'compact_review' else op_catalog()['ops'],
+                'arg_shapes': ARG_SHAPES,
             }
             if record.get('hypotheses'):
                 record['hypotheses'] = evaluate_hypotheses(record['hypotheses'], record['results'], self.panel, self.currency)

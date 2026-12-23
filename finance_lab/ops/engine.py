@@ -328,6 +328,28 @@ def _period_contract_doc() -> dict[str, Any]:
     }
 
 
+# B-42：带内部结构的参数怎么写。操作目录只给类型名，模型猜不出字段名；每条示例都由测试实际校验
+ARG_SHAPES: dict[str, dict[str, Any]] = {
+    'group_by': {'example': {'metric': 'net_margin', 'op': 'gt', 'threshold': 20},
+                 'rule': '三个字段都要有，不能多写。op 只能是 gt/ge/lt/le；threshold 是数值，百分比指标的 20% 写 20'},
+    'outcome': {'example': {'metric': 'net_margin', 'horizon': 1, 'event': 'increase'},
+                'rule': '三个字段都要有，不能多写。horizon 为 0–3，次年写 1；event 只能是 increase、decrease、change_magnitude'},
+    'conditions': {'example': [{'metric': 'gross_margin_pct', 'op': 'gt', 'threshold': 60}, {'metric': 'roe', 'op': 'ge', 'threshold': 15}],
+                   'rule': '1–3 个条件，全部同时满足；每个条件的写法与 group_by 相同'},
+    'sort_by': {'example': {'metric': 'roe', 'order': 'desc'}, 'rule': 'order 只能是 asc 或 desc'},
+    'size_near': {'example': {'company': '公司代码', 'metric': 'revenue', 'k': 5}, 'rule': 'metric 只能是 revenue 或 assets；k 为 1–50'},
+    'expr': {'example': {'op': 'div', 'left': {'op': 'field', 'field': 'inventory'}, 'right': {'op': 'field', 'field': 'assets'}, 'scale': 100},
+             'rule': '每一层都是带 op 的对象，字段写成 {op: field, field: 字段名, lag: 0}。add/sub/div 用 left、right；'
+                     'lag（另加 k）和 yoy 用 arg；mean 用 args 数组。已有指标直接用 metric，不要用 derive 重算'},
+    'thresholds': {'example': [10, 20, 30], 'rule': '升序、不重复的数值'},
+    'companies': {'example': ['公司代码'], 'rule': '只用 context.companies 中的 code，不写公司名称'},
+    'metrics': {'example': ['roe', 'net_margin'], 'rule': '1–6 个 metric_id'},
+    'years': {'example': [2022, 2023, 2024], 'rule': '升序、不重复的整数年份'},
+    'peers': {'example': {'ref': 'R1'}, 'rule': '引用前面的 peer_set 结果，或直接写行业名称'},
+    'ref': {'example': {'ref': 'R2'}, 'rule': '引用前面步骤的结果编号'},
+}
+ARG_SHAPES['compare_companies'] = ARG_SHAPES['companies']
+
 _SIGNATURE_CACHE: dict[str, list[str]] = {}
 
 
