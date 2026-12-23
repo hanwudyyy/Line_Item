@@ -1,7 +1,6 @@
 """等价性核对工具：为一个样本批量生成 5 类任务方案，分别走任务路径与操作路径并逐项比对。"""
 from __future__ import annotations
 
-from fractions import Fraction
 from typing import Any, Iterator
 
 from .. import semantics as _sem

@@ -16,14 +16,6 @@ export function taskLabelOf(plan: { task?: string; company_codes?: unknown } | n
   return TASK_LABEL[t] || t;
 }
 
-export const TASK_ICON: Record<TaskId, string> = {
-  compare: '⇄',
-  peer_compare: '≣',
-  screen: '⊻',
-  dupont: '∏',
-  company_lookup: '◷',
-};
-
 /** 澄清选项可能是字符串，也可能被后端或模型返回成对象（曾导致 React #31 白屏）。统一转成文字。 */
 export function optionText(o: unknown): string {
   if (o == null) return '';
@@ -77,6 +69,11 @@ export const STATUS_META: Record<string, { text: string; tone: 'green' | 'amber'
   backend_error: { text: '解析失败', tone: 'red' },
 };
 
+/** 拆解因子名里的“（负向）”指它在公式里取负号，直接显示会被读成负贡献（B-49）。 */
+export function effectName(name?: string | null): string {
+  return String(name || '').replace(/（负向）(?:的?贡献)?/g, '的影响');
+}
+
 export function isNum(v: unknown): v is number {
   return typeof v === 'number' && Number.isFinite(v);
 }
@@ -89,8 +86,7 @@ export function fmtNum(v: unknown, digits = 2): string {
 export function fmtSigned(v: unknown, digits = 2): string {
   if (!isNum(v)) return '—';
   const s = fmtNum(Math.abs(v), digits);
-  if (Math.abs(v) < 0.5 * 10 ** -digits) return s;
-  return v > 0 ? `+${s}` : `−${s}`;
+  return `${signOf(v, digits)}${s}`;
 }
 
 /* 金额币种：指标字典里的“元”表示“金额”，实际币种由当前数据集决定（A 股人民币、美股美元、日本日元、韩国韩元）。
@@ -165,6 +161,35 @@ export function unitSuffix(unit?: string | null): string {
   return '';
 }
 
+/** 用户设定的门槛：金额换算到亿/万并带币种，但不四舍五入，确认的数字必须与执行的一致；其余单位保留原值。 */
+export function fmtThreshold(v: unknown, unit?: string | null, cur?: string): string {
+  if (!isNum(v)) return '—';
+  if (!isMoneyUnit(unit)) return `${v}${unitSuffix(unit)}`;
+  const base = unit === '万元' ? v * 1e4 : v;
+  const abs = Math.abs(base);
+  const [div, scale] = abs >= 1e8 ? [1e8, '亿'] : abs >= 1e4 ? [1e4, '万'] : [1, ''];
+  return `${(base / div).toLocaleString('zh-CN', { maximumFractionDigits: 10 }).replace('-', '−')} ${scale}${cur || currencyName}`;
+}
+
+/** 差值的符号：四舍五入后为 0 时不带符号。 */
+export function signOf(v: unknown, digits = 2): string {
+  if (!isNum(v) || Math.abs(v) < 0.5 * 10 ** -digits) return '';
+  return v > 0 ? '+' : '−';
+}
+
+/** 差值保留的小数位，与 fmtValue 对同一单位的位数一致。 */
+export function gapDigits(unit?: string | null): number {
+  return unit === '次' ? 3 : unit === '天' ? 1 : 2;
+}
+
+/** 两个数之间差多少（不带正负号），单位随指标：百分比的差是百分点，金额换算到亿/万。 */
+export function fmtGap(v: unknown, unit?: string | null, cur?: string): string {
+  if (!isNum(v)) return '—';
+  const a = Math.abs(v);
+  if (isMoneyUnit(unit)) return fmtMoney(a, unit, cur);
+  return `${fmtNum(a, gapDigits(unit))}${unit === '%' ? ' 个百分点' : unitSuffix(unit)}`;
+}
+
 export function fmtPct(rate: unknown, digits = 1): string {
   if (!isNum(rate)) return '—';
   return `${fmtNum(rate * 100, digits)}%`;
@@ -182,10 +207,6 @@ export function pReading(p: unknown): string {
   if (p < 0.05) return '差异较明显';
   if (p < 0.1) return '差异有一定迹象，但证据偏弱';
   return '差异可能只是偶然，不足以下结论';
-}
-
-export function shortId(id?: string | null): string {
-  return id ? id.replace(/^(ST|PL|RS|CL|MC|AR)_/, '') : '—';
 }
 
 export function clsx(...xs: Array<string | false | null | undefined>): string {

@@ -19,8 +19,6 @@ CURRENCIES: dict[str, dict] = {
     'MIXED': {'word': '原币', 'aliases': ('原币', 'mixed'), 'market': 'xm'},
 }
 DEFAULT = 'CNY'
-# 中文正文中出现的币种词（长词在前，避免“元”先匹配“日元”中的“元”）
-WORDS = tuple(sorted({c['word'] for c in CURRENCIES.values()}, key=len, reverse=True))
 
 
 def normalize(value: str | None, default: str = DEFAULT) -> str:
@@ -37,15 +35,6 @@ def normalize(value: str | None, default: str = DEFAULT) -> str:
 def word(code: str | None) -> str:
     """'USD' → '美元'，'CNY' → '元'。"""
     return CURRENCIES.get(normalize(code), CURRENCIES[DEFAULT])['word']
-
-
-def code_of_word(w: str | None) -> str | None:
-    """正文里的币种词 → 代码；'円' 等别名也可。不是币种词时返回 None。"""
-    v = str(w or '').strip().lower()
-    for code, c in CURRENCIES.items():
-        if v and (v == c['word'] or v in c['aliases']):
-            return code
-    return None
 
 
 def money_units(code: str | None) -> dict[str, int]:

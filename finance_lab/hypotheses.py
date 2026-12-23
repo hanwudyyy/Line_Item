@@ -25,7 +25,7 @@ from . import semantics as _sem
 from .dictionary import INDICATOR_DICTIONARY, canonical_metric_id, get_metric
 from .ops.panel import Panel
 
-HYPOTHESES_VERSION = 'g2-hypotheses-v1'
+MIN_CLAIM_CHARS, MAX_CLAIM_CHARS = 2, 12  # 不能断言的说法：单字会误伤正常用词，整句无法匹配
 MAX_HYPOTHESES = 6
 MAX_CHECKS = 4
 
@@ -120,9 +120,9 @@ def guide_catalog() -> dict[str, Any]:
                         for k, v in CHECK_KINDS.items()},
         'hypothesis_schema': {
             'id': 'H1', 'text': '不含数字的一句话假设', 'guide': '方法指南编号', 'premise': '可选，前提假设为 true',
-            'scope': 'in_data | out_of_data', 'requires': 'out_of_data 时写需要的外部证据',
+            'scope': 'in_data | out_of_data', 'requires': ['out_of_data 时逐项写需要的外部证据'],
             'checks': [{'id': 'C1', 'role': 'support | refute', 'kind': '检验类型', 'args': {}, 'expect': '期望'}],
-            'forbidden_claims': '可选：未获支持时结论里不能断言的说法', 'next_step': '下一步要查什么'},
+            'forbidden_claims': ['可选：未获支持时不能断言的说法，每项一个短语，如“降价”'], 'next_step': '下一步要查什么'},
     }
 
 
@@ -130,6 +130,23 @@ def _metric_ok(panel: Panel, template: str, mid: str) -> bool:
     if mid not in INDICATOR_DICTIONARY or not _sem.applicability(mid, template)['ok']:
         return False
     return all(panel.field_has_data(d) for d in INDICATOR_DICTIONARY[mid].get('depends_on') or [mid])
+
+
+def _text_items(raw: Any) -> list[str]:
+    """模型应返回列表；返回一句话时按一整条处理，不能逐字拆开。"""
+    items = [raw] if isinstance(raw, str) else raw if isinstance(raw, list) else []
+    return [x.strip() for x in items if isinstance(x, str) and x.strip()]
+
+
+def _claim_phrases(raw: Any) -> list[str]:
+    """不能断言的说法。写成一句话时，取其中加引号的说法；没有引号就按标点分开，过长的整句无法用于匹配，舍弃。"""
+    if isinstance(raw, str):
+        quoted = re.findall(r'[“「『"]([^”」』"]+)[”」』"]', raw)
+        parts = [p.strip() for q in (quoted or [raw]) for p in re.split(r'[、，。；,;\n]', q)]
+        items = [p for p in parts if len(p) <= MAX_CLAIM_CHARS]
+    else:
+        items = [x[:MAX_CLAIM_CHARS] for x in _text_items(raw)]
+    return list(dict.fromkeys(x for x in items if len(x) >= MIN_CLAIM_CHARS))[:4]
 
 
 def validate_hypotheses(raw: Any, panel: Panel, template: str) -> tuple[list[dict[str, Any]], list[str]]:
@@ -157,19 +174,20 @@ def validate_hypotheses(raw: Any, panel: Panel, template: str) -> tuple[list[dic
         seen_ids.add(hid)
         scope = h.get('scope') or 'in_data'
         item: dict[str, Any] = {'id': hid, 'text': text, 'scope': scope, 'premise': bool(h.get('premise')),
-                                'guide': h.get('guide') if h.get('guide') in METHOD_GUIDES else None,
-                                'forbidden_claims': [str(x)[:12] for x in (h.get('forbidden_claims') or []) if isinstance(x, str) and x.strip()][:4],
+                                'guide': h.get('guide') if isinstance(h.get('guide'), str) and h['guide'] in METHOD_GUIDES else None,
+                                'forbidden_claims': _claim_phrases(h.get('forbidden_claims')),
                                 'next_step': str(h.get('next_step') or '')[:120] or None, 'checks': []}
         if scope == 'out_of_data':
-            item['requires'] = [str(x)[:30] for x in (h.get('requires') or []) if isinstance(x, str)][:3] or ['财报以外的资料']
+            item['requires'] = [x[:30] for x in _text_items(h.get('requires'))][:3] or ['财报以外的资料']
             out.append(item)
             continue
         if scope != 'in_data':
             notes.append(f'{tag} 的 scope 只能是 in_data 或 out_of_data，已丢弃')
             continue
-        for j, c in enumerate((h.get('checks') or [])[:MAX_CHECKS]):
+        checks = h.get('checks')
+        for j, c in enumerate((checks if isinstance(checks, list) else [])[:MAX_CHECKS]):
             ctag = f'{tag} 检验 {j + 1}'
-            if not isinstance(c, dict) or c.get('kind') not in CHECK_KINDS or c.get('role') not in ('support', 'refute'):
+            if not isinstance(c, dict) or not isinstance(c.get('kind'), str) or c['kind'] not in CHECK_KINDS or c.get('role') not in ('support', 'refute'):
                 notes.append(f'{ctag} 的 kind 或 role 不合法，已丢弃')
                 continue
             spec = CHECK_KINDS[c['kind']]
@@ -419,9 +437,16 @@ def evaluate(hyps: list[dict], results: list[dict], panel: Panel, currency: str 
 
 
 def guard_phrases(hyps: list[dict]) -> list[dict[str, Any]]:
-    """未获支持的假设登记的“不能断言”的说法。"""
-    return [{'id': h['id'], 'text': h['text'], 'status': h.get('status'), 'phrases': h.get('forbidden_claims') or []}
-            for h in hyps or [] if h.get('status') != 'supported' and h.get('forbidden_claims')]
+    """未获支持的假设登记的“不能断言”的说法。
+
+    旧记录里可能存有被逐字拆开的单字（B-29），会误伤“供应商”“销售”等正常说法，这里忽略。
+    """
+    out = []
+    for h in hyps or []:
+        phrases = [p for p in h.get('forbidden_claims') or [] if isinstance(p, str) and len(p.strip()) >= MIN_CLAIM_CHARS]
+        if h.get('status') != 'supported' and phrases:
+            out.append({'id': h['id'], 'text': h['text'], 'status': h.get('status'), 'phrases': phrases})
+    return out
 
 
 def unproven_claim_errors(text: str, guards: list[dict] | None) -> list[str]:

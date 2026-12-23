@@ -1,5 +1,5 @@
 import type { CatalogApi } from './catalog';
-import { EVENT_ZH, OP_ZH, unitSuffix } from './format.ts';
+import { EVENT_ZH, OP_ZH, fmtThreshold, isMoneyUnit, unitSuffix } from './format.ts';
 import type { Dict } from '../types';
 
 export interface PlanRow {
@@ -23,7 +23,7 @@ function src(fieldSources: Record<string, string> | undefined, ...keys: string[]
 function condText(c: Dict, cat: CatalogApi): string {
   const m = cat.metric(c.metric);
   const th = c.threshold ?? c.threshold_pp;
-  return `${m.zh_name} ${OP_ZH[c.op] || c.op} ${th}${unitSuffix(m.unit)}`;
+  return `${m.zh_name} ${OP_ZH[c.op] || c.op} ${isMoneyUnit(m.unit) ? fmtThreshold(Number(th), m.unit) : `${th}${unitSuffix(m.unit)}`}`;
 }
 
 /** Turn a validated plan into human-readable rows tagged with where each value came from. */
@@ -189,7 +189,7 @@ export function diffText(d: { field: string; old: unknown; new: unknown }, cat: 
     const m = cat.metric(c.metric);
     const v = c.threshold ?? c.threshold_pp;
     const unit = c.threshold_pp !== undefined ? ' 个百分点' : m.unit === '%' ? '%' : '';
-    return [m.zh_name, OP_ZH[c.op] || c.op, v !== undefined ? `${v}${unit}` : ''].filter(Boolean).join(' ');
+    return [m.zh_name, OP_ZH[c.op] || c.op, v === undefined ? '' : isMoneyUnit(m.unit) ? fmtThreshold(Number(v), m.unit) : `${v}${unit}`].filter(Boolean).join(' ');
   };
   const fmt = (v: unknown, key = d.field): string => {
     if (v === null || v === undefined || v === '') return '—';
@@ -222,40 +222,4 @@ export function diffText(d: { field: string; old: unknown; new: unknown }, cat: 
 
 export function formulaList(formulas: Record<string, string> | undefined, cat: CatalogApi) {
   return Object.entries(formulas || {}).map(([id, f]) => ({ id, name: cat.metricName(id), formula: f }));
-}
-
-/** A compact, scannable title for sidebars and history: who · what · when. */
-export function shortTitle(plan: Dict | null | undefined, cat: CatalogApi): string | null {
-  if (!plan || !plan.task) return null;
-  const co = plan.company_code ? cat.companyName(plan.company_code) : '';
-  switch (plan.task) {
-    case 'peer_compare':
-      return [co, cat.metricName(plan.metric), `${plan.year}`].filter(Boolean).join(' · ');
-    case 'company_lookup': {
-      const yrs = (plan.years || [plan.year]) as number[];
-      const span = yrs.length > 1 ? `${yrs[0]}–${yrs[yrs.length - 1]}` : `${yrs[0]}`;
-      const ms = ((plan.metrics || []) as string[]).map((m) => cat.metricName(m));
-      const what = ms.length > 2 ? `${ms.slice(0, 2).join('、')} 等 ${ms.length} 项` : ms.join('、');
-      const codes = (plan.company_codes || []) as string[];
-      const who = codes.length > 1 ? codes.map((c) => cat.companyName(c)).join(' vs ') : co;
-      return [who, what, span].filter(Boolean).join(' · ');
-    }
-    case 'dupont':
-      return [co, 'ROE 杜邦拆解', `${plan.base_year ?? Number(plan.year) - 1}→${plan.year}`].filter(Boolean).join(' · ');
-    case 'screen': {
-      const conds = ((plan.conditions || []) as Dict[]).map((c) => {
-        const m = cat.metric(c.metric);
-        const op = ({ gt: '>', ge: '≥', lt: '<', le: '≤' } as Record<string, string>)[c.op] || c.op;
-        return `${m.zh_name}${op}${c.threshold ?? c.threshold_pp}${m.unit === '%' ? '%' : ''}`;
-      });
-      return [`${plan.year} 筛选`, conds.join('、')].filter(Boolean).join(' · ');
-    }
-    case 'compare': {
-      const gb = plan.group_by || {};
-      const out = plan.outcome || {};
-      return `${plan.year} · 按${cat.metricName(gb.metric)}分组 · 看次年${cat.metricName(out.metric)}`;
-    }
-    default:
-      return null;
-  }
 }

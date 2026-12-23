@@ -2,7 +2,7 @@
  * G5-2R3：视图适配器。从各操作的真实结果组装新视图输入，不重新计算任何统计量。
  * 结构不符或数据不足时返回 null（回退既有视图，不静默丢结果）。
  */
-import { isMoneyUnit, unitSuffix } from '../../lib/format';
+import { effectName, isMoneyUnit, unitSuffix } from '../../lib/format';
 import { useCatalog } from '../../lib/catalog';
 import type { Dict } from '../../types';
 import {
@@ -58,7 +58,7 @@ export function FactorTreeOp({ out }: { out: Dict }) {
   const size = (v: unknown, unit?: string) => { const x = n(v); return x != null && isMoneyUnit(unit) ? x / sc.div : x; };
   const suffix = (unit?: string) => (unit === 'percentage_point' ? ' 个百分点' : isMoneyUnit(unit) ? '' : unitSuffix(unit));
   const adapt = (node: Dict): FactorNode => ({
-    id: node.id, label: node.label, op: node.op,
+    id: node.id, label: effectName(node.label), op: node.op,
     base: size(node.base, node.value_unit), curr: size(node.curr, node.value_unit), contribution: size(node.contribution, node.contribution_unit),
     valueUnit: suffix(node.value_unit), contributionUnit: suffix(node.contribution_unit),
     children: (node.children || []).map(adapt),
@@ -191,7 +191,7 @@ export function DivergingBarOp({ out }: { out: Dict }) {
   if (!out?.available) return null;
   const labels: Dict = out.labels || {};
   const c = out.contributions || out.contributions_fraction || {};
-  const rows = Object.keys(c).map((k) => ({ label: labels[k] || cat.metricName(k), value: n(c[k]) ?? 0 }))
+  const rows = Object.keys(c).map((k) => ({ label: effectName(labels[k]) || cat.metricName(k), value: n(c[k]) ?? 0 }))
     .filter((r) => r.value !== 0);
   if (!rows.length) return null;
   const sc = scaleOf(rows.map((r) => r.value), out.unit === 'percentage_point' ? undefined : out.unit);

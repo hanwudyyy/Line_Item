@@ -4,7 +4,6 @@ from __future__ import annotations
 from collections import Counter
 import inspect
 from contextvars import ContextVar
-import math
 import re
 from copy import deepcopy
 from fractions import Fraction
@@ -16,18 +15,11 @@ from .company_resolver import extract_mentioned_metrics, resolve_company_mention
 from .dictionary import INDICATOR_DICTIONARY, canonical_metric_id, check_metric_availability, get_metric
 from . import semantics as _sem
 from .intent_model import (
-    _FLAT_CHANGE_NESTED_PARENTS,
-    _HARMLESS_TOP_KEYS,
-    _STATUS_ALIASES,
-    _SYSTEM_PROMPT_A1B,
     ModelIntentBackend,
     _normalize_model_candidate,
 )
-from .llm_client import LLMClient, LLMServiceError
+from .llm_client import LLMServiceError
 from .tasks import (
-    ALLOWED_EVENTS,
-    ALLOWED_OPS,
-    ALLOWED_SUMMARIES,
     allowed_task_ids,
     get_task,
     has_task,
@@ -857,6 +849,12 @@ def _identify_grouping_metric(norm_text: str, task: str) -> str:
     if task == 'screen' and any(tok in low for tok in ('盈利能力', 'roa', '总资产收益率', '资产收益率')):
         return 'roa'
     return 'ar_minus_revenue_growth_pp'
+
+
+def _compare_condition(norm_text: str) -> tuple[str, str]:
+    """“2023年净利率大于20%的公司，次年…”→（“2023年净利率大于20%”，其余部分）；不是这种句式时条件为空。"""
+    m = re.search(r'(?:^|[，,])([^，,。；;？?]*?)的(?:公司|企业)', norm_text)
+    return (m.group(1), norm_text[m.end():]) if m and not _HORIZON_CUE_RE.search(m.group(1)) else ('', norm_text)
 
 
 def _build_explanation(plan: dict, defaults_used: list[str]) -> dict:
@@ -2577,6 +2575,7 @@ class RuleIntentBackend:
                         'rejection': None,
                     }
 
+        cond_metric: str | None = None  # 分组比较中写明的净利率或 ROA 条件
         if task == 'compare':
             mentioned_metrics = extract_mentioned_metrics(norm_text, include_raw=True)
             _compare_supported = {
@@ -2591,6 +2590,28 @@ class RuleIntentBackend:
                 'profit',
             }
             unsupported_mentioned = [m for m in mentioned_metrics if m not in _compare_supported]
+            cond, cond_rest = _compare_condition(norm_text)
+            cond_metrics = extract_mentioned_metrics(cond, include_raw=True)
+            if not unsupported_mentioned and '应收' not in cond and not any(t in cond for t in ('增速', '同比', '增长', '涨得快')):
+                # B-39：条件里写明的指标必须照用；不能按它分组时请用户澄清，不能换成默认的应收增速差
+                if cond_metrics and cond_metrics[0] in ('net_margin', 'roa'):
+                    cond_metric = cond_metrics[0]
+                else:
+                    unsupported_mentioned = cond_metrics
+                    vague = re.search(r'[\u4e00-\u9fff]{1,6}(?:大|小|高|低|多|少|好|差|强|弱)$', re.sub(r'\d{4}\s*年|盈利能力', '', cond))
+                    if vague and not cond_metrics:
+                        return _clarify_result(
+                            {
+                                'kind': 'unrecognized_compare_condition',
+                                'question': f'没有识别出分组条件“{vague.group()}”对应的指标。请写明指标和门槛，例如“2023年净利率大于20%的公司”。',
+                                'options': ['改按应收增速减营收增速分组，比较次年 ROA', '改用条件筛选查看该指标'],
+                            },
+                            None,
+                            self.mode,
+                        )
+            if cond and _HORIZON_CUE_RE.search(cond_rest):  # 结果指标同理：写明了营收等指标时不能换成 ROA
+                unsupported_mentioned += [m for m in extract_mentioned_metrics(cond_rest, include_raw=True)
+                                          if m not in ('net_margin', 'roa') and m not in unsupported_mentioned]
             if unsupported_mentioned:
                 names_zh = '、'.join(get_metric(m)['zh_name'] for m in unsupported_mentioned)
                 return _clarify_result(
@@ -2606,9 +2627,10 @@ class RuleIntentBackend:
                     self.mode,
                 )
 
-        g_metric = _identify_grouping_metric(norm_text, task)
+        g_metric = cond_metric or _identify_grouping_metric(norm_text, task)
+        g_text, o_text = (cond, cond_rest) if cond_metric else (norm_text, norm_text)
         g_unit = get_metric(g_metric)['unit']
-        has_pp_unit = ('百分点' in norm_text) or ('pp' in norm_text.lower())
+        has_pp_unit = ('百分点' in g_text) or ('pp' in g_text.lower())
         if g_unit == '%' and has_pp_unit:
             return _clarify_result(
                 {
@@ -2626,8 +2648,8 @@ class RuleIntentBackend:
                 self.mode,
             )
 
-        op = _detect_op(norm_text, default_op='gt')
-        threshold = _extract_threshold_number(norm_text)
+        op = _detect_op(g_text, default_op='gt')
+        threshold = _extract_threshold_number(g_text)
         if threshold is None:
             threshold = 0
             if task == 'compare' or any(tok in norm_text for tok in ('涨得快', '增速快', '高')):
@@ -2645,13 +2667,13 @@ class RuleIntentBackend:
                 'group_by': {'metric': g_metric, 'op': op, 'threshold_pp': threshold},
             }
         else:
-            if any(tok in norm_text for tok in _OUTCOME_NET_MARGIN_PHRASES):
+            if any(tok in o_text for tok in _OUTCOME_NET_MARGIN_PHRASES):
                 o_metric = 'net_margin'
-                if '销售净利率' not in norm_text and '净利率' not in norm_text:
+                if '销售净利率' not in o_text and '净利率' not in o_text:
                     defaults_used.append('将“每百元销售收入能赚多少”解释为销售净利率（net_margin），明确标注口径更换')
             else:
                 o_metric = 'roa'
-                if not any(tok in low for tok in _OUTCOME_ROA_EXPLICIT):
+                if not any(tok in o_text.lower() for tok in _OUTCOME_ROA_EXPLICIT):
                     defaults_used.append('将“盈利能力”默认解释为总资产收益率（ROA），可改用销售净利率')
 
             if any(tok in norm_text for tok in ('降得更多', '下降幅度', '变化幅度', '多多少', '平均变化', '平均差', '均值')):

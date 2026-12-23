@@ -8,7 +8,6 @@ import hashlib
 import io
 import json
 import zipfile
-from copy import deepcopy
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
@@ -70,13 +69,6 @@ def _is_v01_flat_result(saved: dict) -> bool:
     if not isinstance(params, dict):
         return False
     return 'task' not in params and 'group_by' not in params
-
-
-def _is_v01_standard_plan(plan: dict, exclude_codes: list[str] | set[str]) -> bool:
-    task = plan.get('task')
-    if isinstance(task, str) and has_task(task):
-        return get_task(task).is_v01_standard(plan, exclude_codes)
-    return False
 
 
 def _recompute_from_csv_and_plan(

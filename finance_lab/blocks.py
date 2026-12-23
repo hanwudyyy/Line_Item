@@ -20,8 +20,6 @@
 """
 from __future__ import annotations
 
-import hashlib
-import json
 from typing import Any
 
 BLOCKS_VERSION = 'g2-13-blocks-v1'
@@ -224,9 +222,16 @@ def compose_blocks(conclusion: dict, record: dict) -> dict[str, Any]:
     # 程序生成的结论：总结只是解读的拼接，开头改用程序找出的发现（草稿已把发现排在最前）
     # 异常值、区间高低点、门槛敏感性、反证是背景信息，不作开头（G2-13 A5：快速回答“排第几”时开头曾是异常值）
     found_first = None
-    for kinds in (_LEAD_FIRST, _LEAD_FINDINGS):
-        found_first = next((f for g in groups for x in g['facts'] for f in [facts[x]]
-                            if (findings.get(f.get('finding') or '') or {}).get('type') in kinds), None)
+    # 先在主问题（第一个子问题）里找，没有发现就用它的第一条事实；其余子问题是补充的背景，不能抢在答案前面（G7-4）
+    main = [g for g in groups if len(subq) > 1 and g['sub_question'] == next(iter(subq)) and g['facts']]
+    for scope in ([main, groups] if main else [groups]):
+        for kinds in (_LEAD_FIRST, _LEAD_FINDINGS):
+            found_first = next((f for g in scope for x in g['facts'] for f in [facts[x]]
+                                if (findings.get(f.get('finding') or '') or {}).get('type') in kinds), None)
+            if found_first is not None:
+                break
+        if found_first is None and scope is main:
+            found_first = next((f for g in main for x in g['facts'] for f in [facts[x]] if not f.get('finding')), None)
         if found_first is not None:
             break
     if conclusion.get('source') == 'rule' and found_first is None:
@@ -345,10 +350,6 @@ def compose_blocks(conclusion: dict, record: dict) -> dict[str, Any]:
     return {'version': BLOCKS_VERSION, 'items': items}
 
 
-def blocks_digest(blocks: dict) -> str:
-    return hashlib.sha256(json.dumps(blocks, ensure_ascii=False, sort_keys=True).encode('utf-8')).hexdigest()
-
-
 _LIMIT_TEMPLATES = ('文中描述的是财报数字的变化，不说明经营上的原因',)
 
 
@@ -404,7 +405,8 @@ def verify_blocks(stored: dict, conclusion: dict, record: dict) -> list[str]:
             if b.get('metric') and b['metric'] not in ms:
                 errs.append(f'{where} 的指标不在结果中')
             ys = set((r.get('output') or {}).get('years') or []) | {
-                p.get('year') for m in (r.get('output') or {}).get('metrics') or [] for p in m.get('points') or []}
+                p.get('year') for m in (r.get('output') or {}).get('metrics') or [] for p in m.get('points') or []} | {
+                p.get('year') for p in (r.get('output') or {}).get('points') or [] if isinstance(p, dict)}  # 走势类结果的逐年数值
             for y in (b.get('mark') or {}).get('years') or []:
                 if y not in ys:
                     errs.append(f'{where} 标出的 {y} 年不在结果中')

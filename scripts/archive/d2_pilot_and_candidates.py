@@ -11,7 +11,7 @@ from pathlib import Path
 import akshare as ak
 import pandas as pd
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 RAW_DIR = ROOT / 'data' / 'raw' / 'd2_pilot'
 OUT_PATH = ROOT / 'reports' / 'd2_pilot_summary.json'
 MANIFEST_PATH = ROOT / 'samples' / 'c15_candidates_2024.json'

@@ -13,7 +13,7 @@ from finance_lab.period_values import PeriodEngine, metric_kind
 from finance_lab.periods import PeriodError, normalize_period
 from finance_lab.samples import load_sample
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / 'reports' / 'g5' / 'metric_coverage_r12.json'
 SAMPLES = ('c15', 'us_sic3711', 'us_sic6021')
 NEW = set(METRICS_G5) | {'ap_turnover_days', 'operating_cycle_days', 'ccc_days'}

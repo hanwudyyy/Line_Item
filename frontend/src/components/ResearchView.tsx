@@ -2,14 +2,15 @@ import { Brand } from './Brand';
 import { Notes } from './Notes';
 import { DECOMPOSE_LABEL } from '../lib/views';
 import { FeaturedChart, StepCharts, pickFeatured, resolveFigure, type FeaturedSpec } from './results/opViews';
-import { api } from '../api';
+import { api, ApiError } from '../api';
+import { keepPunct } from '../lib/keepPunct';
 import type { Continuation, ResearchProgress } from '../types';
 import { ResearchEvidence } from './ResearchEvidence';
 import { FilingEvidence } from './FilingEvidence';
 import { useEffect, useState, useRef } from 'react';
 import { useCatalog, useReadableSummary } from '../lib/catalog';
 import { researchConfirmation } from '../lib/confirmation';
-import { clsx, fmtDelta, fmtValue, optionText, splitOptions } from '../lib/format';
+import { clsx, fmtDelta, fmtThreshold, fmtValue, optionText, splitOptions } from '../lib/format';
 import type { ReactNode } from 'react';
 import type { ContentBlock, FindingFormula, HypothesisEvidence, ResearchAction, ResearchConclusion, ResearchHypothesis, ResearchRecord, ResearchResult, ResearchStep, UpdateValue } from '../types';
 import { Badge, Callout, ClarifyInput, Disclosure, Spinner } from './ui';
@@ -30,6 +31,10 @@ const OP_LABEL: Record<string, string> = {
   company_compare: '多公司对比',
   cash_quality: '利润与现金流对照',
   peer_persistence: '相对同行的持续性',
+  dupont_gap: '两家公司 ROE 差异',
+  metric_pair: '两项指标的分布',
+  threshold_sweep: '不同门槛的家数',
+  coverage: '数据覆盖',
 };
 
 const TOPIC_ZH: Record<string, string> = {
@@ -105,13 +110,13 @@ function HypothesisPanel({ hyps, planned }: { hyps: ResearchHypothesis[]; planne
   );
 }
 
-const ACTOR: Record<string, { text: string; tone: string }> = {
-  rule: { text: '规则', tone: 'gray' },
-  model: { text: '模型提出', tone: 'blue' },
-  guard: { text: '程序补参照', tone: 'amber' },
-  user: { text: '用户', tone: 'ink' },
-  program: { text: '程序', tone: 'gray' },
-  hypothesis: { text: '程序补检验', tone: 'amber' },
+const ACTOR: Record<string, string> = {
+  rule: '规则',
+  model: '模型提出',
+  guard: '程序补参照',
+  user: '用户',
+  program: '程序',
+  hypothesis: '程序补检验',
 };
 
 const ACTION_ZH: Record<string, string> = {
@@ -219,7 +224,7 @@ function useDescribe() {
         return `${c(a.company)} ${DECOMPOSE_LABEL[a.kind] || a.kind} ${a.base_year ? `${a.base_year}→` : ''}${a.year}`;
       }
       case 'screen':
-        return `${a.year} 年筛选：${(a.conditions || []).map((x: any) => `${m(x.metric)} ${({ gt: '>', ge: '≥', lt: '<', le: '≤' } as any)[x.op]} ${x.threshold}`).join(' 且 ')}`;
+        return `${a.year} 年筛选：${(a.conditions || []).map((x: any) => `${m(x.metric)} ${({ gt: '>', ge: '≥', lt: '<', le: '≤' } as any)[x.op]} ${fmtThreshold(x.threshold, cat.metric(x.metric).unit)}`).join(' 且 ')}`;
       case 'group_compare':
         return `${a.year} 年按 ${m(a.group_by?.metric)} 分组，比较 ${m(a.outcome?.metric)} 的后续变化`;
       case 'derive':
@@ -232,8 +237,16 @@ function useDescribe() {
         return `${c(a.company)} ${a.start_year}–${a.end_year} 年净利润与经营现金流对照`;
       case 'peer_persistence':
         return `${c(a.company)} ${m(a.metric)}与同行中位数对比 ${a.start_year}–${a.end_year}${a.peers ? `（${a.peers}）` : ''}`;
+      case 'dupont_gap':
+        return `${a.year} 年 ${c(a.company)} 与 ${c(a.base_company)} 的 ROE 差异`;
+      case 'metric_pair':
+        return `${a.year} 年同业的${m(a.x_metric)}与${m(a.y_metric)}${peers(a.peers)}${a.target ? `，看 ${c(a.target)} 的位置` : ''}`;
+      case 'threshold_sweep':
+        return `${a.year} 年${m(a.metric)}在 ${(a.thresholds || []).length} 个门槛下各有几家${peers(a.peers)}`;
+      case 'coverage':
+        return `${a.companies ? (a.companies as string[]).map(c).join('、') + '：' : ''}${m(a.metric)}在 ${a.start_year}–${a.end_year} 年有多少公司可算${peers(a.peers)}`;
       default:
-        return step.op;
+        return OP_LABEL[step.op] || '其他分析';
     }
   };
 }
@@ -264,6 +277,7 @@ export function ThinkingLine({ thinking, active }: { thinking: string; active: b
   const [wordIdx, setWordIdx] = useState(0);
   const boxRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return; // 减少动态效果时文字不轮换
     const t = window.setInterval(() => setWordIdx((i) => (i + 1 + Math.floor(Math.random() * (STATUS_WORDS.length - 1))) % STATUS_WORDS.length), 2200);
     return () => window.clearInterval(t);
   }, []);
@@ -296,8 +310,10 @@ export function ResearchPending({startedAt,token,budget}: {startedAt: number | n
   const [progress,setProgress] = useState<ResearchProgress>();
   const [error,setError] = useState('');
   const [stopping,setStopping] = useState(false);
+  const [offline,setOffline] = useState(false);
   useEffect(() => {
     let active = true;
+    let missed = 0;
     let timer: number;
     const poll = async () => {
       if (!active) return;
@@ -305,8 +321,10 @@ export function ResearchPending({startedAt,token,budget}: {startedAt: number | n
       if (document.hidden) { timer = window.setTimeout(poll, 3000); return; }
       try {
         const p = await api.researchProgress(token);
-        if (active) { setProgress(p); setError(''); }
-      } catch { /* 首次载入快照时进度记录可能还未建立 */ }
+        if (active) { setProgress(p); setError(''); missed = 0; setOffline(false); }
+      } catch (e) { // 首次载入快照时进度记录可能还未建立，只在连不上服务时提示
+        if (active && e instanceof ApiError && e.status === 0 && ++missed >= 3) setOffline(true);
+      }
       if (active) timer = window.setTimeout(poll, 600);
     };
     const onVisible = () => { if (!document.hidden) void poll(); };
@@ -342,6 +360,7 @@ export function ResearchPending({startedAt,token,budget}: {startedAt: number | n
       </span>
       <button type="button" className="btn btn-ghost btn-sm" disabled={!progress || stopping} onClick={stop}>停止</button>
     </div>
+    {offline && <p className="error-text" role="status">连不上服务，正在自动重试；上面是中断前的进度。恢复后会自动更新，请先不要重新提交。</p>}
     {error && <p className="error-text">{error}</p>}
   </section>;
 }
@@ -353,8 +372,7 @@ function useHuman() {
 }
 
 function ActorBadge({ actor }: { actor: string }) {
-  const a = ACTOR[actor] || { text: actor, tone: 'gray' };
-  return <Badge tone={a.tone}>{a.text}</Badge>;
+  return <span className="rs-actor">{ACTOR[actor] || actor}</span>;
 }
 
 function StepCard({ id, step, result }: { id: string; step: ResearchStep; result?: ResearchResult }) {
@@ -364,7 +382,7 @@ function StepCard({ id, step, result }: { id: string; step: ResearchStep; result
     <li className="rs-step">
       <div className="rs-step-head">
         <span className="rs-id">{id}</span>
-        <b>{OP_LABEL[step.op] || step.op}</b>
+        <b>{OP_LABEL[step.op] || '其他分析'}</b>
         <ActorBadge actor={step.actor} />
         {step.sub_question && <span className="muted small">{step.sub_question}</span>}
       </div>
@@ -374,7 +392,7 @@ function StepCard({ id, step, result }: { id: string; step: ResearchStep; result
         <>
           <ul className="rs-summary">
             {result.summary.map((line, i) => (
-              <li key={i}>{human(line.replace(/^R\d+\s*/, ''))}</li>
+              <li key={i}>{human(line.replace(/^R\d+\s*/, '').replace(/ (\w+) 拆解无法计算/, (hit, kind) => (DECOMPOSE_LABEL[kind] ? ` 的${DECOMPOSE_LABEL[kind]}无法计算` : hit)))}</li>
             ))}
           </ul>
           <StepCharts result={result} />
@@ -485,13 +503,13 @@ function Conclusion({ c, subq, run, results, viewPlan, notes }: { notes: ReactNo
   };
   const factText = (f: ResearchConclusion['facts'][number]) => {
     // Only link exact display tokens. Equal rounded values can refer to different evidence.
-    return human(f.text).split(/([+−-]?\d[\d,]*(?:\.\d+)?(?:%|个百分点|亿元|万元|美元|元|倍)?)/g).map((token, i) => {
+    return keepPunct(human(f.text).split(/([+−-]?\d[\d,]*(?:\.\d+)?(?:%|个百分点|亿元|万元|美元|元|倍)?)/g).map((token, i) => {
       if (i % 2 === 0) return token;
       const refs = f.refs.filter(r => f.values?.[r] === token);
       if (refs.length !== 1) return token;
       return <button key={i} type="button" className="rs-number" title="查看计算依据"
         onClick={() => setProof({id: f.id, refs})}>{token}</button>;
-    });
+    }));
   };
   const refChips = (f: ResearchConclusion['facts'][number]) => {
     const byResult = new Map<string, string[]>();
@@ -594,7 +612,7 @@ function BlocksConclusion({ c, run, results, notes }: { notes: ReactNode; run: s
   };
   const linked = (block: string, text: string, src: Fact[]) => {
     const pairs = src.flatMap((f) => f.refs.map((r) => ({ f, r, shown: f.values?.[r] })));
-    return human(text)
+    return keepPunct(human(text)
       .split(NUM_TOKEN)
       .map((token, i) => {
         if (i % 2 === 0) return token;
@@ -606,7 +624,7 @@ function BlocksConclusion({ c, run, results, notes }: { notes: ReactNode; run: s
             {token}
           </button>
         );
-      });
+      }));
   };
   const proofFor = (block: string) =>
     proof?.block === block ? <ResearchEvidence key={proof.refs.join()} run={run} refs={expandRefs(c, proof.refs)} close={() => setProof(undefined)} /> : null;
@@ -864,7 +882,7 @@ export function ResearchView({ record, busy, onFollow, onParent, onUpdate, onCon
   const hasAdvice = failedish && Boolean(advice && advice.issues.length > 0);
   const human = useHuman();
   const describe = useDescribe();
-  const st = STATUS[record.status] || { text: record.status, tone: 'gray' };
+  const st = busy && record.status === 'awaiting_confirmation' ? { text: '处理中', tone: 'gray' } : STATUS[record.status] || { text: record.status, tone: 'gray' };
   const u = record.understanding || {};
   const rsOpts = splitOptions(u.clarification?.options || record.actions[record.actions.length - 1]?.clarification?.options);
   const resultById = new Map(record.results.map((r) => [r.result_id, r]));
@@ -894,9 +912,9 @@ export function ResearchView({ record, busy, onFollow, onParent, onUpdate, onCon
   return (
     <section className="card research" aria-label="研究过程">
       {!ended && <p className="rs-asked">{record.question}</p>}
-      {record.status !== 'done' && !record.running && <p className="rs-state"><Badge tone={hasAdvice ? 'red' : st.tone}>{hasAdvice ? '超出数据范围' : st.text}</Badge></p>}
+      {record.status !== 'done' && !record.running && !(planPending && !hasAdvice) && <p className="rs-state"><Badge tone={hasAdvice ? 'red' : st.tone}>{hasAdvice ? '超出数据范围' : st.text}</Badge></p>}
       {record.update_notice && <p className="rs-updated">{record.update_notice.text}</p>}
-      {record.status === 'cancelled' && <p>已停止研究，保留 {record.results.length} 项计算结果，未生成完整结论。</p>}
+      {record.status === 'cancelled' && <p>{record.results.length ? `已停止研究，保留 ${record.results.length} 项计算结果，未生成完整结论。` : '已停止，还没有产生计算结果。可以重新提交这个问题。'}</p>}
       {u.intent && !ended && !planPending && !hasAdvice && <p className="rs-intent">{human(u.intent)}</p>}
 
       {hasAdvice && (
@@ -919,7 +937,11 @@ export function ResearchView({ record, busy, onFollow, onParent, onUpdate, onCon
                 </ul>
               </Disclosure>
             )}
-            {u.model_error && onOfflineRetry ? (
+            {u.source === 'interrupted' && !record.parent_run_id ? (
+              <div className="plan-actions">
+                <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => onAsk(record.question)}>重新提交</button>
+              </div>
+            ) : u.model_error && onOfflineRetry ? (
               <div className="plan-actions">
                 <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={onOfflineRetry}>
                   用内置规则离线回答
@@ -968,7 +990,9 @@ export function ResearchView({ record, busy, onFollow, onParent, onUpdate, onCon
 
       {pending && record.status === 'awaiting_confirmation' && !record.running && (
         <div className="rs-plan">
-          {pendingView.scope && <p className="rs-plan-intent">{pendingView.scope}</p>}
+          {record.interrupted && <Callout tone="warn" title="上次执行没有完成">
+            <p>执行时服务中断，那次的结果没有保存。核对方案后可以重新执行。</p>
+          </Callout>}
           {pendingView.differences.length > 0 && <div className="diff-box">
             <div className="diff-title">和所选父成果相比，这次改了：</div>
             {pendingView.differences.map(x => <div key={x} className="diff-row">{x}</div>)}
@@ -979,10 +1003,11 @@ export function ResearchView({ record, busy, onFollow, onParent, onUpdate, onCon
           {pending.kind === 'plan' ? (
             <>
               <div className="rs-plan-head">
-                <span className="rs-label">研究计划</span>
-                <span className="muted small">确认后才开始计算</span>
+                <h3>研究计划</h3>
+                <Badge tone="amber">等你确认</Badge>
               </div>
               {u.intent && <p className="rs-plan-intent">{human(u.intent)}</p>}
+              {pendingView.scope && <p className="rs-plan-scope">{pendingView.scope}</p>}
               {record.sub_questions.length > 0 && (
                 <ol className="rs-plan-q">
                   {record.sub_questions.map((q) => (
@@ -994,9 +1019,11 @@ export function ResearchView({ record, busy, onFollow, onParent, onUpdate, onCon
           ) : (
             <>
               <div className="rs-plan-head">
-                <span className="rs-label">模型建议再补充 {pending.steps.length} 项分析</span>
+                <h3>模型建议再补充 {pending.steps.length} 项分析</h3>
+                <Badge tone="amber">等你确认</Badge>
               </div>
               {pending.reason && <p className="rs-plan-intent">{human(pending.reason)}</p>}
+              {pendingView.scope && <p className="rs-plan-scope">{pendingView.scope}</p>}
             </>
           )}
           <div className="rs-actions">
@@ -1034,7 +1061,7 @@ export function ResearchView({ record, busy, onFollow, onParent, onUpdate, onCon
                 <li key={i} className="rs-step">
                   <div className="rs-step-head">
                     <span className="rs-id">{offset + i + 1}</span>
-                    <b>{OP_LABEL[s.op] || s.op}</b>
+                    <b>{OP_LABEL[s.op] || '其他分析'}</b>
                     <ActorBadge actor={s.actor} />
                   </div>
                   <div className="rs-desc">{describe(s)}</div>
@@ -1139,7 +1166,8 @@ export function ResearchView({ record, busy, onFollow, onParent, onUpdate, onCon
             {record.engine === 'model' && record.usage.model_calls > 0 && (
               <p className="muted small">
                 模型调用：{record.usage.model_calls}/{record.budget.model_calls} 次（成功 {record.usage.successes ?? record.usage.model_calls} 次
-                {record.usage.failures ? `，失败 ${record.usage.failures} 次` : ''}）· token：
+                {record.usage.failures ? `，失败 ${record.usage.failures} 次` : ''}）
+                {record.usage.extra_calls ? `，另为总述调用 ${record.usage.extra_calls} 次（不计额度）` : ''}· token：
                 {record.usage.tokens_known === false
                   ? '未知（模型服务未返回用量）'
                   : `输入 ${record.usage.prompt_tokens ?? 0}、输出 ${record.usage.completion_tokens ?? 0}`}

@@ -174,6 +174,12 @@ class ResearchStore:
             raise PermissionError('无权访问该研究记录')
         return json.loads(row[1])
 
+    def unplanned(self) -> list[tuple[str, dict]]:
+        """还停在“刚创建”的研究（会话、记录）：方案没有生成完进程就结束了。"""
+        with _connect(self.db_path, read_only=True) as con:
+            rows = con.execute("SELECT session_id, record_json FROM research_runs WHERE status = 'new' ORDER BY created_at").fetchall()
+        return [(sid, json.loads(raw)) for sid, raw in rows]
+
     def find_request(self, session_id: str, request_id: str) -> dict | None:
         with _connect(self.db_path, read_only=True) as con:
             row = con.execute('SELECT r.record_json FROM research_request_links l JOIN research_runs r ON r.run_id = l.run_id '
@@ -230,7 +236,7 @@ _SHARE_UNDERSTANDING = ('source', 'rule_status', 'rule_confidence', 'intent', 'd
 _SHARE_STEP = ('op', 'args', 'reason', 'actor', 'round', 'sub_question')
 _SHARE_RESULT = ('result_id', 'op', 'args', 'output', 'signals', 'digest', 'summary', 'reason')
 _SHARE_ACTION = ('actor', 'action', 'round', 'at', 'reason', 'steps', 'notes')
-_SHARE_CALL = ('role', 'prompt_version', 'model', 'ok', 'latency_ms', 'usage', 'at')
+_SHARE_CALL = ('role', 'prompt_version', 'model', 'ok', 'off_budget', 'latency_ms', 'usage', 'at')
 _SHARE_CONCLUSION = ('version', 'source', 'facts', 'interpretations', 'answers', 'plain', 'takeaway', 'budget_note',
                      'findings', 'blocks', 'writer')  # findings、blocks：G2-13 起，结论引用的发现与内容块须随包复算；
                                                      # writer：撰写的提示词与指南版本、请求数和用量（不含模型原文）

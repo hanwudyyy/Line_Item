@@ -140,7 +140,7 @@ def currency_of(meta: dict | None) -> str:
     return normalize(cur)
 
 
-def quick_answer(entry: dict, panel: Panel, currency: str) -> dict[str, Any] | None:
+def quick_answer(entry: dict, panel: Panel, currency: str, *, old_text: bool = False) -> dict[str, Any] | None:
     """按已核对一致的操作程序结果生成已核验的程序结论（含一句话回答与内容块）；不可复算时返回 None。"""
     if entry.get('status') != 'replayable':
         return None
@@ -149,7 +149,7 @@ def quick_answer(entry: dict, panel: Panel, currency: str) -> dict[str, Any] | N
 
     results = [{**r, 'summary': summarize_result(r, currency)} for r in entry['record']['results']]
     rec = {'question': '', 'sub_questions': [], 'results': results, 'currency': currency, 'limitations': []}
-    c = write_conclusion(rec, None, company_names(panel))
+    c = write_conclusion(rec, None, company_names(panel), old_text=old_text)
     out = {'format': QUICK_ANSWER_VERSION, 'currency': currency, **{k: c[k] for k in _ANSWER_KEYS if k in c}}
     return json.loads(json.dumps(out, ensure_ascii=False, default=str))  # 与写入 ops.json 后读回的形式一致，便于逐项比对
 
@@ -232,8 +232,9 @@ def verify_ops_file(ops_file: Any, plans: list[dict], results: list[dict], blob:
         for msg in msgs:
             add(rid, pid, 'record', msg)
         if 'answer' in e and not msgs:  # G2-13 A5 起：一句话回答须能按操作程序结果重新生成
-            again = quick_answer(e, Panel.from_blob(blob, meta), (e['answer'] or {}).get('currency') or currency_of(meta))
-            if again != e['answer']:
+            cur = (e['answer'] or {}).get('currency') or currency_of(meta)
+            # G7-4 改过分组比较的文案；旧包按旧文案重新生成，两种都只来自已复算的结果
+            if not any(quick_answer(e, Panel.from_blob(blob, meta), cur, old_text=old) == e['answer'] for old in (False, True)):
                 add(rid, pid, 'answer', '一句话回答或内容块与按操作程序结果重新生成的不一致')
         stats['replayed'] += 1
     return bad, stats

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 
@@ -33,6 +33,23 @@ def fiscal_year_label(period_end: str) -> int:
     """
     d = date.fromisoformat(period_end)
     return d.year if d.month >= 6 else d.year - 1
+
+
+def _dec(v: Any) -> Decimal | None:
+    if v is None or isinstance(v, bool):
+        return None
+    try:
+        d = Decimal(str(v))
+    except InvalidOperation:
+        return None
+    return d if d.is_finite() else None
+
+
+def _fmt(v: Decimal | None) -> str:
+    if v is None:
+        return ''
+    s = format(v, 'f')
+    return s.rstrip('0').rstrip('.') if '.' in s else s
 
 
 class SourceError(RuntimeError):

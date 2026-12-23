@@ -34,6 +34,8 @@ test('深入确认摘要显示范围、父成果差异、警告和实际步数',
   assert.deepEqual(view.differences, ['年份：2025 → 2023']);
   assert.deepEqual(view.warnings, ['默认按降序', '样本较少']);
   assert.equal(view.action, '确认 2 项分析并开始计算');
+  record.pending.steps.push({ op: 'compare', args: { target: 'F', metric: 'gross_margin_pct', year: 2025 } });
+  assert.match(researchConfirmation(record).scope, /期间：2023、2025 年；2025 年$/); // 相同期间只写一次
 });
 
 test('连续年份压缩为区间，非连续年份逐项列出', () => {

@@ -1,23 +1,31 @@
-name: Finance Lab checks
+name: Line Item checks
 
 on:
   pull_request:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      os:
+        description: 后端测试运行系统
+        type: choice
+        default: ubuntu-latest
+        options:
+          - macos-15
+          - ubuntu-latest
 
 permissions:
   contents: read
 
 concurrency:
-  group: finance-lab-${{ github.workflow }}-${{ github.ref }}
+  group: line-item-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  backend:
-    name: Offline tests and replay
-    runs-on: macos-15
-    timeout-minutes: 40
+  backend-setup:
+    name: Backend setup and replay
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.os || 'ubuntu-latest' }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
         with:
@@ -31,7 +39,110 @@ jobs:
       - run: .isolated/bin/python -m pip check
       - run: .isolated/bin/python -m finance_lab.replay docs/examples/peer-comparison.zip
       - run: .isolated/bin/python -m scripts.demo_peer
-      - run: make test
+
+  backend-daily:
+    name: Backend daily tests
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+          cache: pip
+          cache-dependency-path: requirements.lock.txt
+      - run: make setup
+      - run: make test-daily
+
+  backend-tests:
+    name: Backend tests (shard ${{ matrix.shard }}/4)
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.os || 'ubuntu-latest' }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+          cache: pip
+          cache-dependency-path: requirements.lock.txt
+      - run: make setup
+      - name: Run test shard
+        shell: bash
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          mkdir -p reports/shards
+          .isolated/bin/python -m scripts.ci_shards files --shard "$SHARD" --total 4 > reports/shards/files.txt
+          files=()
+          count=0
+          while IFS= read -r line || [ -n "$line" ]; do
+            if [ -n "$line" ]; then
+              files+=("$line")
+              count=$((count + 1))
+            fi
+          done < reports/shards/files.txt
+          if [ "$count" -eq 0 ]; then
+            echo "分片 ${SHARD} 未分配到任何测试文件" >&2
+            exit 1
+          fi
+          .isolated/bin/python -m pytest -q --junitxml="reports/shards/shard-${SHARD}.xml" -- "${files[@]}"
+      - name: Upload shard report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shard-report-${{ matrix.shard }}
+          path: reports/shards/shard-${{ matrix.shard }}.xml
+          retention-days: 7
+          if-no-files-found: warn
+
+  backend-summary:
+    name: Backend test summary
+    needs: [backend-tests]
+    if: always() && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch')
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.os || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+          cache: pip
+          cache-dependency-path: requirements.lock.txt
+      - run: make setup
+      - name: Download shard reports
+        uses: actions/download-artifact@v4
+        with:
+          pattern: shard-report-*
+          path: reports/shards
+      - name: Collect suite and verify shards
+        shell: bash
+        env:
+          TESTS_RESULT: ${{ needs.backend-tests.result }}
+        run: |
+          set -euo pipefail
+          mkdir -p reports/shards
+          .isolated/bin/python -m pytest --collect-only -q > reports/collected.txt
+          .isolated/bin/python -m scripts.ci_shards verify \
+            --collected reports/collected.txt \
+            --reports reports/shards \
+            --total 4
+          if [ "$TESTS_RESULT" != "success" ]; then
+            echo "backend-tests 任务结果为 ${TESTS_RESULT}，汇总校验不通过" >&2
+            exit 1
+          fi
 
   frontend:
     name: React production build

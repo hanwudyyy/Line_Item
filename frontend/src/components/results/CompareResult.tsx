@@ -3,7 +3,6 @@ import { useMemo } from 'react';
 import { useCatalog } from '../../lib/catalog';
 import { EVENT_ZH, OP_ZH, fmtNum, fmtP, fmtPct, fmtSigned, fmtValue, isNum, pReading, unitSuffix } from '../../lib/format';
 import type { Dict, Execution } from '../../types';
-import { GroupBars } from '../charts';
 import { Callout, Stat, Term } from '../ui';
 import { Notes } from '../Notes';
 import { Headline, TableWrap, YesNo } from './common';

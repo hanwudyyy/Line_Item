@@ -2,25 +2,20 @@
 from __future__ import annotations
 
 import hashlib
-import json
 from copy import deepcopy
 from fractions import Fraction
 from typing import Any
 
 from . import fin_values as FV
-from .dictionary import get_metric
+from .dictionary import delta_unit, get_metric
 from .ops import Panel, replay_program, run_program
-from .ops.engine import num
+from .ops.engine import _canon, num
 from .research import ResearchEngine, ResearchError, _now, build_limitations, summarize_result
 from .research_store import ResearchConflict, ResearchStore, ensure_snapshot, load_snapshot
 
 UPDATE_VERSION = 'g5-4-manual-update-v1'
 COMPARISON_VERSION = 'g5-4-comparison-v2'
 LEGACY_COMPARISON_VERSION = 'g5-4-comparison-v1'
-
-
-def _canon(value: Any) -> str:
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
 
 
 def _supported_step(record: dict) -> dict | None:
@@ -113,10 +108,6 @@ def _display(value: Fraction, unit: str, currency: str) -> str:
     return _disp(value, unit, currency)
 
 
-def _delta_unit(unit: str) -> str:
-    return 'percentage_point' if unit in ('%', 'percentage_point') else unit
-
-
 def _comparison_summary(comparison: dict) -> list[str]:
     latest = comparison.get('latest')
     unit, currency = comparison['unit'], comparison['currency']
@@ -139,7 +130,7 @@ def _comparison_summary(comparison: dict) -> list[str]:
                 summary.append(f'{year} 年{metric_zh}为 {shown}，与上年持平。')
             else:
                 direction = '上升' if delta > 0 else '下降'
-                amount = _display(abs(delta), _delta_unit(unit), currency)
+                amount = _display(abs(delta), delta_unit(unit), currency)
                 summary.append(f'{year} 年{metric_zh}为 {shown}，比上年{direction} {amount}。')
     incomparable, adjustments = comparison.get('incomparable') or [], comparison.get('adjustments') or []
     withdrawn = comparison.get('withdrawn_years') or []
@@ -155,7 +146,7 @@ def _comparison_summary(comparison: dict) -> list[str]:
             delta = b - a
             direction = '上调' if delta > 0 else '下调' if delta < 0 else '数值不变但依据更新'
             action = '重述' if item['kind'] == 'restatement' else '数据调整'
-            amount = f'（{direction} {_display(abs(delta), _delta_unit(unit), currency)}）' if delta else ''
+            amount = f'（{direction} {_display(abs(delta), delta_unit(unit), currency)}）' if delta else ''
             summary.append(f'{year} 年发生{action}：由 {_display(a, unit, currency)}变为 {_display(b, unit, currency)}{amount}。')
         elif b is not None:
             summary.append(f'{year} 年新增可见数据 {_display(b, unit, currency)}。')

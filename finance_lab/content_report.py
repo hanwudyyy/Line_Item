@@ -14,6 +14,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from .direction_check import plain_effect_names
+
 REPORT_VERSION = 'g2-13-report-v1'
 MAX_FIGURE_ROWS = 12
 
@@ -152,7 +154,7 @@ def _period_evidence_lines(r: dict) -> list[str]:
 
 def render_report(record: dict) -> str:
     """由研究记录（完整记录或分享包里的 research.json）生成报告正文。"""
-    from .conclusion import build_catalog
+    from .conclusion import build_catalog, report_catalog
 
     results = record.get('results') or []
     by_id = {r['result_id']: r for r in results}
@@ -160,6 +162,7 @@ def render_report(record: dict) -> str:
     currency = record.get('currency') or 'CNY'
     cat = build_catalog(results, currency)
     c = record.get('conclusion') or {}
+    cat = report_catalog(cat, {r for f in c.get('facts') or [] for r in f.get('refs') or []})
     facts = {f['id']: f for f in c.get('facts') or []}
     interps = {i['id']: i for i in c.get('interpretations') or []}
 
@@ -235,11 +238,15 @@ def render_report(record: dict) -> str:
     if u:
         tok = (f'，输入 {u.get("prompt_tokens", 0)} / 输出 {u.get("completion_tokens", 0)} token'
                if u.get('tokens_known', True) else '，部分调用未返回用量')
-        audit.append(f'模型调用：{u.get("model_calls", 0)} 次（成功 {u.get("successes", 0)}，失败 {u.get("failures", 0)}）{tok}')
+        audit.append(f'模型调用：{u.get("model_calls", 0)} 次（成功 {u.get("successes", 0)}，失败 {u.get("failures", 0)}）'
+                     + (f'，另为总述调用 {u["extra_calls"]} 次（不计额度）' if u.get('extra_calls') else '') + tok)
     audit.append(f'计算版本：{record.get("ops_version")}；数据集摘要（SHA-256）：{record.get("dataset")}')
     audit.append('导出时不调用模型、不改写文字；报告中的数字都来自上面的计算结果，可用复算包离线重算并重新核对。')
     lines += [f'- {a}' for a in audit]
     unaddressed = [l['text'] for l in record.get('limitations') or [] if not l.get('addressed')]
     if unaddressed:
         lines += ['', '程序登记的局限：', ''] + [f'- {t}' for t in unaddressed]
-    return '\n'.join(lines).rstrip() + '\n'
+    text = '\n'.join(lines).rstrip() + '\n'
+    # 旧报告须逐字重算一致，v9 起的结论才换成好懂的因子名（B-48、B-49）
+    ver = str(c.get('version') or '').rpartition('-v')[2]
+    return plain_effect_names(text) if ver.isdigit() and int(ver) >= 9 else text

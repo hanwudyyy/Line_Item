@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from .decompose_methods import all_methods
 from .dictionary import INDICATOR_DICTIONARY, canonical_metric_id
 
 # 主题 →（指标示例，分解方法，图表）。模型按主题发现能力，不需要全量公式。
@@ -72,10 +71,6 @@ _VIEW_CONTRACTS: dict[str, dict[str, Any]] = {
 }
 
 
-def view_contracts() -> dict[str, dict[str, Any]]:
-    return {k: dict(v) for k, v in _VIEW_CONTRACTS.items()}
-
-
 _MAX_LOOKUP_IDS = 12
 
 
@@ -118,11 +113,3 @@ def lookup_catalog(*, metric_ids: list[str] | None = None, ops: list[str] | None
             raise ValueError(f'未登记的视图：{unknown}')
         out['views'] = {v: dict(_VIEW_CONTRACTS[v]) for v in views}
     return out
-
-
-def catalog_summary() -> str:
-    """给规划系统提示用的一句话能力说明。"""
-    n_methods = len(all_methods())
-    return (f'能力目录（capability_map）按主题列出可用指标、分解方法与图表；'
-            f'当前 {len(INDICATOR_DICTIONARY)} 个登记指标、{n_methods} 种分解方法。'
-            '需要完整公式或操作参数时，可用 lookup_catalog 动作按需补查（见 plan 动作说明），不必在计划里复述公式。')

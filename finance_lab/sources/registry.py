@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from typing import Any
 
-SOURCE_CONTRACT = 'source-v1'
 
 # 早期披露记录里的来源名（B4 试点写作 'SEC'）与登记编号的对应；记录本身保持原样以免改变复算输入
 LEGACY_SOURCE_IDS = {'SEC': 'sec_companyfacts'}

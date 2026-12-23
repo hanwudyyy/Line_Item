@@ -1,9 +1,9 @@
 import { AnnualSeries, RankingTable, DupontBridge, ComparisonBars, numeric as n } from './SharedFigures';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useCatalog } from '../../lib/catalog';
-import { EVENT_ZH, OP_ZH, fmtNum, fmtPct, fmtSigned, isMoneyUnit, isNum, unitSuffix } from '../../lib/format';
+import { EVENT_ZH, OP_ZH, effectName, fmtMoney, fmtNum, fmtSigned, fmtThreshold, isMoneyUnit, isNum, unitSuffix } from '../../lib/format';
 import { DECOMPOSE_LABEL, VIEW_LABEL, type ViewId, type ViewSpec } from '../../lib/views';
-import type { Dict, ResearchConclusion, ResearchResult } from '../../types';
+import type { Dict, ResearchResult } from '../../types';
 import { GapLetters, GroupBars, LineChart, MultiLine, PairedBars, RankStrip, Scatter, Waterfall } from '../charts';
 import { Disclosure } from '../ui';
 import * as G5 from './g5Adapters';
@@ -273,6 +273,7 @@ function CrossSectionStrip({ out }: OpProps) {
       <RankStrip
         label={`${out.year}年${out.zh_name}同业分布`}
         unit={unitSuffix(out.unit)}
+        format={isMoneyUnit(out.unit) ? (v) => fmtMoney(v, out.unit) : undefined}
         q1={n(st.q1) as number}
         median={n(st.median) as number}
         q3={n(st.q3) as number}
@@ -288,7 +289,6 @@ function CrossSectionStrip({ out }: OpProps) {
 /* ---------- 拆解：decompose ---------- */
 
 function DecomposeWaterfall({ out }: OpProps) {
-  const cat = useCatalog();
   if (!out.available) return null;
   if (out.kind === 'dupont') {
     const order: string[] = out.chain_order || [];
@@ -350,7 +350,7 @@ function DecomposeWaterfall({ out }: OpProps) {
       <Titled title={`${shortName(out.name)} · ${DECOMPOSE_LABEL[out.kind] || out.zh_name || '变化拆解'}`} note={`${out.base_year}→${out.year} 年 · ${sc.label}${out.analysis_status === 'partial' ? ' · 部分可计算，缺项不作经营解释' : ''}`}>
         <Waterfall label={`${DECOMPOSE_LABEL[out.kind] || '变化'}瀑布图`} unit={sc.suffix} steps={[
           { label: `${out.base_year} 起点`, value: (n(out.start) as number) / sc.div, kind: 'total' },
-          ...contributions.map((c) => ({ label: labels[c.key] || c.key, value: (c.value as number) / sc.div, kind: 'delta' as const })),
+          ...contributions.map((c) => ({ label: effectName(labels[c.key]) || c.key, value: (c.value as number) / sc.div, kind: 'delta' as const })),
           ...(unexplained != null && unexplained !== 0 ? [{ label: '未解释剩余项', value: unexplained / sc.div, kind: 'delta' as const }] : []),
           { label: `${out.year} 终点`, value: (n(out.end) as number) / sc.div, kind: 'total' },
         ]} />
@@ -392,7 +392,7 @@ function ScreenFunnelBars({ out }: OpProps) {
           { label: '全部样本', sub: '', value: total, tone: 'muted' as const },
           ...steps.map((s) => ({
             label: `条件 ${s.step}`,
-            sub: `${s.zh_name || cat.metricName(s.metric)} ${OP_ZH[s.op] || s.op} ${n(s.threshold)}${unitSuffix(cat.metric(s.metric).unit)}`,
+            sub: `${s.zh_name || cat.metricName(s.metric)} ${OP_ZH[s.op] || s.op} ${fmtThreshold(n(s.threshold), cat.metric(s.metric).unit)}`,
             value: Number(s.passed_count),
             tone: 'accent' as const,
           })),
@@ -410,7 +410,7 @@ function GroupCompareBars({ out }: OpProps) {
   const mean = out.summary === 'mean_diff';
   const gb: Dict = out.group_by || {};
   const oc: Dict = out.outcome || {};
-  const cond = `${cat.metricName(gb.metric)}${OP_ZH[gb.op] || gb.op} ${n(gb.threshold)}${unitSuffix(cat.metric(gb.metric).unit)}`;
+  const cond = `${cat.metricName(gb.metric)}${OP_ZH[gb.op] || gb.op} ${fmtThreshold(n(gb.threshold), cat.metric(gb.metric).unit)}`;
   return (
     <Titled
       title={mean ? `${cat.metricName(oc.metric)}平均变化` : `次年${cat.metricName(oc.metric)}${EVENT_ZH[oc.event] || '变化'}的比例`}
@@ -957,12 +957,12 @@ export function OpCharts({ result, views }: { result: ResearchResult; views?: Vi
   return (
     <div className="rs-charts">
       {options.length > 1 && (
-        <div className="rs-view-picker">
-          <label htmlFor={`view-${result.result_id}`}>图表</label>
-          <select id={`view-${result.result_id}`} value={Math.min(selected, options.length - 1)}
-                  onChange={(e) => setSelected(Number(e.target.value))}>
-            {options.map((option, i) => <option key={`${option.component}-${option.metric || ''}`} value={i}>{optionName(option)}</option>)}
-          </select>
+        <div className="rs-view-picker" role="group" aria-label="切换图表">
+          {options.map((option, i) => (
+            <button key={`${option.component}-${option.metric || ''}`} type="button" aria-pressed={option === spec} onClick={() => setSelected(i)}>
+              {optionName(option)}
+            </button>
+          ))}
         </div>
       )}
       <C key={`${spec.component}-${spec.metric || ''}`} out={out} spec={spec} />

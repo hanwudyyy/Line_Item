@@ -1,12 +1,10 @@
 """Closed-loop tests for Q3b-1 (`peer_compare`) and Q3b-2 (multi-condition `screen`)."""
 from __future__ import annotations
 
-import hashlib
 import io
 import json
 import zipfile
 from fractions import Fraction
-from pathlib import Path
 
 import pytest
 
@@ -17,14 +15,7 @@ from finance_lab.samples import load_sample
 from finance_lab.storage import get_snapshot_coverage, import_snapshot
 from finance_lab.study_service import DuckDBStudyStore, StudyService
 from finance_lab.tasks import allowed_task_ids, get_task_contracts
-
-
-def _rehash_manifest(bdir: Path, rel_path: str, new_bytes: bytes) -> None:
-    (bdir / rel_path).write_bytes(new_bytes)
-    mf_path = bdir / 'manifest.json'
-    mf = json.loads(mf_path.read_text(encoding='utf-8'))
-    mf['files_sha256'][rel_path] = hashlib.sha256(new_bytes).hexdigest()
-    mf_path.write_text(json.dumps(mf, ensure_ascii=False, indent=2), encoding='utf-8')
+from tests.bundle_tools import rehash_manifest
 
 
 def _make_synthetic_v2_csv() -> tuple[bytes, dict]:
@@ -128,7 +119,7 @@ def test_q3b1_peer_compare_c15_reference_and_replay(tmp_path):
         if tamper_field == 'claim':
             cobj = json.loads((tdir / 'claims.json').read_text(encoding='utf-8'))
             cobj['verified_claims'][0]['claim']['rank'] = 1
-            _rehash_manifest(tdir, 'claims.json', json.dumps(cobj, ensure_ascii=False, indent=2).encode('utf-8'))
+            rehash_manifest(tdir, 'claims.json', json.dumps(cobj, ensure_ascii=False, indent=2).encode('utf-8'))
         else:
             robj = json.loads((tdir / 'results.json').read_text(encoding='utf-8'))
             g = robj['results'][0]['result']['groups'][0]
@@ -138,7 +129,7 @@ def test_q3b1_peer_compare_c15_reference_and_replay(tmp_path):
                 g['median'] = 12.34
             else:
                 g['zh_name'] = '资产负债率'
-            _rehash_manifest(tdir, 'results.json', json.dumps(robj, ensure_ascii=False, indent=2).encode('utf-8'))
+            rehash_manifest(tdir, 'results.json', json.dumps(robj, ensure_ascii=False, indent=2).encode('utf-8'))
         v = verify_bundle(tdir)
         expected_field = 'rank' if tamper_field == 'claim' else tamper_field
         assert v['ok'] is False and v['first_mismatch']['field'] == expected_field
@@ -247,7 +238,7 @@ def test_q3b2_multi_screen_c15_reference_and_replay(tmp_path):
         if tamper_kind == 'claim':
             cobj = json.loads((tdir / 'claims.json').read_text(encoding='utf-8'))
             cobj['verified_claims'][0]['claim']['matched_count'] = 99
-            _rehash_manifest(tdir, 'claims.json', json.dumps(cobj, ensure_ascii=False, indent=2).encode('utf-8'))
+            rehash_manifest(tdir, 'claims.json', json.dumps(cobj, ensure_ascii=False, indent=2).encode('utf-8'))
         else:
             robj = json.loads((tdir / 'results.json').read_text(encoding='utf-8'))
             r_inner = robj['results'][0]['result']
@@ -257,7 +248,7 @@ def test_q3b2_multi_screen_c15_reference_and_replay(tmp_path):
                 r_inner['groups'][0]['funnel'][0]['passed_count'] = 99
             else:
                 r_inner['records'][0]['rank'] = 99
-            _rehash_manifest(tdir, 'results.json', json.dumps(robj, ensure_ascii=False, indent=2).encode('utf-8'))
+            rehash_manifest(tdir, 'results.json', json.dumps(robj, ensure_ascii=False, indent=2).encode('utf-8'))
         v = verify_bundle(tdir)
         assert v['ok'] is False
 
@@ -459,7 +450,7 @@ def test_q3b_review_fixes_and_clarification_continuations(tmp_path):
             rec0['percentile'] = True
         else:
             rec0['percentile'] = '0.125'
-        _rehash_manifest(tdir, 'results.json', json.dumps(robj, ensure_ascii=False, indent=2).encode('utf-8'))
+        rehash_manifest(tdir, 'results.json', json.dumps(robj, ensure_ascii=False, indent=2).encode('utf-8'))
         v = verify_bundle(tdir)
         assert v['ok'] is False
         assert any(m.get('field') == 'percentile' and target_code in str(m.get('message', '')) for m in v['mismatches'])

@@ -5,6 +5,7 @@ import type { BuildJob, DatasetStorage, IndustryOption } from '../types';
 import { Callout, Spinner } from './ui';
 import { SecContactPanel } from './SecContactPanel';
 import { clsx } from '../lib/format';
+import { useDialogFocus } from '../lib/useDialogFocus';
 
 const TEMPLATE_ZH: Record<string, string> = { general: '一般企业', bank: '银行', insurance: '保险' };
 const STAGE_ZH: Record<string, string> = {
@@ -60,8 +61,13 @@ export function IndustryImport({
   const [cnName, setCnName] = useState('');
   const [cnCodes, setCnCodes] = useState('');
   const [confirmKey, setConfirmKey] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const timer = useRef<number | null>(null);
+  const actingRef = useRef(false);
+  const [acting, setActing] = useState<string | null>(null);
+  const pollSeq = useRef(0);
+  const [pollLost, setPollLost] = useState(false);
   const prevState = useRef<string | undefined>(undefined);
 
   const refresh = useCallback(async () => {
@@ -103,56 +109,67 @@ export function IndustryImport({
   // 导入进行中时每秒刷新进度；后台标签暂停请求，回到前台自动恢复（G4-4）。
   useEffect(() => {
     if (!open || job?.state !== 'running') return;
+    let live = true;
+    let waiting = false;
+    let missed = 0;
     timer.current = window.setInterval(() => {
-      if (document.hidden) return;
+      if (document.hidden || waiting) return;
+      const seq = pollSeq.current;
+      waiting = true;
       api
         .importJob()
-        .then((r) => setJob(r.job))
-        .catch(() => undefined);
+        .then((r) => {
+          missed = 0;
+          if (!live) return;
+          setPollLost(false);
+          if (seq === pollSeq.current) setJob(r.job);
+        })
+        .catch(() => { if (live && ++missed >= 3) setPollLost(true); })
+        .finally(() => { waiting = false; });
     }, 1000);
     return () => {
+      live = false;
+      setPollLost(false);
       if (timer.current) window.clearInterval(timer.current);
     };
   }, [open, job?.state]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  useDialogFocus(dialogRef, { open, onClose });
 
   if (!open) return null;
 
-  const start = async (sic: string) => {
+  /** 请求未返回前不再接受第二次操作。 */
+  const once = async (what: string, fn: () => Promise<void>) => {
+    if (actingRef.current) return;
+    actingRef.current = true;
+    setActing(what);
+    pollSeq.current++; // 操作之前发出的进度查询不再采用
     setError(null);
+    try { await fn(); } finally { actingRef.current = false; setActing(null); }
+  };
+  const start = (sic: string) => once('start', async () => {
     setRebuildSic(null);
     try {
       setJob((await api.buildIndustry(sic)).job);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : '无法开始导入');
     }
-  };
-  const startCn = async () => {
-    setError(null);
+  });
+  const startCn = () => once('start', async () => {
     try {
       setJob((await api.buildCn(cnName.trim() || '自选组合', cnCodes)).job);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : '无法开始导入');
     }
-  };
-  const cancelJob = async () => {
-    setError(null);
+  });
+  const cancelJob = () => once('cancel', async () => {
     try {
       setJob((await api.cancelImport()).job);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : '取消失败');
     }
-  };
-  const remove = async (key: string) => {
-    setError(null);
+  });
+  const remove = (key: string) => once('remove', async () => {
     try {
       const r = await api.deleteDataset(key, true);
       setNotice(`已删除，释放样本 ${fmtBytes(r.freed_sample_bytes)}、缓存 ${fmtBytes(r.freed_cache_bytes)}。`);
@@ -162,9 +179,8 @@ export function IndustryImport({
     } catch (e) {
       setError(e instanceof ApiError ? e.message : '删除失败');
     }
-  };
-  const cleanup = async () => {
-    setError(null);
+  });
+  const cleanup = () => once('cleanup', async () => {
     try {
       const r = await api.cleanupCache();
       setNotice(`已清理 ${r.files_removed} 个未被引用的缓存文件，释放 ${fmtBytes(r.freed_bytes)}。`);
@@ -172,9 +188,9 @@ export function IndustryImport({
     } catch (e) {
       setError(e instanceof ApiError ? e.message : '清理失败');
     }
-  };
+  });
 
-  const running = job?.state === 'running';
+  const running = job?.state === 'running' || acting === 'start';
   const pct = job && job.total > 0 ? Math.round((job.done / job.total) * 100) : null;
   const sizeText = (s?: DatasetStorage | null) =>
     s ? `样本 ${fmtBytes(s.sample_bytes)} · 缓存 ${fmtBytes(s.exclusive_cache_bytes)}` : '';
@@ -198,14 +214,14 @@ export function IndustryImport({
     ) : confirmKey === key ? (
       <span className="confirm-inline">
         <span className="small">
-          删除样本和独占缓存？
+          删除样本和独占缓存？之后可以重新导入。
           {has_periods && '它的季度数据也会无法使用。'}
           {market === 'jp' && 'EDINET 只保留约 10 年，最早的报告以后可能下载不到。'}
         </span>
-        <button type="button" className="btn btn-danger btn-sm" onClick={() => remove(key)}>
-          确认删除
+        <button type="button" className="btn btn-danger btn-sm" onClick={() => remove(key)} disabled={acting !== null}>
+          {acting === 'remove' ? '删除中…' : '确认删除'}
         </button>
-        <button type="button" className="btn btn-ghost btn-sm" onClick={() => setConfirmKey(null)}>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={() => setConfirmKey(null)} disabled={acting !== null}>
           取消
         </button>
       </span>
@@ -232,7 +248,7 @@ export function IndustryImport({
 
   return (
     <div className="drawer-backdrop modal-backdrop" onClick={onClose}>
-      <section className="modal" role="dialog" aria-modal="true" aria-labelledby="import-title" onClick={(e) => e.stopPropagation()}>
+      <section ref={dialogRef} className="modal" role="dialog" aria-modal="true" aria-labelledby="import-title" onClick={(e) => e.stopPropagation()}>
         <header className="drawer-head">
           <div>
             <h2 id="import-title">数据集管理</h2>
@@ -276,10 +292,11 @@ export function IndustryImport({
                       {job.message}
                       {pct !== null && ` · ${job.done}/${job.total}`}
                     </p>
-                    <button type="button" className="btn btn-ghost btn-sm" onClick={cancelJob} disabled={job.cancelling}>
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={cancelJob} disabled={job.cancelling || acting !== null}>
                       取消导入
                     </button>
                   </div>
+                  {pollLost && <p className="error-text" role="status">连不上服务，正在自动重试；上面是中断前的进度。已下载的部分会保留。</p>}
                 </>
               )}
               {job.state === 'done' && (
@@ -425,7 +442,7 @@ export function IndustryImport({
               </div>
               <ul className="industry-list">
                 {stores.map((s) => (
-                  <li key={s.key}>
+                  <li key={s.key} className={confirmKey === s.key ? 'asking' : undefined}>
                     <div>
                       <b>{(s.title || s.key).replace(/^美股·/, '')}</b>
                       <span className="muted small">

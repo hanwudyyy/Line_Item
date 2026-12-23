@@ -1,5 +1,5 @@
 import { useCatalog, useFriendlyText, useReadableSummary } from '../lib/catalog';
-import { SOURCE_LABEL, STATUS_META, TASK_LABEL, optionText, splitOptions, taskLabelOf } from '../lib/format';
+import { SOURCE_LABEL, STATUS_META, optionText, splitOptions, taskLabelOf } from '../lib/format';
 import { quickConfirmation } from '../lib/confirmation';
 import type { ParseResponse, TaskId } from '../types';
 import { Badge, Callout, ClarifyInput, Disclosure, Spinner } from './ui';
@@ -234,7 +234,7 @@ export function PlanReview({ parsed, question, stale, confirming, busy = false, 
           title={cand.status === 'backend_error' ? '解析服务出错' : '方案没有通过校验'}
         >
           {friendly(cand.validation?.error || cand.error || cand.summary_zh) || '请调整问法后重试。'}
-          {cand.mode === 'model' && <p className="muted small">可以把“理解问题用”切换到“内置规则”再试一次。</p>}
+          {cand.mode === 'model' && <p className="muted small">可以在输入框旁的模型菜单里改用“内置规则”，再试一次。</p>}
         </Callout>
       )}
 

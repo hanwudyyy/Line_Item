@@ -3,13 +3,13 @@
  * 与基础图表同一套画法：双线轴、衬线 I 表示目标公司、增加实心减少虚线框、数字用衬线体。
  */
 import { Fragment, useEffect, useState, type ReactNode } from 'react';
-import { fmtNum } from '../../lib/format';
+import { fmtNum, fmtSigned } from '../../lib/format';
 import type { Dict } from '../../types';
 import { AxisLabel, Canvas, LetterI, MultiLine, Rails, textW, useWidth } from '../charts';
 import { endLabels, nodeText, rankNodes, rankPeriods, rankSegments, tieNote, type RankNode, type RankSeries } from '../../lib/rankPath';
 
 const fmt = (v: number, digits = 2) => (Number.isFinite(v) ? fmtNum(v, digits) : '缺失');
-const signed = (v: number, digits = 2) => `${v >= 0 ? '+' : '−'}${fmt(Math.abs(v), digits)}`;
+const signed = (v: number, digits = 2) => (Number.isFinite(v) ? fmtSigned(v, digits) : '缺失');
 
 export function Frame({ title, note, children, table }: { title: string; note?: ReactNode; children: ReactNode; table?: ReactNode }) {
   return (

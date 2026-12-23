@@ -12,13 +12,13 @@ import hashlib
 import io
 import re
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Callable
 
 from ...core import ROOT
 from ...schema import ALL_REGISTERED_FIELDS
-from ..base import SourceError
+from ..base import SourceError, _dec
 from ..sample_files import write_sample
 from .client import AkClient, em_symbol
 
@@ -83,16 +83,6 @@ _BANK: dict[str, list[tuple[str, list[str], str | None]]] = {
 }
 
 _TEMPLATE_BY_ORG = {'通用': 'general', '银行': 'bank', '保险': 'insurance'}
-
-
-def _dec(v: Any) -> Decimal | None:
-    if v is None or isinstance(v, bool):
-        return None
-    try:
-        d = Decimal(str(v))
-    except InvalidOperation:
-        return None
-    return d if d.is_finite() else None
 
 
 def _fmt(v: Decimal | None) -> str:

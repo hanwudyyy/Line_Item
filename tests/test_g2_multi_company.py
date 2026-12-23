@@ -5,11 +5,9 @@
 """
 from __future__ import annotations
 
-import hashlib
 import io
 import json
 import zipfile
-from pathlib import Path
 
 from finance_lab.company_resolver import resolve_company_mentions
 from finance_lab.intent import RuleIntentBackend, interpret_question
@@ -17,14 +15,7 @@ from finance_lab.replay import verify_bundle
 from finance_lab.samples import load_sample
 from finance_lab.storage import get_snapshot_coverage, import_snapshot
 from finance_lab.study_service import DuckDBStudyStore, StudyService
-
-
-def _rehash_manifest(bdir: Path, rel_path: str, new_bytes: bytes) -> None:
-    (bdir / rel_path).write_bytes(new_bytes)
-    mf_path = bdir / 'manifest.json'
-    mf = json.loads(mf_path.read_text(encoding='utf-8'))
-    mf['files_sha256'][rel_path] = hashlib.sha256(new_bytes).hexdigest()
-    mf_path.write_text(json.dumps(mf, ensure_ascii=False, indent=2), encoding='utf-8')
+from tests.bundle_tools import rehash_manifest
 
 
 def _c15(tmp_path):
@@ -104,7 +95,7 @@ def test_multi_company_execute_export_replay_and_tamper(tmp_path):
     rec2 = rj['results'][0]['result']['records'][1]
     pt = rec2['metrics']['net_margin']['series'][-1]
     pt['value'] = float(pt['value']) + 1.0
-    _rehash_manifest(bdir, 'results.json', json.dumps(rj, ensure_ascii=False, indent=2).encode('utf-8'))
+    rehash_manifest(bdir, 'results.json', json.dumps(rj, ensure_ascii=False, indent=2).encode('utf-8'))
     vt = verify_bundle(bdir)
     assert vt['ok'] is False
 

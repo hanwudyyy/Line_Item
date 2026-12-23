@@ -1,5 +1,6 @@
 import { useCatalog } from '../../lib/catalog';
-import { fmtDelta, fmtValue } from '../../lib/format';
+import { compareSentence } from '../../lib/compareText';
+import { fmtValue } from '../../lib/format';
 import type { Dict, Execution } from '../../types';
 import { Headline, TableWrap } from './common';
 import { shortName } from './opViews';
@@ -71,15 +72,8 @@ export function LookupCompareHeadline({ ex }: P) {
       parts.push(`${m.zh_name}可比数据不足`);
       continue;
     }
-    const rows = by.rows.filter((r: Dict) => r.value != null).sort((a: Dict, b: Dict) => b.value - a.value);
-    const hi = rows[0];
-    const lo = rows[rows.length - 1];
-    const gap = fmtDelta(hi.value - lo.value, m.unit).replace(/^[+−-]/, '');
-    const better = m.direction === 'lower_better' ? `（越低越好，${shortName(lo.name)}更优）` : '';
-    parts.push(
-      `${years.length > 1 ? `${by.year} 年` : ''}${m.zh_name}${shortName(hi.name)}最高（${fmtValue(hi.value, m.unit)}），` +
-        `比${shortName(lo.name)}高 ${gap}${better}`,
-    );
+    const text = compareSentence(by.rows.map((r: Dict) => ({ name: shortName(r.name), value: r.value })), m.unit, { lowerBetter: m.direction === 'lower_better' });
+    parts.push(`${years.length > 1 ? `${by.year} 年` : ''}${m.zh_name}${text}`);
   }
   return (
     <Headline>

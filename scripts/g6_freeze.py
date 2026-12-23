@@ -70,7 +70,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=['prepare', 'check', 'before', 'candidate'])
     parser.add_argument('directory', type=Path)
+    parser.add_argument('--candidate', default=VERSIONS['candidate'],
+                        help='候选提交，默认 RC1；检查和启动其他候选时须传入同一个提交')
     args = parser.parse_args()
+    commit = subprocess.check_output(['git', 'rev-parse', '--verify', '--end-of-options', args.candidate + '^{commit}'],
+                                     cwd=ROOT, text=True).strip()
+    versions = {**VERSIONS, 'candidate': commit}
     out = args.directory.resolve()
     if out.is_relative_to(ROOT) and not any(part.startswith('.') for part in out.relative_to(ROOT).parts):
         parser.error('仓库内请使用隐藏目录，例如 reports/.g65_rc1，避免 pytest 重复收集历史样例')
@@ -78,7 +83,7 @@ def main():
         manifest = json.loads((out/'manifest.json').read_text())
         if manifest['mode'] != 'rule' or manifest['before']['scenario'] != manifest['candidate']['scenario']:
             raise ValueError('对照场景或离线配置已改变')
-        for name, commit in VERSIONS.items():
+        for name, commit in versions.items():
             item = manifest[name]
             if item['commit'] != commit or item['scenario'] != json.loads((out/name/'scenario.json').read_text()):
                 raise ValueError(f'{name} 基线不一致')
@@ -90,7 +95,7 @@ def main():
                     raise ValueError(f'{name} 文件变化 {path}')
             if args.action == 'check':
                 run(out/name, sys.executable, 'g6_seed.py', 'check')
-        for name in (VERSIONS if args.action == 'check' else [args.action]):
+        for name in (versions if args.action == 'check' else [args.action]):
             with tempfile.TemporaryDirectory(prefix='g65-') as tmp:
                 copy = Path(tmp)/name
                 shutil.copytree(out/name, copy, ignore=shutil.ignore_patterns('__pycache__'))
@@ -99,7 +104,7 @@ def main():
                 run(copy, sys.executable, 'g6_preview.py', action)
         return
     out.mkdir(mode=0o700, parents=True, exist_ok=False)
-    manifest = {name: build(out, name, commit) for name, commit in VERSIONS.items()}
+    manifest = {name: build(out, name, commit) for name, commit in versions.items()}
     for key in ('inputs', 'scenario'):
         if manifest['before'][key] != manifest['candidate'][key]:
             raise ValueError(f'新旧版本 {key} 不一致')

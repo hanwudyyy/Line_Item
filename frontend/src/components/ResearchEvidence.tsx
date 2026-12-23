@@ -16,7 +16,7 @@ export function EvidenceEntry({e}: {e: Entry}) {
     {e.formula && <code title={e.formula}>{cat.prettyFormula(e.formula)}</code>}
     {e.inputs.length > 0 && <ul>{e.inputs.map(x =>
       <li key={x.field+x.year} title={`${x.field} = ${x.value ?? '缺失'}`}>{x.year} · {cat.prettyFormula(x.field)} = {fmtExact(x.value)}</li>)}</ul>}
-    <div title={`精确值 ${e.exact}`}>精确值 ≈ {fmtExact(e.exact)}</div>
+    {e.exact && <div title={`精确值 ${e.exact}`}>精确值 ≈ {fmtExact(e.exact)}</div>}
     {e.period && <p>期末 {e.period.period_end} · 披露 {e.period.filed || '未知'} {e.period.accn}</p>}
   </article>;
 }

@@ -1,7 +1,6 @@
 """Canonical 40-field registry, amount normalization, and mapping checks."""
 from __future__ import annotations
 
-from copy import deepcopy
 from decimal import Decimal, InvalidOperation
 
 STANDARD_FIELDS = ('ar', 'revenue', 'assets', 'profit')
@@ -9,10 +8,7 @@ STANDARD_FIELDS = ('ar', 'revenue', 'assets', 'profit')
 UNIT_MULTIPLIERS = {'原币': Decimal('1'), '元': Decimal('1'), '万元': Decimal('10000'), 'USD': Decimal('1'),
                     'JPY': Decimal('1'), 'KRW': Decimal('1'), 'GBP': Decimal('1'),
                     '美元': Decimal('1'), '日元': Decimal('1'), '韩元': Decimal('1'), '英镑': Decimal('1')}  # 原币，不换算
-INPUT_NORMALIZATION_VERSION = 'exact-amount-v1'
-ALLOWED_SCOPES = ('合并',)
 _MARKETS = ('SH', 'SZ', 'BJ')
-RESERVED_FIELDS = ('reserved_industry_field',)
 
 
 def _spec(
@@ -491,20 +487,6 @@ FIELD_REGISTRY: dict[str, dict] = {
 ALL_REGISTERED_FIELDS = tuple(FIELD_REGISTRY.keys())
 CORE_FIELDS = tuple(fid for fid, spec in FIELD_REGISTRY.items() if spec['is_core'])
 OPTIONAL_FIELDS = tuple(fid for fid, spec in FIELD_REGISTRY.items() if not spec['is_core'])
-
-
-def get_field_spec(field_id: str) -> dict:
-    if field_id not in FIELD_REGISTRY:
-        raise KeyError(f'未登记的财报字段: {field_id}')
-    return deepcopy(FIELD_REGISTRY[field_id])
-
-
-def list_field_specs(*, core_only: bool = False) -> list[dict]:
-    return [
-        deepcopy(spec)
-        for spec in FIELD_REGISTRY.values()
-        if not core_only or spec['is_core']
-    ]
 
 
 def is_registered_field(field_id: str) -> bool:

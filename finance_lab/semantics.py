@@ -12,12 +12,10 @@
 """
 from __future__ import annotations
 
-import re
 from typing import Any
 
 from .dictionary import INDICATOR_DICTIONARY, canonical_metric_id
 
-SEMANTICS_VERSION = 'g1b-semantics-v1'
 
 HIGHER = 'higher_better'
 LOWER = 'lower_better'
@@ -118,7 +116,6 @@ COLLOQUIAL_METRIC_PHRASES: dict[str, str] = {
 }
 
 _GENERAL = ('general', 'bank', 'insurance')
-_NONFIN = ('general',)
 
 _FIN_NA = {
     'no_cost': {
@@ -398,19 +395,6 @@ def not_applicable_message(check: dict[str, Any]) -> str:
     return msg
 
 
-def colloquial_metric_hits(text: str) -> list[tuple[int, int, str]]:
-    """口语说法命中：(start, end, metric_id)，长说法优先、不重叠。"""
-    low = (text or '').lower()
-    hits: list[tuple[int, int, str]] = []
-    for phrase in sorted(COLLOQUIAL_METRIC_PHRASES, key=len, reverse=True):
-        for m in re.finditer(re.escape(phrase.lower()), low):
-            s, e = m.span()
-            if any(not (e <= hs or s >= he) for hs, he, _ in hits):
-                continue
-            hits.append((s, e, COLLOQUIAL_METRIC_PHRASES[phrase]))
-    return hits
-
-
 def resolve_dimension(text: str, template: Any = 'general') -> dict[str, Any] | None:
     """维度说法（如“赚钱能力”）→ 该维度在当前模板下适用的代表指标。"""
     low = (text or '').lower()
@@ -478,11 +462,3 @@ def model_dictionary_hints(template: Any) -> dict[str, dict[str, Any]]:
             hint['colloquial'] = sem['colloquial']
         out[mid] = hint
     return out
-
-
-def catalog_semantics() -> dict[str, Any]:
-    return {
-        'version': SEMANTICS_VERSION,
-        'dimensions': {k: {'zh': v['zh'], 'primary': v['primary'], 'phrases': v['phrases']} for k, v in DIMENSIONS.items()},
-        'metrics': SEMANTICS,
-    }

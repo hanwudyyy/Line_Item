@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { MARKETS, sampleFacts, sampleShort } from '../lib/samples';
 import { clsx } from '../lib/format';
+import { useDialogFocus } from '../lib/useDialogFocus';
 import type { SampleInfo } from '../types';
 
 /** 选数据集：按市场分栏的清单。左栏数据卡和首页数据行共用这一个入口。 */
@@ -19,26 +20,14 @@ export function DataPicker({ open, samples, current, onPick, onImport, onClose }
   useEffect(() => {
     if (!open) return;
     setMarket(marketKey(samples.find((s) => s.key === current)));
-    const before = document.activeElement as HTMLElement | null;
-    window.requestAnimationFrame(() => (box.current?.querySelector('[aria-current="true"], .dp-row') as HTMLElement | null)?.focus());
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-      if (e.key !== 'Tab' || !box.current) return;
-      const items = [...box.current.querySelectorAll<HTMLElement>('button:not(:disabled)')];
-      const edge = e.shiftKey ? items[0] : items[items.length - 1];
-      if (document.activeElement === edge) {
-        e.preventDefault();
-        (e.shiftKey ? items[items.length - 1] : items[0]).focus();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => {
-      window.removeEventListener('keydown', onKey);
-      before?.focus();
-    };
     // 只在打开时定位到当前市场，浏览其他市场期间不跳回
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+  useDialogFocus(box, {
+    open,
+    onClose,
+    initialFocus: (el) => el.querySelector<HTMLElement>('[aria-current="true"], .dp-row'),
+  });
   if (!open) return null;
   const tabs = MARKETS.filter((m) => visible.some((s) => marketKey(s) === m.key));
   const rows = visible.filter((s) => marketKey(s) === market);

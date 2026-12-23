@@ -42,7 +42,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
       headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
     });
   } catch {
-    throw new ApiError(0, 'network', '无法连接到服务，请确认后端已启动（make api）。');
+    throw new ApiError(0, 'network', '无法连接到服务。请确认 Line Item 仍在运行，然后重试。');
   }
   let data: any = {};
   try {
@@ -57,7 +57,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
         ? detail
         : Array.isArray(detail)
           ? '请求参数不合法'
-          : String(detail.message || `请求失败（${res.status}）`);
+          : String(detail.message || `服务没有完成这次操作（${res.status}），请重试。`);
     throw new ApiError(res.status, String(detail.code || 'http_error'), msg);
   }
   return data as T;
@@ -149,7 +149,6 @@ export const api = {
   researchStart: (body: { token: string; parent_run_id?: string; project_id?: string | null; parent_entry_id?: string | null; sample: string; question: string; mode: 'confirm' | 'auto'; engine: 'auto' | 'rule'; budget?: { model_calls: number } }) =>
     post<ResearchRecord>('/api/v1/research/start', body),
 
-  deleteQuestion: (id: string) => request<{ ok: boolean }>(`/api/v1/questions/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   search: (q: string) => request<SearchResult>(`/api/v1/search?q=${encodeURIComponent(q)}`),
   scopeAdvice: (sample: string, question: string) => post<ScopeAdvice>('/api/v1/scope-advice', { sample, question }),
 
@@ -188,6 +187,4 @@ export const api = {
       method: 'PATCH', body: JSON.stringify({ archived, expected_revision: expectedRevision }) }),
   saveResearchAs: (projectId: string, entryId: string) =>
     post<ResearchProjectDetail>(`/api/v1/research-projects/${encodeURIComponent(projectId)}/save-as`, { entry_id: entryId }),
-
-  researchExportUrl: (runId: string) => `/api/v1/research/${encodeURIComponent(runId)}/export.zip`,
 };

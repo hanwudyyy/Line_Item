@@ -9,10 +9,8 @@
 """
 from __future__ import annotations
 
-from typing import Any
 
 VERSION = 'g5-2a-v1'
-GENERAL_TEMPLATES = ['general', 'bank', 'insurance']  # 模板适用性在 semantics 的 na 组细分
 
 
 def _spec(required, guards, missing, ast):

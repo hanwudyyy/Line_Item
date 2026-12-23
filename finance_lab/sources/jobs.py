@@ -122,13 +122,16 @@ class BuildManager:
             except BaseException as exc:  # noqa: BLE001 - 线程内任何退出都要结束任务，否则后续导入会一直被挡住
                 err = safe_error(exc)
                 upd = {'state': 'failed', 'error': err, 'message': err['message']}
-            update(**upd, finished_at=time.time(), cancelling=False)
-            if self.db_path is not None:
-                try:
-                    task_store.finish(self.db_path, job_id, upd['state'],
-                                      error=(upd.get('error') or {}).get('message'))
-                except Exception:  # noqa: BLE001
-                    diag.event('task_checkpoint_failed', error_type='finish')
+            # 先落库再公布内存终态：外部看到终态时任务表已一致，落库期间仍拒绝并发导入
+            try:
+                if self.db_path is not None:
+                    try:
+                        task_store.finish(self.db_path, job_id, upd['state'],
+                                          error=(upd.get('error') or {}).get('message'))
+                    except Exception:  # noqa: BLE001
+                        diag.event('task_checkpoint_failed', error_type='finish')
+            finally:
+                update(**upd, finished_at=time.time(), cancelling=False)
             diag.span_duration('build_job', started, sample=info.get('sample'), status=upd['state'],
                                error_type=(upd.get('error') or {}).get('code'))
 

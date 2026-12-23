@@ -1,6 +1,6 @@
 # 开发指南
 
-[返回项目首页](../README.md) · [演示](walkthrough.md) · [G6 计划与进度](G6_易用性与产品减法计划.md)
+[返回项目首页](../README.md) · [演示](walkthrough.md) · [更新记录](../CHANGELOG.md) · [G7 计划与进度](G7_稳定性与精简优化计划.md)
 
 ## 本地开发
 
@@ -23,6 +23,26 @@ FINANCE_LAB_DB=/tmp/finance-lab-trial.duckdb make api
 ```
 
 服务按单用户本机使用设计，不要把端口直接暴露到公网。
+
+## 升级与备份
+
+旧数据库在新版本首次启动时自动升级。每项升级只做一次，写入前在数据库旁边留一份备份：
+
+| 备份文件（`finance_lab.duckdb` 之后的部分） | 何时产生 |
+|---|---|
+| `.pre_b1.bak` | 首版数据表改为按期间保存 |
+| `.pre_exact_amount_v1.bak` | 金额改为精确保存 |
+| `.pre_directory_v1.bak` | 把旧研究补进研究目录 |
+
+备份和原库差不多大，确认新版本正常后可以自行删除。
+
+需要退回时，先关闭服务，把当前的 `finance_lab.duckdb` 改名留存，再把对应的备份复制为 `finance_lab.duckdb`，并切回旧版代码。备份之后新做的研究不在备份里，需要的话先导出。
+
+补录中途失败时不会写入任何内容，下次启动会重试。也可以先预览将要补录什么，不写入数据：
+
+```bash
+.isolated/bin/python -m finance_lab.research_migration data/processed/finance_lab.duckdb
+```
 
 ## 系统怎样工作
 

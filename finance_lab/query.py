@@ -7,7 +7,7 @@ from copy import deepcopy
 from fractions import Fraction
 from pathlib import Path
 
-from .core import EXPECTED_HEADER, run as run_v01
+from .core import run as run_v01
 from .intent import validate_plan
 from .storage import (
     RULE_VERSION,
@@ -18,13 +18,6 @@ from .storage import (
     run_from_snapshot,
 )
 from .tasks import get_task, has_task
-
-_OPS = {
-    'gt': lambda a, b: a > b,
-    'ge': lambda a, b: a >= b,
-    'lt': lambda a, b: a < b,
-    'le': lambda a, b: a <= b,
-}
 
 
 def _compute_universe_digest(dataset: str, year: int, industry: str, result: dict) -> str:

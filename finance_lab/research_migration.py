@@ -2,13 +2,15 @@
 from __future__ import annotations
 
 import json
-from collections import Counter, defaultdict
+import os
+import shutil
+from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from .research_directory import ResearchDirectory
-from .storage import _connect
+from .storage import _SCHEMA_MIGRATIONS_DDL, _connect, _get_db_lock
 
 
 def _at(value: Any) -> str:
@@ -169,7 +171,13 @@ def migration_preview(db_path: Path | str) -> dict:
 def migrate_directory(db_path: Path | str) -> dict:
     projects, preview = _scan(db_path)
     directory = ResearchDirectory(db_path)
+    with directory.one_connection():
+        return _write_directory(directory, projects, preview)
+
+
+def _write_directory(directory: ResearchDirectory, projects: list[dict], preview: dict) -> dict:
     added_projects = added_entries = 0
+    touched: dict[str, set[str]] = defaultdict(set)
     for group in projects:
         session = group['session']
         existing = None
@@ -205,14 +213,55 @@ def migrate_directory(db_path: Path | str) -> dict:
                                 study_id=entry.get('study_id'), result_id=entry.get('result_id'), run_id=entry.get('run_id'),
                                 request_id=request_id, parent_entry_id=parent, created_at=entry.get('created_at') or None,
                                 activity_at=entry.get('created_at') or None)
-            added_entries += directory.get(session, project_id)['history_total'] > before
+            if directory.get(session, project_id)['history_total'] > before:
+                added_entries += 1
+                touched[session].add(project_id)
             if entry.get('request_id'):
                 entry_ids[entry['request_id']] = request_id
-    with _connect(db_path, read_only=True) as con:
-        sessions = [r[0] for r in con.execute('SELECT DISTINCT session_id FROM research_projects').fetchall()]
-    for session in sessions:
-        directory.refresh_visibility(session)
+    for session, ids in touched.items():  # 原来就完整的研究不刷新，名称和时间保持不变
+        directory.refresh_visibility(session, ids)
     return {**preview, 'added_projects': added_projects, 'added_entries': int(added_entries)}
+
+
+BACKFILL = 'research_directory_backfill_v1'
+
+
+def _has_missing(db_path: Path, projects: list[dict]) -> bool:
+    with _connect(db_path, read_only=True) as con:
+        if 'research_entries' not in {r[0] for r in con.execute('SHOW TABLES').fetchall()}:
+            return bool(projects)
+        known = {x for row in con.execute('SELECT run_id, result_id, question_id FROM research_entries').fetchall() for x in row if x}
+    return any(not known & {e.get('run_id'), e.get('result_id'), e.get('question_id')}
+               for p in projects for e in p['entries'])
+
+
+def backfill_directory_once(db_path: Path | str) -> dict | None:
+    """服务启动时调用：把目录功能出现之前的研究补进目录，每个库只做一次。
+
+    有内容要补时先备份。原记录不改；中途失败则全部不写，下次启动重试。
+    """
+    path = Path(db_path)
+    if not path.is_file():
+        return None
+    with _get_db_lock(path):
+        with _connect(path) as con:
+            con.execute(_SCHEMA_MIGRATIONS_DDL)
+            if con.execute('SELECT 1 FROM schema_migrations WHERE name = ?', [BACKFILL]).fetchone():
+                return None
+            con.execute('CHECKPOINT')
+        projects, _ = _scan(path)
+        result = {'added_projects': 0, 'added_entries': 0}
+        if _has_missing(path, projects):
+            backup = path.with_name(path.name + '.pre_directory_v1.bak')
+            if not backup.exists():
+                partial = backup.with_name(backup.name + '.tmp')
+                shutil.copy2(path, partial)
+                os.replace(partial, backup)
+            done = migrate_directory(path)
+            result = {k: done[k] for k in result}
+        with _connect(path) as con:
+            con.execute('INSERT INTO schema_migrations (name) VALUES (?)', [BACKFILL])
+    return result
 
 
 if __name__ == '__main__':

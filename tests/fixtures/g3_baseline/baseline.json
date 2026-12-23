@@ -117,7 +117,7 @@
    "id": "quick_c15_compare",
    "group": "clean",
    "title": "快速回答·compare",
-   "digest": "0d1b3ad45397507cebfee7c4cc2e49892e831048c7eb047d5efd927345e4eda1",
+   "digest": "b75e6fe1f5ebe562934bc0cba22244d6aa0fe6083b947a8d7ff03ecb265eebd8",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
@@ -137,8 +137,8 @@
     }
    },
    "seconds": [
-    1.48,
-    1.41
+    2.07,
+    1.32
    ]
   },
   {
@@ -313,7 +313,7 @@
    "id": "research_c15_compare",
    "group": "clean",
    "title": "深入研究·规则·compare",
-   "digest": "090791084147f153da17948d728cfc9162efc29d2390823e3cc472a4f617bd46",
+   "digest": "7326889b03673cd0be481e72f720a49c8ab32c90ee69cda2d40daaebe8e1b3e1",
    "counts": {
     "program_runs": 1,
     "task_runs": 0,
@@ -333,8 +333,8 @@
     }
    },
    "seconds": [
-    0.2,
-    0.2
+    0.31,
+    0.31
    ]
   },
   {

@@ -2,7 +2,6 @@ import { AnnualSeries } from './SharedFigures';
 import { useCatalog } from '../../lib/catalog';
 import { currencyLabel, fmtDelta, fmtValue, isMoneyUnit, unitSuffix } from '../../lib/format';
 import type { Dict, Execution } from '../../types';
-import { LineChart } from '../charts';
 import { Callout, Stat } from '../ui';
 import { Headline, TableWrap } from './common';
 
@@ -23,6 +22,7 @@ export function moneyScale(values: number[], unit: string, word?: string): { div
 export function unitLabel(unit?: string, word?: string): string {
   if (unit === '%') return '单位：%';
   if (isMoneyUnit(unit)) return `单位：${word || currencyLabel()}`;
+  if (unit === 'percentage_point') return '单位：个百分点';
   if (unit && unit !== 'ratio') return `单位：${unit}`;
   return '比值';
 }

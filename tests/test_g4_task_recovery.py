@@ -10,9 +10,9 @@ import time
 
 import pytest
 
-from finance_lab import task_store
+from finance_lab import diagnostics as diag, task_store
 from finance_lab.sources.jobs import BuildManager
-from finance_lab.sources.base import BuildCancelled
+from finance_lab.sources.base import BuildCancelled, SourceError
 from tests.g3_baseline import environment, research_chain
 
 
@@ -71,6 +71,110 @@ def test_import_cancel_two_phase(tmp_path):
     assert _wait_terminal(m)['state'] == 'cancelled'  # 工作线程确认后才已取消
     (t,) = task_store.list_tasks(db)
     assert t['state'] == 'cancelled' and t['stage'] == 'download' and t['done'] == 1
+
+
+def test_import_terminal_waits_for_db_finish(tmp_path, monkeypatch):
+    """落库未完成前内存仍为 running 且拒绝并发导入；落库后内存与任务表均为终态。"""
+    db = tmp_path / 't.duckdb'
+    m = BuildManager(db)
+    entered = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
+    real_finish = task_store.finish
+
+    def slow_finish(*args, **kwargs):
+        entered.set()
+        try:
+            release.wait(5)
+            return real_finish(*args, **kwargs)
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(task_store, 'finish', slow_finish)
+
+    def build(report):
+        report('download', 1, 1)
+        return {'members': 1, 'sample': 'test_sample'}
+
+    try:
+        job = _launch_build(m, build)
+        assert entered.wait(5), '未进入 task_store.finish'
+        # 落库期间：内存和任务表仍为 running，拒绝并发导入，取消请求仍可安全应答
+        assert m.status()['state'] == 'running'
+        (row,) = task_store.list_tasks(db)
+        assert row['state'] == 'running'
+        with pytest.raises(SourceError) as exc_info:
+            _launch_build(m, lambda _report: {'members': 0})
+        assert exc_info.value.code == 'build_busy'
+        cancelling = m.cancel()
+        assert cancelling['state'] == 'running' and cancelling['cancelling'] is True
+    finally:
+        release.set()
+        if entered.is_set():
+            finished.wait(5)
+
+    final = _wait_terminal(m)
+    assert final['id'] == job['id'] and final['state'] == 'done'
+    assert final['cancelling'] is False
+    assert final['finished_at'] is not None
+    (t,) = task_store.list_tasks(db)
+    assert t['task_id'] == job['id'] and t['state'] == 'done' and t['finished_at']
+
+
+def test_import_finish_error_still_reaches_terminal_and_unblocks_next(tmp_path, monkeypatch):
+    """task_store.finish 失败时仍记录诊断并进入终态，后续导入不被永久阻塞。"""
+    db = tmp_path / 't.duckdb'
+    m = BuildManager(db)
+    entered = threading.Event()
+    allow_fail = threading.Event()
+    failed_done = threading.Event()
+    events: list[tuple[str, dict]] = []
+    real_finish = task_store.finish
+    real_event = diag.event
+    failed_once = False
+
+    def failing_finish(*args, **kwargs):
+        nonlocal failed_once
+        if not failed_once:
+            failed_once = True
+            entered.set()
+            try:
+                allow_fail.wait(5)
+                raise RuntimeError('模拟数据库写入失败')
+            finally:
+                failed_done.set()
+        return real_finish(*args, **kwargs)
+
+    def record_event(name, **fields):
+        if name == 'task_checkpoint_failed':
+            events.append((name, fields))
+        return real_event(name, **fields)
+
+    monkeypatch.setattr(task_store, 'finish', failing_finish)
+    monkeypatch.setattr(diag, 'event', record_event)
+
+    try:
+        first = _launch_build(m, lambda _report: {'members': 2, 'sample': 'test_sample'})
+        assert entered.wait(5), '未进入 task_store.finish'
+        assert m.status()['state'] == 'running'
+    finally:
+        allow_fail.set()
+        if entered.is_set():
+            failed_done.wait(5)
+
+    final = _wait_terminal(m)
+    assert final['id'] == first['id'] and final['state'] == 'done'
+    assert final['cancelling'] is False
+    assert final['finished_at'] is not None
+    assert ('task_checkpoint_failed', {'error_type': 'finish'}) in events
+
+    # 后续导入仍可正常启动并完成
+    second = _launch_build(m, lambda _report: {'members': 1, 'sample': 'test_sample'})
+    assert second['id'] != first['id']
+    second_final = _wait_terminal(m)
+    assert second_final['id'] == second['id'] and second_final['state'] == 'done'
+    by_id = {t['task_id']: t for t in task_store.list_tasks(db)}
+    assert by_id[second['id']]['state'] == 'done' and by_id[second['id']]['finished_at']
 
 
 def test_restart_marks_interrupted_and_keeps_failure_distinct(tmp_path):

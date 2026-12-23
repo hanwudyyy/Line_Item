@@ -2,7 +2,6 @@ import { DupontBridge } from './SharedFigures';
 import { useCatalog } from '../../lib/catalog';
 import { fmtNum, fmtSigned, fmtValue } from '../../lib/format';
 import type { Dict, Execution } from '../../types';
-import { Waterfall } from '../charts';
 import { Callout, Stat, Term } from '../ui';
 import { Notes } from '../Notes';
 import { Frame } from './g5Views';
@@ -71,7 +70,7 @@ export function DupontStats({ ex }: P) {
 
 /** 瀑布图：读取拆解结果（起点、各因子贡献、终点）。 */
 export function DupontWaterfall({ ex }: P) {
-  const { cat, r, order, contrib } = useDupont(ex);
+  const { r, order, contrib } = useDupont(ex);
   return (
     <Frame title="变化来自哪里" note="单位：个百分点"><DupontBridge data={r} order={order} contributions={contrib} /></Frame>
   );

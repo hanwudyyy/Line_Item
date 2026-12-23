@@ -23,6 +23,7 @@ from typing import Any
 
 from .core import ROOT
 from .periods import decode
+from .sources.sample_files import atomic_write
 
 PERIOD_ROOT = ROOT / 'samples/periods'
 MANIFEST_SCHEMA = 'period-manifest-v1'
@@ -41,12 +42,6 @@ MARKET_NOTE = {
 
 def _sha(b: bytes) -> str:
     return hashlib.sha256(b).hexdigest()
-
-
-def _atomic(path: Path, data: bytes) -> None:
-    tmp = path.with_name(f'.{path.name}.{os.getpid()}.tmp')
-    tmp.write_bytes(data)
-    os.replace(tmp, path)
 
 
 def _dump(obj) -> bytes:
@@ -226,7 +221,7 @@ def switch(sample: str, vid: str, *, root: Path | None = None) -> None:
     old = json.loads(cur.read_text(encoding='utf-8'))['version'] if cur.is_file() else None
     if old and old != vid:
         hist = [*hist, old][-20:]
-    _atomic(cur, (json.dumps({'version': vid, 'history': hist}, ensure_ascii=False, indent=1) + '\n').encode('utf-8'))
+    atomic_write(cur, (json.dumps({'version': vid, 'history': hist}, ensure_ascii=False, indent=1) + '\n').encode('utf-8'))
 
 
 def versions(sample: str, root: Path | None = None) -> list[str]:

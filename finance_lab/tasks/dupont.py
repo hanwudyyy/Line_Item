@@ -9,7 +9,7 @@ from fractions import Fraction
 from typing import Any, Callable
 
 from ..stats_engine import DEFAULT_DUPONT_CHAIN_ORDER, evaluate_dupont_change
-from .base import TaskPlugin, fraction_str
+from .base import TaskPlugin
 
 _DUPONT_REQUIRED_FIELDS = ('revenue', 'parent_profit', 'assets', 'parent_equity')
 _FACTOR_LABELS = {

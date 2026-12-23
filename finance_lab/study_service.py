@@ -33,7 +33,6 @@ from .query import execute_confirmed_plan, resolve_ops_source
 from .report import build_report_bundle_zip, generate_study_report
 from .schema import normalize_stock_code
 from .storage import _authorize_snapshot, _connect, init_db, run_db_write
-from .dictionary import canonical_metric_id, get_metric
 from .tasks import get_task, has_task
 from .tools import ToolRunner
 
@@ -227,11 +226,6 @@ class InMemoryStudyStore:
         self._studies: dict[str, dict[str, Any]] = {}
         self._operations: dict[str, dict[str, Any]] = {}
         self._results: dict[str, dict[str, Any]] = {}
-
-    def register_blob(self, snapshot_id: str, blob: bytes, *, owner_session: str | None = None) -> None:
-        with self._lock:
-            self._blobs[snapshot_id] = blob
-            self._owners[snapshot_id] = owner_session
 
     def authorize_snapshot(self, session_id: str, *, snapshot_id: str) -> None:
         with self._lock:

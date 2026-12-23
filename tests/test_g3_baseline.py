@@ -84,9 +84,3 @@ def test_followup_after_rejection_is_accepted(tmp_path):
         nxt = c.post('/api/v1/research/start', json={'sample': 'xm_test', 'question': '改问净利率', 'engine': 'rule',
                                                      'mode': 'auto', 'parent_run_id': r['run_id']})
     assert nxt.status_code == 200
-
-
-def test_rule_resolver_accepts_common_short_names():
-    from finance_lab.topics import resolve_companies
-    from tests.test_g2_13_b7_review import _panel
-    assert '7203.JP' in resolve_companies('丰田和通用汽车 2024 年的净利率', _panel())['codes']

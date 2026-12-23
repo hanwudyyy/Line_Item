@@ -21,7 +21,6 @@ from .dictionary import INDICATOR_DICTIONARY, canonical_metric_id, get_metric
 from .stats_engine import fisher_exact_two_sided, permutation_mean_diff_test
 from .tasks.ranking import exact_quantiles, rank_metric_items
 
-KERNEL_VERSION = 'g2-kernel-v2'
 
 MetricOf = Callable[[str, str, int], 'tuple[Fraction | None, str | None]']
 Entry = tuple[str, str]  # (公司代码, 名称)

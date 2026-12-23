@@ -11,7 +11,8 @@ interface Props {
   historyOpen: boolean;
   onHistory: (open: boolean) => void;
   onOpenEntry: (entryId: string) => void;
-  onRename: (title: string) => Promise<void>;
+  /** 返回失败原因；成功时为 null */
+  onRename: (title: string) => Promise<string | null>;
   onSaveAs: () => void;
   onArchive: () => void;
 }
@@ -33,9 +34,12 @@ export function ProjectHeader({ detail, viewed, sampleTitle, period, busy, histo
   const box = useRef<HTMLDivElement>(null);
   const menuBtn = useRef<HTMLButtonElement>(null);
   const cancel = useRef(false);
+  const byKeyRef = useRef(false);
+  const [saving, setSaving] = useState(false);
+  const [renameError, setRenameError] = useState<string | null>(null);
   const latest = outcomes.find((o) => o.latest);
   const older = Boolean(viewed && latest && !viewed.latest);
-  useEffect(() => { setEditing(false); setMenu(false); }, [project.project_id]);
+  useEffect(() => { setEditing(false); setMenu(false); setRenameError(null); setSaving(false); }, [project.project_id]);
   useEffect(() => {
     if (!menu) return;
     const away = (e: MouseEvent) => !box.current?.contains(e.target as Node) && setMenu(false);
@@ -44,23 +48,33 @@ export function ProjectHeader({ detail, viewed, sampleTitle, period, busy, histo
     document.addEventListener('keydown', key);
     return () => { document.removeEventListener('mousedown', away); document.removeEventListener('keydown', key); };
   }, [menu]);
+  /** 保存失败时留在编辑状态，写好的名称不丢；用键盘完成时焦点回到“更多”。 */
+  const finish = async (input: HTMLInputElement, byKey: boolean) => {
+    const back = () => { if (byKey) window.requestAnimationFrame(() => menuBtn.current?.focus()); };
+    const next = input.value.trim();
+    if (cancel.current || !next || next === project.title) { setEditing(false); setRenameError(null); back(); return; }
+    setSaving(true);
+    const failed = await onRename(next);
+    setSaving(false);
+    setRenameError(failed);
+    if (failed) { if (byKey) input.focus(); return; }
+    setEditing(false);
+    back();
+  };
   const act = (fn: () => void) => () => { setMenu(false); fn(); };
   return (
     <header className="pj-head" id="project-head">
       <div className="ph-row">
         {editing ? (
-          <input className="ph-input" aria-label="研究名称" defaultValue={project.title} autoFocus maxLength={120}
-            onFocus={(e) => { cancel.current = false; e.target.select(); }}
+          <input className="ph-input" aria-label="研究名称" defaultValue={project.title} autoFocus maxLength={120} readOnly={saving}
+            aria-invalid={Boolean(renameError)} aria-describedby={renameError ? 'rename-error' : undefined}
+            onFocus={(e) => { cancel.current = false; if (!renameError) e.target.select(); }}
             onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing) return;
-              if (e.key === 'Enter') e.currentTarget.blur();
-              if (e.key === 'Escape') { cancel.current = true; e.currentTarget.blur(); }
+              if (e.nativeEvent.isComposing || saving) return;
+              if (e.key === 'Enter') { byKeyRef.current = true; e.currentTarget.blur(); }
+              if (e.key === 'Escape') { cancel.current = true; byKeyRef.current = true; e.currentTarget.blur(); }
             }}
-            onBlur={(e) => {
-              const next = e.target.value.trim();
-              setEditing(false);
-              if (!cancel.current && next && next !== project.title) void onRename(next);
-            }} />
+            onBlur={(e) => { const byKey = byKeyRef.current; byKeyRef.current = false; if (!saving) void finish(e.currentTarget, byKey); }} />
         ) : <h1 title={project.title}>{project.title}</h1>}
         <div className="ph-act" ref={box}>
           {outcomes.length > 0 && (
@@ -76,6 +90,7 @@ export function ProjectHeader({ detail, viewed, sampleTitle, period, busy, histo
           )}
         </div>
       </div>
+      {editing && renameError && <p className="error-text" id="rename-error" role="alert">没有改名：{renameError} 名称还在上面，按 Enter 重试，按 Esc 放弃。</p>}
       <p className="ph-meta">
         <span>{sampleTitle}</span>
         {period && <span>{/^\d{4}(–\d{4})?$/.test(period) ? `${period} 年` : period}</span>}

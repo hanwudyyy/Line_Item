@@ -584,8 +584,10 @@ export interface ResearchRecord {
   revision: number;
   /** 仅在读取时附带：这项研究正在执行（重新打开页面后据此接上进度），不属于研究记录。 */
   running?: { token: string; elapsed: number };
+  /** 仅在读取时附带：上次执行时服务中断，结果没有保存，可重新确认。 */
+  interrupted?: boolean;
   budget: { model_calls: number; op_steps: number; review_rounds: number | null };
-  usage: { model_calls: number; successes?: number; failures?: number; latency_ms?: number; prompt_tokens?: number; completion_tokens?: number; tokens_known?: boolean };
+  usage: { model_calls: number; extra_calls?: number; successes?: number; failures?: number; latency_ms?: number; prompt_tokens?: number; completion_tokens?: number; tokens_known?: boolean };
   understanding: {
     source?: string;
     intent?: string;
@@ -665,14 +667,6 @@ export type ContentBlock =
   | { id: string; type: 'evidence'; sub_question: string | null; facts: string[]; interpretations: string[] }
   | { id: string; type: 'limits'; items: Array<{ text: string; finding?: string; kind?: string }> };
 
-export interface ResearchRunItem {
-  run_id: string;
-  sample: string;
-  question: string;
-  status: string;
-  updated_at: string;
-}
-
 export interface ResearchProjectItem {
   project_id: string;
   title: string;
@@ -685,6 +679,7 @@ export interface ResearchProjectItem {
   created_at: string;
   activity_at: string;
   revision: number;
+  running?: boolean;
   head?: { kind: string; result_id: string | null; run_id: string | null; study_id: string | null } | null;
 }
 

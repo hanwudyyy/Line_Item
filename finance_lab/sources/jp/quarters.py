@@ -108,11 +108,6 @@ def _ctx_facts(rows, ctxs):
     return out
 
 
-def _quarter_names(names: list[str]) -> list[str]:
-    """季度报告的经营指标摘要科目与年报同名；按年报映射的候选顺序取。"""
-    return names
-
-
 def edinet_disclosures(member, docs, client, years):
     """EDINET：返回 {fy: {(field, q): Disclosure}}、当季三个月值、缺口。"""
     cid = company_id(member['edinet_code'])

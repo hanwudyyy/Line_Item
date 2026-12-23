@@ -18,7 +18,9 @@ export function QuickResult({ view, checks, download, busy, onDeepen }: Props) {
       <Disclosure key={`c-${checks.runningChecks}`} summary="稳健性检查" defaultOpen={checks.runningChecks || checks.batches.some((b) => b.primary_result_id === view.ex.e1?.result_id)}>
         <RobustnessPanel target={view.ex} {...checks} />
       </Disclosure>
-      <Disclosure summary="报告与复算包"><ExportPanel {...download} /></Disclosure>
+      <Disclosure summary="报告与复算包" reveal={Boolean(download.error)}>
+        <ExportPanel {...download} />
+      </Disclosure>
       <button type="button" className="fold-act" disabled={busy} onClick={onDeepen}>继续深入<span aria-hidden>→</span></button>
     </>} />
   );

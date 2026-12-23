@@ -1,5 +1,6 @@
-import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { fmtNum, isNum } from '../lib/format';
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode, type RefObject } from 'react';
+import { axisFocus } from '../lib/axisFocus';
+import { fmtNum, fmtSigned, isNum } from '../lib/format';
 
 /*
  * 图表绘制：不依赖图表库，颜色全部取自 CSS 变量。
@@ -29,12 +30,21 @@ interface TipState { x: number; y: number; body: ReactNode }
 /** 画布：draw 收到真实宽度和悬停提示的登记函数。 */
 export function Canvas({ label, draw, note }: {
   label: string;
-  draw: (w: number, tip: (x: number, y: number, body: ReactNode) => { onPointerEnter: () => void; onPointerLeave: () => void }) => { h: number; body: ReactNode } | null;
+  draw: (w: number, tip: (x: number, y: number, body: ReactNode) => { onPointerEnter: () => void; onPointerLeave: (e: PointerEvent) => void }) => { h: number; body: ReactNode } | null;
   note?: ReactNode;
 }) {
   const [ref, w] = useWidth<HTMLElement>();
   const [tip, setTip] = useState<TipState | null>(null);
-  const out = draw(w, (x, y, body) => ({ onPointerEnter: () => setTip({ x, y, body }), onPointerLeave: () => setTip(null) }));
+  const entered = useRef(0);
+  // 触屏手指抬起也会触发 leave：点按后保留提示，点别处再收起
+  const out = draw(w, (x, y, body) => ({ onPointerEnter: () => { entered.current = performance.now(); setTip({ x, y, body }); }, onPointerLeave: (e) => { if (e.pointerType !== 'touch') setTip(null); } }));
+  useEffect(() => {
+    if (!tip) return;
+    // 点中另一个数据点时 enter 紧挨着先触发，提示已经换好，不要再收起
+    const away = (e: globalThis.PointerEvent) => { if (e.pointerType === 'touch' && performance.now() - entered.current > 100) setTip(null); };
+    document.addEventListener('pointerdown', away);
+    return () => document.removeEventListener('pointerdown', away);
+  }, [tip]);
   if (!out) return null;
   return (
     <figure className="chart" ref={ref}>
@@ -128,7 +138,6 @@ function ticks(lo: number, hi: number, count = 5): number[] {
   return out;
 }
 
-const signed = (v: number, d = 2) => `${v >= 0 ? '+' : '−'}${fmtNum(Math.abs(v), d)}`;
 /** 期数多时只标部分横轴标签，末期始终标出。 */
 const showTick = (i: number, n: number, slot: number, need = 40) => {
   const every = Math.max(1, Math.ceil(need / slot));
@@ -145,12 +154,14 @@ export interface StripPoint {
   highlight?: boolean;
 }
 
-export function RankStrip({ points, q1, median, q3, unit = '', label }: {
+export function RankStrip({ points, q1, median, q3, unit = '', format, label }: {
   points: StripPoint[];
   q1?: number | null;
   median?: number | null;
   q3?: number | null;
   unit?: string;
+  /** 数值自带单位时使用（如金额换算到亿/万），此时不再加 unit。 */
+  format?: (v: number) => string;
   label: string;
 }) {
   if (!points.length) return null;
@@ -162,7 +173,7 @@ export function RankStrip({ points, q1, median, q3, unit = '', label }: {
   const [lo, hi] = niceExtent(inside.length ? inside : points.map((p) => p.value), 0.04);
   const low = points.filter((p) => p.value < lo);
   const high = points.filter((p) => p.value > hi);
-  const val = (v: number) => `${fmtNum(v)}${unit}`;
+  const val = format ?? ((v: number) => `${fmtNum(v)}${unit}`);
   const target = points.find((p) => p.highlight);
   const peers = points.filter((p) => !p.highlight);
   return (
@@ -172,7 +183,7 @@ export function RankStrip({ points, q1, median, q3, unit = '', label }: {
         <span className="legend">
           {target && <><svg width="9" height="14" aria-hidden><LetterI x={4.5} y1={1} y2={13} w={8} /></svg>{target.name}</>}
           <i className="lg-dot" />同行
-          {isNum(q1) && isNum(q3) && <><i className="lg-band" />中间 50%：{fmtNum(q1)}–{val(q3)}</>}
+          {isNum(q1) && isNum(q3) && <><i className="lg-band" />中间 50%：{format ? format(q1) : fmtNum(q1)}–{val(q3)}</>}
         </span>
       }
       draw={(w, tip) => {
@@ -196,7 +207,10 @@ export function RankStrip({ points, q1, median, q3, unit = '', label }: {
           const tw = textW(text, size) / 2;
           return Math.min(Math.max(px, tw + 2), w - tw - 2);
         };
-        const tText = target ? `${target.name} ${val(target.value)}` : '';
+        /** 公司名太长时省略，数值始终完整；全名在提示和明细表里 */
+        const short = (p: StripPoint, size: number, tail = '') => wrap(p.name, w - 12 - textW(` ${val(p.value)}${tail}`, size), size, 1)[0] || p.name;
+        const tName = target ? short(target, 16) : '';
+        const tText = target ? `${tName} ${val(target.value)}` : '';
         const mText = isNum(median) ? `中位数 ${val(median)}` : '';
         const tx = target ? clampX(x(target.value), tText, 16) : 0;
         const mx = isNum(median) ? clampX(x(median), mText, 12.5) : 0;
@@ -211,9 +225,9 @@ export function RankStrip({ points, q1, median, q3, unit = '', label }: {
         const apart = Boolean(split && split.t - tw / 2 > 0 && split.t + tw / 2 < w && split.m - mw / 2 > 0 && split.m + mw / 2 < w);
         const clash = near && !apart;
         // 两端各写一家：轴外的写明在轴外，否则写最低、最高的同行
-        const lowText = low.length === 1 ? `${low[0].name} ${val(low[0].value)}（轴外）` : low.length ? `另有 ${low.length} 家低于 ${val(lo)}` : peers.length ? `${placed[0].name} ${val(placed[0].value)}` : '';
+        const lowText = low.length === 1 ? `${short(low[0], 12.5, '（轴外）')} ${val(low[0].value)}（轴外）` : low.length ? `另有 ${low.length} 家低于 ${val(lo)}` : peers.length ? `${short(placed[0], 12.5)} ${val(placed[0].value)}` : '';
         const top = placed[placed.length - 1];
-        const highText = high.length === 1 ? `${high[0].name} ${val(high[0].value)}（轴外）` : high.length ? `另有 ${high.length} 家高于 ${val(hi)}` : top ? `${top.name} ${val(top.value)}` : '';
+        const highText = high.length === 1 ? `${short(high[0], 12.5, '（轴外）')} ${val(high[0].value)}（轴外）` : high.length ? `另有 ${high.length} 家高于 ${val(hi)}` : top ? `${short(top, 12.5)} ${val(top.value)}` : '';
         const lx = low.length || !placed.length ? left - 8 : Math.max(2, placed[0].px - R);
         const hx = high.length || !top ? right + 8 : Math.min(w - 2, top.px + R);
         const bottomClash = lx + textW(lowText, 12.5) + textW(highText, 12.5) + 12 > hx;
@@ -238,7 +252,7 @@ export function RankStrip({ points, q1, median, q3, unit = '', label }: {
                   <LetterI x={x(target.value)} y1={y - 20} y2={y + 20} w={18} />
                 </g>
               )}
-              {target && <text x={apart ? split!.t : tx} y={20} className="c-big hi" textAnchor="middle"><tspan className="c-name">{target.name}</tspan> {val(target.value)}</text>}
+              {target && <text x={apart ? split!.t : tx} y={20} className="c-big hi" textAnchor="middle"><title>{target.name}</title><tspan className="c-name">{tName}</tspan> {val(target.value)}</text>}
               {mText && <text x={apart ? split!.m : mx} y={clash ? h - 4 : 20} className="c-note" textAnchor="middle">{mText}</text>}
               {lowText && lowText !== highText && <text x={lx} y={by} className="c-note">{lowText}</text>}
               {highText && <text x={hx} y={by + (bottomClash ? 17 : 0)} className="c-note" textAnchor="end">{highText}</text>}
@@ -318,11 +332,11 @@ export function Waterfall({ steps, unit = '%', label }: { steps: WaterfallStep[]
             const y2 = Math.max(y(Math.min(from, b.to)), y1 + 2);
             const next = bars[i + 1];
             const cls = b.kind === 'total' ? 'c-total' : b.value >= 0 ? 'c-plus' : 'c-minus';
-            const text = b.kind === 'total' ? `${fmtNum(b.value)}${unit}` : signed(b.value);
+            const text = b.kind === 'total' ? `${fmtNum(b.value)}${unit}` : fmtSigned(b.value);
             const base = y(cut ? lo : 0);
             const down = b.kind === 'total' && !cut && b.to < 0; // 负的合计从零线向下画，双线放在零线上方
             return (
-              <g key={`${b.label}${i}`} {...tip(cx, y1 - 8, <><b>{b.label}</b> {text}{b.kind === 'delta' ? unit : ''}</>)}>
+              <g key={`${b.label}${i}`} {...tip(cx, y1 - 8, <><b>{b.label}</b> {text}{b.kind === 'delta' ? (unit === '%' ? ' 个百分点' : unit) : ''}</>)}>
                 <rect x={cx - slot / 2} y={0} width={slot} height={bottom + 40} fill="transparent" />
                 <rect x={cx - bw / 2} y={y1} width={bw} height={y2 - y1} className={cls} />
                 {b.kind === 'total' && <Rails x1={cx - bw / 2 - 5} x2={cx + bw / 2 + 5} y={down ? base - 8 : base + 4} gap={4} />}
@@ -441,14 +455,25 @@ export function MultiLine({ series, unit = '', label, years, area, mark, tickLab
   /** 参考线，例如指数的基期 100。 */
   refLine?: { value: number; label: string };
 }) {
+  const [full, setFull] = useState(false);
   const all = [...series.flatMap((s) => s.points.map((p) => p.value)).filter(isNum), ...(area?.points || []).flatMap((p) => [p.lo, p.hi]), ...(refLine ? [refLine.value] : [])] as number[];
   if (!series.some((s) => s.points.some((p) => isNum(p.value)))) return <div className="empty-chart">所选年份均无可用数据</div>;
-  const [lo, hi] = niceExtent(all, 0.06);
+  // 个别公司的极端值会把其余线压成一条：默认只覆盖主体，超出的点用箭头标出，可切换回完整范围。
+  const focus = area || refLine ? null : axisFocus(series.map((s) => ({ name: s.name, values: s.points.map((p) => p.value) })));
+  const cut = focus && !full ? focus : null;
+  const [lo, hi] = cut ? niceExtent([cut.lo, cut.hi], 0.1) : niceExtent(all, 0.06);
+  const beyond = (v: number) => (cut ? (v < lo ? -1 : v > hi ? 1 : 0) : 0);
+  const lastYear = years[years.length - 1];
+  const tag = (yr: number) => (yr === lastYear ? '' : `（${tickLabels?.[yr] ?? yr}）`); // 末年缺数据时，注明标签是哪一年的数值
   return (
     <Canvas label={label}
-      note={(area || lo > 0 || hi < 0) && (
+      note={(focus || area || lo > 0 || hi < 0) && (
         <span className="legend">
           {area && <><i className="lg-band" />{area.name}</>}
+          {focus && (
+            <span>{cut ? `${cut.outside.join('、')} 超出图的范围，以箭头标出` : `${focus.outside.join('、')} 的数值与其他公司相差很大`}
+              {' '}<button type="button" className="rs-ref" onClick={() => setFull(!full)}>{full ? '放大其他公司' : '显示完整范围'}</button></span>
+          )}
           {(lo > 0 || hi < 0) && <span className="c-axis-note">{ZERO_NOTE}</span>}
         </span>
       )}
@@ -459,18 +484,26 @@ export function MultiLine({ series, unit = '', label, years, area, mark, tickLab
           return last ? { i, s, v: last.value as number, yr: last.year, ly: 0 } : null;
         }).filter(Boolean) as Array<{ i: number; s: LineSeries; v: number; yr: number; ly: number }>;
         const numW = Math.max(...ends.map((e) => textW(`${fmtNum(e.v)}${unit}`, 16)));
-        const nameW = Math.min(narrow ? 92 : 128, Math.max(...ends.map((e) => textW(e.s.name, 12.5))));
+        const maxName = narrow ? 92 : 128;
+        const nameW = Math.max(...ends.map((e) => Math.min(maxName, textW(e.s.name, 12.5)) + textW(tag(e.yr), 12.5)));
         const pad = narrow ? Math.max(numW, nameW) + 14 : numW + nameW + 24;
         const gap = narrow ? 34 : 21;
         const H = Math.max(narrow ? 230 : 260, ends.length * gap + 70);
-        const top = 28;
+        // 超出范围的点按上下两侧排行，每家一行，给标注留出高度
+        const sideRow = (side: number) => series.filter((s) => s.points.some((p) => isNum(p.value) && beyond(p.value) === side));
+        const above = sideRow(1);
+        const below = sideRow(-1);
+        const top = 28 + above.length * 14;
         const axis = H - 34;
-        const bottom = axis - 16;
+        const bottom = axis - 16 - Math.max(0, below.length - 1) * 14;
         const left = 20;
         const right = w - pad - 6;
         const slot = years.length > 1 ? (right - left) / (years.length - 1) : right - left;
         const x = (yr: number) => (years.length === 1 ? (left + right) / 2 : left + years.indexOf(yr) * slot);
-        const y = (v: number) => bottom - ((v - lo) / (hi - lo)) * (bottom - top);
+        const y = (v: number) => bottom - ((Math.min(Math.max(v, lo), hi) - lo) / (hi - lo)) * (bottom - top);
+        const many = above.length + below.length > 1;
+        const farText = (s: LineSeries, v: number) => `${beyond(v) < 0 ? '↓' : '↑'} ${many ? `${s.name} ` : ''}${fmtNum(v, Math.abs(v) < 100 ? 1 : 0)}`;
+        const farFits = series.every((s) => s.points.every((p) => !isNum(p.value) || !beyond(p.value) || textW(farText(s, p.value), 11) + 2 <= slot));
         ends.forEach((e) => { e.ly = y(e.v); });
         ends.sort((a, b) => a.ly - b.ly);
         for (let k = 1; k < ends.length; k++) ends[k].ly = Math.max(ends[k].ly, ends[k - 1].ly + gap);
@@ -492,7 +525,7 @@ export function MultiLine({ series, unit = '', label, years, area, mark, tickLab
                 const segs: string[] = [];
                 let cur: string[] = [];
                 for (const p of s.points) {
-                  if (isNum(p.value)) cur.push(`${x(p.year)},${y(p.value)}`);
+                  if (isNum(p.value) && !beyond(p.value)) cur.push(`${x(p.year)},${y(p.value)}`);
                   else if (cur.length) { segs.push(cur.join(' ')); cur = []; }
                 }
                 if (cur.length) segs.push(cur.join(' '));
@@ -501,8 +534,24 @@ export function MultiLine({ series, unit = '', label, years, area, mark, tickLab
                   <g key={s.key} className={`c-s${(i % 5) + 1}${s.highlight ? ' c-s-hi' : ''}`}>
                     {segs.map((sg) => (sg.includes(' ') ? <polyline key={sg} points={sg} className="c-mline" />
                       : <circle key={sg} cx={sg.split(',')[0]} cy={sg.split(',')[1]} r={3} className="c-mdot" />))}
-                    {e && <circle cx={x(e.yr)} cy={y(e.v)} r={4.5} className="c-mdot" />}
-                    {e && Math.abs(e.ly - y(e.v)) > 5 && <line x1={x(e.yr) + 5} y1={y(e.v)} x2={right + 10} y2={e.ly} className="c-hair" />}
+                    {cut && s.points.slice(1).map((p, k) => {
+                      // 一端在范围内、一端超出：虚线画到边界为止
+                      const a = s.points[k];
+                      if (!isNum(a.value) || !isNum(p.value) || Boolean(beyond(a.value)) === Boolean(beyond(p.value))) return null;
+                      const [near, far] = beyond(a.value) ? [p, a] : [a, p];
+                      const edge = beyond(far.value as number) < 0 ? lo : hi;
+                      const f = (edge - (near.value as number)) / ((far.value as number) - (near.value as number));
+                      return <line key={`far${p.year}`} x1={x(near.year)} y1={y(near.value as number)} x2={x(near.year) + (x(far.year) - x(near.year)) * f} y2={y(edge)} className="c-mline" style={{ strokeDasharray: '2 4' }} />;
+                    })}
+                    {cut && s.points.map((p) => {
+                      const side = isNum(p.value) ? beyond(p.value) : 0;
+                      if (!side || p.year === lastYear) return null; // 末年的数值已写在右侧标签
+                      const text = farFits ? farText(s, p.value as number) : side < 0 ? '↓' : '↑';
+                      const half = textW(text, 12) / 2;
+                      return <text key={`t${p.year}`} x={Math.max(x(p.year), half + 2)} y={side < 0 ? bottom + 13 + below.indexOf(s) * 14 : top - 5 - above.indexOf(s) * 14} className="c-note" textAnchor="middle">{text}</text>;
+                    })}
+                    {e && !beyond(e.v) && <circle cx={x(e.yr)} cy={y(e.v)} r={4.5} className="c-mdot" />}
+                    {e && !beyond(e.v) && Math.abs(e.ly - y(e.v)) > 5 && <line x1={x(e.yr) + 5} y1={y(e.v)} x2={right + 10} y2={e.ly} className="c-hair" />}
                   </g>
                 );
               })}
@@ -510,7 +559,7 @@ export function MultiLine({ series, unit = '', label, years, area, mark, tickLab
                 <g key={e.s.key} className={`c-s${(e.i % 5) + 1}`}>
                   <text x={right + 14} y={e.ly + 5} className="c-big ser">{fmtNum(e.v)}{unit}</text>
                   <text x={narrow ? right + 14 : right + 22 + numW} y={e.ly + (narrow ? 19 : 5)} className="c-note">
-                    <title>{e.s.name}</title>{textW(e.s.name, 12.5) > nameW + 2 ? wrap(e.s.name, nameW - 8, 12.5, 1)[0] : e.s.name}
+                    <title>{e.s.name}</title>{textW(e.s.name, 12.5) > maxName + 2 ? wrap(e.s.name, maxName - 8, 12.5, 1)[0] : e.s.name}{tag(e.yr)}
                   </text>
                 </g>
               ))}
@@ -580,7 +629,7 @@ export function GapLetters({ rows, unit = '', label, name, refName = '同行中�
                     {isNum(m) && <text x={cx} y={up ? y(m) + 18 : y(m) - 8} className="c-num dim" textAnchor="middle">{fmtNum(m)}</text>}
                     {!isNum(t) && <text x={cx} y={224} className="c-note" textAnchor="middle">缺失</text>}
                     <text x={cx} y={260} className="c-tick" textAnchor="middle">{r.year}</text>
-                    {both && <text x={cx} y={278} className={`c-note${now ? ' hi' : ''}`} textAnchor="middle">{signed(t - m)}</text>}
+                    {both && <text x={cx} y={278} className={`c-note${now ? ' hi' : ''}`} textAnchor="middle">{fmtSigned(t - m)}</text>}
                   </g>
                 );
               })}

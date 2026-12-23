@@ -14,6 +14,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any, Callable, Literal
 
+import duckdb
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -30,6 +31,7 @@ from . import semantics as _sem
 from .ops.compile import compile_task_plan
 from .research import ResearchEngine, ResearchError
 from .research_directory import ResearchDirectory
+from .research_migration import backfill_directory_once
 from .research_progress import AlreadyRunning, ProgressRegistry, Cancelled, checkpoint
 from .research_branch import plan_branch, inspect_evidence
 from .research_store import (
@@ -193,14 +195,6 @@ _MODEL_PRESETS: list[dict[str, str]] = [
     {'id': 'anthropic', 'label': 'Anthropic（OpenAI 兼容）', 'base_url': 'https://api.anthropic.com/v1', 'docs_url': 'https://platform.claude.com/docs/en/api/openai-sdk'},
     {'id': 'openrouter', 'label': 'OpenRouter', 'base_url': 'https://openrouter.ai/api/v1', 'docs_url': 'https://openrouter.ai/models'},
 ]
-
-
-def _model_status() -> dict[str, Any]:
-    try:
-        cfg = LLMConfig.from_env()
-    except LLMServiceError:
-        return {'configured': False, 'model': None}
-    return {'configured': True, 'model': cfg.model}
 
 
 def _metric_catalog(available_fields: set[str], template: str = 'general') -> list[dict[str, Any]]:
@@ -573,6 +567,14 @@ def create_app(
                 diag.event('warmup_rest_done', strategy=strategy, samples_total=len(rest),
                            samples_done=done, samples_failed=failed)
 
+            with diag.span('directory_backfill'):
+                try:
+                    done = backfill_directory_once(resolved)
+                    if done:
+                        diag.event('directory_backfill_done', **done)
+                except Exception as exc:  # noqa: BLE001 - 补录失败不影响使用，下次启动重试
+                    diag.event('directory_backfill_failed', error_type=type(exc).__name__)
+
             if strategy != 'current':
                 threading.Thread(target=_warm_rest, name='sample-warmup', daemon=True).start()
         yield
@@ -733,6 +735,13 @@ def create_app(
             return HTTPException(status_code=403, detail={'code': 'forbidden', 'message': str(exc)})
         if isinstance(exc, KeyError):
             return HTTPException(status_code=404, detail={'code': 'not_found', 'message': str(exc)})
+        if isinstance(exc, duckdb.Error):  # 数据库报错含表名和语句，只写诊断，不给用户看
+            diag.event('database_error', error_type=type(exc).__name__, message=str(exc)[:500])
+            busy = isinstance(exc, duckdb.IOException) and 'lock' in str(exc).lower()
+            return HTTPException(status_code=503 if busy else 500, detail={
+                'code': 'database_busy' if busy else 'database_error',
+                'message': '数据库正被另一个程序占用，请关闭它后重试。' if busy else
+                           '读取本机数据库时出错，这次操作没有完成。请重启后再试；仍然出现时，请先备份 data/processed 目录再处理。'})
         return HTTPException(status_code=400, detail={'code': 'bad_request', 'message': str(exc)})
 
     def _all_samples() -> list[dict[str, Any]]:
@@ -880,6 +889,30 @@ def create_app(
             ensure_snapshot(blob, meta)
             return blob, meta
 
+    def _close_interrupted() -> None:
+        """重启后，方案没有生成完的研究标为未完成并补进目录，否则提问会丢失，页面一直显示处理中。"""
+        from .research import _now
+        store = _research_store()
+        for session_id, rec in store.unplanned():
+            left = task_store.state(_resolve_db_path(), rec['run_id'])
+            if left != 'interrupted' and not (left is None and 'index_target' in rec):  # 后者：登记任务之前就中断
+                continue
+            target = rec.pop('index_target', None) or {}
+            if target.get('parent_run_id'):
+                rec['parent_run_id'] = target['parent_run_id']
+            rec.update(status='failed', updated_at=_now(), understanding={
+                'source': 'interrupted', 'reason': '生成方案时服务中断，这项研究没有完成，也没有保存结果。可以重新提交。'})
+            store.save(session_id, rec, expected_revision=rec['revision'])
+            try:
+                _index_research(session_id, rec, project_id=target.get('project_id'), parent_entry_id=target.get('parent_entry_id'))
+            except (KeyError, PermissionError, ValueError):  # 原研究已归档删除或不可见：另立一项，不丢提问
+                _index_research(session_id, {k: v for k, v in rec.items() if k != 'parent_run_id'})
+
+    try:
+        _close_interrupted()
+    except Exception:  # noqa: BLE001 - 不阻断启动
+        diag.event('task_checkpoint_failed', error_type='interrupted_research')
+
     def _research_public(record: dict, session_id: str | None = None) -> dict[str, Any]:
         out = deepcopy(record)
         from .research_update import update_capability
@@ -1023,6 +1056,10 @@ def create_app(
             rec = eng.new_record(req.question.strip(), req.sample, req.mode, req.budget)
             rec.update(engine='model' if eng.client is not None else 'rule', snapshot=snapshot, request_id=req.token,
                        request_fingerprint=request_fingerprint)
+            # 只在方案生成完之前保留：这期间服务中断，重启后据此归入原来的研究
+            rec['index_target'] = {'project_id': req.project_id, 'parent_entry_id': req.parent_entry_id}
+            if parent:
+                rec['index_target']['parent_run_id'] = parent['run_id']
             diag.bind(run_id=rec['run_id'])
             # 创建即持久化；唯一请求键让并发重复提交复用同一条记录。
             saved = store.save(session_id, rec)
@@ -1033,6 +1070,7 @@ def create_app(
                     rec.update(parent_run_id=parent['run_id'], followup=req.question.strip())
 
                 def start():
+                    rec.pop('index_target', None)
                     if parent:
                         from .continuation import chain_of, record_state
                         plan_branch(eng, rec, parent, chain_of(lambda rid: store.load(session_id, rid), rec))
@@ -1074,7 +1112,11 @@ def create_app(
         try:
             running = progress.active(session_id, run_id)  # 先看是否在执行，再读记录：避免刚完成时返回旧方案
             out = _research_public(_research_store().load(session_id, run_id), session_id)
-            return {**out, 'running': running} if running else out
+            if running:
+                return {**out, 'running': running}
+            if out['status'] == 'awaiting_confirmation' and task_store.state(_resolve_db_path(), run_id) == 'interrupted':
+                out['interrupted'] = True  # 上次执行时服务中断，结果没有保存；方案仍可重新确认
+            return out
         except Exception as exc:
             raise _research_error(exc) from exc
 
@@ -1602,22 +1644,36 @@ def create_app(
         except Exception:  # noqa: BLE001 —— 建议只是辅助，出错时不影响主流程
             return None
 
+    def _with_running_projects(session_id: str, data: dict, *, detail: bool = False) -> dict:
+        run_ids = progress.running_ids(session_id)
+        if not run_ids:
+            return data
+        running = _directory().projects_with_runs(session_id, run_ids)
+        projects = [data['project']] if detail else data['items']
+        for project in projects:
+            if project['project_id'] in running:
+                project['running'] = True
+        return data
+
     @app.get('/api/v1/research-projects')
     def research_projects(request: Request, response: Response, q: str = '', archived: bool = False,
                           limit: int = Query(default=30, ge=1, le=100), offset: int = Query(default=0, ge=0)) -> dict:
         session_id = _get_or_issue_session(request, response)
         if offset == 0 and not q:
             _directory().refresh_auto_titles(session_id)
-        return _directory().list(session_id, query=q, archived=archived, limit=limit, offset=offset)
+        out = _directory().list(session_id, query=q, archived=archived, limit=limit, offset=offset)
+        return _with_running_projects(session_id, out)
 
     @app.get('/api/v1/research-projects/{project_id}')
     def research_project_detail(project_id: str, request: Request, entry_id: str | None = None,
                                 history_limit: int = Query(default=50, ge=1, le=100),
                                 history_offset: int = Query(default=0, ge=0)) -> dict:
         try:
-            _directory().refresh_auto_titles(_require_session(request))  # 直接打开旧研究时，页眉与目录同名
-            return _directory().get(_require_session(request), project_id, entry_id=entry_id,
-                                    history_limit=history_limit, history_offset=history_offset)
+            session_id = _require_session(request)
+            _directory().refresh_auto_titles(session_id)  # 直接打开旧研究时，页眉与目录同名
+            out = _directory().get(session_id, project_id, entry_id=entry_id,
+                                   history_limit=history_limit, history_offset=history_offset)
+            return _with_running_projects(session_id, out, detail=True)
         except Exception as exc:
             raise _map_domain_error(exc) from exc
 

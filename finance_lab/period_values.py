@@ -18,7 +18,7 @@ from typing import Any
 
 from .dictionary import canonical_metric_id, get_metric
 from .metrics_engine import evaluate_metric
-from .periods import (PeriodError, decode, key_from_index, key_index, key_of, measure_zh, parse_key, period_label,
+from .periods import (PeriodError, decode, key_from_index, key_index, measure_zh, parse_key, period_label,
                       transform_unit)
 from .quarters import single_quarter, trailing_flow
 

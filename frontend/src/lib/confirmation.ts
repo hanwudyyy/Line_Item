@@ -62,7 +62,7 @@ export function researchConfirmation(record: ResearchRecord, metricName: (id: st
     if (a.metric) metrics.add(a.metric);
     for (const metric of a.metrics || []) metrics.add(metric);
   }
-  const periods = steps.map(s => periodText(s.args as Record<string, any>)).filter(Boolean).join('；');
+  const periods = [...new Set(steps.map(s => periodText(s.args as Record<string, any>)).filter(Boolean))].join('；');
   const scope = [
     companies.size ? `对象：${[...companies].join('、')}` : '',
     metrics.size ? `指标：${[...metrics].map(metricName).join('、')}` : '',

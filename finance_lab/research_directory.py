@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import re
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -56,13 +57,50 @@ def _id(prefix: str) -> str:
     return prefix + uuid.uuid4().hex[:16]
 
 
+class _OneTransaction:
+    """让各写入步骤共用外层事务：内层的开始、提交和回滚不再生效，出错时由外层整体回滚。"""
+
+    def __init__(self, con):
+        self._con = con
+
+    def execute(self, sql, *args):
+        return None if sql in ('BEGIN', 'COMMIT', 'ROLLBACK') else self._con.execute(sql, *args)
+
+
 class ResearchDirectory:
     def __init__(self, db_path: Path | str):
         self.db_path = Path(db_path)
-        with _connect(self.db_path) as con:
+        self._shared = None
+        with self._open() as con:
             con.execute(PROJECT_DDL)
             con.execute(ENTRY_DDL)
             con.execute(question_log.HIDDEN)
+
+    @contextmanager
+    def _open(self, read_only: bool = False):
+        if self._shared is not None:
+            yield self._shared
+            return
+        with _connect(self.db_path, read_only=read_only) as con:
+            yield con
+
+    @contextmanager
+    def one_connection(self):
+        """批量写入共用一个连接和事务：全部成功或全部不写。大库每次开关约需几十毫秒，逐条开关很慢。
+
+        期间持有该库的锁，只供单线程的迁移使用。
+        """
+        with _connect(self.db_path) as con:
+            con.execute('BEGIN')
+            self._shared = _OneTransaction(con)
+            try:
+                yield
+                con.execute('COMMIT')
+            except BaseException:
+                con.execute('ROLLBACK')
+                raise
+            finally:
+                self._shared = None
 
     @staticmethod
     def _visible_sql(project: str, entry: str) -> str:
@@ -125,12 +163,12 @@ class ResearchDirectory:
             con.execute('''UPDATE research_projects SET head_entry_id = ?, title = ?, subtitle = ?, status = ?, activity_at = ?,
                            revision = revision + 1 WHERE project_id = ?''', [*state, project_id])
 
-    def refresh_visibility(self, session_id: str) -> None:
-        with _connect(self.db_path) as con:
+    def refresh_visibility(self, session_id: str, project_ids: set[str] | None = None) -> None:
+        with self._open() as con:
             con.execute('BEGIN')
             try:
                 ids = [r[0] for r in con.execute('SELECT project_id FROM research_projects WHERE session_id = ?', [session_id]).fetchall()]
-                for project_id in ids:
+                for project_id in ids if project_ids is None else sorted(set(ids) & project_ids):
                     self._refresh_project_state(con, session_id, project_id)
                 con.execute('COMMIT')
             except Exception:
@@ -138,7 +176,7 @@ class ResearchDirectory:
                 raise
 
     def hide_question(self, session_id: str, question_id: str) -> bool:
-        with _connect(self.db_path) as con:
+        with self._open() as con:
             con.execute(question_log._DDL)
             con.execute('BEGIN')
             try:
@@ -169,7 +207,7 @@ class ResearchDirectory:
                 raise
 
     def is_target_hidden(self, session_id: str, target: str) -> bool:
-        with _connect(self.db_path, read_only=True) as con:
+        with self._open(read_only=True) as con:
             return bool(con.execute('SELECT 1 FROM hidden_questions WHERE session_id = ? AND target = ?',
                                     [session_id, target]).fetchone())
 
@@ -194,7 +232,7 @@ class ResearchDirectory:
                        status: str = 'submitted') -> dict:
         now = _now()
         project_id = _id('RP_')
-        with _connect(self.db_path) as con:
+        with self._open() as con:
             con.execute('INSERT INTO research_projects VALUES (?, ?, ?, ?, NULL, ?, ?, ?, NULL, ?, ?, 0)',
                         [project_id, session_id, title[:120] or '新研究', 'auto', sample, subtitle, status, now, now])
         return self._project_read(session_id, project_id)
@@ -205,12 +243,12 @@ class ResearchDirectory:
                   parent_entry_id: str | None = None, source_entry_id: str | None = None,
                   created_at: str | None = None, activity_at: str | None = None) -> dict:
         if request_id:
-            with _connect(self.db_path, read_only=True) as check:
+            with self._open(read_only=True) as check:
                 existing = check.execute('SELECT entry_id FROM research_entries WHERE project_id = ? AND request_id = ?',
                                          [project_id, request_id]).fetchone()
             if existing:
                 return {**self.get(session_id, project_id), 'entry_id': existing[0]}
-        with _connect(self.db_path) as con:
+        with self._open() as con:
             con.execute('BEGIN')
             try:
                 project = self._project(con, session_id, project_id)
@@ -254,7 +292,7 @@ class ResearchDirectory:
             project_id = self.create_project(session_id, title=title or question[:40], sample=sample,
                                              subtitle=subtitle, status=status)['project_id']
         elif title and status == 'done':  # 澄清选项、待确认的追问都不改写名称
-            with _connect(self.db_path) as con:
+            with self._open() as con:
                 con.execute("""UPDATE research_projects SET title = ?, sample = ?, subtitle = ? WHERE project_id = ?
                                AND title_source = 'auto' AND head_entry_id IS NULL""",
                             [title[:120], sample, subtitle, project_id])
@@ -268,14 +306,14 @@ class ResearchDirectory:
                               parent_entry_id=parent, **refs)
 
     def _project_read(self, session_id: str, project_id: str) -> dict:
-        with _connect(self.db_path, read_only=True) as con:
+        with self._open(read_only=True) as con:
             return self._project(con, session_id, project_id)
 
     # 同一成果另存后有多条目录项：没有指明从哪项研究进入时，以原研究为准，不落到副本
     def find_by_reference(self, session_id: str, *, study_id: str | None = None, run_id: str | None = None,
                           result_id: str | None = None, question_id: str | None = None) -> dict | None:
         refs = [('study_id', study_id), ('run_id', run_id), ('result_id', result_id), ('question_id', question_id)]
-        with _connect(self.db_path, read_only=True) as con:
+        with self._open(read_only=True) as con:
             for field, value in refs:
                 if not value:
                     continue
@@ -295,7 +333,7 @@ class ResearchDirectory:
     def find_entry(self, session_id: str, *, run_id: str | None = None, result_id: str | None = None,
                    study_id: str | None = None, question_id: str | None = None) -> dict | None:
         refs = [('run_id', run_id), ('result_id', result_id), ('study_id', study_id), ('question_id', question_id)]
-        with _connect(self.db_path, read_only=True) as con:
+        with self._open(read_only=True) as con:
             for field, value in refs:
                 if not value:
                     continue
@@ -315,7 +353,7 @@ class ResearchDirectory:
         return None
 
     def entry(self, session_id: str, entry_id: str) -> dict | None:
-        with _connect(self.db_path, read_only=True) as con:
+        with self._open(read_only=True) as con:
             row = con.execute('''SELECT e.* FROM research_entries e JOIN research_projects p ON p.project_id=e.project_id
                                  WHERE p.session_id=? AND e.entry_id=?''', [session_id, entry_id]).fetchone()
             if not row:
@@ -345,7 +383,7 @@ class ResearchDirectory:
                  AND (e.question ILIKE ? OR e.result_id ILIKE ? OR e.run_id ILIKE ?)))''')
             term = '%' + query.strip() + '%'
             values += [term] * 5
-        with _connect(self.db_path, read_only=True) as con:
+        with self._open(read_only=True) as con:
             total = con.execute(f'SELECT count(*) FROM research_projects WHERE {" AND ".join(where)}', values).fetchone()[0]
             counts = con.execute(f'''SELECT count(*), count(archived_at) FROM research_projects
                                      WHERE session_id = ? AND {has_visible}''', [session_id]).fetchone()
@@ -371,9 +409,20 @@ class ResearchDirectory:
                 # 不受搜索和归档筛选影响：判断是否首次使用、归档入口是否有内容
                 'all_total': counts[0], 'archived_total': counts[1]}
 
+    def projects_with_runs(self, session_id: str, run_ids: set[str]) -> set[str]:
+        """一次解析当前会话中这些运行所属的项目。"""
+        if not run_ids:
+            return set()
+        with self._open(read_only=True) as con:
+            rows = con.execute('''SELECT DISTINCT e.project_id FROM research_entries e
+                                  JOIN research_projects p ON p.project_id = e.project_id
+                                  WHERE p.session_id = ? AND e.run_id IN (SELECT * FROM UNNEST(?))''',
+                               [session_id, list(run_ids)]).fetchall()
+        return {row[0] for row in rows}
+
     def get(self, session_id: str, project_id: str, *, entry_id: str | None = None,
             history_limit: int = 50, history_offset: int = 0) -> dict:
-        with _connect(self.db_path, read_only=True) as con:
+        with self._open(read_only=True) as con:
             project = self._project(con, session_id, project_id)
             thin = self._visible_entries(con, session_id, project_id)
             raw_total = con.execute('SELECT count(*) FROM research_entries WHERE project_id = ?', [project_id]).fetchone()[0]
@@ -406,7 +455,7 @@ class ResearchDirectory:
     def rename(self, session_id: str, project_id: str, title: str, *, expected_revision: int) -> dict:
         if not title.strip():
             raise ValueError('研究名称不能为空')
-        with _connect(self.db_path) as con:
+        with self._open() as con:
             project = self._project(con, session_id, project_id)
             if project['revision'] != expected_revision:
                 raise ValueError('研究目录已更新，请刷新后重试')
@@ -415,7 +464,7 @@ class ResearchDirectory:
         return self.get(session_id, project_id)
 
     def archive(self, session_id: str, project_id: str, archived: bool, *, expected_revision: int) -> dict:
-        with _connect(self.db_path) as con:
+        with self._open() as con:
             project = self._project(con, session_id, project_id)
             if project['revision'] != expected_revision:
                 raise ValueError('研究目录已更新，请刷新后重试')
@@ -428,7 +477,7 @@ class ResearchDirectory:
         entry = self.find_entry(session_id, run_id=run_id)
         if not entry:
             return None
-        with _connect(self.db_path) as con:
+        with self._open() as con:
             con.execute('BEGIN')
             con.execute('UPDATE research_entries SET status=? WHERE entry_id=?', [status, entry['entry_id']])
             project = self._project(con, session_id, entry['project_id'])
@@ -458,7 +507,7 @@ class ResearchDirectory:
         project = self._project_read(session_id, entry['project_id'])
         created = self.create_project(session_id, title=project['title'] + ' · 副本', sample=project['sample'],
                                       subtitle=project['subtitle'] or '', status=entry['status'])
-        with _connect(self.db_path) as con:  # 副本名称已确定，不再按成果重算
+        with self._open() as con:  # 副本名称已确定，不再按成果重算
             con.execute("UPDATE research_projects SET title_source='user' WHERE project_id=?", [created['project_id']])
         return self.add_entry(session_id, created['project_id'], kind=entry['kind'], question=entry['question'] or '',
                               summary=entry['summary'] or '', status=entry['status'], question_id=None,
@@ -468,7 +517,7 @@ class ResearchDirectory:
 
     def refresh_auto_titles(self, session_id: str, limit: int = 100) -> int:
         """旧目录沿用提问原文作标题：按最新成果补一次短标题和期间。只改索引，不碰原记录和用户自定义名称。"""
-        with _connect(self.db_path, read_only=True) as con:
+        with self._open(read_only=True) as con:
             tables = {r[0] for r in con.execute('SHOW TABLES').fetchall()}
             rows = con.execute('''SELECT p.project_id, e.result_id, e.run_id FROM research_projects p
                                   JOIN research_entries e ON e.entry_id = p.head_entry_id
@@ -489,7 +538,7 @@ class ResearchDirectory:
                 if meta['subtitle']:
                     found.append((meta['title'][:120], meta['subtitle'], project_id))
         if found:
-            with _connect(self.db_path) as con:
+            with self._open() as con:
                 for row in found:
                     con.execute("""UPDATE research_projects SET title=?, subtitle=? WHERE project_id=?
                                    AND title_source='auto' AND coalesce(subtitle, '')=''""", list(row))

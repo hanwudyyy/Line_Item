@@ -94,6 +94,17 @@ class _Resp:
         return self._body
 
 
+@pytest.mark.parametrize('plain_text', [False, True])
+def test_echoed_key_is_hidden_before_the_message_is_cut(plain_text) -> None:
+    key = 'abc+DEF/123456'  # 没有常见前缀，也可能正好落在截断处
+    for pad in (0, 195, 235):
+        text = 'x' * pad + key + ' abc%2BDEF%2F123456 ' + 'bad'
+        resp = _Resp(500, text if plain_text else {'error': {'message': text}})
+        out = _provider_message(resp, key)
+        assert 'abc' not in out and 'DEF' not in out
+    assert _provider_message(_Resp(400, 'ok key'), 'k') == 'ok key'
+
+
 def test_provider_message_formats() -> None:
     assert _provider_message(_Resp(400, [{'error': {'code': 400, 'message': 'Please pass a valid API key'}}])) == 'Please pass a valid API key'
     assert _provider_message(_Resp(401, {'error': {'type': 'authentication_error', 'message': 'Invalid Anthropic API Key'}})) == 'Invalid Anthropic API Key'

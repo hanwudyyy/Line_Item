@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import type { ExportResponse } from '../types';
 import { Markdown } from './Markdown';
 import { Badge, Callout, Disclosure, Section, Spinner } from './ui';
@@ -14,15 +15,27 @@ export function ExportPanel({
   exported,
   fresh,
   exporting,
+  error,
   stepCount,
   onExport,
 }: {
   exported: ExportResponse | null;
   fresh: boolean;
   exporting: boolean;
+  error?: string | null;
   stepCount: number;
   onExport: () => void;
 }) {
+  const button = useRef<HTMLButtonElement>(null);
+  const started = useRef(false);
+  // 生成期间按钮不可用，浏览器会丢掉焦点；结束后若焦点没有移到别处就还回来
+  useEffect(() => {
+    if (exporting) started.current = true;
+    else if (started.current) {
+      started.current = false;
+      if (!document.activeElement || document.activeElement === document.body) button.current?.focus({ preventScroll: true });
+    }
+  }, [exporting]);
   const truncated = exported ? exported.report_md.length > PREVIEW_CHARS : false;
   return (
     <Section
@@ -38,7 +51,7 @@ export function ExportPanel({
       )}
 
       <div className="robust-actions">
-        <button type="button" className="btn btn-primary" onClick={onExport} disabled={exporting}>
+        <button ref={button} type="button" className="btn btn-primary" onClick={onExport} disabled={exporting}>
           {exporting ? <Spinner label="正在生成…" /> : exported && fresh ? '重新生成' : stepCount > 1 ? `生成报告（含本研究 ${stepCount} 次快速回答）` : '生成报告'}
         </button>
         {exported && fresh && (
@@ -52,6 +65,14 @@ export function ExportPanel({
           </>
         )}
       </div>
+
+      {error && (
+        <div className="export-error">
+          <Callout tone="error" title={error === '生成报告失败' ? undefined : '生成报告失败'}>
+            {error}
+          </Callout>
+        </div>
+      )}
 
       {exported && fresh && (
         <>

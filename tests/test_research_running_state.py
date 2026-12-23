@@ -45,20 +45,33 @@ def held(tmp_path, monkeypatch):
     assert entered.wait(20)
     try:
         yield {'app': app, 'client': client, 'rec': rec, 'url': url, 'calls': calls, 'out': out, 'slow': slow,
+               'entered': entered, 'release': release,
                'finish': lambda: (release.set(), worker.join(30))}
     finally:
         release.set()
         worker.join(30)
 
 
+def directory_state(held):
+    project_id = held['rec']['project_id']
+    listed = held['client'].get('/api/v1/research-projects').json()
+    item = next(p for p in listed['items'] if p['project_id'] == project_id)
+    detail = held['client'].get(f'/api/v1/research-projects/{project_id}').json()['project']
+    return item, detail
+
+
 def test_reopened_research_reports_the_running_job(held):
     got = held['client'].get(held['url']).json()
     assert got['running']['token'] == 'tok-b26-confirm' and got['running']['elapsed'] >= 0
     assert held['client'].get('/api/v1/research/progress/tok-b26-confirm').status_code == 200  # 可接上进度与停止
+    listed, detail = directory_state(held)
+    assert listed['running'] is True and detail['running'] is True
     held['finish']()
     assert held['out']['r'].status_code == 200
     after = held['client'].get(held['url']).json()
     assert after['status'] == 'done' and 'running' not in after
+    listed, detail = directory_state(held)
+    assert 'running' not in listed and 'running' not in detail
 
 
 @pytest.mark.parametrize('action', ['confirm', 'decline'])
@@ -78,12 +91,50 @@ def test_failed_run_can_be_confirmed_again(held):
     held['slow'].fail = False
     got = held['client'].get(held['url']).json()
     assert got['status'] == 'awaiting_confirmation' and 'running' not in got
+    listed, detail = directory_state(held)
+    assert 'running' not in listed and 'running' not in detail
     again = held['client'].post(held['url'] + '/confirm', json={'expected_revision': got['revision'], 'token': 'tok-b26-again'})
     assert again.status_code == 200 and again.json()['status'] == 'done'
 
 
 def test_other_session_cannot_see_the_running_job(held):
     other = TestClient(held['app'])
-    other.get('/api/v1/research-projects')
+    listed = other.get('/api/v1/research-projects').json()
+    assert listed['items'] == [] and 'running' not in listed
     r = other.get(held['url'])
     assert r.status_code in (403, 404) and 'tok-b26-confirm' not in r.text
+    detail = other.get(f"/api/v1/research-projects/{held['rec']['project_id']}")
+    assert detail.status_code in (403, 404) and 'running' not in detail.text
+
+
+def test_followup_marks_project_with_a_head_as_running(held):
+    held['finish']()
+    assert held['out']['r'].status_code == 200
+    listed, _ = directory_state(held)
+    assert listed['head_entry_id'] and 'running' not in listed
+
+    held['entered'].clear()
+    held['release'].clear()
+    followup = held['client'].post('/api/v1/research/start', json={
+        'sample': 'c15', 'question': '五粮液2021到2024年净现比和资产负债率', 'engine': 'rule', 'mode': 'confirm',
+        'parent_run_id': held['rec']['run_id'], 'project_id': held['rec']['project_id'], 'token': 'tok-b26-followup-start'}).json()
+    assert followup['status'] == 'awaiting_confirmation'
+    out = {}
+
+    def confirm():
+        out['r'] = held['client'].post(f"/api/v1/research/{followup['run_id']}/confirm", json={
+            'expected_revision': followup['revision'], 'token': 'tok-b26-followup-confirm'})
+
+    worker = threading.Thread(target=confirm)
+    worker.start()
+    try:
+        assert held['entered'].wait(20)
+        listed, detail = directory_state(held)
+        assert listed['head_entry_id'] and listed['running'] is True
+        assert detail['head_entry_id'] and detail['running'] is True
+    finally:
+        held['release'].set()
+        worker.join(30)
+    assert not worker.is_alive() and out['r'].status_code == 200
+    listed, detail = directory_state(held)
+    assert 'running' not in listed and 'running' not in detail

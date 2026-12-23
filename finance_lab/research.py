@@ -15,7 +15,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 import os
 
@@ -27,21 +26,23 @@ from fractions import Fraction
 from typing import Any
 
 from . import semantics as _sem
-from .dictionary import INDICATOR_DICTIONARY, canonical_metric_id, get_metric
+from .dictionary import INDICATOR_DICTIONARY, canonical_metric_id, delta_unit, get_metric
 from .intent import _detect_out_of_bounds, _normalize_text, interpret_question
 from .llm_client import LLMClient, LLMServiceError
 from .model_gateway import ModelBudgetExceeded, ModelGateway, empty_usage
-from .ops import OP_SPECS, OPS_VERSION, OpsValidationError, Panel, op_catalog, op_signatures, run_program, validate_program
+from .ops import ARG_SHAPES, OP_SPECS, OPS_VERSION, OpsValidationError, Panel, op_catalog, op_signatures, run_program, validate_program
 from .ops.compile import compile_task_plan
+from .ops.engine import _canon
 from .kernels import dupont_contributions
+from .direction_check import plain_effect_names
 from .capabilities import compact_capability_catalog, lookup_catalog
 from .topics import detect_topic
 from .research_progress import Cancelled, checkpoint, current
 from .hypotheses import STATUS_ZH as HYP_STATUS_ZH, evaluate as evaluate_hypotheses, guide_catalog, required_steps, validate_hypotheses
 
 RESEARCH_VERSION = 'g2-research-v2'
-PLANNER_PROMPT_VERSION = 'g2-planner-v5'
-REVIEWER_PROMPT_VERSION = 'g2-reviewer-v2'
+PLANNER_PROMPT_VERSION = 'g2-planner-v7'
+REVIEWER_PROMPT_VERSION = 'g2-reviewer-v4'
 # 默认 5 次模型调用：规划 1 + 审视 2 + 写结论 1 + 重写被拒条目 1（G2-13 盲读排查：默认 4 次时重写几乎没有额度）
 
 DEFAULT_BUDGET = {'model_calls': 5, 'op_steps': 20, 'review_rounds': None}
@@ -52,10 +53,6 @@ BUDGET_LIMITS = {'model_calls': (1, None), 'op_steps': (4, 24), 'review_rounds':
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec='seconds')
-
-
-def _canon(obj: Any) -> str:
-    return json.dumps(obj, sort_keys=True, ensure_ascii=False, separators=(',', ':'))
 
 
 def normalize_budget(budget: dict | None) -> dict[str, int]:
@@ -92,10 +89,6 @@ def _fmt(x: dict | None, unit: str, currency: str) -> str:
     if unit == 'boolean_0_1':
         return '是' if v else '否'
     return f'{float(v):.4g}'
-
-
-def _delta_unit(unit: str) -> str:
-    return 'percentage_point' if unit in ('%', 'percentage_point') else unit
 
 
 def _period_lines(rid: str, o: dict) -> list[str]:
@@ -154,7 +147,7 @@ def _summarize_period(rid: str, op: str, o: dict, currency: str) -> list[str]:
         pts = '，'.join(f'{p["label"]} {val(p, o["unit"])}' for p in o['points'])
         lines.append(f'{rid} {o["name"]} {o["zh_name"]}：{pts}')
         if o.get('change'):
-            lines.append(f'{rid} {o["start_label"]}→{o["end_label"]} 变化 {_fmt(o["change"], _delta_unit(o["unit"]), currency)}，{o.get("pattern")}')
+            lines.append(f'{rid} {o["start_label"]}→{o["end_label"]} 变化 {_fmt(o["change"], delta_unit(o["unit"]), currency)}，{o.get("pattern")}')
     return lines
 
 
@@ -195,7 +188,7 @@ def summarize_result(res: dict, currency: str = 'CNY') -> list[str]:
                 direction = '从低到高' if o['order'] == 'asc' else '从高到低'
                 lines.append(f'{rid} {t["name"]}为 {_fmt(t["value"], o["unit"], currency)}，{direction}排第 {t["rank"]}/{o["n"]}，'
                              f'比中位数{"高" if Fraction(t["diff_vs_median"]["fraction"]) >= 0 else "低"} '
-                             f'{_fmt({"fraction": str(abs(Fraction(t["diff_vs_median"]["fraction"])))}, _delta_unit(o["unit"]), currency)}')
+                             f'{_fmt({"fraction": str(abs(Fraction(t["diff_vs_median"]["fraction"])))}, delta_unit(o["unit"]), currency)}')
             else:
                 lines.append(f'{rid} {t["name"]}的{o["zh_name"]}无法计算：{t.get("reason")}')
         lines += _period_lines(rid, o)
@@ -203,7 +196,7 @@ def summarize_result(res: dict, currency: str = 'CNY') -> list[str]:
         if o.get('change'):
             s = (f'{rid} {o["name"]} {o["zh_name"]} {o["start_year"]}→{o["end_year"]}：'
                  f'{_fmt(o["start"], o["unit"], currency)} → {_fmt(o["end"], o["unit"], currency)}，'
-                 f'变化 {_fmt(o["change"], _delta_unit(o["unit"]), currency)}，{o.get("pattern")}')
+                 f'变化 {_fmt(o["change"], delta_unit(o["unit"]), currency)}，{o.get("pattern")}')
             if o.get('cagr_pct_approx') is not None:
                 s += f'，年复合增速约 {o["cagr_pct_approx"]:.2f}%'
             lines.append(s)
@@ -237,7 +230,7 @@ def summarize_result(res: dict, currency: str = 'CNY') -> list[str]:
                 vals = '，'.join(f'{r["name"]} {_fmt(r["value"], m["unit"], currency)}' for r in e['rows'])
                 s = f'{rid} {e["year"]} 年{m["zh_name"]}：{vals or "均无法计算"}'
                 if e.get('spread') and not e.get('all_equal'):
-                    s += f'；最高的{e["highest"]["name"]}比最低的{e["lowest"]["name"]}高 {_fmt(e["spread"], _delta_unit(m["unit"]), currency)}'
+                    s += f'；最高的{e["highest"]["name"]}比最低的{e["lowest"]["name"]}高 {_fmt(e["spread"], delta_unit(m["unit"]), currency)}'
                 if e['missing']:
                     s += '；无法计算：' + '、'.join(x['name'] for x in e['missing'])
                 lines.append(s)
@@ -270,8 +263,8 @@ def summarize_result(res: dict, currency: str = 'CNY') -> list[str]:
         if rows:
             first, last = rows[0], rows[-1]
             lines.append(f'{rid} {o["name"]} {o["zh_name"]}与同行中位数之差（{o["basis"]}，不含本公司）：'
-                         f'{first["year"]} 年 {_fmt(first["gap_rolling"], _delta_unit(o["unit"]), currency)}，'
-                         f'{last["year"]} 年 {_fmt(last["gap_rolling"], _delta_unit(o["unit"]), currency)}')
+                         f'{first["year"]} 年 {_fmt(first["gap_rolling"], delta_unit(o["unit"]), currency)}，'
+                         f'{last["year"]} 年 {_fmt(last["gap_rolling"], delta_unit(o["unit"]), currency)}')
         lines.append(f'{rid} 固定样本（区间内每年都有数据的同行）{len(o["fixed_members"])} 家')
         pers = o['persistence']
         if pers.get('note'):
@@ -280,7 +273,7 @@ def summarize_result(res: dict, currency: str = 'CNY') -> list[str]:
             lines.append(f'{rid} 可判断的 {pers["years_judged"]} 个年份中，{pers["years_ahead"]} 个年份处在同行中位数的较好一侧')
         d = o['decomposition']
         if d.get('available'):
-            u = _delta_unit(o['unit'])
+            u = delta_unit(o['unit'])
             lines.append(f'{rid} 差距变化 {_fmt(d["gap_change"], u, currency)} = 自身变化 {_fmt(d["own_change"], u, currency)} − '
                          f'同行整体变化 {_fmt(d["peer_change"], u, currency)} − 样本构成变化 {_fmt(d["composition_effect"], u, currency)}')
     elif op == 'dupont_gap':
@@ -519,7 +512,7 @@ _PLANNER_SYSTEM = """你是财报研究助手的研究规划模块。你的任�
  "clarification": {"question": "...", "options": ["...", "..."]},
  "reject_reason": "..."}
 规则：
-1. 只能使用 op_catalog 中的操作；参数必须符合其 required/optional 定义。第 k 个步骤的结果编号为 Rk，后面的步骤可用 {"ref": "Rk"} 引用前面 peer_set 的名单或用 diff_results 比较两个结果。
+1. 只能使用 op_catalog 中的操作；参数必须符合其 required/optional 定义；定义里的类型名（如 group_by、outcome、conditions、expr）怎么写，严格照 arg_shapes 的示例和说明。第 k 个步骤的结果编号为 Rk，后面的步骤可用 {"ref": "Rk"} 引用前面 peer_set 的名单或用 diff_results 比较两个结果。
 2. 公司只能用 context.companies 中的 code；年份必须在 context.years 内；指标只能用 metrics 中 applicable=true 的 metric_id。
 3. 好的研究要有参照：问单一年份时，同时看往年（series 或 trend）和同业位置（cross_section）；问“为什么/驱动因素”时用 decompose；问“哪些公司”时用 screen。
    问“利润增长、钱收回来了吗/利润质量”时用 cash_quality；问“比同行强在哪、能否持续”时用 peer_persistence；
@@ -568,7 +561,7 @@ _REVIEWER_SYSTEM = """你是财报研究助手的研究审视模块。你会看�
 规则：
 1. 只有确有必要才追加步骤：补参照（往年、同业、规模相近公司）、往下拆（decompose）、比较两个结果（diff_results）。新步骤编号从 next_result_id 开始顺延，可引用已有结果编号。
 2. 出现 single_point（只有一个时间点）、target_missing、small_sample 等信号时，优先补参照；无法补时选择 finish，程序会把局限写入说明。
-3. 不得重复已执行的步骤；追加步数不得超过 remaining_budget.op_steps。
+3. 步骤参数里类型名的写法照 arg_shapes。不得重复已执行的步骤；追加步数不得超过 remaining_budget.op_steps。
 4. 不要写结论，不要写出新的数字；数字只能来自结果摘要。
 5. hypotheses 是程序判定的假设状态（支持/矛盾/证据不足/超出数据范围）。证据不足时优先补能检验它的步骤；
    可以在输出中加 "hypotheses": [...] 提出新的假设（格式同规划阶段），程序会补检验步骤并判定，不要自己写状态。"""
@@ -600,6 +593,7 @@ def _context_for_model(question: str, panel: Panel, template: str, currency: str
         },
         'metrics': metrics,
         'op_catalog': op_catalog()['ops'],
+        'arg_shapes': ARG_SHAPES,
         'period_contract': op_catalog()['period_contract'],
         # G5-2R4：紧凑能力目录（主题 → 指标 + 方法 + 图表），不含公式（公式走按需补查）
         'capability_map': compact_capability_catalog(),
@@ -644,7 +638,7 @@ def _clean_model_steps(raw_steps: Any) -> tuple[list[dict[str, Any]], list[str]]
     if not isinstance(raw_steps, list):
         return [], ['模型未给出步骤列表']
     for i, s in enumerate(raw_steps):
-        if not isinstance(s, dict) or s.get('op') not in OP_SPECS or not isinstance(s.get('args'), dict):
+        if not isinstance(s, dict) or not isinstance(s.get('op'), str) or s['op'] not in OP_SPECS or not isinstance(s.get('args'), dict):
             notes.append(f'第 {i + 1} 个步骤格式不合法，已拒绝')
             continue
         if OP_SPECS[s['op']].get('legacy'):  # B4-R7：新计划不得生成旧版操作（只用于复算旧研究）
@@ -947,7 +941,7 @@ class ResearchEngine:
             # 已配置模型但调用失败：保留问题，提示重试，不静默改用规则（B4-R4）
             record.update(status='failed')
             record['understanding'].update(source='model', model_error=str(exc),
-                                           reason=f'模型服务不可用：{exc}。问题已保留，请稍后重试；'
+                                           reason=f'模型服务不可用：{str(exc).rstrip("。")}。问题已保留，请稍后重试；'
                                                   '如需离线回答，可在“模型设置”里关闭模型后用内置规则。')
             return record
         if plan is None:
@@ -985,7 +979,8 @@ class ResearchEngine:
         errors = validate_program(_program_of(steps), self.panel, template=self.template)
         if errors:
             return None, 'failed', [f'{e.get("step") or ""} {e["message"]}'.strip() for e in errors]
-        subs = [s for s in parsed.get('sub_questions') or [] if isinstance(s, dict) and isinstance(s.get('text'), str)]
+        raw_subs = parsed.get('sub_questions')
+        subs = [s for s in (raw_subs if isinstance(raw_subs, list) else []) if isinstance(s, dict) and isinstance(s.get('text'), str)]
         hyps, hnotes = validate_hypotheses(parsed.get('hypotheses'), self.panel, self.template)
         notes = notes + hnotes
         return {'intent': str(parsed.get('intent') or '')[:200], 'hypotheses': hyps,
@@ -1092,12 +1087,13 @@ class ResearchEngine:
             payload = {
                 'question': record['question'], 'sub_questions': record['sub_questions'],
                 'results': [{'result_id': r['result_id'], 'op': r['op'], 'reason': r.get('reason'),
-                             'summary': r['summary'], 'signals': [s['code'] for s in r['signals']]} for r in record['results']],
+                             'summary': plain_effect_names(r['summary']), 'signals': [s['code'] for s in r['signals']]} for r in record['results']],
                 'executed_steps': _program_of(record['steps'])['steps'],
                 'next_result_id': f'R{len(record["steps"]) + 1}',
                 'remaining_budget': {'op_steps': record['budget']['op_steps'] - len(record['steps']),
                                      'model_calls': self.gateway(record).remaining() - self._reserve(record) - 1},
                 'op_catalog': op_signatures() if record.get('prompt_strategy') == 'compact_review' else op_catalog()['ops'],
+                'arg_shapes': ARG_SHAPES,
             }
             if record.get('hypotheses'):
                 record['hypotheses'] = evaluate_hypotheses(record['hypotheses'], record['results'], self.panel, self.currency)
