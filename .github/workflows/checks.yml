@@ -9,7 +9,7 @@ on:
       os:
         description: 后端测试运行系统
         type: choice
-        default: macos-15
+        default: ubuntu-latest
         options:
           - macos-15
           - ubuntu-latest
@@ -24,7 +24,7 @@ concurrency:
 jobs:
   backend-setup:
     name: Backend setup and replay
-    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.os || 'macos-15' }}
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.os || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
@@ -43,7 +43,7 @@ jobs:
   backend-daily:
     name: Backend daily tests
     if: github.event_name == 'pull_request'
-    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.os || 'macos-15' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
@@ -60,7 +60,7 @@ jobs:
   backend-tests:
     name: Backend tests (shard ${{ matrix.shard }}/4)
     if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
-    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.os || 'macos-15' }}
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.os || 'ubuntu-latest' }}
     timeout-minutes: 25
     strategy:
       fail-fast: false
@@ -110,7 +110,7 @@ jobs:
     name: Backend test summary
     needs: [backend-tests]
     if: always() && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch')
-    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.os || 'macos-15' }}
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.os || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
