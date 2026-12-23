@@ -12,5 +12,8 @@
   "tests/test_g3_7_compat.py": 49,
   "tests/test_f1_fastapi.py": 49,
   "tests/test_q3c_dupont_and_compare.py": 48,
-  "tests/test_q3b_peer_and_screen.py": 46
+  "tests/test_q3b_peer_and_screen.py": 46,
+  "tests/test_g7_3_chain.py": 46,
+  "tests/test_g7_3_restart.py": 25,
+  "tests/test_g7_3_settings.py": 20
 }
