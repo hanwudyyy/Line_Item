@@ -2,12 +2,10 @@
 from __future__ import annotations
 
 import csv
-import hashlib
 import io
 import json
 import random
 import zipfile
-from pathlib import Path
 
 import pytest
 
@@ -18,14 +16,7 @@ from finance_lab.samples import load_sample
 from finance_lab.stats_engine import NON_RANDOM_SAMPLE_DISCLAIMER
 from finance_lab.storage import get_snapshot_coverage, import_snapshot
 from finance_lab.study_service import DuckDBStudyStore, StudyService
-
-
-def _rehash_manifest(tdir: Path, filename: str, new_bytes: bytes) -> None:
-    (tdir / filename).write_bytes(new_bytes)
-    mf = tdir / 'manifest.json'
-    mobj = json.loads(mf.read_text(encoding='utf-8'))
-    mobj['files_sha256'][filename] = hashlib.sha256(new_bytes).hexdigest()
-    mf.write_text(json.dumps(mobj, ensure_ascii=False, indent=2), encoding='utf-8')
+from tests.bundle_tools import rehash_manifest
 
 
 def _make_compare_csv(rows: list[dict[str, object]], *, shuffle_seed: int | None = None) -> tuple[bytes, dict]:
@@ -160,7 +151,7 @@ def test_dupont_c15_closed_loop_followup_and_tamper(tmp_path):
         if t_mode == 'claim':
             cobj = json.loads((tdir / 'claims.json').read_text(encoding='utf-8'))
             cobj['verified_claims'][0]['claim']['dominant_factors'] = ['equity_multiplier']
-            _rehash_manifest(tdir, 'claims.json', json.dumps(cobj, ensure_ascii=False, indent=2).encode('utf-8'))
+            rehash_manifest(tdir, 'claims.json', json.dumps(cobj, ensure_ascii=False, indent=2).encode('utf-8'))
         else:
             robj = json.loads((tdir / 'results.json').read_text(encoding='utf-8'))
             r_in = robj['results'][0]['result']
@@ -176,7 +167,7 @@ def test_dupont_c15_closed_loop_followup_and_tamper(tmp_path):
                 r_in['records'][0]['order_sensitive'] = True
             else:
                 r_in['records'][0]['delta_roe_pp'] = 9.99
-            _rehash_manifest(tdir, 'results.json', json.dumps(robj, ensure_ascii=False, indent=2).encode('utf-8'))
+            rehash_manifest(tdir, 'results.json', json.dumps(robj, ensure_ascii=False, indent=2).encode('utf-8'))
         assert verify_bundle(tdir)['ok'] is False
 
 
@@ -225,7 +216,7 @@ def test_compare_fisher_and_permutation_replay_order_invariance_and_tamper(tmp_p
             cobj = json.loads((tdir / 'claims.json').read_text(encoding='utf-8'))
             fc = next(c for c in cobj['verified_claims'] if c['claim'].get('subtype') == 'fisher_exact')
             fc['claim']['p_value_fraction'] = '1/20'
-            _rehash_manifest(tdir, 'claims.json', json.dumps(cobj, ensure_ascii=False, indent=2).encode('utf-8'))
+            rehash_manifest(tdir, 'claims.json', json.dumps(cobj, ensure_ascii=False, indent=2).encode('utf-8'))
         else:
             robj = json.loads((tdir / 'results.json').read_text(encoding='utf-8'))
             st_obj = robj['results'][0]['result']['stat_test']
@@ -235,7 +226,7 @@ def test_compare_fisher_and_permutation_replay_order_invariance_and_tamper(tmp_p
                 st_obj['p_obs_fraction'] = '1/2'
             else:
                 st_obj[t_mode] = 0.05 if t_mode == 'p_value' else '1/20'
-            _rehash_manifest(tdir, 'results.json', json.dumps(robj, ensure_ascii=False, indent=2).encode('utf-8'))
+            rehash_manifest(tdir, 'results.json', json.dumps(robj, ensure_ascii=False, indent=2).encode('utf-8'))
         assert verify_bundle(tdir, csv_path=csv_a_path)['ok'] is False
 
     # 2. Permutation test on mean_diff + row-order invariance across shuffled CSVs
@@ -283,7 +274,7 @@ def test_compare_fisher_and_permutation_replay_order_invariance_and_tamper(tmp_p
         if t_mode == 'claim':
             cobj = json.loads((tdir / 'claims.json').read_text(encoding='utf-8'))
             cobj['verified_claims'][0]['claim']['extreme_count'] = 999
-            _rehash_manifest(tdir, 'claims.json', json.dumps(cobj, ensure_ascii=False, indent=2).encode('utf-8'))
+            rehash_manifest(tdir, 'claims.json', json.dumps(cobj, ensure_ascii=False, indent=2).encode('utf-8'))
         else:
             robj = json.loads((tdir / 'results.json').read_text(encoding='utf-8'))
             st_obj = robj['results'][0]['result']['stat_test']
@@ -303,7 +294,7 @@ def test_compare_fisher_and_permutation_replay_order_invariance_and_tamper(tmp_p
                 st_obj['n1'] = 999
             else:
                 st_obj['p_value'] = 0.0001
-            _rehash_manifest(tdir, 'results.json', json.dumps(robj, ensure_ascii=False, indent=2).encode('utf-8'))
+            rehash_manifest(tdir, 'results.json', json.dumps(robj, ensure_ascii=False, indent=2).encode('utf-8'))
         assert verify_bundle(tdir, csv_path=csv_a_path)['ok'] is False
 
     # Extreme n_permutations rejected by validate_plan

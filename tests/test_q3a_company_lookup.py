@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import csv
-import hashlib
 import io
 import json
 from fractions import Fraction
@@ -22,14 +21,7 @@ from finance_lab.schema import FIELD_REGISTRY
 from finance_lab.storage import apply_crosscheck_verification, get_snapshot_coverage, import_snapshot
 from finance_lab.study_service import DuckDBStudyStore, StudyService
 from finance_lab.tasks import allowed_task_ids, get_task, get_task_contracts
-
-
-def _rehash_manifest(bdir: Path, rel_path: str, new_bytes: bytes) -> None:
-    (bdir / rel_path).write_bytes(new_bytes)
-    mf_path = bdir / 'manifest.json'
-    mf = json.loads(mf_path.read_text(encoding='utf-8'))
-    mf['files_sha256'][rel_path] = hashlib.sha256(new_bytes).hexdigest()
-    mf_path.write_text(json.dumps(mf, ensure_ascii=False, indent=2), encoding='utf-8')
+from tests.bundle_tools import rehash_manifest
 
 
 def _apply_d23_checks_for_test(db_path: Path, snapshot_id: str, csv_blob: bytes, *, session_id: str) -> None:
@@ -222,7 +214,7 @@ def test_q3a_annual_closed_loop_and_tamper_localization(tmp_path):
     t1 = _reset_dir('val')
     r1 = json.loads((t1 / 'results.json').read_text(encoding='utf-8'))
     r1['results'][0]['result']['records'][0]['metrics']['ar_minus_revenue_growth_pp']['series'][0]['value'] += 1.0
-    _rehash_manifest(t1, 'results.json', json.dumps(r1, ensure_ascii=False, indent=2).encode('utf-8'))
+    rehash_manifest(t1, 'results.json', json.dumps(r1, ensure_ascii=False, indent=2).encode('utf-8'))
     v1 = verify_bundle(t1)
     assert v1['ok'] is False and v1['first_mismatch']['file'] == 'results.json' and v1['first_mismatch']['field'] == 'metric_value'
 
@@ -230,7 +222,7 @@ def test_q3a_annual_closed_loop_and_tamper_localization(tmp_path):
     t2 = _reset_dir('raw')
     r2 = json.loads((t2 / 'results.json').read_text(encoding='utf-8'))
     r2['results'][0]['result']['records'][0]['metrics']['ar_minus_revenue_growth_pp']['series'][0]['raw_fractions']['ar@2023'] = '999/1'
-    _rehash_manifest(t2, 'results.json', json.dumps(r2, ensure_ascii=False, indent=2).encode('utf-8'))
+    rehash_manifest(t2, 'results.json', json.dumps(r2, ensure_ascii=False, indent=2).encode('utf-8'))
     v2 = verify_bundle(t2)
     assert v2['ok'] is False and v2['first_mismatch']['file'] == 'results.json' and v2['first_mismatch']['field'] == 'raw_values'
 
@@ -239,7 +231,7 @@ def test_q3a_annual_closed_loop_and_tamper_localization(tmp_path):
     r3 = json.loads((t3 / 'results.json').read_text(encoding='utf-8'))
     oc3 = r3['results'][0]['result']['records'][0]['outcome_check']
     oc3['down'] = not oc3['down']
-    _rehash_manifest(t3, 'results.json', json.dumps(r3, ensure_ascii=False, indent=2).encode('utf-8'))
+    rehash_manifest(t3, 'results.json', json.dumps(r3, ensure_ascii=False, indent=2).encode('utf-8'))
     v3 = verify_bundle(t3)
     assert v3['ok'] is False and v3['first_mismatch']['file'] == 'results.json' and v3['first_mismatch']['field'] == 'outcome'
 
@@ -247,7 +239,7 @@ def test_q3a_annual_closed_loop_and_tamper_localization(tmp_path):
     t4 = _reset_dir('claims')
     c4 = json.loads((t4 / 'claims.json').read_text(encoding='utf-8'))
     c4['verified_claims'][0]['claim']['value_fraction'] = '1234/1'
-    _rehash_manifest(t4, 'claims.json', json.dumps(c4, ensure_ascii=False, indent=2).encode('utf-8'))
+    rehash_manifest(t4, 'claims.json', json.dumps(c4, ensure_ascii=False, indent=2).encode('utf-8'))
     v4 = verify_bundle(t4)
     assert v4['ok'] is False and v4['first_mismatch']['file'] == 'claims.json' and v4['first_mismatch']['field'] == 'value_fraction'
 
@@ -255,7 +247,7 @@ def test_q3a_annual_closed_loop_and_tamper_localization(tmp_path):
     t5 = _reset_dir('tver')
     r5 = json.loads((t5 / 'results.json').read_text(encoding='utf-8'))
     r5['results'][0]['task_version'] = '9.9.9'
-    _rehash_manifest(t5, 'results.json', json.dumps(r5, ensure_ascii=False, indent=2).encode('utf-8'))
+    rehash_manifest(t5, 'results.json', json.dumps(r5, ensure_ascii=False, indent=2).encode('utf-8'))
     v5 = verify_bundle(t5)
     assert v5['ok'] is False and v5['first_mismatch']['field'] == 'task_version'
 
@@ -263,7 +255,7 @@ def test_q3a_annual_closed_loop_and_tamper_localization(tmp_path):
     t6 = _reset_dir('zh')
     r6 = json.loads((t6 / 'results.json').read_text(encoding='utf-8'))
     r6['results'][0]['result']['records'][0]['metrics']['ar_minus_revenue_growth_pp']['zh_name'] = '资产负债率'
-    _rehash_manifest(t6, 'results.json', json.dumps(r6, ensure_ascii=False, indent=2).encode('utf-8'))
+    rehash_manifest(t6, 'results.json', json.dumps(r6, ensure_ascii=False, indent=2).encode('utf-8'))
     v6 = verify_bundle(t6)
     assert v6['ok'] is False and v6['first_mismatch']['file'] == 'results.json' and v6['first_mismatch']['field'] == 'zh_name'
 
@@ -403,7 +395,7 @@ def test_q3a_real_d23_c15_snapshot_integration_and_offline_replay(tmp_path):
         zf.extractall(td_dir)
     r_td = json.loads((td_dir / 'results.json').read_text(encoding='utf-8'))
     r_td['results'][0]['result']['records'][0]['metrics']['gross_margin_pct']['series'][-1]['delta_from_prev'] = 999.0
-    _rehash_manifest(td_dir, 'results.json', json.dumps(r_td, ensure_ascii=False, indent=2).encode('utf-8'))
+    rehash_manifest(td_dir, 'results.json', json.dumps(r_td, ensure_ascii=False, indent=2).encode('utf-8'))
     v_td = verify_bundle(td_dir)
     assert v_td['ok'] is False and v_td['first_mismatch']['field'] == 'delta_from_prev'
 

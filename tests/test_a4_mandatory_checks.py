@@ -1,7 +1,6 @@
 """A4 deterministic 5-task mandatory checks and replay tests."""
 from __future__ import annotations
 
-import hashlib
 import io
 import json
 import zipfile
@@ -13,6 +12,7 @@ from finance_lab.replay import verify_bundle
 from finance_lab.samples import load_sample
 from finance_lab.storage import get_snapshot_coverage, import_snapshot
 from finance_lab.study_service import DuckDBStudyStore, StaleCandidateError, StudyService
+from tests.bundle_tools import rehash_manifest
 
 
 def _confirm_question(svc: StudyService, session: str, sid: str, ctx: dict, q: str) -> dict:
@@ -113,14 +113,6 @@ def test_a4_five_task_mandatory_checks_and_replay(tmp_path):
         svc.run_mandatory_checks('other_sess', study_id=c_cmp['study_id'], snapshot_id=sid_cmp, dataset_key='c15')
 
 
-def _rehash_manifest_bytes(tdir: Path, filename: str, new_bytes: bytes) -> None:
-    (tdir / filename).write_bytes(new_bytes)
-    mf = tdir / 'manifest.json'
-    mobj = json.loads(mf.read_text(encoding='utf-8'))
-    mobj['files_sha256'][filename] = hashlib.sha256(new_bytes).hexdigest()
-    mf.write_text(json.dumps(mobj, ensure_ascii=False, indent=2), encoding='utf-8')
-
-
 def test_a4_followup_isolation_dedup_reopen_and_mandatory_tamper(tmp_path):
     blob, _, meta = load_sample('c15')
     db = tmp_path / 'a4_p1_fixes.duckdb'
@@ -205,7 +197,7 @@ def test_a4_followup_isolation_dedup_reopen_and_mandatory_tamper(tmp_path):
             mc_obj['runs'][0]['completed_count'] = 99
         else:
             mc_obj['runs'][0]['checks'][0]['details']['available_cells'] = 0
-        _rehash_manifest_bytes(tdir, 'mandatory_checks.json', json.dumps(mc_obj, ensure_ascii=False, indent=2).encode('utf-8'))
+        rehash_manifest(tdir, 'mandatory_checks.json', json.dumps(mc_obj, ensure_ascii=False, indent=2).encode('utf-8'))
         v = verify_bundle(tdir)
         assert v['ok'] is False
         assert any(m.get('file') == 'mandatory_checks.json' for m in v['semantic_mismatches'])
@@ -295,7 +287,7 @@ def test_a4_recheck_mandatory_tamper_and_provenance_missing(tmp_path: Path) -> N
             for cdata in (prov_obj.get('companies') or {}).values():
                 if isinstance(cdata, dict):
                     cdata.pop('field_provenance', None)
-            _rehash_manifest_bytes(tdir, 'provenance.json', json.dumps(prov_obj, ensure_ascii=False).encode('utf-8'))
+            rehash_manifest(tdir, 'provenance.json', json.dumps(prov_obj, ensure_ascii=False).encode('utf-8'))
         else:
             mc_obj = json.loads((tdir / 'mandatory_checks.json').read_text(encoding='utf-8'))
             run0 = mc_obj['runs'][0]
@@ -312,7 +304,7 @@ def test_a4_recheck_mandatory_tamper_and_provenance_missing(tmp_path: Path) -> N
                 chks[0]['reason'] = '预算耗尽'
             elif case == 'source':
                 chks[1]['details']['sources'] = ['虚构来源']
-            _rehash_manifest_bytes(tdir, 'mandatory_checks.json', json.dumps(mc_obj, ensure_ascii=False).encode('utf-8'))
+            rehash_manifest(tdir, 'mandatory_checks.json', json.dumps(mc_obj, ensure_ascii=False).encode('utf-8'))
         v = verify_bundle(tdir)
         assert v['ok'] is False, case
 

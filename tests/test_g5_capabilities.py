@@ -30,7 +30,6 @@ def test_compact_catalog_is_small_and_mapped():
 def test_lookup_catalog_returns_definitions():
     out = lookup_catalog(metric_ids=['ccc_days', 'roa'], ops=['decompose'])
     m = out['metrics']['ccc_days']
-    assert '公式' not in m or True  # 公式在 formula 字段
     assert m['formula'] and m['depends_on'] and m['unit'] == '天'
     assert 'ccc' in m['available_methods']
     assert out['ops']['decompose']['required']['kind']
