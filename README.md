@@ -54,7 +54,7 @@ Line Item 在你自己的电脑上运行。先问一个数，再追问年份、�
 git clone https://github.com/hanwudyyy/Line_Item.git
 ```
 
-**双击启动**　macOS 打开 `Line Item.app`，Windows 打开 `Line Item.bat`。首次运行会打开终端安装依赖、构建网页，随后自动打开浏览器。Windows 入口尚未在真机上验证。关闭全部网页后服务会自动退出。正在进行的研究或数据导入会先完成。
+**双击启动**　macOS 打开 `Line Item.app`，Windows 打开 `Line Item.bat`。首次运行会打开终端安装依赖、构建网页，随后自动打开浏览器。Windows 入口尚未在真机上验证。关闭全部网页后服务会自动退出。正在进行的研究或数据导入会先完成。更新到新版本后首次启动，旧研究会自动保留，数据库升级前[先留备份](docs/development.md#升级与备份)。
 
 <details>
 <summary><b>用命令行启动（macOS / Linux）</b></summary>
@@ -163,7 +163,8 @@ make api
 想参与开发，从这里开始：
 
 - [开发指南](docs/development.md)　架构、本地开发、数据导入和测试
-- [G6 计划与进度](docs/G6_易用性与产品减法计划.md)　当前版本正在做什么
+- [更新记录](CHANGELOG.md)　最近改了什么
+- [G7 计划与进度](docs/G7_稳定性与精简优化计划.md)　当前版本正在做什么
 - [C15 数据说明](docs/d2_3_release_report.md)　A 股酒饮样本的选样与年报抽核
 
 界面使用 React 与 TypeScript，服务使用 FastAPI，研究记录保存在本机 DuckDB。提交改动前请运行 `make test-daily web-test web-build`，涉及计算或导出时再运行 `make test`。
