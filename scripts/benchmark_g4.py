@@ -236,6 +236,44 @@ def sc_export_repeat(warmup: int, runs: int) -> dict[str, Any]:
     return {'phases': {k: stats_of(v, 0) for k, v in phases.items()}, 'first_export_ms': round(first, 1)}
 
 
+def sc_continue_research(warmup: int, runs: int) -> dict[str, Any]:
+    """快答转为研究（继续深入），以及带五轮上文的研究重新打开。"""
+    phases: dict[str, list[float]] = {}
+    failures = 0
+    with environment() as env:
+        c = env.client
+        for i in range(warmup + runs):
+            try:
+                c.post('/api/v1/workspace/reset', json={'sample': 'c15'})
+                p = c.post('/api/v1/parse', json={'sample': 'c15', 'question': C15_Q, 'mode': 'rule'}).json()
+                r = c.post('/api/v1/confirm', json={
+                    'sample': 'c15', 'candidate_digest': p['candidate_digest'], 'operation_id': p['operation_id'],
+                    'expected_revision': p['expected_revision']}).json()
+                t = time.perf_counter_ns()
+                res = c.post(f"/api/v1/records/{r['execution']['e1']['result_id']}/research")
+                elapsed = (time.perf_counter_ns() - t) / 1e6
+                assert res.status_code == 200, res.text
+                if i >= warmup:
+                    phases.setdefault('continue', []).append(elapsed)
+            except Exception:
+                failures += 1
+        questions = ['五粮液2021到2024年净现比', '再加上贵州茅台', '改为资产负债率', '只看2023年', '改为毛利率']
+        chain = research_chain(env, 'c15', questions, engine='rule', export=False)
+        assert len(chain) == len(questions) and all('http' not in x for x in chain), '五轮研究没有全部完成'
+        rid = c.get('/api/v1/research').json()['runs'][0]['run_id']
+        for i in range(warmup + runs):
+            def reopen():
+                res = c.get(f'/api/v1/research/{rid}')
+                assert res.status_code == 200, res.text
+            try:
+                ms = timed(reopen)
+                if i >= warmup:
+                    phases.setdefault('reopen_long', []).append(ms)
+            except Exception:
+                failures += 1
+    return {'phases': {k: stats_of(v, failures) for k, v in phases.items()}}
+
+
 SCENARIOS: dict[str, Callable[[int, int], dict[str, Any]]] = {
     'quick_c15_cold': sc_quick_c15_cold,
     'quick_c15_hot': sc_quick_c15_hot,
@@ -244,6 +282,7 @@ SCENARIOS: dict[str, Callable[[int, int], dict[str, Any]]] = {
     'export_replay': sc_export_replay,
     'export_repeat': sc_export_repeat,
     'records_restore': sc_records_restore,
+    'continue_research': sc_continue_research,
     'research_rule': sc_research_rule,
 }
 
