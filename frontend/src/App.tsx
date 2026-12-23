@@ -534,6 +534,7 @@ export default function App() {
       if (epoch !== switchId.current) return;
       setResearch(rec);
     } catch (e) {
+      if (epoch !== switchId.current) return; // 已离开这项研究：迟到的失败不显示在新页面上
       setError(e instanceof Error ? e.message : String(e));
       try {
         const restored = await api.researchGet(research.run_id);
@@ -709,6 +710,7 @@ export default function App() {
         setStale(`${e.message}（生成方案之后研究又有了变化，为避免算错对象，请重新生成方案。）`);
         try {
           const ws = await api.workspace(sample, studyId);
+          if (epoch !== switchId.current) return;
           setExecutions(ws.executions || []);
           setBatches(ws.mandatory_checks || []);
           setExportSig(ws.export_sig || []);
